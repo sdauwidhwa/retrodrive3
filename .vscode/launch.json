@@ -1,0 +1,15 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "debug-client",
+            "type": "lldb",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/linux/client",
+            "args": [],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}/build/linux",
+            "preLaunchTask": "build-client-debug"
+        }
+    ]
+}

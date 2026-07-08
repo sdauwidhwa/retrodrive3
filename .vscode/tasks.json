@@ -1,0 +1,75 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "configure-client-debug",
+            "type": "shell",
+            "command": "cmake",
+            "linux": {
+                "args": [
+                    "-S", ".",
+                    "-B", "build/linux",
+                    "-G", "Ninja",
+                    "-DCMAKE_BUILD_TYPE=Debug",
+                    "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
+                ]
+            },
+            "windows": {
+                "args": [
+                    "-S", ".",
+                    "-B", "build/windows",
+                    "-G", "Ninja",
+                    "-DCMAKE_BUILD_TYPE=Debug",
+                    "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
+                ]
+            },
+            "options": {
+                "cwd": "${workspaceFolder}"
+            }
+        },
+        {
+            "label": "build-client-debug",
+            "type": "shell",
+            "command": "cmake",
+            "linux": {
+                "args": [
+                    "--build",
+                    "build/linux",
+                    "--target",
+                    "client"
+                ]
+            },
+            "windows": {
+                "args": [
+                    "--build",
+                    "build/windows",
+                    "--target",
+                    "client"
+                ]
+            },
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
+            "dependsOn":["configure-client-debug"],
+            "problemMatcher": [
+                "$msCompile",
+                {
+                    "owner": "gcc",
+                    "fileLocation": ["autoDetect", "${workspaceFolder}"],
+                    "pattern": {
+                        "regexp": "^(.*?):(\\d+):(\\d+):\\s+(error|warning|note):\\s+(.*)$",
+                        "file": 1,
+                        "line": 2,
+                        "column": 3,
+                        "severity": 4,
+                        "message": 5
+                    }
+                }
+            ]
+        }
+    ]
+}

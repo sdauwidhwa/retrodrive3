@@ -1,0 +1,151 @@
+cmake_minimum_required(VERSION 3.24)
+project(retrodrive LANGUAGES CXX)
+
+
+
+# C++ settings
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+
+
+
+# dependencies
+include(FetchContent)
+
+
+# GLFW
+FetchContent_Declare(
+  glfw
+  GIT_REPOSITORY https://github.com/glfw/glfw.git
+  GIT_TAG        3.3.9
+)
+# Disable unnecessary GLFW stuff
+set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+
+# GLM
+FetchContent_Declare(
+  glm
+  GIT_REPOSITORY https://github.com/g-truc/glm.git
+  GIT_TAG        1.0.3
+)
+
+# fmt
+set(FMT_DOC OFF CACHE BOOL "" FORCE)
+set(FMT_TEST OFF CACHE BOOL "" FORCE)
+set(FMT_INSTALL OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(
+  fmt
+  GIT_REPOSITORY https://github.com/fmtlib/fmt.git
+  GIT_TAG        11.1.4
+  GIT_SHALLOW    TRUE
+)
+
+FetchContent_MakeAvailable(
+  glfw
+  glm
+  fmt
+)
+
+# Vulkan remains a system dependency. RetroDrive deliberately targets 1.4.
+find_package(Vulkan 1.4 REQUIRED)
+
+
+
+# Helpers
+function(require_found var_name error_message)
+  if(NOT DEFINED ${var_name} OR NOT ${var_name})
+    message(FATAL_ERROR "${error_message}")
+  endif()
+endfunction()
+
+function(target_sources_search target)
+  file(GLOB_RECURSE matched_sources CONFIGURE_DEPENDS ${ARGN})
+  if(matched_sources)
+    target_sources(${target} PRIVATE ${matched_sources})
+  endif()
+endfunction()
+
+
+# Executable
+add_executable(client)
+target_sources_search(client "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
+target_include_directories(client PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+
+target_link_libraries(client PRIVATE Vulkan::Vulkan glfw glm::glm fmt::fmt)
+target_compile_definitions(client PRIVATE GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
+
+
+
+find_path(DXC_INCLUDE_DIR NAMES dxc/dxcapi.h dxcapi.h)
+require_found(DXC_INCLUDE_DIR "DXC headers not found")
+find_library(DXC_LIBRARY NAMES dxcompiler libdxcompiler)
+require_found(DXC_LIBRARY "DXC library not found")
+target_include_directories(client PRIVATE "${DXC_INCLUDE_DIR}")
+target_link_libraries(client PRIVATE "${DXC_LIBRARY}")
+
+
+# Copy DXC runtime
+if(WIN32)
+  get_filename_component(DXC_LIBRARY_DIR "${DXC_LIBRARY}" DIRECTORY)
+  find_file(DXC_RUNTIME_SHARED
+    NAMES dxcompiler.dll
+    HINTS "${DXC_LIBRARY_DIR}" "${DXC_LIBRARY_DIR}/../bin"
+  )
+  require_found(DXC_RUNTIME_SHARED "DXC runtime DLL not found")
+  find_file(DXIL_RUNTIME_SHARED
+    NAMES dxil.dll
+    HINTS "${DXC_LIBRARY_DIR}" "${DXC_LIBRARY_DIR}/../bin"
+  )
+else()
+  get_filename_component(DXC_RUNTIME_SHARED "${DXC_LIBRARY}" REALPATH)
+  find_library(DXIL_LIBRARY NAMES dxil libdxil)
+  if(DXIL_LIBRARY)
+    get_filename_component(DXIL_RUNTIME_SHARED "${DXIL_LIBRARY}" REALPATH)
+  endif()
+endif()
+
+
+# Shader copy
+set(CLIENT_SHADER_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/shaders")
+file(GLOB_RECURSE CLIENT_SHADER_FILES CONFIGURE_DEPENDS "${CLIENT_SHADER_SOURCE_DIR}/*")
+set(CLIENT_SHADER_COPY_STAMP "${CMAKE_CURRENT_BINARY_DIR}/client_shaders.stamp")
+add_custom_command(
+  OUTPUT "${CLIENT_SHADER_COPY_STAMP}"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:client>/shaders"
+  COMMAND ${CMAKE_COMMAND} -E copy_directory
+    "${CLIENT_SHADER_SOURCE_DIR}"
+    "$<TARGET_FILE_DIR:client>/shaders"
+  COMMAND ${CMAKE_COMMAND} -E touch "${CLIENT_SHADER_COPY_STAMP}"
+  DEPENDS ${CLIENT_SHADER_FILES}
+  VERBATIM
+)
+add_custom_target(client_shaders DEPENDS "${CLIENT_SHADER_COPY_STAMP}")
+add_dependencies(client client_shaders)
+
+add_custom_command(TARGET client POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    "${DXC_RUNTIME_SHARED}"
+    "$<TARGET_FILE_DIR:client>"
+  VERBATIM
+)
+
+if(DXIL_RUNTIME_SHARED)
+  add_custom_command(TARGET client POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "${DXIL_RUNTIME_SHARED}"
+      "$<TARGET_FILE_DIR:client>"
+    VERBATIM
+  )
+endif()
+
+if(UNIX AND NOT APPLE)
+  set_target_properties(client PROPERTIES
+    BUILD_RPATH "\$ORIGIN"
+    INSTALL_RPATH "\$ORIGIN"
+  )
+endif()
