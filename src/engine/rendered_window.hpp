@@ -1,0 +1,280 @@
+#pragma once
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
+#define GLFW_INCLUDE_VULKAN
+#include "engine/device_context.hpp"
+#include "engine/exception.hpp"
+#include "engine/gpu_image.hpp"
+#include "engine/vk_util.hpp"
+#include <GLFW/glfw3.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace rendered_window_detail {
+
+inline auto check(VkResult result, std::string_view operation) -> void {
+    if (result != VK_SUCCESS)
+        throw engine_exception(engine_error_code::vulkan_call_failed, std::string(operation));
+}
+
+} // namespace rendered_window_detail
+
+class rendered_window {
+public:
+    rendered_window() = default;
+
+    ~rendered_window() {
+        reset();
+    }
+
+    rendered_window(const rendered_window&)                    = delete;
+    auto operator=(const rendered_window&) -> rendered_window& = delete;
+    rendered_window(rendered_window&&)                         = delete;
+    auto operator=(rendered_window&&) -> rendered_window&      = delete;
+
+    auto initialize(uint32_t width, uint32_t height, const char* p_title, void* p_user_pointer, GLFWframebuffersizefun p_resize_callback) -> void {
+        if (!glfwInit())
+            throw engine_exception(engine_error_code::glfw_initialization_failed);
+        m_wz_glfw_initialized = true;
+
+        if (!glfwVulkanSupported())
+            throw engine_exception(engine_error_code::glfw_vulkan_not_supported);
+
+        glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+        m_p_window = glfwCreateWindow(static_cast<int>(width), static_cast<int>(height), p_title, nullptr, nullptr);
+        if (!m_p_window)
+            throw engine_exception(engine_error_code::glfw_window_creation_failed);
+
+        glfwSetWindowUserPointer(m_p_window, p_user_pointer);
+        glfwSetFramebufferSizeCallback(m_p_window, p_resize_callback);
+    }
+
+    static auto required_instance_extensions() -> std::vector<const char*> {
+        uint32_t     glfw_extension_count{0};
+        const char** pp_glfw_extensions = glfwGetRequiredInstanceExtensions(&glfw_extension_count);
+        if (!pp_glfw_extensions || glfw_extension_count == 0)
+            throw engine_exception(engine_error_code::glfw_required_extensions_unavailable);
+
+        return {pp_glfw_extensions, pp_glfw_extensions + glfw_extension_count};
+    }
+
+    auto create_surface() -> void {
+        if (!m_p_window)
+            throw engine_exception(engine_error_code::window_surface_missing);
+
+        rendered_window_detail::check(glfwCreateWindowSurface(device_context::instance().vk_instance(), m_p_window, nullptr, &m_surface),
+                                      "glfwCreateWindowSurface");
+    }
+
+    auto create_swapchain() -> void {
+        reset_swapchain();
+
+        const auto& context         = device_context::instance();
+        const auto  physical_device = context.physical_device();
+        const auto  device          = context.device();
+
+        VkSurfaceCapabilitiesKHR capabilities{};
+        rendered_window_detail::check(
+            vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_device, m_surface, &capabilities),
+            "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
+        const auto formats       = vk_enum(vkGetPhysicalDeviceSurfaceFormatsKHR, physical_device, m_surface);
+        const auto present_modes = vk_enum(vkGetPhysicalDeviceSurfacePresentModesKHR, physical_device, m_surface);
+        if (formats.empty() || present_modes.empty())
+            throw engine_exception(engine_error_code::surface_presentation_unsupported);
+
+        const auto surface_format = choose_surface_format(formats);
+        m_format                  = surface_format.format;
+        m_extent                  = choose_extent(capabilities);
+
+        uint32_t image_count = capabilities.minImageCount + 1;
+        if (capabilities.maxImageCount > 0)
+            image_count = std::min(image_count, capabilities.maxImageCount);
+
+        VkCompositeAlphaFlagBitsKHR composite_alpha{VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR};
+        if (!(capabilities.supportedCompositeAlpha & composite_alpha))
+            composite_alpha = static_cast<VkCompositeAlphaFlagBitsKHR>(capabilities.supportedCompositeAlpha & -capabilities.supportedCompositeAlpha);
+
+        const VkSwapchainCreateInfoKHR create_info{
+            .sType            = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
+            .surface          = m_surface,
+            .minImageCount    = image_count,
+            .imageFormat      = surface_format.format,
+            .imageColorSpace  = surface_format.colorSpace,
+            .imageExtent      = m_extent,
+            .imageArrayLayers = 1,
+            .imageUsage       = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+            .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE,
+            .preTransform     = capabilities.currentTransform,
+            .compositeAlpha   = composite_alpha,
+            .presentMode      = choose_present_mode(present_modes),
+            .clipped          = VK_TRUE,
+        };
+        rendered_window_detail::check(vkCreateSwapchainKHR(device, &create_info, nullptr, &m_swapchain), "vkCreateSwapchainKHR");
+
+        const auto swapchain_images = vk_enum(vkGetSwapchainImagesKHR, device, m_swapchain);
+        m_v_images.reserve(swapchain_images.size());
+
+        const gpu_image_metadata metadata{
+            .format       = m_format,
+            .extent       = m_extent,
+            .usage        = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+            .aspect_mask  = VK_IMAGE_ASPECT_COLOR_BIT,
+            .mip_levels   = 1,
+            .array_layers = 1,
+            .layout       = VK_IMAGE_LAYOUT_UNDEFINED,
+        };
+
+        for (const auto image : swapchain_images) {
+            const VkImageSubresourceRange subresource_range{
+                .aspectMask = metadata.aspect_mask,
+                .levelCount = metadata.mip_levels,
+                .layerCount = metadata.array_layers,
+            };
+
+            const VkImageViewCreateInfo view_info{
+                .sType            = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+                .image            = image,
+                .viewType         = VK_IMAGE_VIEW_TYPE_2D,
+                .format           = m_format,
+                .subresourceRange = subresource_range,
+            };
+
+            VkImageView view{VK_NULL_HANDLE};
+            rendered_window_detail::check(vkCreateImageView(device, &view_info, nullptr, &view), "vkCreateImageView");
+            m_v_images.push_back(gpu_image::borrowed_swapchain_image(image, view, metadata));
+        }
+    }
+
+    auto reset_swapchain() noexcept -> void {
+        m_v_images.clear();
+
+        if (m_swapchain != VK_NULL_HANDLE) {
+            const VkDevice device = device_context::instance().device();
+            if (device != VK_NULL_HANDLE)
+                vkDestroySwapchainKHR(device, m_swapchain, nullptr);
+        }
+
+        m_swapchain = VK_NULL_HANDLE;
+        m_format    = VK_FORMAT_UNDEFINED;
+        m_extent    = {};
+    }
+
+    auto reset() noexcept -> void {
+        reset_swapchain();
+
+        if (m_surface != VK_NULL_HANDLE) {
+            const VkInstance instance = device_context::instance().vk_instance();
+            if (instance != VK_NULL_HANDLE)
+                vkDestroySurfaceKHR(instance, m_surface, nullptr);
+        }
+        m_surface = VK_NULL_HANDLE;
+
+        if (m_p_window)
+            glfwDestroyWindow(m_p_window);
+        m_p_window = nullptr;
+
+        if (m_wz_glfw_initialized)
+            glfwTerminate();
+        m_wz_glfw_initialized = false;
+    }
+
+    auto native() const noexcept -> GLFWwindow* {
+        return m_p_window;
+    }
+
+    auto surface() const noexcept -> VkSurfaceKHR {
+        return m_surface;
+    }
+
+    auto swapchain() const noexcept -> VkSwapchainKHR {
+        return m_swapchain;
+    }
+
+    auto format() const noexcept -> VkFormat {
+        return m_format;
+    }
+
+    auto extent() const noexcept -> VkExtent2D {
+        return m_extent;
+    }
+
+    auto image_count() const noexcept -> std::size_t {
+        return m_v_images.size();
+    }
+
+    auto image(std::size_t index) const -> const gpu_image& {
+        return m_v_images.at(index);
+    }
+
+    auto image(std::size_t index) -> gpu_image& {
+        return m_v_images.at(index);
+    }
+
+    auto framebuffer_size() const noexcept -> std::pair<int, int> {
+        int width{0};
+        int height{0};
+        glfwGetFramebufferSize(m_p_window, &width, &height);
+        return {width, height};
+    }
+
+    auto wz_should_close() const noexcept -> bool {
+        return glfwWindowShouldClose(m_p_window);
+    }
+
+    static auto poll_events() noexcept -> void {
+        glfwPollEvents();
+    }
+
+    static auto wait_events() noexcept -> void {
+        glfwWaitEvents();
+    }
+
+private:
+    auto choose_surface_format(const std::vector<VkSurfaceFormatKHR>& v_formats) const -> VkSurfaceFormatKHR {
+        const auto match = std::ranges::find_if(v_formats, [](const VkSurfaceFormatKHR& format) {
+            return format.format == VK_FORMAT_B8G8R8A8_SRGB && format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+        });
+        return match == v_formats.end() ? v_formats.front() : *match;
+    }
+
+    auto choose_present_mode(const std::vector<VkPresentModeKHR>& v_modes) const -> VkPresentModeKHR {
+        return std::ranges::find(v_modes, VK_PRESENT_MODE_MAILBOX_KHR) == v_modes.end() ? VK_PRESENT_MODE_FIFO_KHR : VK_PRESENT_MODE_MAILBOX_KHR;
+    }
+
+    auto choose_extent(const VkSurfaceCapabilitiesKHR& capabilities) const -> VkExtent2D {
+        if (capabilities.currentExtent.width != std::numeric_limits<uint32_t>::max())
+            return capabilities.currentExtent;
+
+        const auto [width, height] = framebuffer_size();
+        return VkExtent2D{
+            .width  = std::clamp(static_cast<uint32_t>(width), capabilities.minImageExtent.width, capabilities.maxImageExtent.width),
+            .height = std::clamp(static_cast<uint32_t>(height), capabilities.minImageExtent.height, capabilities.maxImageExtent.height),
+        };
+    }
+
+    GLFWwindow* m_p_window{nullptr};
+    bool        m_wz_glfw_initialized{false};
+
+    VkSurfaceKHR   m_surface{VK_NULL_HANDLE};
+    VkSwapchainKHR m_swapchain{VK_NULL_HANDLE};
+    VkFormat       m_format{VK_FORMAT_UNDEFINED};
+    VkExtent2D     m_extent{};
+
+    std::vector<gpu_image> m_v_images;
+};

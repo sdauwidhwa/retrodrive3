@@ -14,11 +14,10 @@ public:
     shader_manager(shader_manager&&)                         = delete;
     auto operator=(shader_manager&&) -> shader_manager&      = delete;
 
-    auto initialize(VkDevice device) noexcept -> void;
+    auto initialize() noexcept -> void;
     auto load(const std::filesystem::path& path, const wchar_t* p_profile) -> VkShaderModule;
     auto reset() noexcept -> void;
 
 private:
-    VkDevice                    m_device{VK_NULL_HANDLE};
     std::vector<VkShaderModule> m_v_modules;
 };

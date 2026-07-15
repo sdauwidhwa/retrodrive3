@@ -31,6 +31,7 @@ void wz_empty();               // make it empty
 
 ## Implementations in header
 For current stage put implementation in headers.  
+Except when second hand packaging libraries, included library symbols should stay in cpp files so usage does not get full library include.
 
 ## POD struct initialization
 Use designated initializer syntax on POD structs, mostly vulkan create info.

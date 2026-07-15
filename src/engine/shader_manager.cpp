@@ -1,4 +1,6 @@
 #include "engine/shader_manager.hpp"
+#include "engine/device_context.hpp"
+#include "engine/exception.hpp"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -15,7 +17,6 @@
 #include <dxc/dxcapi.h>
 #include <fmt/format.h>
 #include <fstream>
-#include <stdexcept>
 #include <string>
 
 namespace {
@@ -51,27 +52,27 @@ private:
 auto compile_shader(const std::filesystem::path& path, const wchar_t* p_profile) -> std::vector<uint32_t> {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     if (!file)
-        throw std::runtime_error(fmt::format("Could not open shader {}", path.string()));
+        throw engine_exception(engine_error_code::shader_open_failed, path.string());
 
     const auto file_size = file.tellg();
     if (file_size <= 0)
-        throw std::runtime_error(fmt::format("Shader {} is empty", path.string()));
+        throw engine_exception(engine_error_code::shader_empty, path.string());
 
     std::string source(static_cast<size_t>(file_size), '\0');
     file.seekg(0);
     if (!file.read(source.data(), file_size))
-        throw std::runtime_error(fmt::format("Could not read shader {}", path.string()));
+        throw engine_exception(engine_error_code::shader_read_failed, path.string());
 
     com_ptr<IDxcUtils>          p_utils;
     com_ptr<IDxcCompiler3>      p_compiler;
     com_ptr<IDxcIncludeHandler> p_include_handler;
 
     if (FAILED(DxcCreateInstance(CLSID_DxcUtils, IID_PPV_ARGS(p_utils.put()))))
-        throw std::runtime_error("Could not create the DXC utility interface");
+        throw engine_exception(engine_error_code::dxc_utils_creation_failed, path.string());
     if (FAILED(DxcCreateInstance(CLSID_DxcCompiler, IID_PPV_ARGS(p_compiler.put()))))
-        throw std::runtime_error("Could not create the DXC compiler interface");
+        throw engine_exception(engine_error_code::dxc_compiler_creation_failed, path.string());
     if (FAILED(p_utils->CreateDefaultIncludeHandler(p_include_handler.put())))
-        throw std::runtime_error("Could not create the DXC include handler");
+        throw engine_exception(engine_error_code::dxc_include_handler_creation_failed, path.string());
 
     const DxcBuffer source_buffer{
         .Ptr      = source.data(),
@@ -102,7 +103,7 @@ auto compile_shader(const std::filesystem::path& path, const wchar_t* p_profile)
         p_include_handler.get(),
         IID_PPV_ARGS(p_result.put()));
     if (FAILED(compile_result))
-        throw std::runtime_error(fmt::format("DXC could not compile {}", path.string()));
+        throw engine_exception(engine_error_code::dxc_compile_invocation_failed, path.string());
 
     com_ptr<IDxcBlobUtf8> p_diagnostics;
     p_result->GetOutput(DXC_OUT_ERRORS, IID_PPV_ARGS(p_diagnostics.put()), nullptr);
@@ -111,14 +112,14 @@ auto compile_shader(const std::filesystem::path& path, const wchar_t* p_profile)
     p_result->GetStatus(&status);
     if (FAILED(status)) {
         const auto* p_message = p_diagnostics.get() ? p_diagnostics->GetStringPointer() : "No diagnostics were returned";
-        throw std::runtime_error(fmt::format("Shader compilation failed for {}:\n{}", path.string(), p_message));
+        throw engine_exception(engine_error_code::shader_compilation_failed, p_message);
     }
 
     com_ptr<IDxcBlob> p_object;
     if (FAILED(p_result->GetOutput(DXC_OUT_OBJECT, IID_PPV_ARGS(p_object.put()), nullptr)) || !p_object.get())
-        throw std::runtime_error(fmt::format("DXC produced no SPIR-V for {}", path.string()));
+        throw engine_exception(engine_error_code::shader_object_missing, path.string());
     if (p_object->GetBufferSize() % sizeof(uint32_t) != 0)
-        throw std::runtime_error(fmt::format("DXC produced malformed SPIR-V for {}", path.string()));
+        throw engine_exception(engine_error_code::shader_spirv_malformed, path.string());
 
     const auto* p_words = static_cast<const uint32_t*>(p_object->GetBufferPointer());
     return {p_words, p_words + p_object->GetBufferSize() / sizeof(uint32_t)};
@@ -130,8 +131,8 @@ shader_manager::~shader_manager() {
     reset();
 }
 
-auto shader_manager::initialize(VkDevice device) noexcept -> void {
-    m_device = device;
+auto shader_manager::initialize() noexcept -> void {
+    reset();
 }
 
 auto shader_manager::load(const std::filesystem::path& path, const wchar_t* p_profile) -> VkShaderModule {
@@ -143,19 +144,21 @@ auto shader_manager::load(const std::filesystem::path& path, const wchar_t* p_pr
     };
 
     VkShaderModule module{VK_NULL_HANDLE};
-    const auto     result = vkCreateShaderModule(m_device, &create_info, nullptr, &module);
+    const auto     result = vkCreateShaderModule(device_context::instance().device(), &create_info, nullptr, &module);
     if (result != VK_SUCCESS)
-        throw std::runtime_error(fmt::format("vkCreateShaderModule failed with Vulkan error {}", static_cast<int>(result)));
+        throw engine_exception(engine_error_code::vulkan_call_failed, "vkCreateShaderModule");
 
     m_v_modules.push_back(module);
     return module;
 }
 
 auto shader_manager::reset() noexcept -> void {
-    if (m_device != VK_NULL_HANDLE) {
-        for (const auto module : m_v_modules)
-            vkDestroyShaderModule(m_device, module, nullptr);
+    if (!m_v_modules.empty()) {
+        const VkDevice device = device_context::instance().device();
+        if (device != VK_NULL_HANDLE) {
+            for (const auto module : m_v_modules)
+                vkDestroyShaderModule(device, module, nullptr);
+        }
     }
     m_v_modules.clear();
-    m_device = VK_NULL_HANDLE;
 }

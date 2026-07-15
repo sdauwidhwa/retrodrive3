@@ -1,8 +1,9 @@
 #pragma once
 
+#include "engine/exception.hpp"
+
 #include <array>
 #include <filesystem>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -66,7 +67,7 @@ public:
                 }
             }
             if (spec == nullptr) {
-                throw std::invalid_argument("unknown option: " + args[next]);
+                throw engine_exception(engine_error_code::unknown_application_option, args[next]);
             }
 
             std::string_view value;
@@ -77,10 +78,10 @@ public:
                     value = args[next];
                 }
                 if (value.empty()) {
-                    throw std::invalid_argument("missing value for option: " + std::string(option));
+                    throw engine_exception(engine_error_code::application_option_value_missing, std::string(option));
                 }
             } else if (separator != std::string_view::npos) {
-                throw std::invalid_argument("option does not take a value: " + std::string(option));
+                throw engine_exception(engine_error_code::application_option_value_unexpected, std::string(option));
             }
 
             spec->apply(paths, value);
