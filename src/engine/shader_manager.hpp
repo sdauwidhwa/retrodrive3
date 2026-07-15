@@ -1,5 +1,7 @@
 #pragma once
 
+#include "engine/vk_obj_raii.hpp"
+
 #include <filesystem>
 #include <vector>
 #include <vulkan/vulkan.h>
@@ -19,5 +21,5 @@ public:
     auto reset() noexcept -> void;
 
 private:
-    std::vector<VkShaderModule> m_v_modules;
+    std::vector<vk_shader_module> m_v_modules;
 };

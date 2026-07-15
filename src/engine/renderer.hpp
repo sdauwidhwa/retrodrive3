@@ -12,8 +12,10 @@
 
 #include "engine/device_context.hpp"
 #include "engine/exception.hpp"
+#include "engine/rendered_object_primary.hpp"
 #include "engine/rendered_window.hpp"
 #include "engine/shader_manager.hpp"
+#include "engine/vk_obj_raii.hpp"
 #include "utils/platform_specific.hpp"
 #include <algorithm>
 #include <array>
@@ -24,14 +26,11 @@
 #include <string_view>
 #include <vector>
 
-namespace renderer_detail {
 
-inline auto check(VkResult result, std::string_view operation) -> void {
-    if (result != VK_SUCCESS)
-        throw engine_exception(engine_error_code::vulkan_call_failed, std::string(operation));
-}
 
-} // namespace renderer_detail
+
+
+
 
 class renderer {
 public:
@@ -57,6 +56,10 @@ public:
         device_context::instance().wait_idle();
     }
 
+    auto render_submit(const render_submit_desc& submit) -> void {
+        (void)submit;
+    }
+
 private:
     static constexpr uint32_t k_window_width  = 1280;
     static constexpr uint32_t k_window_height = 720;
@@ -64,18 +67,18 @@ private:
     rendered_window m_window;
     bool            m_wz_framebuffer_resized{false};
 
-    std::vector<VkSemaphore> m_v_render_finished;
+    std::vector<vk_semaphore> m_v_render_finished;
 
     shader_manager   m_shader_manager;
     VkShaderModule   m_vertex_shader{VK_NULL_HANDLE};
     VkShaderModule   m_fragment_shader{VK_NULL_HANDLE};
-    VkPipelineLayout m_pipeline_layout{VK_NULL_HANDLE};
-    VkPipeline       m_pipeline{VK_NULL_HANDLE};
+    vk_pipeline_layout m_pipeline_layout;
+    vk_pipeline        m_pipeline;
 
-    VkCommandPool   m_command_pool{VK_NULL_HANDLE};
+    vk_command_pool m_command_pool;
     VkCommandBuffer m_command_buffer{VK_NULL_HANDLE};
-    VkSemaphore     m_image_available{VK_NULL_HANDLE};
-    VkFence         m_frame_finished{VK_NULL_HANDLE};
+    vk_semaphore    m_image_available;
+    vk_fence        m_frame_finished;
 
     static auto framebuffer_resize_callback(GLFWwindow* p_window, int, int) -> void {
         auto* p_renderer                     = static_cast<renderer*>(glfwGetWindowUserPointer(p_window));
@@ -105,9 +108,8 @@ private:
             const VkSemaphoreCreateInfo semaphore_info{
                 .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
             };
-            VkSemaphore semaphore{VK_NULL_HANDLE};
-            renderer_detail::check(vkCreateSemaphore(device, &semaphore_info, nullptr, &semaphore), "vkCreateSemaphore");
-            m_v_render_finished.push_back(semaphore);
+            auto& semaphore = m_v_render_finished.emplace_back();
+            throw_if_vk_fail(vkCreateSemaphore(device, &semaphore_info, nullptr, semaphore.put(device)), "vkCreateSemaphore");
         }
     }
 
@@ -122,8 +124,8 @@ private:
         const VkPipelineLayoutCreateInfo create_info{
             .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
         };
-        renderer_detail::check(vkCreatePipelineLayout(device_context::instance().device(), &create_info, nullptr, &m_pipeline_layout),
-                               "vkCreatePipelineLayout");
+        const VkDevice device = device_context::instance().device();
+        throw_if_vk_fail(vkCreatePipelineLayout(device, &create_info, nullptr, m_pipeline_layout.put(device)), "vkCreatePipelineLayout");
     }
 
     auto create_pipeline() -> void {
@@ -198,10 +200,11 @@ private:
             .pMultisampleState   = &multisample,
             .pColorBlendState    = &color_blend,
             .pDynamicState       = &dynamic_state,
-            .layout              = m_pipeline_layout,
+            .layout              = m_pipeline_layout.get(),
         };
-        renderer_detail::check(vkCreateGraphicsPipelines(device_context::instance().device(), VK_NULL_HANDLE, 1, &create_info, nullptr, &m_pipeline),
-                               "vkCreateGraphicsPipelines");
+        const VkDevice device = device_context::instance().device();
+        throw_if_vk_fail(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &create_info, nullptr, m_pipeline.put(device)),
+                         "vkCreateGraphicsPipelines");
     }
 
     auto create_commands() -> void {
@@ -211,15 +214,15 @@ private:
             .queueFamilyIndex = device_context::instance().queue_family(),
         };
         const VkDevice device = device_context::instance().device();
-        renderer_detail::check(vkCreateCommandPool(device, &pool_info, nullptr, &m_command_pool), "vkCreateCommandPool");
+        throw_if_vk_fail(vkCreateCommandPool(device, &pool_info, nullptr, m_command_pool.put(device)), "vkCreateCommandPool");
 
         const VkCommandBufferAllocateInfo allocate_info{
             .sType              = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-            .commandPool        = m_command_pool,
+            .commandPool        = m_command_pool.get(),
             .level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
             .commandBufferCount = 1,
         };
-        renderer_detail::check(vkAllocateCommandBuffers(device, &allocate_info, &m_command_buffer), "vkAllocateCommandBuffers");
+        throw_if_vk_fail(vkAllocateCommandBuffers(device, &allocate_info, &m_command_buffer), "vkAllocateCommandBuffers");
     }
 
     auto create_sync_objects() -> void {
@@ -227,13 +230,13 @@ private:
         const VkSemaphoreCreateInfo semaphore_info{
             .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
         };
-        renderer_detail::check(vkCreateSemaphore(device, &semaphore_info, nullptr, &m_image_available), "vkCreateSemaphore");
+        throw_if_vk_fail(vkCreateSemaphore(device, &semaphore_info, nullptr, m_image_available.put(device)), "vkCreateSemaphore");
 
         const VkFenceCreateInfo fence_info{
             .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
             .flags = VK_FENCE_CREATE_SIGNALED_BIT,
         };
-        renderer_detail::check(vkCreateFence(device, &fence_info, nullptr, &m_frame_finished), "vkCreateFence");
+        throw_if_vk_fail(vkCreateFence(device, &fence_info, nullptr, m_frame_finished.put(device)), "vkCreateFence");
     }
 
     auto record_commands(uint32_t image_index) -> void {
@@ -244,7 +247,7 @@ private:
             .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
             .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
         };
-        renderer_detail::check(vkBeginCommandBuffer(m_command_buffer, &begin_info), "vkBeginCommandBuffer");
+        throw_if_vk_fail(vkBeginCommandBuffer(m_command_buffer, &begin_info), "vkBeginCommandBuffer");
 
         const VkImageSubresourceRange color_subresource_range{
             .aspectMask = image_metadata.aspect_mask,
@@ -312,7 +315,7 @@ private:
         const VkRect2D scissor = render_area;
         vkCmdSetViewport(m_command_buffer, 0, 1, &viewport);
         vkCmdSetScissor(m_command_buffer, 0, 1, &scissor);
-        vkCmdBindPipeline(m_command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline);
+        vkCmdBindPipeline(m_command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline.get());
         vkCmdDraw(m_command_buffer, 3, 1, 0, 0);
         vkCmdEndRendering(m_command_buffer);
 
@@ -338,7 +341,7 @@ private:
             nullptr,
             1,
             &to_present);
-        renderer_detail::check(vkEndCommandBuffer(m_command_buffer), "vkEndCommandBuffer");
+        throw_if_vk_fail(vkEndCommandBuffer(m_command_buffer), "vkEndCommandBuffer");
         target_image.set_layout(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     }
 
@@ -347,39 +350,43 @@ private:
         const VkDevice device  = context.device();
         const VkQueue  queue   = context.queue();
 
-        renderer_detail::check(vkWaitForFences(device, 1, &m_frame_finished, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+        const VkFence frame_finished = m_frame_finished.get();
+        throw_if_vk_fail(vkWaitForFences(device, 1, &frame_finished, VK_TRUE, UINT64_MAX), "vkWaitForFences");
 
         uint32_t   image_index{0};
-        const auto acquire_result = vkAcquireNextImageKHR(device, m_window.swapchain(), UINT64_MAX, m_image_available, VK_NULL_HANDLE, &image_index);
+        const VkSemaphore image_available = m_image_available.get();
+        const auto        acquire_result =
+            vkAcquireNextImageKHR(device, m_window.swapchain(), UINT64_MAX, image_available, VK_NULL_HANDLE, &image_index);
         if (acquire_result == VK_ERROR_OUT_OF_DATE_KHR) {
             recreate_swapchain();
             return;
         }
         if (acquire_result != VK_SUCCESS && acquire_result != VK_SUBOPTIMAL_KHR)
-            renderer_detail::check(acquire_result, "vkAcquireNextImageKHR");
+            throw_if_vk_fail(acquire_result, "vkAcquireNextImageKHR");
 
-        renderer_detail::check(vkResetFences(device, 1, &m_frame_finished), "vkResetFences");
-        renderer_detail::check(vkResetCommandBuffer(m_command_buffer, 0), "vkResetCommandBuffer");
+        throw_if_vk_fail(vkResetFences(device, 1, &frame_finished), "vkResetFences");
+        throw_if_vk_fail(vkResetCommandBuffer(m_command_buffer, 0), "vkResetCommandBuffer");
         record_commands(image_index);
 
+        const VkSemaphore render_finished = m_v_render_finished[image_index].get();
         const VkPipelineStageFlags wait_stage{VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
         const VkSubmitInfo         submit_info{
             .sType                = VK_STRUCTURE_TYPE_SUBMIT_INFO,
             .waitSemaphoreCount   = 1,
-            .pWaitSemaphores      = &m_image_available,
+            .pWaitSemaphores      = &image_available,
             .pWaitDstStageMask    = &wait_stage,
             .commandBufferCount   = 1,
             .pCommandBuffers      = &m_command_buffer,
             .signalSemaphoreCount = 1,
-            .pSignalSemaphores    = &m_v_render_finished[image_index],
+            .pSignalSemaphores    = &render_finished,
         };
-        renderer_detail::check(vkQueueSubmit(queue, 1, &submit_info, m_frame_finished), "vkQueueSubmit");
+        throw_if_vk_fail(vkQueueSubmit(queue, 1, &submit_info, frame_finished), "vkQueueSubmit");
 
         const VkSwapchainKHR   swapchain = m_window.swapchain();
         const VkPresentInfoKHR present_info{
             .sType              = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
             .waitSemaphoreCount = 1,
-            .pWaitSemaphores    = &m_v_render_finished[image_index],
+            .pWaitSemaphores    = &render_finished,
             .swapchainCount     = 1,
             .pSwapchains        = &swapchain,
             .pImageIndices      = &image_index,
@@ -391,7 +398,7 @@ private:
             m_wz_framebuffer_resized = false;
             recreate_swapchain();
         } else {
-            renderer_detail::check(present_result, "vkQueuePresentKHR");
+            throw_if_vk_fail(present_result, "vkQueuePresentKHR");
         }
     }
 
@@ -414,16 +421,10 @@ private:
     }
 
     auto destroy_pipeline() noexcept -> void {
-        if (m_pipeline != VK_NULL_HANDLE) {
-            vkDestroyPipeline(device_context::instance().device(), m_pipeline, nullptr);
-            m_pipeline = VK_NULL_HANDLE;
-        }
+        m_pipeline.reset();
     }
 
     auto destroy_swapchain() noexcept -> void {
-        const VkDevice device = device_context::instance().device();
-        for (const auto semaphore : m_v_render_finished)
-            vkDestroySemaphore(device, semaphore, nullptr);
         m_v_render_finished.clear();
 
         m_window.reset_swapchain();
@@ -431,35 +432,19 @@ private:
 
     auto cleanup() noexcept -> void {
         auto&          context = device_context::instance();
-        const VkDevice device  = context.device();
         context.wait_idle_noexcept();
 
-        if (device != VK_NULL_HANDLE) {
-            if (m_frame_finished != VK_NULL_HANDLE) {
-                vkDestroyFence(device, m_frame_finished, nullptr);
-                m_frame_finished = VK_NULL_HANDLE;
-            }
-            if (m_image_available != VK_NULL_HANDLE) {
-                vkDestroySemaphore(device, m_image_available, nullptr);
-                m_image_available = VK_NULL_HANDLE;
-            }
-            if (m_command_pool != VK_NULL_HANDLE) {
-                vkDestroyCommandPool(device, m_command_pool, nullptr);
-                m_command_pool   = VK_NULL_HANDLE;
-                m_command_buffer = VK_NULL_HANDLE;
-            }
-        }
+        m_frame_finished.reset();
+        m_image_available.reset();
+        m_command_pool.reset();
+        m_command_buffer = VK_NULL_HANDLE;
 
         destroy_pipeline();
-        if (m_pipeline_layout != VK_NULL_HANDLE && device != VK_NULL_HANDLE) {
-            vkDestroyPipelineLayout(device, m_pipeline_layout, nullptr);
-            m_pipeline_layout = VK_NULL_HANDLE;
-        }
+        m_pipeline_layout.reset();
         m_shader_manager.reset();
         m_fragment_shader = VK_NULL_HANDLE;
         m_vertex_shader   = VK_NULL_HANDLE;
-        if (device != VK_NULL_HANDLE)
-            destroy_swapchain();
+        destroy_swapchain();
 
         context.reset_device();
         m_window.reset();

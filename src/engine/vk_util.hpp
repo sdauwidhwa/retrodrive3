@@ -1,9 +1,12 @@
 #pragma once
-#include "utils/fn_traits.hpp"
 #include <cstdint>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#include <vulkan/vulkan.h>
+#include "utils/fn_traits.hpp"
+#include "exception.hpp"
+
 
 template <typename TFunc>
 using vk_enum_last_arg_type_derefed = std::remove_cv_t<std::remove_pointer_t<typename detail::fn_traits<TFunc>::last_arg>>;
@@ -23,4 +26,12 @@ auto vk_enum(TFunc func, TLeadingArgs&&... leading_args) -> std::vector<vk_enum_
     std::vector<T> items(count);
     func(std::forward<TLeadingArgs>(leading_args)..., &count, items.data());
     return items;
+}
+
+
+
+
+inline auto throw_if_vk_fail(VkResult result, std::string_view operation) -> void {
+    if (result != VK_SUCCESS)
+        throw engine_exception(engine_error_code::vulkan_call_failed, std::string(operation));
 }

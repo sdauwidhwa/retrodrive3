@@ -14,6 +14,7 @@
 #include "engine/device_context.hpp"
 #include "engine/exception.hpp"
 #include "engine/gpu_image.hpp"
+#include "engine/vk_obj_raii.hpp"
 #include "engine/vk_util.hpp"
 #include <GLFW/glfw3.h>
 
@@ -78,8 +79,8 @@ public:
         if (!m_p_window)
             throw engine_exception(engine_error_code::window_surface_missing);
 
-        rendered_window_detail::check(glfwCreateWindowSurface(device_context::instance().vk_instance(), m_p_window, nullptr, &m_surface),
-                                      "glfwCreateWindowSurface");
+        const VkInstance instance = device_context::instance().vk_instance();
+        rendered_window_detail::check(glfwCreateWindowSurface(instance, m_p_window, nullptr, m_surface.put(instance)), "glfwCreateWindowSurface");
     }
 
     auto create_swapchain() -> void {
@@ -91,10 +92,10 @@ public:
 
         VkSurfaceCapabilitiesKHR capabilities{};
         rendered_window_detail::check(
-            vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_device, m_surface, &capabilities),
+            vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_device, m_surface.get(), &capabilities),
             "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
-        const auto formats       = vk_enum(vkGetPhysicalDeviceSurfaceFormatsKHR, physical_device, m_surface);
-        const auto present_modes = vk_enum(vkGetPhysicalDeviceSurfacePresentModesKHR, physical_device, m_surface);
+        const auto formats       = vk_enum(vkGetPhysicalDeviceSurfaceFormatsKHR, physical_device, m_surface.get());
+        const auto present_modes = vk_enum(vkGetPhysicalDeviceSurfacePresentModesKHR, physical_device, m_surface.get());
         if (formats.empty() || present_modes.empty())
             throw engine_exception(engine_error_code::surface_presentation_unsupported);
 
@@ -112,7 +113,7 @@ public:
 
         const VkSwapchainCreateInfoKHR create_info{
             .sType            = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
-            .surface          = m_surface,
+            .surface          = m_surface.get(),
             .minImageCount    = image_count,
             .imageFormat      = surface_format.format,
             .imageColorSpace  = surface_format.colorSpace,
@@ -125,9 +126,9 @@ public:
             .presentMode      = choose_present_mode(present_modes),
             .clipped          = VK_TRUE,
         };
-        rendered_window_detail::check(vkCreateSwapchainKHR(device, &create_info, nullptr, &m_swapchain), "vkCreateSwapchainKHR");
+        rendered_window_detail::check(vkCreateSwapchainKHR(device, &create_info, nullptr, m_swapchain.put(device)), "vkCreateSwapchainKHR");
 
-        const auto swapchain_images = vk_enum(vkGetSwapchainImagesKHR, device, m_swapchain);
+        const auto swapchain_images = vk_enum(vkGetSwapchainImagesKHR, device, m_swapchain.get());
         m_v_images.reserve(swapchain_images.size());
 
         const gpu_image_metadata metadata{
@@ -164,26 +165,15 @@ public:
     auto reset_swapchain() noexcept -> void {
         m_v_images.clear();
 
-        if (m_swapchain != VK_NULL_HANDLE) {
-            const VkDevice device = device_context::instance().device();
-            if (device != VK_NULL_HANDLE)
-                vkDestroySwapchainKHR(device, m_swapchain, nullptr);
-        }
-
-        m_swapchain = VK_NULL_HANDLE;
-        m_format    = VK_FORMAT_UNDEFINED;
-        m_extent    = {};
+        m_swapchain.reset();
+        m_format = VK_FORMAT_UNDEFINED;
+        m_extent = {};
     }
 
     auto reset() noexcept -> void {
         reset_swapchain();
 
-        if (m_surface != VK_NULL_HANDLE) {
-            const VkInstance instance = device_context::instance().vk_instance();
-            if (instance != VK_NULL_HANDLE)
-                vkDestroySurfaceKHR(instance, m_surface, nullptr);
-        }
-        m_surface = VK_NULL_HANDLE;
+        m_surface.reset();
 
         if (m_p_window)
             glfwDestroyWindow(m_p_window);
@@ -199,11 +189,11 @@ public:
     }
 
     auto surface() const noexcept -> VkSurfaceKHR {
-        return m_surface;
+        return m_surface.get();
     }
 
     auto swapchain() const noexcept -> VkSwapchainKHR {
-        return m_swapchain;
+        return m_swapchain.get();
     }
 
     auto format() const noexcept -> VkFormat {
@@ -271,8 +261,8 @@ private:
     GLFWwindow* m_p_window{nullptr};
     bool        m_wz_glfw_initialized{false};
 
-    VkSurfaceKHR   m_surface{VK_NULL_HANDLE};
-    VkSwapchainKHR m_swapchain{VK_NULL_HANDLE};
+    vk_surface   m_surface;
+    vk_swapchain m_swapchain;
     VkFormat       m_format{VK_FORMAT_UNDEFINED};
     VkExtent2D     m_extent{};
 

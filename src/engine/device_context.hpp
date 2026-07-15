@@ -167,29 +167,17 @@ public:
         return m_physical_device;
     }
 
-    auto device() const noexcept -> VkDevice {
-        return m_device;
-    }
+    auto device() const noexcept -> VkDevice { return m_device; }
 
-    auto queue() const noexcept -> VkQueue {
-        return m_queue;
-    }
+    auto queue() const noexcept -> VkQueue { return m_queue; }
 
-    auto queue_family() const noexcept -> uint32_t {
-        return m_queue_family;
-    }
+    auto queue_family() const noexcept -> uint32_t { return m_queue_family; }
 
-    auto device_name() const noexcept -> std::string_view {
-        return m_device_name;
-    }
+    auto device_name() const noexcept -> std::string_view { return m_device_name; }
 
-    auto wz_instance_initialized() const noexcept -> bool {
-        return m_instance != VK_NULL_HANDLE;
-    }
+    auto wz_instance_initialized() const noexcept -> bool { return m_instance != VK_NULL_HANDLE; }
 
-    auto wz_device_initialized() const noexcept -> bool {
-        return m_device != VK_NULL_HANDLE;
-    }
+    auto wz_device_initialized() const noexcept -> bool { return m_device != VK_NULL_HANDLE; }
 
 private:
     static auto check(VkResult result, std::string_view operation) -> void {

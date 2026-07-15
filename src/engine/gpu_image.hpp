@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/device_context.hpp"
+#include "engine/vk_obj_raii.hpp"
 
 #include <vulkan/vulkan.h>
 
@@ -48,24 +49,11 @@ public:
     }
 
     auto reset() noexcept -> void {
-        const bool wz_has_resource = m_view != VK_NULL_HANDLE || (m_wz_owns_image && (m_image != VK_NULL_HANDLE || m_memory != VK_NULL_HANDLE));
-        if (wz_has_resource) {
-            const VkDevice device = device_context::instance().device();
-            if (device != VK_NULL_HANDLE) {
-                if (m_view != VK_NULL_HANDLE)
-                    vkDestroyImageView(device, m_view, nullptr);
-                if (m_wz_owns_image && m_image != VK_NULL_HANDLE)
-                    vkDestroyImage(device, m_image, nullptr);
-                if (m_wz_owns_image && m_memory != VK_NULL_HANDLE)
-                    vkFreeMemory(device, m_memory, nullptr);
-            }
-        }
-
-        m_image         = VK_NULL_HANDLE;
-        m_view          = VK_NULL_HANDLE;
-        m_memory        = VK_NULL_HANDLE;
-        m_metadata      = {};
-        m_wz_owns_image = false;
+        m_view.reset();
+        m_owned_image.reset();
+        m_memory.reset();
+        m_image    = VK_NULL_HANDLE;
+        m_metadata = {};
     }
 
     auto handle() const noexcept -> VkImage {
@@ -73,7 +61,7 @@ public:
     }
 
     auto view() const noexcept -> VkImageView {
-        return m_view;
+        return m_view.get();
     }
 
     auto metadata() const noexcept -> const gpu_image_metadata& {
@@ -101,28 +89,32 @@ public:
     }
 
     auto wz_owns_image() const noexcept -> bool {
-        return m_wz_owns_image;
+        return !m_owned_image.wz_empty();
     }
 
 private:
     gpu_image(VkImage image, VkImageView view, VkDeviceMemory memory, gpu_image_metadata metadata, bool wz_owns_image) noexcept
         : m_image(image)
-        , m_view(view)
-        , m_memory(memory)
-        , m_metadata(metadata)
-        , m_wz_owns_image(wz_owns_image) {}
+        , m_metadata(metadata) {
+        const VkDevice device = device_context::instance().device();
+        m_view.reset(device, view);
+        if (wz_owns_image) {
+            m_owned_image.reset(device, image);
+            m_memory.reset(device, memory);
+        }
+    }
 
     auto move_from(gpu_image& other) noexcept -> void {
-        m_image         = std::exchange(other.m_image, VK_NULL_HANDLE);
-        m_view          = std::exchange(other.m_view, VK_NULL_HANDLE);
-        m_memory        = std::exchange(other.m_memory, VK_NULL_HANDLE);
-        m_metadata      = std::exchange(other.m_metadata, {});
-        m_wz_owns_image = std::exchange(other.m_wz_owns_image, false);
+        m_image       = std::exchange(other.m_image, VK_NULL_HANDLE);
+        m_view        = std::move(other.m_view);
+        m_owned_image = std::move(other.m_owned_image);
+        m_memory      = std::move(other.m_memory);
+        m_metadata    = std::exchange(other.m_metadata, {});
     }
 
     VkImage            m_image{VK_NULL_HANDLE};
-    VkImageView        m_view{VK_NULL_HANDLE};
-    VkDeviceMemory     m_memory{VK_NULL_HANDLE};
+    vk_image_view      m_view;
+    vk_image           m_owned_image;
+    vk_device_memory   m_memory;
     gpu_image_metadata m_metadata{};
-    bool               m_wz_owns_image{false};
 };

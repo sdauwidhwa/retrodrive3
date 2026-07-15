@@ -143,22 +143,15 @@ auto shader_manager::load(const std::filesystem::path& path, const wchar_t* p_pr
         .pCode    = spirv.data(),
     };
 
-    VkShaderModule module{VK_NULL_HANDLE};
-    const auto     result = vkCreateShaderModule(device_context::instance().device(), &create_info, nullptr, &module);
+    const VkDevice device = device_context::instance().device();
+    auto&          module = m_v_modules.emplace_back();
+    const auto     result = vkCreateShaderModule(device, &create_info, nullptr, module.put(device));
     if (result != VK_SUCCESS)
         throw engine_exception(engine_error_code::vulkan_call_failed, "vkCreateShaderModule");
 
-    m_v_modules.push_back(module);
-    return module;
+    return module.get();
 }
 
 auto shader_manager::reset() noexcept -> void {
-    if (!m_v_modules.empty()) {
-        const VkDevice device = device_context::instance().device();
-        if (device != VK_NULL_HANDLE) {
-            for (const auto module : m_v_modules)
-                vkDestroyShaderModule(device, module, nullptr);
-        }
-    }
     m_v_modules.clear();
 }
