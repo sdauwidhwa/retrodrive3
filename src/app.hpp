@@ -19,10 +19,14 @@ public:
     std::vector<path_t> saved_game;
 
     void fill_default() {
-        auto pwd = std::filesystem::current_path();
-        if (assets.size() == 0) {
-            assets.push_back(pwd / "assets");
-        }
+        auto pwd         = std::filesystem::current_path();
+        auto fill_single = [&](auto&& var, auto&& val) {
+            if (var.size() == 0) {
+                var.push_back(val);
+            }
+        };
+        fill_single(assets, pwd / "assets");
+        fill_single(shaders, pwd / "shaders");
     }
 };
 
@@ -32,7 +36,7 @@ class application {
 
 public:
     static auto instance() -> application&;
-    void        save_and_parse_process_args(int argc, const char** argv) {
+    void        parse_and_save_process_args(int argc, const char** argv) {
         args.clear();
         args.reserve(argc);
         for (int i = 0; i < argc; i++) {

@@ -89,6 +89,7 @@ template <typename THandle, auto TDestroy>
 using vk_device_object = vk_owned_object<THandle, VkDevice, TDestroy>;
 
 using vk_command_pool    = vk_device_object<VkCommandPool, vkDestroyCommandPool>;
+using vk_buffer          = vk_device_object<VkBuffer, vkDestroyBuffer>;
 using vk_device_memory   = vk_device_object<VkDeviceMemory, vkFreeMemory>;
 using vk_fence           = vk_device_object<VkFence, vkDestroyFence>;
 using vk_image           = vk_device_object<VkImage, vkDestroyImage>;

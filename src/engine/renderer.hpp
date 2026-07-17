@@ -12,7 +12,8 @@
 
 #include "engine/device_context.hpp"
 #include "engine/exception.hpp"
-#include "engine/rendered_object_primary.hpp"
+#include "engine/pipeline_simple.hpp"
+#include "engine/render_scene.hpp"
 #include "engine/rendered_window.hpp"
 #include "engine/shader_manager.hpp"
 #include "engine/vk_obj_raii.hpp"
@@ -22,6 +23,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <fmt/format.h>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -50,14 +52,20 @@ public:
 
         while (!m_window.wz_should_close()) {
             rendered_window::poll_events();
-            draw_frame();
+            draw_frame(m_smoke_scene);
         }
 
         device_context::instance().wait_idle();
     }
 
+    auto upload_simple_mesh_blocking(std::span<const rendered_object_simple_vertex> vertices,
+                                     std::span<const std::uint32_t> indices = {}) -> handle_mesh_asset {
+        return m_simple_pipeline.upload_mesh_blocking(vertices, indices);
+    }
+
     auto render_submit(const render_submit_desc& submit) -> void {
-        (void)submit;
+        if (submit.p_scene)
+            draw_frame(*submit.p_scene);
     }
 
 private:
@@ -66,14 +74,12 @@ private:
 
     rendered_window m_window;
     bool            m_wz_framebuffer_resized{false};
+    render_scene    m_smoke_scene;
 
     std::vector<vk_semaphore> m_v_render_finished;
 
     shader_manager   m_shader_manager;
-    VkShaderModule   m_vertex_shader{VK_NULL_HANDLE};
-    VkShaderModule   m_fragment_shader{VK_NULL_HANDLE};
-    vk_pipeline_layout m_pipeline_layout;
-    vk_pipeline        m_pipeline;
+    pipeline_simple  m_simple_pipeline;
 
     vk_command_pool m_command_pool;
     VkCommandBuffer m_command_buffer{VK_NULL_HANDLE};
@@ -92,11 +98,10 @@ private:
         m_window.create_surface();
         device_context::instance().initialize_device(m_window.surface());
         create_swapchain();
-        create_shader_modules();
-        create_pipeline_layout();
-        create_pipeline();
+        create_render_pipelines();
         create_commands();
         create_sync_objects();
+        create_smoke_scene();
     }
 
     auto create_swapchain() -> void {
@@ -113,98 +118,10 @@ private:
         }
     }
 
-    auto create_shader_modules() -> void {
+    auto create_render_pipelines() -> void {
         const auto shader_directory = executable_directory() / "shaders";
         m_shader_manager.initialize();
-        m_vertex_shader   = m_shader_manager.load(shader_directory / "simple.vert.hlsl", L"vs_6_7");
-        m_fragment_shader = m_shader_manager.load(shader_directory / "simple.frag.hlsl", L"ps_6_7");
-    }
-
-    auto create_pipeline_layout() -> void {
-        const VkPipelineLayoutCreateInfo create_info{
-            .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-        };
-        const VkDevice device = device_context::instance().device();
-        throw_if_vk_fail(vkCreatePipelineLayout(device, &create_info, nullptr, m_pipeline_layout.put(device)), "vkCreatePipelineLayout");
-    }
-
-    auto create_pipeline() -> void {
-        const VkPipelineShaderStageCreateInfo vertex_stage{
-            .sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-            .stage  = VK_SHADER_STAGE_VERTEX_BIT,
-            .module = m_vertex_shader,
-            .pName  = "main",
-        };
-        const VkPipelineShaderStageCreateInfo fragment_stage{
-            .sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-            .stage  = VK_SHADER_STAGE_FRAGMENT_BIT,
-            .module = m_fragment_shader,
-            .pName  = "main",
-        };
-        const std::array<VkPipelineShaderStageCreateInfo, 2> v_stages{vertex_stage, fragment_stage};
-
-        const VkPipelineVertexInputStateCreateInfo vertex_input{
-            .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
-        };
-        const VkPipelineInputAssemblyStateCreateInfo input_assembly{
-            .sType    = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
-            .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
-        };
-        const VkPipelineViewportStateCreateInfo viewport_state{
-            .sType         = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
-            .viewportCount = 1,
-            .scissorCount  = 1,
-        };
-        const VkPipelineRasterizationStateCreateInfo rasterization{
-            .sType       = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
-            .polygonMode = VK_POLYGON_MODE_FILL,
-            .cullMode    = VK_CULL_MODE_NONE,
-            .frontFace   = VK_FRONT_FACE_COUNTER_CLOCKWISE,
-            .lineWidth   = 1.0f,
-        };
-        const VkPipelineMultisampleStateCreateInfo multisample{
-            .sType                = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-            .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
-        };
-        const VkPipelineColorBlendAttachmentState blend_attachment{
-            .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,
-        };
-        const VkPipelineColorBlendStateCreateInfo color_blend{
-            .sType           = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
-            .attachmentCount = 1,
-            .pAttachments    = &blend_attachment,
-        };
-        const std::array<VkDynamicState, 2>    v_dynamic_states{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-        const VkPipelineDynamicStateCreateInfo dynamic_state{
-            .sType             = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
-            .dynamicStateCount = static_cast<uint32_t>(v_dynamic_states.size()),
-            .pDynamicStates    = v_dynamic_states.data(),
-        };
-
-        const VkFormat                      color_format = m_window.format();
-        const VkPipelineRenderingCreateInfo rendering_info{
-            .sType                   = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
-            .colorAttachmentCount    = 1,
-            .pColorAttachmentFormats = &color_format,
-        };
-
-        const VkGraphicsPipelineCreateInfo create_info{
-            .sType               = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
-            .pNext               = &rendering_info,
-            .stageCount          = static_cast<uint32_t>(v_stages.size()),
-            .pStages             = v_stages.data(),
-            .pVertexInputState   = &vertex_input,
-            .pInputAssemblyState = &input_assembly,
-            .pViewportState      = &viewport_state,
-            .pRasterizationState = &rasterization,
-            .pMultisampleState   = &multisample,
-            .pColorBlendState    = &color_blend,
-            .pDynamicState       = &dynamic_state,
-            .layout              = m_pipeline_layout.get(),
-        };
-        const VkDevice device = device_context::instance().device();
-        throw_if_vk_fail(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &create_info, nullptr, m_pipeline.put(device)),
-                         "vkCreateGraphicsPipelines");
+        m_simple_pipeline.initialize(m_shader_manager, shader_directory, m_window.format());
     }
 
     auto create_commands() -> void {
@@ -239,7 +156,23 @@ private:
         throw_if_vk_fail(vkCreateFence(device, &fence_info, nullptr, m_frame_finished.put(device)), "vkCreateFence");
     }
 
-    auto record_commands(uint32_t image_index) -> void {
+    auto create_smoke_scene() -> void {
+        const std::array<rendered_object_simple_vertex, 3> vertices{
+            rendered_object_simple_vertex{.position = {0.0f, -0.65f, 0.0f}, .color = {0.95f, 0.25f, 0.20f, 1.0f}},
+            rendered_object_simple_vertex{.position = {0.6f, 0.55f, 0.0f},  .color = {0.20f, 0.85f, 0.35f, 1.0f}},
+            rendered_object_simple_vertex{.position = {-0.6f, 0.55f, 0.0f}, .color = {0.20f, 0.45f, 1.00f, 1.0f}},
+        };
+        const std::array<std::uint32_t, 3> indices{0, 1, 2};
+
+        rendered_object_simple object;
+        object.mesh       = upload_simple_mesh_blocking(vertices, indices);
+        object.mesh_state = render_asset_state::ready;
+        object.color      = {1.0f, 1.0f, 1.0f, 1.0f};
+        m_smoke_scene.clear();
+        m_smoke_scene.create_simple(object);
+    }
+
+    auto record_commands(uint32_t image_index, const render_scene& scene) -> void {
         auto&       target_image   = m_window.image(image_index);
         const auto& image_metadata = target_image.metadata();
 
@@ -315,8 +248,7 @@ private:
         const VkRect2D scissor = render_area;
         vkCmdSetViewport(m_command_buffer, 0, 1, &viewport);
         vkCmdSetScissor(m_command_buffer, 0, 1, &scissor);
-        vkCmdBindPipeline(m_command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline.get());
-        vkCmdDraw(m_command_buffer, 3, 1, 0, 0);
+        m_simple_pipeline.draw(m_command_buffer, scene.simple_objects());
         vkCmdEndRendering(m_command_buffer);
 
         const VkImageMemoryBarrier to_present{
@@ -345,7 +277,7 @@ private:
         target_image.set_layout(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     }
 
-    auto draw_frame() -> void {
+    auto draw_frame(const render_scene& scene) -> void {
         const auto&    context = device_context::instance();
         const VkDevice device  = context.device();
         const VkQueue  queue   = context.queue();
@@ -366,7 +298,7 @@ private:
 
         throw_if_vk_fail(vkResetFences(device, 1, &frame_finished), "vkResetFences");
         throw_if_vk_fail(vkResetCommandBuffer(m_command_buffer, 0), "vkResetCommandBuffer");
-        record_commands(image_index);
+        record_commands(image_index, scene);
 
         const VkSemaphore render_finished = m_v_render_finished[image_index].get();
         const VkPipelineStageFlags wait_stage{VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
@@ -417,11 +349,11 @@ private:
         destroy_pipeline();
         destroy_swapchain();
         create_swapchain();
-        create_pipeline();
+        m_simple_pipeline.recreate_pipeline(m_window.format());
     }
 
     auto destroy_pipeline() noexcept -> void {
-        m_pipeline.reset();
+        m_simple_pipeline.reset_pipeline();
     }
 
     auto destroy_swapchain() noexcept -> void {
@@ -434,16 +366,15 @@ private:
         auto&          context = device_context::instance();
         context.wait_idle_noexcept();
 
+        m_smoke_scene.clear();
+        m_simple_pipeline.reset();
+
         m_frame_finished.reset();
         m_image_available.reset();
         m_command_pool.reset();
         m_command_buffer = VK_NULL_HANDLE;
 
-        destroy_pipeline();
-        m_pipeline_layout.reset();
         m_shader_manager.reset();
-        m_fragment_shader = VK_NULL_HANDLE;
-        m_vertex_shader   = VK_NULL_HANDLE;
         destroy_swapchain();
 
         context.reset_device();
