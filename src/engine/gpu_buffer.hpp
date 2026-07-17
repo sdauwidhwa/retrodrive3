@@ -38,7 +38,7 @@ public:
     auto create(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags memory_properties) -> void {
         reset();
 
-        const VkDevice device = device_context::instance().device();
+        const VkDevice           device = device_context::instance().device();
         const VkBufferCreateInfo buffer_info{
             .sType       = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
             .size        = size,

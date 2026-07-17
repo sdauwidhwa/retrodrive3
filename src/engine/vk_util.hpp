@@ -1,11 +1,11 @@
 #pragma once
+#include "exception.hpp"
+#include "utils/fn_traits.hpp"
 #include <cstdint>
 #include <type_traits>
 #include <utility>
 #include <vector>
 #include <vulkan/vulkan.h>
-#include "utils/fn_traits.hpp"
-#include "exception.hpp"
 
 
 template <typename TFunc>

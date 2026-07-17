@@ -57,7 +57,7 @@ public:
     }
 
     auto upload_mesh_blocking(std::span<const rendered_object_simple_vertex> vertices,
-                              std::span<const std::uint32_t> indices = {}) -> handle_mesh_asset {
+                              std::span<const std::uint32_t>                 indices = {}) -> handle_mesh_asset {
         if (vertices.empty())
             throw engine_exception(engine_error_code::vulkan_call_failed, "pipeline_simple::upload_mesh_blocking");
 
@@ -184,17 +184,17 @@ private:
         };
         const std::array<VkVertexInputAttributeDescription, 2> vertex_attributes{
             VkVertexInputAttributeDescription{
-                .location = 0,
-                .binding  = 0,
-                .format   = VK_FORMAT_R32G32B32_SFLOAT,
-                .offset   = offsetof(rendered_object_simple_vertex, position),
-            },
+                                              .location = 0,
+                                              .binding  = 0,
+                                              .format   = VK_FORMAT_R32G32B32_SFLOAT,
+                                              .offset   = offsetof(rendered_object_simple_vertex, position),
+                                              },
             VkVertexInputAttributeDescription{
-                .location = 1,
-                .binding  = 0,
-                .format   = VK_FORMAT_R32G32B32A32_SFLOAT,
-                .offset   = offsetof(rendered_object_simple_vertex, color),
-            },
+                                              .location = 1,
+                                              .binding  = 0,
+                                              .format   = VK_FORMAT_R32G32B32A32_SFLOAT,
+                                              .offset   = offsetof(rendered_object_simple_vertex,                                      color),
+                                              },
         };
         const VkPipelineVertexInputStateCreateInfo vertex_input{
             .sType                           = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,

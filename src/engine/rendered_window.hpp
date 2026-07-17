@@ -263,8 +263,8 @@ private:
 
     vk_surface   m_surface;
     vk_swapchain m_swapchain;
-    VkFormat       m_format{VK_FORMAT_UNDEFINED};
-    VkExtent2D     m_extent{};
+    VkFormat     m_format{VK_FORMAT_UNDEFINED};
+    VkExtent2D   m_extent{};
 
     std::vector<gpu_image> m_v_images;
 };

@@ -12,7 +12,7 @@
 
 #include "engine/device_context.hpp"
 #include "engine/exception.hpp"
-#include "engine/pipeline_simple.hpp"
+#include "engine/pipeline_simple/pipeline_simple.hpp"
 #include "engine/render_scene.hpp"
 #include "engine/rendered_window.hpp"
 #include "engine/shader_manager.hpp"
@@ -27,8 +27,6 @@
 #include <string>
 #include <string_view>
 #include <vector>
-
-
 
 
 
@@ -59,7 +57,7 @@ public:
     }
 
     auto upload_simple_mesh_blocking(std::span<const rendered_object_simple_vertex> vertices,
-                                     std::span<const std::uint32_t> indices = {}) -> handle_mesh_asset {
+                                     std::span<const std::uint32_t>                 indices = {}) -> handle_mesh_asset {
         return m_simple_pipeline.upload_mesh_blocking(vertices, indices);
     }
 
@@ -78,8 +76,8 @@ private:
 
     std::vector<vk_semaphore> m_v_render_finished;
 
-    shader_manager   m_shader_manager;
-    pipeline_simple  m_simple_pipeline;
+    shader_manager  m_shader_manager;
+    pipeline_simple m_simple_pipeline;
 
     vk_command_pool m_command_pool;
     VkCommandBuffer m_command_buffer{VK_NULL_HANDLE};
@@ -285,7 +283,7 @@ private:
         const VkFence frame_finished = m_frame_finished.get();
         throw_if_vk_fail(vkWaitForFences(device, 1, &frame_finished, VK_TRUE, UINT64_MAX), "vkWaitForFences");
 
-        uint32_t   image_index{0};
+        uint32_t          image_index{0};
         const VkSemaphore image_available = m_image_available.get();
         const auto        acquire_result =
             vkAcquireNextImageKHR(device, m_window.swapchain(), UINT64_MAX, image_available, VK_NULL_HANDLE, &image_index);
@@ -300,7 +298,7 @@ private:
         throw_if_vk_fail(vkResetCommandBuffer(m_command_buffer, 0), "vkResetCommandBuffer");
         record_commands(image_index, scene);
 
-        const VkSemaphore render_finished = m_v_render_finished[image_index].get();
+        const VkSemaphore          render_finished = m_v_render_finished[image_index].get();
         const VkPipelineStageFlags wait_stage{VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
         const VkSubmitInfo         submit_info{
             .sType                = VK_STRUCTURE_TYPE_SUBMIT_INFO,
@@ -363,7 +361,7 @@ private:
     }
 
     auto cleanup() noexcept -> void {
-        auto&          context = device_context::instance();
+        auto& context = device_context::instance();
         context.wait_idle_noexcept();
 
         m_smoke_scene.clear();

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "engine/pipeline_primary.hpp"
-#include "engine/pipeline_simple.hpp"
+#include "engine/pipeline_primary/pipeline_primary.hpp"
+#include "engine/pipeline_simple/pipeline_simple.hpp"
 #include "engine/render_common.hpp"
 
 #include <span>

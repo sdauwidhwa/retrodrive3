@@ -13,7 +13,7 @@ enum class engine_error_code {
 
 inline auto engine_error_key(engine_error_code code) noexcept -> const char* {
     switch (code) {
-#define LINE(name, key) \
+#define LINE(name, key)           \
     case engine_error_code::name: \
         return key;
 #include "exception_codes.inc"
