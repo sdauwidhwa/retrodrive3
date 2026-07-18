@@ -3,6 +3,8 @@
 #include "engine/device_context.hpp"
 #include "engine/exception.hpp"
 #include "engine/gpu_buffer.hpp"
+#include "engine/gpu_queue.hpp"
+#include "engine/gpu_texture.hpp"
 #include "engine/render_common.hpp"
 #include "engine/shader_manager.hpp"
 #include "engine/vk_obj_raii.hpp"
@@ -17,6 +19,7 @@
 #include <vulkan/vulkan.h>
 
 #include <glm/ext/matrix_float4x4.hpp>
+#include <glm/ext/vector_float2.hpp>
 #include <glm/ext/vector_float4.hpp>
 #include <glm/matrix.hpp>
 
@@ -33,6 +36,7 @@ struct rendered_object_simple {
 struct rendered_object_simple_vertex {
     glm::vec3 position{};
     glm::vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
+    glm::vec2 texcoord{};
 };
 
 class pipeline_simple {
@@ -48,12 +52,13 @@ public:
     pipeline_simple(pipeline_simple&&)                         = delete;
     auto operator=(pipeline_simple&&) -> pipeline_simple&      = delete;
 
-    auto initialize(shader_manager& shader_manager, const std::filesystem::path& shader_directory, VkFormat color_format) -> void {
+    auto initialize(shader_manager& shader_manager, const std::filesystem::path& shader_directory, VkFormat color_format, VkFormat depth_format) -> void {
         reset();
         m_vertex_shader   = shader_manager.load(shader_directory / "simple_object.vert.hlsl", L"vs_6_7");
         m_fragment_shader = shader_manager.load(shader_directory / "simple_object.frag.hlsl", L"ps_6_7");
+        create_texture_descriptors();
         create_pipeline_layout();
-        create_pipeline(color_format);
+        create_pipeline(color_format, depth_format);
     }
 
     auto upload_mesh_blocking(std::span<const rendered_object_simple_vertex> vertices,
@@ -77,7 +82,57 @@ public:
         return m_meshes.create(std::move(mesh));
     }
 
-    auto draw(VkCommandBuffer command_buffer, std::span<const rendered_object_simple> objects) const -> void {
+    auto upload_texture_blocking(std::uint32_t width,
+                                 std::uint32_t height,
+                                 std::span<const std::byte> rgba,
+                                 gpu_queue upload_queue) -> handle_bindless_texture {
+        if (m_descriptor_pool.wz_empty() || m_texture_set_layout.wz_empty())
+            throw engine_exception(engine_error_code::vulkan_call_failed, "pipeline_simple::upload_texture_blocking");
+
+        simple_gpu_texture texture;
+        texture.texture.create_2d_rgba8_blocking(width, height, rgba, upload_queue);
+
+        const VkDevice              device     = device_context::instance().device();
+        const VkDescriptorSetLayout set_layout = m_texture_set_layout.get();
+        const VkDescriptorSetAllocateInfo allocate_info{
+            .sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+            .descriptorPool     = m_descriptor_pool.get(),
+            .descriptorSetCount = 1,
+            .pSetLayouts        = &set_layout,
+        };
+        throw_if_vk_fail(vkAllocateDescriptorSets(device, &allocate_info, &texture.descriptor_set), "vkAllocateDescriptorSets");
+
+        const VkDescriptorImageInfo image_info{
+            .imageView   = texture.texture.image_view(),
+            .imageLayout = texture.texture.layout(),
+        };
+        const VkDescriptorImageInfo sampler_info{
+            .sampler = texture.texture.sampler(),
+        };
+        const std::array<VkWriteDescriptorSet, 2> writes{
+            VkWriteDescriptorSet{
+                                 .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                 .dstSet          = texture.descriptor_set,
+                                 .dstBinding      = 0,
+                                 .descriptorCount = 1,
+                                 .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                                 .pImageInfo      = &image_info,
+                                 },
+            VkWriteDescriptorSet{
+                                 .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                 .dstSet          = texture.descriptor_set,
+                                 .dstBinding      = 1,
+                                 .descriptorCount = 1,
+                                 .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLER,
+                                 .pImageInfo      = &sampler_info,
+                                 },
+        };
+        vkUpdateDescriptorSets(device, static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
+
+        return m_textures.create(std::move(texture));
+    }
+
+    auto draw(VkCommandBuffer command_buffer, std::span<const rendered_object_simple> objects, const glm::mat4& world_to_clip) const -> void {
         if (objects.empty() || m_pipeline.wz_empty())
             return;
 
@@ -91,8 +146,22 @@ public:
             if (!p_mesh || p_mesh->vertex_buffer.wz_empty() || p_mesh->vertex_count == 0)
                 continue;
 
+            const simple_gpu_texture* p_texture = m_textures.get(object.texture.handle);
+            if (!object.texture.wz_ready() || !p_texture || p_texture->texture.wz_empty())
+                continue;
+
+            vkCmdBindDescriptorSets(
+                command_buffer,
+                VK_PIPELINE_BIND_POINT_GRAPHICS,
+                m_pipeline_layout.get(),
+                0,
+                1,
+                &p_texture->descriptor_set,
+                0,
+                nullptr);
+
             const simple_push_constants push_constants{
-                .object_to_clip = glm::transpose(object.local_to_world.matrix()),
+                .object_to_clip = world_to_clip * object.local_to_world.matrix(),
                 .color          = object.color,
             };
             vkCmdPushConstants(
@@ -116,9 +185,9 @@ public:
         }
     }
 
-    auto recreate_pipeline(VkFormat color_format) -> void {
+    auto recreate_pipeline(VkFormat color_format, VkFormat depth_format) -> void {
         reset_pipeline();
-        create_pipeline(color_format);
+        create_pipeline(color_format, depth_format);
     }
 
     auto reset_pipeline() noexcept -> void {
@@ -126,9 +195,12 @@ public:
     }
 
     auto reset() noexcept -> void {
+        m_textures.clear();
         m_meshes.clear();
         m_pipeline.reset();
         m_pipeline_layout.reset();
+        m_descriptor_pool.reset();
+        m_texture_set_layout.reset();
         m_vertex_shader   = VK_NULL_HANDLE;
         m_fragment_shader = VK_NULL_HANDLE;
     }
@@ -141,10 +213,55 @@ private:
         std::uint32_t index_count{0};
     };
 
+    struct simple_gpu_texture {
+        gpu_texture     texture;
+        VkDescriptorSet descriptor_set{VK_NULL_HANDLE};
+    };
+
     struct simple_push_constants {
         glm::mat4 object_to_clip{1.0f};
         glm::vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
     };
+
+    auto create_texture_descriptors() -> void {
+        constexpr std::uint32_t max_textures{256};
+
+        const std::array<VkDescriptorSetLayoutBinding, 2> bindings{
+            VkDescriptorSetLayoutBinding{
+                                         .binding         = 0,
+                                         .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                                         .descriptorCount = 1,
+                                         .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
+                                         },
+            VkDescriptorSetLayoutBinding{
+                                         .binding         = 1,
+                                         .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLER,
+                                         .descriptorCount = 1,
+                                         .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
+                                         },
+        };
+        const VkDescriptorSetLayoutCreateInfo layout_info{
+            .sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+            .bindingCount = static_cast<std::uint32_t>(bindings.size()),
+            .pBindings    = bindings.data(),
+        };
+
+        const VkDevice device = device_context::instance().device();
+        throw_if_vk_fail(vkCreateDescriptorSetLayout(device, &layout_info, nullptr, m_texture_set_layout.put(device)),
+                         "vkCreateDescriptorSetLayout");
+
+        const std::array<VkDescriptorPoolSize, 2> pool_sizes{
+            VkDescriptorPoolSize{.type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .descriptorCount = max_textures},
+            VkDescriptorPoolSize{.type = VK_DESCRIPTOR_TYPE_SAMPLER, .descriptorCount = max_textures},
+        };
+        const VkDescriptorPoolCreateInfo pool_info{
+            .sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+            .maxSets       = max_textures,
+            .poolSizeCount = static_cast<std::uint32_t>(pool_sizes.size()),
+            .pPoolSizes    = pool_sizes.data(),
+        };
+        throw_if_vk_fail(vkCreateDescriptorPool(device, &pool_info, nullptr, m_descriptor_pool.put(device)), "vkCreateDescriptorPool");
+    }
 
     auto create_pipeline_layout() -> void {
         const VkPushConstantRange push_constants{
@@ -152,9 +269,12 @@ private:
             .offset     = 0,
             .size       = sizeof(simple_push_constants),
         };
+        const VkDescriptorSetLayout texture_set_layout = m_texture_set_layout.get();
 
         const VkPipelineLayoutCreateInfo create_info{
             .sType                  = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+            .setLayoutCount         = 1,
+            .pSetLayouts            = &texture_set_layout,
             .pushConstantRangeCount = 1,
             .pPushConstantRanges    = &push_constants,
         };
@@ -162,7 +282,7 @@ private:
         throw_if_vk_fail(vkCreatePipelineLayout(device, &create_info, nullptr, m_pipeline_layout.put(device)), "vkCreatePipelineLayout");
     }
 
-    auto create_pipeline(VkFormat color_format) -> void {
+    auto create_pipeline(VkFormat color_format, VkFormat depth_format) -> void {
         const VkPipelineShaderStageCreateInfo vertex_stage{
             .sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
             .stage  = VK_SHADER_STAGE_VERTEX_BIT,
@@ -182,7 +302,7 @@ private:
             .stride    = sizeof(rendered_object_simple_vertex),
             .inputRate = VK_VERTEX_INPUT_RATE_VERTEX,
         };
-        const std::array<VkVertexInputAttributeDescription, 2> vertex_attributes{
+        const std::array<VkVertexInputAttributeDescription, 3> vertex_attributes{
             VkVertexInputAttributeDescription{
                                               .location = 0,
                                               .binding  = 0,
@@ -193,7 +313,13 @@ private:
                                               .location = 1,
                                               .binding  = 0,
                                               .format   = VK_FORMAT_R32G32B32A32_SFLOAT,
-                                              .offset   = offsetof(rendered_object_simple_vertex,                                      color),
+                                              .offset   = offsetof(rendered_object_simple_vertex, color),
+                                              },
+            VkVertexInputAttributeDescription{
+                                              .location = 2,
+                                              .binding  = 0,
+                                              .format   = VK_FORMAT_R32G32_SFLOAT,
+                                              .offset   = offsetof(rendered_object_simple_vertex, texcoord),
                                               },
         };
         const VkPipelineVertexInputStateCreateInfo vertex_input{
@@ -223,6 +349,12 @@ private:
             .sType                = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
             .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
         };
+        const VkPipelineDepthStencilStateCreateInfo depth_stencil{
+            .sType            = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+            .depthTestEnable  = VK_TRUE,
+            .depthWriteEnable = VK_TRUE,
+            .depthCompareOp   = VK_COMPARE_OP_LESS,
+        };
         const VkPipelineColorBlendAttachmentState blend_attachment{
             .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,
         };
@@ -242,6 +374,7 @@ private:
             .sType                   = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
             .colorAttachmentCount    = 1,
             .pColorAttachmentFormats = &color_format,
+            .depthAttachmentFormat   = depth_format,
         };
 
         const VkGraphicsPipelineCreateInfo create_info{
@@ -254,6 +387,7 @@ private:
             .pViewportState      = &viewport_state,
             .pRasterizationState = &rasterization,
             .pMultisampleState   = &multisample,
+            .pDepthStencilState  = &depth_stencil,
             .pColorBlendState    = &color_blend,
             .pDynamicState       = &dynamic_state,
             .layout              = m_pipeline_layout.get(),
@@ -263,9 +397,12 @@ private:
                          "vkCreateGraphicsPipelines");
     }
 
-    compact_render_pool<simple_gpu_mesh, handle_mesh_asset> m_meshes;
-    VkShaderModule                                          m_vertex_shader{VK_NULL_HANDLE};
-    VkShaderModule                                          m_fragment_shader{VK_NULL_HANDLE};
-    vk_pipeline_layout                                      m_pipeline_layout;
-    vk_pipeline                                             m_pipeline;
+    compact_render_pool<simple_gpu_mesh, handle_mesh_asset>          m_meshes;
+    compact_render_pool<simple_gpu_texture, handle_bindless_texture> m_textures;
+    VkShaderModule                                                   m_vertex_shader{VK_NULL_HANDLE};
+    VkShaderModule                                                   m_fragment_shader{VK_NULL_HANDLE};
+    vk_descriptor_set_layout                                         m_texture_set_layout;
+    vk_descriptor_pool                                               m_descriptor_pool;
+    vk_pipeline_layout                                               m_pipeline_layout;
+    vk_pipeline                                                      m_pipeline;
 };

@@ -53,7 +53,7 @@ public:
         const VkMemoryAllocateInfo allocate_info{
             .sType           = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
             .allocationSize  = requirements.size,
-            .memoryTypeIndex = find_memory_type(requirements.memoryTypeBits, memory_properties),
+            .memoryTypeIndex = vk_find_memory_type(device_context::instance().physical_device(), requirements.memoryTypeBits, memory_properties),
         };
         throw_if_vk_fail(vkAllocateMemory(device, &allocate_info, nullptr, m_memory.put(device)), "vkAllocateMemory");
         throw_if_vk_fail(vkBindBufferMemory(device, m_buffer.get(), m_memory.get(), 0), "vkBindBufferMemory");
@@ -106,20 +106,6 @@ public:
     }
 
 private:
-    static auto find_memory_type(std::uint32_t type_bits, VkMemoryPropertyFlags required_properties) -> std::uint32_t {
-        VkPhysicalDeviceMemoryProperties properties{};
-        vkGetPhysicalDeviceMemoryProperties(device_context::instance().physical_device(), &properties);
-
-        for (std::uint32_t index = 0; index < properties.memoryTypeCount; ++index) {
-            const bool wz_type_matches       = (type_bits & (1u << index)) != 0;
-            const bool wz_properties_matches = (properties.memoryTypes[index].propertyFlags & required_properties) == required_properties;
-            if (wz_type_matches && wz_properties_matches)
-                return index;
-        }
-
-        throw engine_exception(engine_error_code::vulkan_call_failed, "find_memory_type");
-    }
-
     auto move_from(gpu_buffer& other) noexcept -> void {
         m_buffer            = std::move(other.m_buffer);
         m_memory            = std::move(other.m_memory);

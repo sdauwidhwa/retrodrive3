@@ -36,6 +36,7 @@ class application {
 
 public:
     static auto instance() -> application&;
+    void        run();
     void        parse_and_save_process_args(int argc, const char** argv) {
         args.clear();
         args.reserve(argc);

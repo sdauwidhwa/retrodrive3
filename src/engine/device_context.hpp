@@ -125,7 +125,6 @@ public:
         }
 
         m_device          = VK_NULL_HANDLE;
-        m_queue           = VK_NULL_HANDLE;
         m_physical_device = VK_NULL_HANDLE;
         m_queue_family    = std::numeric_limits<uint32_t>::max();
         m_device_name.clear();
@@ -168,8 +167,6 @@ public:
     }
 
     auto device() const noexcept -> VkDevice { return m_device; }
-
-    auto queue() const noexcept -> VkQueue { return m_queue; }
 
     auto queue_family() const noexcept -> uint32_t { return m_queue_family; }
 
@@ -281,14 +278,12 @@ private:
             .ppEnabledExtensionNames = v_extensions.data(),
         };
         check(vkCreateDevice(m_physical_device, &create_info, nullptr, &m_device), "vkCreateDevice");
-        vkGetDeviceQueue(m_device, m_queue_family, 0, &m_queue);
     }
 
     VkInstance               m_instance{VK_NULL_HANDLE};
     VkDebugUtilsMessengerEXT m_debug_messenger{VK_NULL_HANDLE};
     VkPhysicalDevice         m_physical_device{VK_NULL_HANDLE};
     VkDevice                 m_device{VK_NULL_HANDLE};
-    VkQueue                  m_queue{VK_NULL_HANDLE};
     uint32_t                 m_queue_family{std::numeric_limits<uint32_t>::max()};
     std::string              m_device_name;
 };

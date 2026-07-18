@@ -10,16 +10,19 @@
 #include <windows.h>
 #endif
 
+#include "engine/command_list.hpp"
 #include "engine/device_context.hpp"
 #include "engine/exception.hpp"
+#include "engine/gpu_image.hpp"
+#include "engine/gpu_queue.hpp"
 #include "engine/pipeline_simple/pipeline_simple.hpp"
 #include "engine/render_scene.hpp"
 #include "engine/rendered_window.hpp"
 #include "engine/shader_manager.hpp"
 #include "engine/vk_obj_raii.hpp"
+#include "engine/vk_util.hpp"
 #include "utils/platform_specific.hpp"
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <fmt/format.h>
@@ -27,6 +30,8 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include <glm/ext/matrix_float4x4.hpp>
 
 
 
@@ -44,16 +49,27 @@ public:
     renderer(renderer&&)                         = delete;
     auto operator=(renderer&&) -> renderer&      = delete;
 
-    auto run() -> void {
-        init();
+    auto initialize(std::uint32_t width = k_window_width,
+                    std::uint32_t height = k_window_height,
+                    const char* p_title = "RetroDrive - Vulkan") -> void {
+        initialize_renderer(width, height, p_title);
         fmt::print("RetroDrive Vulkan 1.4 renderer started on {}\n", device_context::instance().device_name());
+    }
 
-        while (!m_window.wz_should_close()) {
-            rendered_window::poll_events();
-            draw_frame(m_smoke_scene);
-        }
+    auto poll_events() -> void {
+        rendered_window::poll_events();
+    }
 
+    auto wz_should_close() const noexcept -> bool {
+        return m_window.wz_should_close();
+    }
+
+    auto wait_idle() -> void {
         device_context::instance().wait_idle();
+    }
+
+    auto extent() const noexcept -> VkExtent2D {
+        return m_window.extent();
     }
 
     auto upload_simple_mesh_blocking(std::span<const rendered_object_simple_vertex> vertices,
@@ -61,49 +77,54 @@ public:
         return m_simple_pipeline.upload_mesh_blocking(vertices, indices);
     }
 
+    auto upload_simple_texture_blocking(std::uint32_t width, std::uint32_t height, std::span<const std::byte> rgba) -> handle_bindless_texture {
+        return m_simple_pipeline.upload_texture_blocking(width, height, rgba, m_render_queue);
+    }
+
     auto render_submit(const render_submit_desc& submit) -> void {
         if (submit.p_scene)
-            draw_frame(*submit.p_scene);
+            draw_frame(*submit.p_scene, submit.world_to_clip);
     }
 
 private:
     static constexpr uint32_t k_window_width  = 1280;
     static constexpr uint32_t k_window_height = 720;
+    static constexpr VkFormat k_depth_format  = VK_FORMAT_D32_SFLOAT;
 
     rendered_window m_window;
     bool            m_wz_framebuffer_resized{false};
-    render_scene    m_smoke_scene;
+    gpu_image       m_depth_image;
 
     std::vector<vk_semaphore> m_v_render_finished;
 
-    shader_manager  m_shader_manager;
-    pipeline_simple m_simple_pipeline;
+    shader_manager      m_shader_manager;
+    pipeline_simple     m_simple_pipeline;
+    command_list_pool   m_command_lists;
+    handle_command_list m_main_command_list;
+    vk_semaphore        m_image_available;
+    vk_fence            m_frame_finished;
+    gpu_queue           m_render_queue;
 
-    vk_command_pool m_command_pool;
-    VkCommandBuffer m_command_buffer{VK_NULL_HANDLE};
-    vk_semaphore    m_image_available;
-    vk_fence        m_frame_finished;
+    auto initialize_renderer(std::uint32_t width, std::uint32_t height, const char* p_title) -> void {
+        m_window.initialize(width, height, p_title, this, [](GLFWwindow* p_window, int, int) -> void {
+            auto* p_renderer = static_cast<renderer*>(glfwGetWindowUserPointer(p_window));
 
-    static auto framebuffer_resize_callback(GLFWwindow* p_window, int, int) -> void {
-        auto* p_renderer                     = static_cast<renderer*>(glfwGetWindowUserPointer(p_window));
-        p_renderer->m_wz_framebuffer_resized = true;
-    }
-
-    auto init() -> void {
-        m_window.initialize(k_window_width, k_window_height, "RetroDrive - Vulkan Hello World", this, framebuffer_resize_callback);
+            p_renderer->m_wz_framebuffer_resized = true;
+        });
 
         device_context::instance().initialize(rendered_window::required_instance_extensions());
         m_window.create_surface();
         device_context::instance().initialize_device(m_window.surface());
+        create_queues();
         create_swapchain();
         create_render_pipelines();
         create_commands();
         create_sync_objects();
-        create_smoke_scene();
     }
 
     auto create_swapchain() -> void {
         m_window.create_swapchain();
+        create_depth_image();
         m_v_render_finished.reserve(m_window.image_count());
 
         const VkDevice device = device_context::instance().device();
@@ -119,25 +140,20 @@ private:
     auto create_render_pipelines() -> void {
         const auto shader_directory = executable_directory() / "shaders";
         m_shader_manager.initialize();
-        m_simple_pipeline.initialize(m_shader_manager, shader_directory, m_window.format());
+        m_simple_pipeline.initialize(m_shader_manager, shader_directory, m_window.format(), k_depth_format);
+    }
+
+    auto create_queues() -> void {
+        const auto& context = device_context::instance();
+        m_render_queue.family = context.queue_family();
+        m_render_queue.index  = 0;
+        vkGetDeviceQueue(context.device(), m_render_queue.family, m_render_queue.index, &m_render_queue.handle);
+        if (!m_render_queue.wz_valid())
+            throw engine_exception(engine_error_code::vulkan_call_failed, "vkGetDeviceQueue");
     }
 
     auto create_commands() -> void {
-        const VkCommandPoolCreateInfo pool_info{
-            .sType            = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
-            .flags            = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
-            .queueFamilyIndex = device_context::instance().queue_family(),
-        };
-        const VkDevice device = device_context::instance().device();
-        throw_if_vk_fail(vkCreateCommandPool(device, &pool_info, nullptr, m_command_pool.put(device)), "vkCreateCommandPool");
-
-        const VkCommandBufferAllocateInfo allocate_info{
-            .sType              = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-            .commandPool        = m_command_pool.get(),
-            .level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-            .commandBufferCount = 1,
-        };
-        throw_if_vk_fail(vkAllocateCommandBuffers(device, &allocate_info, &m_command_buffer), "vkAllocateCommandBuffers");
+        m_main_command_list = m_command_lists.create(m_render_queue.family);
     }
 
     auto create_sync_objects() -> void {
@@ -154,31 +170,16 @@ private:
         throw_if_vk_fail(vkCreateFence(device, &fence_info, nullptr, m_frame_finished.put(device)), "vkCreateFence");
     }
 
-    auto create_smoke_scene() -> void {
-        const std::array<rendered_object_simple_vertex, 3> vertices{
-            rendered_object_simple_vertex{.position = {0.0f, -0.65f, 0.0f}, .color = {0.95f, 0.25f, 0.20f, 1.0f}},
-            rendered_object_simple_vertex{.position = {0.6f, 0.55f, 0.0f},  .color = {0.20f, 0.85f, 0.35f, 1.0f}},
-            rendered_object_simple_vertex{.position = {-0.6f, 0.55f, 0.0f}, .color = {0.20f, 0.45f, 1.00f, 1.0f}},
-        };
-        const std::array<std::uint32_t, 3> indices{0, 1, 2};
-
-        rendered_object_simple object;
-        object.mesh       = upload_simple_mesh_blocking(vertices, indices);
-        object.mesh_state = render_asset_state::ready;
-        object.color      = {1.0f, 1.0f, 1.0f, 1.0f};
-        m_smoke_scene.clear();
-        m_smoke_scene.create_simple(object);
-    }
-
-    auto record_commands(uint32_t image_index, const render_scene& scene) -> void {
+    auto record_commands(uint32_t image_index, const render_scene& scene, const glm::mat4& world_to_clip) -> void {
         auto&       target_image   = m_window.image(image_index);
         const auto& image_metadata = target_image.metadata();
+        const auto  command_buffer = m_main_command_list->get();
 
         const VkCommandBufferBeginInfo begin_info{
             .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
             .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
         };
-        throw_if_vk_fail(vkBeginCommandBuffer(m_command_buffer, &begin_info), "vkBeginCommandBuffer");
+        throw_if_vk_fail(vkBeginCommandBuffer(command_buffer, &begin_info), "vkBeginCommandBuffer");
 
         const VkImageSubresourceRange color_subresource_range{
             .aspectMask = image_metadata.aspect_mask,
@@ -199,7 +200,7 @@ private:
             .subresourceRange    = color_subresource_range,
         };
         vkCmdPipelineBarrier(
-            m_command_buffer,
+            command_buffer,
             to_color_src_stage,
             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
             0,
@@ -209,6 +210,37 @@ private:
             nullptr,
             1,
             &to_color);
+
+        if (m_depth_image.get_layout() != VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL) {
+            const auto& depth_metadata = m_depth_image.metadata();
+            const VkImageSubresourceRange depth_subresource_range{
+                .aspectMask = depth_metadata.aspect_mask,
+                .levelCount = depth_metadata.mip_levels,
+                .layerCount = depth_metadata.array_layers,
+            };
+            const VkImageMemoryBarrier to_depth{
+                .sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                .dstAccessMask       = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                .oldLayout           = m_depth_image.get_layout(),
+                .newLayout           = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .image               = m_depth_image.handle(),
+                .subresourceRange    = depth_subresource_range,
+            };
+            vkCmdPipelineBarrier(
+                command_buffer,
+                VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT,
+                0,
+                0,
+                nullptr,
+                0,
+                nullptr,
+                1,
+                &to_depth);
+            m_depth_image.set_layout(VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+        }
 
         const VkClearValue clear_color{
             .color = {{0.015f, 0.02f, 0.04f, 1.0f}},
@@ -221,6 +253,17 @@ private:
             .storeOp     = VK_ATTACHMENT_STORE_OP_STORE,
             .clearValue  = clear_color,
         };
+        const VkClearValue clear_depth{
+            .depthStencil = {.depth = 1.0f, .stencil = 0},
+        };
+        const VkRenderingAttachmentInfo depth_attachment{
+            .sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+            .imageView   = m_depth_image.view(),
+            .imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+            .loadOp      = VK_ATTACHMENT_LOAD_OP_CLEAR,
+            .storeOp     = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+            .clearValue  = clear_depth,
+        };
 
         const VkRect2D render_area{
             .offset = {.x = 0, .y = 0},
@@ -232,8 +275,9 @@ private:
             .layerCount           = 1,
             .colorAttachmentCount = 1,
             .pColorAttachments    = &color_attachment,
+            .pDepthAttachment     = &depth_attachment,
         };
-        vkCmdBeginRendering(m_command_buffer, &rendering_info);
+        vkCmdBeginRendering(command_buffer, &rendering_info);
 
         const VkViewport viewport{
             .x        = 0.0f,
@@ -244,10 +288,10 @@ private:
             .maxDepth = 1.0f,
         };
         const VkRect2D scissor = render_area;
-        vkCmdSetViewport(m_command_buffer, 0, 1, &viewport);
-        vkCmdSetScissor(m_command_buffer, 0, 1, &scissor);
-        m_simple_pipeline.draw(m_command_buffer, scene.simple_objects());
-        vkCmdEndRendering(m_command_buffer);
+        vkCmdSetViewport(command_buffer, 0, 1, &viewport);
+        vkCmdSetScissor(command_buffer, 0, 1, &scissor);
+        m_simple_pipeline.draw(command_buffer, scene.simple_objects(), world_to_clip);
+        vkCmdEndRendering(command_buffer);
 
         const VkImageMemoryBarrier to_present{
             .sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
@@ -261,7 +305,7 @@ private:
             .subresourceRange    = to_color.subresourceRange,
         };
         vkCmdPipelineBarrier(
-            m_command_buffer,
+            command_buffer,
             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
             VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
             0,
@@ -271,14 +315,13 @@ private:
             nullptr,
             1,
             &to_present);
-        throw_if_vk_fail(vkEndCommandBuffer(m_command_buffer), "vkEndCommandBuffer");
+        throw_if_vk_fail(vkEndCommandBuffer(command_buffer), "vkEndCommandBuffer");
         target_image.set_layout(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     }
 
-    auto draw_frame(const render_scene& scene) -> void {
+    auto draw_frame(const render_scene& scene, const glm::mat4& world_to_clip) -> void {
         const auto&    context = device_context::instance();
         const VkDevice device  = context.device();
-        const VkQueue  queue   = context.queue();
 
         const VkFence frame_finished = m_frame_finished.get();
         throw_if_vk_fail(vkWaitForFences(device, 1, &frame_finished, VK_TRUE, UINT64_MAX), "vkWaitForFences");
@@ -295,8 +338,9 @@ private:
             throw_if_vk_fail(acquire_result, "vkAcquireNextImageKHR");
 
         throw_if_vk_fail(vkResetFences(device, 1, &frame_finished), "vkResetFences");
-        throw_if_vk_fail(vkResetCommandBuffer(m_command_buffer, 0), "vkResetCommandBuffer");
-        record_commands(image_index, scene);
+        const VkCommandBuffer command_buffer = m_main_command_list->get();
+        throw_if_vk_fail(vkResetCommandBuffer(command_buffer, 0), "vkResetCommandBuffer");
+        record_commands(image_index, scene, world_to_clip);
 
         const VkSemaphore          render_finished = m_v_render_finished[image_index].get();
         const VkPipelineStageFlags wait_stage{VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
@@ -306,11 +350,11 @@ private:
             .pWaitSemaphores      = &image_available,
             .pWaitDstStageMask    = &wait_stage,
             .commandBufferCount   = 1,
-            .pCommandBuffers      = &m_command_buffer,
+            .pCommandBuffers      = &command_buffer,
             .signalSemaphoreCount = 1,
             .pSignalSemaphores    = &render_finished,
         };
-        throw_if_vk_fail(vkQueueSubmit(queue, 1, &submit_info, frame_finished), "vkQueueSubmit");
+        throw_if_vk_fail(vkQueueSubmit(m_render_queue.handle, 1, &submit_info, frame_finished), "vkQueueSubmit");
 
         const VkSwapchainKHR   swapchain = m_window.swapchain();
         const VkPresentInfoKHR present_info{
@@ -321,7 +365,7 @@ private:
             .pSwapchains        = &swapchain,
             .pImageIndices      = &image_index,
         };
-        const auto present_result = vkQueuePresentKHR(queue, &present_info);
+        const auto present_result = vkQueuePresentKHR(m_render_queue.handle, &present_info);
 
         if (present_result == VK_ERROR_OUT_OF_DATE_KHR || present_result == VK_SUBOPTIMAL_KHR || acquire_result == VK_SUBOPTIMAL_KHR ||
             m_wz_framebuffer_resized) {
@@ -347,7 +391,7 @@ private:
         destroy_pipeline();
         destroy_swapchain();
         create_swapchain();
-        m_simple_pipeline.recreate_pipeline(m_window.format());
+        m_simple_pipeline.recreate_pipeline(m_window.format(), k_depth_format);
     }
 
     auto destroy_pipeline() noexcept -> void {
@@ -356,21 +400,85 @@ private:
 
     auto destroy_swapchain() noexcept -> void {
         m_v_render_finished.clear();
+        m_depth_image.reset();
 
         m_window.reset_swapchain();
+    }
+
+    auto create_depth_image() -> void {
+        m_depth_image.reset();
+
+        const VkExtent2D extent = m_window.extent();
+        const VkDevice   device = device_context::instance().device();
+        const VkImageCreateInfo image_info{
+            .sType         = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+            .imageType     = VK_IMAGE_TYPE_2D,
+            .format        = k_depth_format,
+            .extent        = {.width = extent.width, .height = extent.height, .depth = 1},
+            .mipLevels     = 1,
+            .arrayLayers   = 1,
+            .samples       = VK_SAMPLE_COUNT_1_BIT,
+            .tiling        = VK_IMAGE_TILING_OPTIMAL,
+            .usage         = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+            .sharingMode   = VK_SHARING_MODE_EXCLUSIVE,
+            .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+        };
+
+        vk_image image;
+        throw_if_vk_fail(vkCreateImage(device, &image_info, nullptr, image.put(device)), "vkCreateImage");
+
+        VkMemoryRequirements requirements{};
+        vkGetImageMemoryRequirements(device, image.get(), &requirements);
+        const VkMemoryAllocateInfo allocate_info{
+            .sType           = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+            .allocationSize  = requirements.size,
+            .memoryTypeIndex = vk_find_memory_type(
+                device_context::instance().physical_device(),
+                requirements.memoryTypeBits,
+                VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT),
+        };
+        vk_device_memory memory;
+        throw_if_vk_fail(vkAllocateMemory(device, &allocate_info, nullptr, memory.put(device)), "vkAllocateMemory");
+        throw_if_vk_fail(vkBindImageMemory(device, image.get(), memory.get(), 0), "vkBindImageMemory");
+
+        const VkImageSubresourceRange subresource_range{
+            .aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT,
+            .levelCount = 1,
+            .layerCount = 1,
+        };
+        const VkImageViewCreateInfo view_info{
+            .sType            = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+            .image            = image.get(),
+            .viewType         = VK_IMAGE_VIEW_TYPE_2D,
+            .format           = k_depth_format,
+            .subresourceRange = subresource_range,
+        };
+        vk_image_view view;
+        throw_if_vk_fail(vkCreateImageView(device, &view_info, nullptr, view.put(device)), "vkCreateImageView");
+
+        const gpu_image_metadata metadata{
+            .format       = k_depth_format,
+            .extent       = extent,
+            .usage        = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+            .aspect_mask  = VK_IMAGE_ASPECT_DEPTH_BIT,
+            .mip_levels   = 1,
+            .array_layers = 1,
+            .layout       = VK_IMAGE_LAYOUT_UNDEFINED,
+        };
+        m_depth_image = gpu_image::owned(image.release(), view.release(), memory.release(), metadata);
     }
 
     auto cleanup() noexcept -> void {
         auto& context = device_context::instance();
         context.wait_idle_noexcept();
 
-        m_smoke_scene.clear();
         m_simple_pipeline.reset();
 
         m_frame_finished.reset();
         m_image_available.reset();
-        m_command_pool.reset();
-        m_command_buffer = VK_NULL_HANDLE;
+        m_main_command_list = {};
+        m_command_lists.clear();
+        m_render_queue = {};
 
         m_shader_manager.reset();
         destroy_swapchain();

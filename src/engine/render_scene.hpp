@@ -4,6 +4,8 @@
 #include "engine/pipeline_simple/pipeline_simple.hpp"
 #include "engine/render_common.hpp"
 
+#include <glm/ext/matrix_float4x4.hpp>
+
 #include <span>
 #include <utility>
 
@@ -75,4 +77,5 @@ struct render_submit_desc {
     std::span<const external_render_target> color_targets;
     external_render_target                  depth_target;
     lighting_frame_data                     lighting;
+    glm::mat4                               world_to_clip{1.0f};
 };
