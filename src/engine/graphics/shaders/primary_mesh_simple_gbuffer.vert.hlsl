@@ -1,9 +1,8 @@
 struct vertex_in {
-    float3 position : POSITION0;
-    float3 normal   : NORMAL0;
-    float4 tangent  : TANGENT0;
-    float2 texcoord : TEXCOORD0;
-    float4 color    : COLOR0;
+    [[vk::location(0)]] float3 position : POSITION0;
+    [[vk::location(1)]] float3 normal   : NORMAL0;
+    [[vk::location(2)]] float2 texcoord : TEXCOORD0;
+    [[vk::location(3)]] float4 color    : COLOR0;
 };
 
 struct vertex_out {

@@ -37,3 +37,5 @@ Except when second hand packaging libraries, included library symbols should sta
 Use designated initializer syntax on POD structs, mostly vulkan create info.
 
 
+## Avoid method used only once
+When need to describe a block of code, use comment and braces.

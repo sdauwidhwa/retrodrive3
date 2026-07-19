@@ -49,9 +49,18 @@ public:
     rendered_window(rendered_window&&)                         = delete;
     auto operator=(rendered_window&&) -> rendered_window&      = delete;
 
+    auto initialize(uint32_t width, uint32_t height, const char* p_title) -> void {
+        initialize(width, height, p_title, this, &rendered_window::framebuffer_resize_callback);
+    }
+
     auto initialize(uint32_t width, uint32_t height, const char* p_title, void* p_user_pointer, GLFWframebuffersizefun p_resize_callback) -> void {
-        if (!glfwInit())
-            throw engine_exception(engine_error_code::glfw_initialization_failed);
+        reset();
+
+        if (s_glfw_window_count == 0) {
+            if (!glfwInit())
+                throw engine_exception(engine_error_code::glfw_initialization_failed);
+        }
+        ++s_glfw_window_count;
         m_wz_glfw_initialized = true;
 
         if (!glfwVulkanSupported())
@@ -170,18 +179,25 @@ public:
         m_extent = {};
     }
 
-    auto reset() noexcept -> void {
+    auto reset_surface() noexcept -> void {
         reset_swapchain();
-
         m_surface.reset();
+    }
+
+    auto reset() noexcept -> void {
+        reset_surface();
 
         if (m_p_window)
             glfwDestroyWindow(m_p_window);
         m_p_window = nullptr;
 
-        if (m_wz_glfw_initialized)
-            glfwTerminate();
-        m_wz_glfw_initialized = false;
+        if (m_wz_glfw_initialized) {
+            if (s_glfw_window_count > 0)
+                --s_glfw_window_count;
+            if (s_glfw_window_count == 0)
+                glfwTerminate();
+            m_wz_glfw_initialized = false;
+        }
     }
 
     auto native() const noexcept -> GLFWwindow* {
@@ -227,6 +243,10 @@ public:
         return glfwWindowShouldClose(m_p_window);
     }
 
+    auto consume_framebuffer_resized() noexcept -> bool {
+        return std::exchange(m_wz_framebuffer_resized, false);
+    }
+
     static auto poll_events() noexcept -> void {
         glfwPollEvents();
     }
@@ -236,6 +256,12 @@ public:
     }
 
 private:
+    static auto framebuffer_resize_callback(GLFWwindow* p_window, int, int) -> void {
+        auto* p_rendered_window = static_cast<rendered_window*>(glfwGetWindowUserPointer(p_window));
+        if (p_rendered_window)
+            p_rendered_window->m_wz_framebuffer_resized = true;
+    }
+
     auto choose_surface_format(const std::vector<VkSurfaceFormatKHR>& v_formats) const -> VkSurfaceFormatKHR {
         const auto match = std::ranges::find_if(v_formats, [](const VkSurfaceFormatKHR& format) {
             return format.format == VK_FORMAT_B8G8R8A8_SRGB && format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
@@ -258,8 +284,11 @@ private:
         };
     }
 
+    inline static uint32_t s_glfw_window_count{0};
+
     GLFWwindow* m_p_window{nullptr};
     bool        m_wz_glfw_initialized{false};
+    bool        m_wz_framebuffer_resized{false};
 
     vk_surface   m_surface;
     vk_swapchain m_swapchain;

@@ -51,10 +51,8 @@ public:
     renderer(renderer&&)                         = delete;
     auto operator=(renderer&&) -> renderer&      = delete;
 
-    auto initialize(std::uint32_t width = k_window_width,
-                    std::uint32_t height = k_window_height,
-                    const char* p_title = "RetroDrive - Vulkan") -> void {
-        initialize_renderer(width, height, p_title);
+    auto initialize(rendered_window& window) -> void {
+        initialize_renderer(window);
         fmt::print("RetroDrive Vulkan 1.4 renderer started on {}\n", device_context::instance().device_name());
     }
 
@@ -63,7 +61,7 @@ public:
     }
 
     auto wz_should_close() const noexcept -> bool {
-        return m_window.wz_should_close();
+        return !m_p_window || m_p_window->wz_should_close();
     }
 
     auto wait_idle() -> void {
@@ -71,7 +69,7 @@ public:
     }
 
     auto extent() const noexcept -> VkExtent2D {
-        return m_window.extent();
+        return m_p_window ? m_p_window->extent() : VkExtent2D{};
     }
 
     auto upload_simple_mesh_blocking(std::span<const rendered_object_simple_vertex> vertices,
@@ -116,12 +114,9 @@ public:
     }
 
 private:
-    static constexpr uint32_t k_window_width  = 1280;
-    static constexpr uint32_t k_window_height = 720;
-    static constexpr VkFormat k_depth_format  = VK_FORMAT_D32_SFLOAT;
+    static constexpr VkFormat k_depth_format = VK_FORMAT_D32_SFLOAT;
 
-    rendered_window m_window;
-    bool            m_wz_framebuffer_resized{false};
+    rendered_window* m_p_window{nullptr};
     gpu_image       m_depth_image;
     gpu_render_view m_deferred_view;
 
@@ -138,16 +133,19 @@ private:
     gpu_queue           m_upload_queue;
     frame_upload_buffer m_frame_uploads;
 
-    auto initialize_renderer(std::uint32_t width, std::uint32_t height, const char* p_title) -> void {
-        m_window.initialize(width, height, p_title, this, [](GLFWwindow* p_window, int, int) -> void {
-            auto* p_renderer = static_cast<renderer*>(glfwGetWindowUserPointer(p_window));
+    auto window() noexcept -> rendered_window& {
+        return *m_p_window;
+    }
 
-            p_renderer->m_wz_framebuffer_resized = true;
-        });
+    auto window() const noexcept -> const rendered_window& {
+        return *m_p_window;
+    }
 
+    auto initialize_renderer(rendered_window& window) -> void {
+        m_p_window = &window;
         device_context::instance().initialize(rendered_window::required_instance_extensions());
-        m_window.create_surface();
-        device_context::instance().initialize_device(m_window.surface());
+        window.create_surface();
+        device_context::instance().initialize_device(window.surface());
         create_queues();
         create_frame_uploads();
         create_swapchain();
@@ -157,13 +155,13 @@ private:
     }
 
     auto create_swapchain() -> void {
-        m_window.create_swapchain();
+        window().create_swapchain();
         create_depth_image();
         create_deferred_view();
-        m_v_render_finished.reserve(m_window.image_count());
+        m_v_render_finished.reserve(window().image_count());
 
         const VkDevice device = device_context::instance().device();
-        for (std::size_t index = 0; index < m_window.image_count(); ++index) {
+        for (std::size_t index = 0; index < window().image_count(); ++index) {
             const VkSemaphoreCreateInfo semaphore_info{
                 .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
             };
@@ -175,8 +173,8 @@ private:
     auto create_render_pipelines() -> void {
         const auto shader_directory = executable_directory() / "shaders";
         m_shader_manager.initialize();
-        m_simple_pipeline.initialize(m_shader_manager, shader_directory, m_window.format(), k_depth_format);
-        m_primary_pipeline.initialize(m_shader_manager, shader_directory, m_deferred_view.formats(), m_window.format());
+        m_simple_pipeline.initialize(m_shader_manager, shader_directory, window().format(), k_depth_format);
+        m_primary_pipeline.initialize(m_shader_manager, shader_directory, m_deferred_view.formats(), window().format());
     }
 
     auto create_queues() -> void {
@@ -221,7 +219,7 @@ private:
                          const render_scene& scene,
                          const glm::mat4& world_to_clip,
                          const lighting_frame_data& lighting) -> void {
-        auto&       target_image   = m_window.image(image_index);
+        auto&       target_image   = window().image(image_index);
         const auto& image_metadata = target_image.metadata();
         const auto  command_buffer = m_main_command_list->get();
 
@@ -415,7 +413,7 @@ private:
         uint32_t          image_index{0};
         const VkSemaphore image_available = m_image_available.get();
         const auto        acquire_result =
-            vkAcquireNextImageKHR(device, m_window.swapchain(), UINT64_MAX, image_available, VK_NULL_HANDLE, &image_index);
+            vkAcquireNextImageKHR(device, window().swapchain(), UINT64_MAX, image_available, VK_NULL_HANDLE, &image_index);
         if (acquire_result == VK_ERROR_OUT_OF_DATE_KHR) {
             recreate_swapchain();
             return;
@@ -442,7 +440,7 @@ private:
         };
         throw_if_vk_fail(vkQueueSubmit(m_render_queue.handle, 1, &submit_info, frame_finished), "vkQueueSubmit");
 
-        const VkSwapchainKHR   swapchain = m_window.swapchain();
+        const VkSwapchainKHR   swapchain = window().swapchain();
         const VkPresentInfoKHR present_info{
             .sType              = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
             .waitSemaphoreCount = 1,
@@ -452,10 +450,10 @@ private:
             .pImageIndices      = &image_index,
         };
         const auto present_result = vkQueuePresentKHR(m_render_queue.handle, &present_info);
+        const bool wz_framebuffer_resized = window().consume_framebuffer_resized();
 
         if (present_result == VK_ERROR_OUT_OF_DATE_KHR || present_result == VK_SUBOPTIMAL_KHR || acquire_result == VK_SUBOPTIMAL_KHR ||
-            m_wz_framebuffer_resized) {
-            m_wz_framebuffer_resized = false;
+            wz_framebuffer_resized) {
             recreate_swapchain();
         } else {
             throw_if_vk_fail(present_result, "vkQueuePresentKHR");
@@ -463,22 +461,22 @@ private:
     }
 
     auto recreate_swapchain() -> void {
-        auto [width, height] = m_window.framebuffer_size();
-        while ((width == 0 || height == 0) && !m_window.wz_should_close()) {
+        auto [width, height] = window().framebuffer_size();
+        while ((width == 0 || height == 0) && !window().wz_should_close()) {
             rendered_window::wait_events();
-            const auto framebuffer_size = m_window.framebuffer_size();
+            const auto framebuffer_size = window().framebuffer_size();
             width                       = framebuffer_size.first;
             height                      = framebuffer_size.second;
         }
-        if (m_window.wz_should_close())
+        if (window().wz_should_close())
             return;
 
         device_context::instance().wait_idle();
         destroy_pipeline();
         destroy_swapchain();
         create_swapchain();
-        m_simple_pipeline.recreate_pipeline(m_window.format(), k_depth_format);
-        m_primary_pipeline.recreate_pipeline(m_deferred_view.formats(), m_window.format());
+        m_simple_pipeline.recreate_pipeline(window().format(), k_depth_format);
+        m_primary_pipeline.recreate_pipeline(m_deferred_view.formats(), window().format());
     }
 
     auto destroy_pipeline() noexcept -> void {
@@ -491,16 +489,17 @@ private:
         m_deferred_view.reset();
         m_depth_image.reset();
 
-        m_window.reset_swapchain();
+        if (m_p_window)
+            m_p_window->reset_swapchain();
     }
 
     auto create_deferred_view() -> void {
-        m_deferred_view.create(m_window.extent());
+        m_deferred_view.create(window().extent());
     }
 
     auto create_depth_image() -> void {
         m_depth_image = gpu_image::create_2d(
-            m_window.extent(),
+            window().extent(),
             k_depth_format,
             VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
             VK_IMAGE_ASPECT_DEPTH_BIT);
@@ -525,7 +524,9 @@ private:
         destroy_swapchain();
 
         context.reset_device();
-        m_window.reset();
+        if (m_p_window)
+            m_p_window->reset_surface();
+        m_p_window = nullptr;
         context.reset();
     }
 };

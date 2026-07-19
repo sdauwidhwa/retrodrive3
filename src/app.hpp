@@ -19,14 +19,15 @@ public:
     std::vector<path_t> saved_game;
 
     void fill_default() {
-        auto pwd         = std::filesystem::current_path();
-        auto fill_single = [&](auto&& var, auto&& val) {
+        auto pwd = std::filesystem::current_path();
+
+        auto single_default = [&](auto&& var, auto&& val) {
             if (var.size() == 0) {
                 var.push_back(val);
             }
         };
-        fill_single(assets, pwd / "assets");
-        fill_single(shaders, pwd / "shaders");
+        single_default(assets, pwd / "assets");
+        single_default(shaders, pwd / "shaders");
     }
 };
 
