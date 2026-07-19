@@ -454,7 +454,7 @@ private:
                                       },
         };
         const VkClearValue clear_depth{
-            .depthStencil = {.depth = 1.0f, .stencil = 0},
+            .depthStencil = {.depth = 0.0f, .stencil = 0},
         };
         const VkRenderingAttachmentInfo depth_attachment{
             .sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
@@ -480,9 +480,9 @@ private:
 
         const VkViewport viewport{
             .x        = 0.0f,
-            .y        = 0.0f,
+            .y        = static_cast<float>(view.extent().height),
             .width    = static_cast<float>(view.extent().width),
-            .height   = static_cast<float>(view.extent().height),
+            .height   = -static_cast<float>(view.extent().height),
             .minDepth = 0.0f,
             .maxDepth = 1.0f,
         };
@@ -569,9 +569,9 @@ private:
 
         const VkViewport viewport{
             .x        = 0.0f,
-            .y        = 0.0f,
+            .y        = static_cast<float>(extent.height),
             .width    = static_cast<float>(extent.width),
-            .height   = static_cast<float>(extent.height),
+            .height   = -static_cast<float>(extent.height),
             .minDepth = 0.0f,
             .maxDepth = 1.0f,
         };
@@ -855,7 +855,7 @@ private:
             .sType            = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
             .depthTestEnable  = VK_TRUE,
             .depthWriteEnable = VK_TRUE,
-            .depthCompareOp   = VK_COMPARE_OP_LESS,
+            .depthCompareOp   = VK_COMPARE_OP_GREATER_OR_EQUAL,
         };
         const VkPipelineColorBlendAttachmentState blend_attachment{
             .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,

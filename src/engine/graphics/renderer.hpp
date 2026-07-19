@@ -313,7 +313,7 @@ private:
                 .clearValue  = clear_color,
             };
             const VkClearValue clear_depth{
-                .depthStencil = {.depth = 1.0f, .stencil = 0},
+                .depthStencil = {.depth = 0.0f, .stencil = 0},
             };
             const VkRenderingAttachmentInfo depth_attachment{
                 .sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
@@ -340,9 +340,9 @@ private:
 
             const VkViewport viewport{
                 .x        = 0.0f,
-                .y        = 0.0f,
+                .y        = static_cast<float>(image_metadata.extent.height),
                 .width    = static_cast<float>(image_metadata.extent.width),
-                .height   = static_cast<float>(image_metadata.extent.height),
+                .height   = -static_cast<float>(image_metadata.extent.height),
                 .minDepth = 0.0f,
                 .maxDepth = 1.0f,
             };
