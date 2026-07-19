@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <fmt/format.h>
 #include <span>
 #include <string>
@@ -51,8 +52,8 @@ public:
     renderer(renderer&&)                         = delete;
     auto operator=(renderer&&) -> renderer&      = delete;
 
-    auto initialize(rendered_window& window) -> void {
-        initialize_renderer(window);
+    auto initialize(rendered_window& window, std::filesystem::path shader_directory = executable_directory() / "shaders") -> void {
+        initialize_renderer(window, std::move(shader_directory));
         fmt::print("RetroDrive Vulkan 1.4 renderer started on {}\n", device_context::instance().device_name());
     }
 
@@ -132,6 +133,7 @@ private:
     gpu_queue           m_render_queue;
     gpu_queue           m_upload_queue;
     frame_upload_buffer m_frame_uploads;
+    std::filesystem::path m_shader_directory;
 
     auto window() noexcept -> rendered_window& {
         return *m_p_window;
@@ -141,8 +143,9 @@ private:
         return *m_p_window;
     }
 
-    auto initialize_renderer(rendered_window& window) -> void {
+    auto initialize_renderer(rendered_window& window, std::filesystem::path shader_directory) -> void {
         m_p_window = &window;
+        m_shader_directory = std::move(shader_directory);
         device_context::instance().initialize(rendered_window::required_instance_extensions());
         window.create_surface();
         device_context::instance().initialize_device(window.surface());
@@ -171,10 +174,9 @@ private:
     }
 
     auto create_render_pipelines() -> void {
-        const auto shader_directory = executable_directory() / "shaders";
         m_shader_manager.initialize();
-        m_simple_pipeline.initialize(m_shader_manager, shader_directory, window().format(), k_depth_format);
-        m_primary_pipeline.initialize(m_shader_manager, shader_directory, m_deferred_view.formats(), window().format());
+        m_simple_pipeline.initialize(m_shader_manager, m_shader_directory, window().format(), k_depth_format);
+        m_primary_pipeline.initialize(m_shader_manager, m_shader_directory, m_deferred_view.formats(), window().format());
     }
 
     auto create_queues() -> void {

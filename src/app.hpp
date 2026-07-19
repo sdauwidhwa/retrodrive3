@@ -4,6 +4,7 @@
 
 #include <array>
 #include <filesystem>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -21,13 +22,35 @@ public:
     void fill_default() {
         auto pwd = std::filesystem::current_path();
 
-        auto single_default = [&](auto&& var, auto&& val) {
-            if (var.size() == 0) {
-                var.push_back(val);
+        auto first_existing = [](std::span<const path_t> candidates, path_t fallback) {
+            for (const auto& candidate : candidates) {
+                if (std::filesystem::exists(candidate)) {
+                    return candidate;
+                }
             }
+            return fallback;
         };
-        single_default(assets, pwd / "assets");
-        single_default(shaders, pwd / "shaders");
+
+        if (assets.empty()) {
+            const std::array candidates{
+                pwd / "assets",
+                pwd.parent_path() / "assets",
+                pwd.parent_path().parent_path() / "assets",
+            };
+            assets.push_back(first_existing(candidates, pwd / "assets"));
+        }
+
+        if (shaders.empty()) {
+            const std::array candidates{
+                pwd / "src" / "engine" / "graphics" / "shaders",
+                pwd / "shaders",
+                pwd.parent_path() / "src" / "engine" / "graphics" / "shaders",
+                pwd.parent_path() / "shaders",
+                pwd.parent_path().parent_path() / "src" / "engine" / "graphics" / "shaders",
+                pwd.parent_path().parent_path() / "shaders",
+            };
+            shaders.push_back(first_existing(candidates, pwd / "shaders"));
+        }
     }
 };
 
@@ -92,5 +115,7 @@ public:
 
             spec->apply(paths, value);
         }
+
+        paths.fill_default();
     }
 };

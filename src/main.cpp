@@ -2,9 +2,11 @@
 #include <exception>
 #include <fmt/format.h>
 
-auto main() -> int {
+auto main(int argc, const char** argv) -> int {
     try {
-        application::instance().run();
+        auto& app = application::instance();
+        app.parse_and_save_process_args(argc, argv);
+        app.run();
         return 0;
     } catch (const std::exception& error) {
         fmt::print(stderr, "RetroDrive failed: {}\n", error.what());

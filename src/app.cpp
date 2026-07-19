@@ -45,26 +45,33 @@ struct portable_generator_primitive {
     portable_generator_part     part;
 };
 
-auto portable_generator_directory() -> std::filesystem::path {
-    const auto cwd = std::filesystem::current_path();
-    const std::array asset_roots{
-        cwd / "assets",
-        cwd.parent_path() / "assets",
-    };
+auto portable_generator_directory(const path_config& paths) -> std::filesystem::path {
     const std::array asset_names{
         "protable_generator",
         "portable_generator",
     };
 
-    for (const auto& asset_root : asset_roots) {
+    for (const auto& asset_root : paths.assets) {
+        if (std::filesystem::exists(asset_root / "portable_generator.bin"))
+            return asset_root;
+
         for (const char* p_name : asset_names) {
             const auto candidate = asset_root / p_name;
-            if (std::filesystem::exists(candidate))
+            if (std::filesystem::exists(candidate / "portable_generator.bin"))
                 return candidate;
         }
     }
 
     throw std::runtime_error("failed to find assets/portable_generator");
+}
+
+auto shader_directory(const path_config& paths) -> std::filesystem::path {
+    for (const auto& candidate : paths.shaders) {
+        if (std::filesystem::exists(candidate / "simple_object.vert.hlsl"))
+            return candidate;
+    }
+
+    throw std::runtime_error("failed to find shader directory");
 }
 
 auto read_binary_file(const std::filesystem::path& path) -> std::vector<std::byte> {
@@ -124,7 +131,7 @@ auto make_portable_generator_transform(const portable_generator_part& part, floa
     };
 }
 
-auto create_portable_generator_scene(renderer& engine, render_scene& scene) -> std::vector<portable_generator_part> {
+auto create_portable_generator_scene(renderer& engine, render_scene& scene, const path_config& paths) -> std::vector<portable_generator_part> {
     const glm::quat identity{1.0f, 0.0f, 0.0f, 0.0f};
     const glm::quat panel_rotation{0.9946793913841248f, -0.10301912575960159f, 0.0f, 0.0f};
     const std::array<portable_generator_primitive, 5> primitives{
@@ -150,7 +157,7 @@ auto create_portable_generator_scene(renderer& engine, render_scene& scene) -> s
             {{0.01236033532768488f, 0.4290839433670044f, 0.23424559831619263f}, panel_rotation}},
     };
 
-    const auto asset_dir = portable_generator_directory();
+    const auto asset_dir = portable_generator_directory(paths);
     const auto binary    = read_binary_file(asset_dir / "portable_generator.bin");
     const auto albedo    = cpu_image::load(asset_dir / "textures" / "portable_generator_diff_4k.jpg", 4);
     const auto texture   = engine.upload_primary_texture_blocking(
@@ -220,14 +227,16 @@ auto application::instance() -> application& {
 }
 
 void application::run() {
+    paths.fill_default();
+
     rendered_window window;
     window.initialize(1280, 720, "RetroDrive - Smoke Test");
 
     renderer engine;
-    engine.initialize(window);
+    engine.initialize(window, shader_directory(paths));
 
     render_scene scene;
-    const auto generator_parts = create_portable_generator_scene(engine, scene);
+    const auto generator_parts = create_portable_generator_scene(engine, scene, paths);
     const auto start_time = smoke_clock::now();
 
     while (!window.wz_should_close()) {
