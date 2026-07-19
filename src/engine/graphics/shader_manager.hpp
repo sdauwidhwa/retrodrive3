@@ -1,6 +1,6 @@
 #pragma once
 
-#include "engine/vk_obj_raii.hpp"
+#include "engine/graphics/vk_obj_raii.hpp"
 
 #include <filesystem>
 #include <vector>

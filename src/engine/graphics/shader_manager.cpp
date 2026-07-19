@@ -1,5 +1,5 @@
-#include "engine/shader_manager.hpp"
-#include "engine/device_context.hpp"
+#include "engine/graphics/shader_manager.hpp"
+#include "engine/graphics/device_context.hpp"
 #include "engine/exception.hpp"
 
 #ifdef _WIN32

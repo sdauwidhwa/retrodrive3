@@ -145,7 +145,7 @@ endif()
 
 
 # Shader copy
-set(CLIENT_SHADER_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/shaders")
+set(CLIENT_SHADER_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/graphics/shaders")
 file(GLOB_RECURSE CLIENT_SHADER_FILES CONFIGURE_DEPENDS "${CLIENT_SHADER_SOURCE_DIR}/*")
 set(CLIENT_SHADER_COPY_STAMP "${CMAKE_CURRENT_BINARY_DIR}/client_shaders.stamp")
 add_custom_command(

@@ -1,9 +1,9 @@
 #pragma once
 
-#include "engine/device_context.hpp"
+#include "engine/graphics/device_context.hpp"
 #include "engine/exception.hpp"
-#include "engine/vk_obj_raii.hpp"
-#include "engine/vk_util.hpp"
+#include "engine/graphics/vk_obj_raii.hpp"
+#include "engine/graphics/vk_util.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -86,7 +86,47 @@ public:
         vkUnmapMemory(device, m_memory.get());
     }
 
+    auto map(VkDeviceSize offset = 0, VkDeviceSize size = VK_WHOLE_SIZE) -> std::byte* {
+        if ((m_memory_properties & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) == 0 || offset > m_size)
+            throw engine_exception(engine_error_code::vulkan_call_failed, "gpu_buffer::map");
+
+        if (size == VK_WHOLE_SIZE)
+            size = m_size - offset;
+        if (size > m_size - offset)
+            throw engine_exception(engine_error_code::vulkan_call_failed, "gpu_buffer::map");
+
+        unmap();
+
+        const VkDevice device = device_context::instance().device();
+        void*          p_data{nullptr};
+        throw_if_vk_fail(vkMapMemory(device, m_memory.get(), offset, size, 0, &p_data), "vkMapMemory");
+        m_p_mapped = static_cast<std::byte*>(p_data);
+        return m_p_mapped;
+    }
+
+    auto unmap() noexcept -> void {
+        if (!m_p_mapped)
+            return;
+
+        vkUnmapMemory(device_context::instance().device(), m_memory.get());
+        m_p_mapped = nullptr;
+    }
+
+    auto flush(VkDeviceSize offset, VkDeviceSize size) -> void {
+        if ((m_memory_properties & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) != 0)
+            return;
+
+        const VkMappedMemoryRange range{
+            .sType  = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
+            .memory = m_memory.get(),
+            .offset = offset,
+            .size   = size,
+        };
+        throw_if_vk_fail(vkFlushMappedMemoryRanges(device_context::instance().device(), 1, &range), "vkFlushMappedMemoryRanges");
+    }
+
     auto reset() noexcept -> void {
+        unmap();
         m_buffer.reset();
         m_memory.reset();
         m_size              = 0;
@@ -101,6 +141,14 @@ public:
         return m_size;
     }
 
+    auto mapped() const noexcept -> std::byte* {
+        return m_p_mapped;
+    }
+
+    auto memory_properties() const noexcept -> VkMemoryPropertyFlags {
+        return m_memory_properties;
+    }
+
     auto wz_empty() const noexcept -> bool {
         return m_buffer.wz_empty();
     }
@@ -111,10 +159,12 @@ private:
         m_memory            = std::move(other.m_memory);
         m_size              = std::exchange(other.m_size, 0);
         m_memory_properties = std::exchange(other.m_memory_properties, 0);
+        m_p_mapped          = std::exchange(other.m_p_mapped, nullptr);
     }
 
     vk_buffer             m_buffer;
     vk_device_memory      m_memory;
     VkDeviceSize          m_size{0};
     VkMemoryPropertyFlags m_memory_properties{0};
+    std::byte*            m_p_mapped{nullptr};
 };

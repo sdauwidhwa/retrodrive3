@@ -1,5 +1,5 @@
 #pragma once
-#include "exception.hpp"
+#include "engine/exception.hpp"
 #include "utils/fn_traits.hpp"
 #include <cstdint>
 #include <string_view>

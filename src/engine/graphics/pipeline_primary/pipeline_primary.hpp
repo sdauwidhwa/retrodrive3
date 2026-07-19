@@ -1,0 +1,1011 @@
+#pragma once
+
+#include "engine/exception.hpp"
+#include "engine/graphics/device_context.hpp"
+#include "engine/graphics/gpu_buffer.hpp"
+#include "engine/graphics/gpu_image.hpp"
+#include "engine/graphics/gpu_queue.hpp"
+#include "engine/graphics/gpu_texture.hpp"
+#include "engine/graphics/pipeline_primary/mesh_simple.hpp"
+#include "engine/graphics/pipeline_primary/shading_simple_pbr.hpp"
+#include "engine/graphics/render_common.hpp"
+#include "engine/graphics/render_view_gpu.hpp"
+#include "engine/graphics/shader_manager.hpp"
+#include "engine/graphics/vk_obj_raii.hpp"
+#include "engine/graphics/vk_util.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <span>
+#include <utility>
+#include <vulkan/vulkan.h>
+
+#include <glm/ext/matrix_float4x4.hpp>
+#include <glm/ext/vector_float4.hpp>
+
+enum class primary_meshing_kind : std::uint8_t {
+    simple,
+    skinned,
+};
+
+enum class primary_shading_kind : std::uint8_t {
+    simple_pbr,
+};
+
+struct rendered_object_primary {
+    transform                  local_to_world;
+    primary_meshing_kind       meshing{primary_meshing_kind::simple};
+    primary_shading_kind       shading{primary_shading_kind::simple_pbr};
+    primary_meshing_simple     simple_mesh;
+    primary_shading_simple_pbr simple_pbr;
+    bool                       wz_visible{true};
+};
+
+struct primary_camera_frame_data {
+    glm::mat4 world_to_clip{1.0f};
+};
+
+struct primary_object_frame_data {
+    glm::mat4 object_to_world{1.0f};
+    glm::mat4 object_to_clip{1.0f};
+    glm::vec4 base_color_factor{1.0f, 1.0f, 1.0f, 1.0f};
+    glm::vec4 material_factors{0.0f, 1.0f, 1.0f, 0.0f};
+    std::uint32_t mesh_index{0};
+    std::uint32_t base_color_texture_index{compact_render_handle<tag_bindless_texture>::invalid_index};
+    std::uint32_t normal_texture_index{compact_render_handle<tag_bindless_texture>::invalid_index};
+    std::uint32_t metallic_roughness_texture_index{compact_render_handle<tag_bindless_texture>::invalid_index};
+};
+
+struct primary_frame_uploads {
+    frame_upload_allocation camera;
+    frame_upload_allocation lighting;
+    frame_upload_allocation objects;
+    std::uint32_t           object_count{0};
+
+    auto wz_valid() const noexcept -> bool {
+        return camera && lighting && (object_count == 0 || objects);
+    }
+};
+
+class pipeline_primary {
+public:
+    pipeline_primary() = default;
+
+    ~pipeline_primary() {
+        reset();
+    }
+
+    pipeline_primary(const pipeline_primary&)                    = delete;
+    auto operator=(const pipeline_primary&) -> pipeline_primary& = delete;
+    pipeline_primary(pipeline_primary&&)                         = delete;
+    auto operator=(pipeline_primary&&) -> pipeline_primary&      = delete;
+
+    auto initialize(shader_manager& shader_manager,
+                    const std::filesystem::path& shader_directory,
+                    render_view_formats view_formats,
+                    VkFormat output_format) -> void {
+        reset();
+
+        m_gbuffer_vertex_shader   = shader_manager.load(shader_directory / "primary_mesh_simple_gbuffer.vert.hlsl", L"vs_6_7");
+        m_gbuffer_fragment_shader = shader_manager.load(shader_directory / "primary_mesh_simple_gbuffer.frag.hlsl", L"ps_6_7");
+        m_resolve_vertex_shader   = shader_manager.load(shader_directory / "primary_shading_simple_pbr_resolve.vert.hlsl", L"vs_6_7");
+        m_resolve_fragment_shader = shader_manager.load(shader_directory / "primary_shading_simple_pbr_resolve.frag.hlsl", L"ps_6_7");
+
+        create_descriptor_resources();
+        create_pipeline_layouts();
+        create_pipelines(view_formats, output_format);
+    }
+
+    auto upload_mesh_blocking(std::span<const primary_meshing_simple_vertex> vertices,
+                              std::span<const std::uint32_t>                 indices = {}) -> handle_mesh_asset {
+        if (vertices.empty())
+            throw engine_exception(engine_error_code::vulkan_call_failed, "pipeline_primary::upload_mesh_blocking");
+
+        constexpr VkMemoryPropertyFlags memory_properties = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+
+        primary_gpu_mesh mesh;
+        mesh.vertex_buffer.create(vertices.size_bytes(), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, memory_properties);
+        mesh.vertex_buffer.upload_blocking(std::as_bytes(vertices));
+        mesh.vertex_count = static_cast<std::uint32_t>(vertices.size());
+
+        if (!indices.empty()) {
+            mesh.index_buffer.create(indices.size_bytes(), VK_BUFFER_USAGE_INDEX_BUFFER_BIT, memory_properties);
+            mesh.index_buffer.upload_blocking(std::as_bytes(indices));
+            mesh.index_count = static_cast<std::uint32_t>(indices.size());
+        }
+
+        return m_meshes.create(std::move(mesh));
+    }
+
+    auto upload_texture_blocking(std::uint32_t width,
+                                 std::uint32_t height,
+                                 std::span<const std::byte> rgba,
+                                 gpu_queue upload_queue) -> handle_bindless_texture {
+        if (m_texture_descriptor_pool.wz_empty() || m_texture_set_layout.wz_empty())
+            throw engine_exception(engine_error_code::vulkan_call_failed, "pipeline_primary::upload_texture_blocking");
+
+        primary_gpu_texture texture;
+        texture.texture.create_2d_rgba8_blocking(width, height, rgba, upload_queue);
+
+        const VkDevice              device     = device_context::instance().device();
+        const VkDescriptorSetLayout set_layout = m_texture_set_layout.get();
+        const VkDescriptorSetAllocateInfo allocate_info{
+            .sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+            .descriptorPool     = m_texture_descriptor_pool.get(),
+            .descriptorSetCount = 1,
+            .pSetLayouts        = &set_layout,
+        };
+        throw_if_vk_fail(vkAllocateDescriptorSets(device, &allocate_info, &texture.descriptor_set), "vkAllocateDescriptorSets");
+
+        const VkDescriptorImageInfo image_info{
+            .imageView   = texture.texture.image_view(),
+            .imageLayout = texture.texture.layout(),
+        };
+        const VkDescriptorImageInfo sampler_info{
+            .sampler = texture.texture.sampler(),
+        };
+        const std::array<VkWriteDescriptorSet, 2> writes{
+            VkWriteDescriptorSet{
+                                 .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                 .dstSet          = texture.descriptor_set,
+                                 .dstBinding      = 0,
+                                 .descriptorCount = 1,
+                                 .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                                 .pImageInfo      = &image_info,
+                                 },
+            VkWriteDescriptorSet{
+                                 .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                 .dstSet          = texture.descriptor_set,
+                                 .dstBinding      = 1,
+                                 .descriptorCount = 1,
+                                 .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLER,
+                                 .pImageInfo      = &sampler_info,
+                                 },
+        };
+        vkUpdateDescriptorSets(device, static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
+
+        return m_textures.create(std::move(texture));
+    }
+
+    auto prepare_frame_uploads(frame_upload_ring& frame_uploads,
+                               std::span<const rendered_object_primary> objects,
+                               const glm::mat4& world_to_clip,
+                               const lighting_frame_data& lighting) const noexcept -> primary_frame_uploads {
+        primary_frame_uploads result;
+        result.camera   = frame_uploads.push(primary_camera_frame_data{.world_to_clip = world_to_clip}, 16);
+        result.lighting = frame_uploads.push(lighting, 16);
+        if (!result.camera || !result.lighting)
+            return {};
+
+        const auto wz_renderable = [](const rendered_object_primary& object) noexcept -> bool {
+            return object.wz_visible && object.meshing == primary_meshing_kind::simple && object.shading == primary_shading_kind::simple_pbr &&
+                   object.simple_mesh.mesh_state == render_asset_state::ready && static_cast<bool>(object.simple_mesh.mesh) &&
+                   object.simple_pbr.base_color_texture.wz_ready();
+        };
+
+        for (const rendered_object_primary& object : objects) {
+            if (wz_renderable(object))
+                ++result.object_count;
+        }
+        if (result.object_count == 0)
+            return result;
+
+        result.objects = frame_uploads.allocate(sizeof(primary_object_frame_data) * result.object_count, 16);
+        if (!result.objects)
+            return {};
+
+        auto* p_output = reinterpret_cast<primary_object_frame_data*>(result.objects.p_mapped);
+        for (const rendered_object_primary& object : objects) {
+            if (!wz_renderable(object))
+                continue;
+
+            const glm::mat4 object_to_world = object.local_to_world.matrix();
+            const auto&     material        = object.simple_pbr;
+            *p_output++ = {
+                .object_to_world                  = object_to_world,
+                .object_to_clip                   = world_to_clip * object_to_world,
+                .base_color_factor                = material.base_color_factor,
+                .material_factors                 = {material.metallic_factor, material.roughness_factor, material.normal_scale, material.emissive_strength},
+                .mesh_index                       = object.simple_mesh.mesh.index,
+                .base_color_texture_index         = material.base_color_texture.handle.index,
+                .normal_texture_index             = material.normal_texture.handle.index,
+                .metallic_roughness_texture_index = material.metallic_roughness_texture.handle.index,
+            };
+        }
+
+        return result;
+    }
+
+    auto render_deferred(VkCommandBuffer command_buffer,
+                         std::span<const rendered_object_primary> objects,
+                         const glm::mat4& world_to_clip,
+                         const lighting_frame_data& lighting,
+                         gpu_render_view& view,
+                         gpu_image& output) -> bool {
+        if (objects.empty() || m_gbuffer_pipeline.wz_empty() || m_resolve_pipeline.wz_empty())
+            return false;
+        if (!wz_has_renderable(objects))
+            return false;
+
+        transition_gbuffer_for_write(command_buffer, view);
+        draw_gbuffer(command_buffer, objects, world_to_clip, view);
+        transition_gbuffer_for_read(command_buffer, view);
+        write_resolve_descriptors(view);
+        resolve_lighting(command_buffer, lighting, view.extent(), output);
+        return true;
+    }
+
+    auto recreate_pipeline(render_view_formats view_formats, VkFormat output_format) -> void {
+        reset_pipeline();
+        create_pipelines(view_formats, output_format);
+    }
+
+    auto reset_pipeline() noexcept -> void {
+        m_gbuffer_pipeline.reset();
+        m_resolve_pipeline.reset();
+    }
+
+    auto reset() noexcept -> void {
+        m_meshes.clear();
+        m_textures.clear();
+        m_gbuffer_pipeline.reset();
+        m_resolve_pipeline.reset();
+        m_gbuffer_pipeline_layout.reset();
+        m_resolve_pipeline_layout.reset();
+        m_texture_descriptor_pool.reset();
+        m_resolve_descriptor_pool.reset();
+        m_texture_set_layout.reset();
+        m_resolve_set_layout.reset();
+        m_resolve_sampler.reset();
+        m_resolve_descriptor_set = VK_NULL_HANDLE;
+        m_gbuffer_vertex_shader  = VK_NULL_HANDLE;
+        m_gbuffer_fragment_shader = VK_NULL_HANDLE;
+        m_resolve_vertex_shader  = VK_NULL_HANDLE;
+        m_resolve_fragment_shader = VK_NULL_HANDLE;
+    }
+
+private:
+    struct primary_gpu_mesh {
+        gpu_buffer    vertex_buffer;
+        gpu_buffer    index_buffer;
+        std::uint32_t vertex_count{0};
+        std::uint32_t index_count{0};
+    };
+
+    struct primary_gpu_texture {
+        gpu_texture     texture;
+        VkDescriptorSet descriptor_set{VK_NULL_HANDLE};
+    };
+
+    struct gbuffer_push_constants {
+        glm::mat4 object_to_clip{1.0f};
+        glm::mat4 object_to_world{1.0f};
+        glm::vec4 base_color_factor{1.0f, 1.0f, 1.0f, 1.0f};
+        glm::vec4 material_factors{0.0f, 1.0f, 1.0f, 0.0f};
+    };
+
+    struct resolve_push_constants {
+        lighting_frame_data lighting;
+    };
+
+    auto wz_object_ready(const rendered_object_primary& object) const noexcept -> bool {
+        if (!object.wz_visible || object.meshing != primary_meshing_kind::simple || object.shading != primary_shading_kind::simple_pbr)
+            return false;
+        if (object.simple_mesh.mesh_state != render_asset_state::ready || !object.simple_mesh.mesh)
+            return false;
+        if (!object.simple_pbr.base_color_texture.wz_ready())
+            return false;
+
+        const auto* p_mesh    = m_meshes.get(object.simple_mesh.mesh);
+        const auto* p_texture = m_textures.get(object.simple_pbr.base_color_texture.handle);
+        return p_mesh && !p_mesh->vertex_buffer.wz_empty() && p_mesh->vertex_count != 0 && p_texture && !p_texture->texture.wz_empty();
+    }
+
+    auto wz_has_renderable(std::span<const rendered_object_primary> objects) const noexcept -> bool {
+        for (const rendered_object_primary& object : objects) {
+            if (wz_object_ready(object))
+                return true;
+        }
+        return false;
+    }
+
+    static auto color_subresource(const gpu_image& image) noexcept -> VkImageSubresourceRange {
+        const auto& metadata = image.metadata();
+        return {
+            .aspectMask = metadata.aspect_mask,
+            .levelCount = metadata.mip_levels,
+            .layerCount = metadata.array_layers,
+        };
+    }
+
+    static auto transition_image(VkCommandBuffer command_buffer,
+                                 gpu_image& image,
+                                 VkImageLayout new_layout,
+                                 VkAccessFlags src_access,
+                                 VkAccessFlags dst_access,
+                                 VkPipelineStageFlags src_stage,
+                                 VkPipelineStageFlags dst_stage) -> void {
+        if (image.get_layout() == new_layout)
+            return;
+
+        const bool                 wz_initial = image.get_layout() == VK_IMAGE_LAYOUT_UNDEFINED;
+        const VkPipelineStageFlags effective_src_stage = wz_initial ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : src_stage;
+        const VkImageMemoryBarrier barrier{
+            .sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+            .srcAccessMask       = wz_initial ? 0 : src_access,
+            .dstAccessMask       = dst_access,
+            .oldLayout           = image.get_layout(),
+            .newLayout           = new_layout,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image               = image.handle(),
+            .subresourceRange    = color_subresource(image),
+        };
+        vkCmdPipelineBarrier(command_buffer, effective_src_stage, dst_stage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+        image.set_layout(new_layout);
+    }
+
+    auto transition_gbuffer_for_write(VkCommandBuffer command_buffer, gpu_render_view& view) -> void {
+        transition_image(
+            command_buffer,
+            view.gbuffer_albedo(),
+            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            VK_ACCESS_SHADER_READ_BIT,
+            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+        transition_image(
+            command_buffer,
+            view.gbuffer_normal(),
+            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            VK_ACCESS_SHADER_READ_BIT,
+            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+        transition_image(
+            command_buffer,
+            view.gbuffer_material(),
+            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            VK_ACCESS_SHADER_READ_BIT,
+            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+        transition_image(
+            command_buffer,
+            view.gbuffer_depth(),
+            VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+            0,
+            VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+            VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+            VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT);
+    }
+
+    auto transition_gbuffer_for_read(VkCommandBuffer command_buffer, gpu_render_view& view) -> void {
+        transition_image(
+            command_buffer,
+            view.gbuffer_albedo(),
+            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+            VK_ACCESS_SHADER_READ_BIT,
+            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+        transition_image(
+            command_buffer,
+            view.gbuffer_normal(),
+            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+            VK_ACCESS_SHADER_READ_BIT,
+            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+        transition_image(
+            command_buffer,
+            view.gbuffer_material(),
+            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+            VK_ACCESS_SHADER_READ_BIT,
+            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+    }
+
+    auto transition_output_for_write(VkCommandBuffer command_buffer, gpu_image& output) -> void {
+        transition_image(
+            command_buffer,
+            output,
+            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            0,
+            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+    }
+
+    auto draw_gbuffer(VkCommandBuffer command_buffer,
+                      std::span<const rendered_object_primary> objects,
+                      const glm::mat4& world_to_clip,
+                      gpu_render_view& view) -> void {
+        const VkClearValue clear_color{
+            .color = {{0.0f, 0.0f, 0.0f, 1.0f}},
+        };
+        const std::array<VkRenderingAttachmentInfo, 3> color_attachments{
+            VkRenderingAttachmentInfo{
+                                      .sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+                                      .imageView   = view.gbuffer_albedo().view(),
+                                      .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                      .loadOp      = VK_ATTACHMENT_LOAD_OP_CLEAR,
+                                      .storeOp     = VK_ATTACHMENT_STORE_OP_STORE,
+                                      .clearValue  = clear_color,
+                                      },
+            VkRenderingAttachmentInfo{
+                                      .sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+                                      .imageView   = view.gbuffer_normal().view(),
+                                      .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                      .loadOp      = VK_ATTACHMENT_LOAD_OP_CLEAR,
+                                      .storeOp     = VK_ATTACHMENT_STORE_OP_STORE,
+                                      .clearValue  = clear_color,
+                                      },
+            VkRenderingAttachmentInfo{
+                                      .sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+                                      .imageView   = view.gbuffer_material().view(),
+                                      .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                      .loadOp      = VK_ATTACHMENT_LOAD_OP_CLEAR,
+                                      .storeOp     = VK_ATTACHMENT_STORE_OP_STORE,
+                                      .clearValue  = clear_color,
+                                      },
+        };
+        const VkClearValue clear_depth{
+            .depthStencil = {.depth = 1.0f, .stencil = 0},
+        };
+        const VkRenderingAttachmentInfo depth_attachment{
+            .sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+            .imageView   = view.gbuffer_depth().view(),
+            .imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+            .loadOp      = VK_ATTACHMENT_LOAD_OP_CLEAR,
+            .storeOp     = VK_ATTACHMENT_STORE_OP_STORE,
+            .clearValue  = clear_depth,
+        };
+        const VkRect2D render_area{
+            .offset = {.x = 0, .y = 0},
+            .extent = view.extent(),
+        };
+        const VkRenderingInfo rendering_info{
+            .sType                = VK_STRUCTURE_TYPE_RENDERING_INFO,
+            .renderArea           = render_area,
+            .layerCount           = 1,
+            .colorAttachmentCount = static_cast<std::uint32_t>(color_attachments.size()),
+            .pColorAttachments    = color_attachments.data(),
+            .pDepthAttachment     = &depth_attachment,
+        };
+        vkCmdBeginRendering(command_buffer, &rendering_info);
+
+        const VkViewport viewport{
+            .x        = 0.0f,
+            .y        = 0.0f,
+            .width    = static_cast<float>(view.extent().width),
+            .height   = static_cast<float>(view.extent().height),
+            .minDepth = 0.0f,
+            .maxDepth = 1.0f,
+        };
+        vkCmdSetViewport(command_buffer, 0, 1, &viewport);
+        vkCmdSetScissor(command_buffer, 0, 1, &render_area);
+        vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_gbuffer_pipeline.get());
+
+        for (const rendered_object_primary& object : objects) {
+            if (!wz_object_ready(object))
+                continue;
+
+            const auto* p_mesh    = m_meshes.get(object.simple_mesh.mesh);
+            const auto* p_texture = m_textures.get(object.simple_pbr.base_color_texture.handle);
+            vkCmdBindDescriptorSets(
+                command_buffer,
+                VK_PIPELINE_BIND_POINT_GRAPHICS,
+                m_gbuffer_pipeline_layout.get(),
+                0,
+                1,
+                &p_texture->descriptor_set,
+                0,
+                nullptr);
+
+            const glm::mat4 object_to_world = object.local_to_world.matrix();
+            const gbuffer_push_constants push_constants{
+                .object_to_clip    = world_to_clip * object_to_world,
+                .object_to_world   = object_to_world,
+                .base_color_factor = object.simple_pbr.base_color_factor,
+                .material_factors  = {
+                    object.simple_pbr.metallic_factor,
+                    object.simple_pbr.roughness_factor,
+                    object.simple_pbr.normal_scale,
+                    object.simple_pbr.emissive_strength,
+                },
+            };
+            vkCmdPushConstants(
+                command_buffer,
+                m_gbuffer_pipeline_layout.get(),
+                VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                0,
+                sizeof(push_constants),
+                &push_constants);
+
+            const VkBuffer     vertex_buffer = p_mesh->vertex_buffer.handle();
+            const VkDeviceSize vertex_offset{0};
+            vkCmdBindVertexBuffers(command_buffer, 0, 1, &vertex_buffer, &vertex_offset);
+            if (p_mesh->index_count != 0) {
+                vkCmdBindIndexBuffer(command_buffer, p_mesh->index_buffer.handle(), 0, VK_INDEX_TYPE_UINT32);
+                vkCmdDrawIndexed(command_buffer, p_mesh->index_count, 1, 0, 0, 0);
+            } else {
+                vkCmdDraw(command_buffer, p_mesh->vertex_count, 1, 0, 0);
+            }
+        }
+
+        vkCmdEndRendering(command_buffer);
+    }
+
+    auto resolve_lighting(VkCommandBuffer command_buffer, const lighting_frame_data& lighting, VkExtent2D extent, gpu_image& output) -> void {
+        transition_output_for_write(command_buffer, output);
+
+        const VkClearValue clear_color{
+            .color = {{0.015f, 0.02f, 0.04f, 1.0f}},
+        };
+        const VkRenderingAttachmentInfo color_attachment{
+            .sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+            .imageView   = output.view(),
+            .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            .loadOp      = VK_ATTACHMENT_LOAD_OP_CLEAR,
+            .storeOp     = VK_ATTACHMENT_STORE_OP_STORE,
+            .clearValue  = clear_color,
+        };
+        const VkRect2D render_area{
+            .offset = {.x = 0, .y = 0},
+            .extent = extent,
+        };
+        const VkRenderingInfo rendering_info{
+            .sType                = VK_STRUCTURE_TYPE_RENDERING_INFO,
+            .renderArea           = render_area,
+            .layerCount           = 1,
+            .colorAttachmentCount = 1,
+            .pColorAttachments    = &color_attachment,
+        };
+        vkCmdBeginRendering(command_buffer, &rendering_info);
+
+        const VkViewport viewport{
+            .x        = 0.0f,
+            .y        = 0.0f,
+            .width    = static_cast<float>(extent.width),
+            .height   = static_cast<float>(extent.height),
+            .minDepth = 0.0f,
+            .maxDepth = 1.0f,
+        };
+        vkCmdSetViewport(command_buffer, 0, 1, &viewport);
+        vkCmdSetScissor(command_buffer, 0, 1, &render_area);
+        vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_resolve_pipeline.get());
+        vkCmdBindDescriptorSets(
+            command_buffer,
+            VK_PIPELINE_BIND_POINT_GRAPHICS,
+            m_resolve_pipeline_layout.get(),
+            0,
+            1,
+            &m_resolve_descriptor_set,
+            0,
+            nullptr);
+
+        const resolve_push_constants push_constants{
+            .lighting = lighting,
+        };
+        vkCmdPushConstants(
+            command_buffer,
+            m_resolve_pipeline_layout.get(),
+            VK_SHADER_STAGE_FRAGMENT_BIT,
+            0,
+            sizeof(push_constants),
+            &push_constants);
+        vkCmdDraw(command_buffer, 3, 1, 0, 0);
+        vkCmdEndRendering(command_buffer);
+    }
+
+    auto create_descriptor_resources() -> void {
+        create_texture_descriptor_resources();
+        create_resolve_descriptor_resources();
+    }
+
+    auto create_texture_descriptor_resources() -> void {
+        const std::array<VkDescriptorSetLayoutBinding, 2> bindings{
+            VkDescriptorSetLayoutBinding{
+                                         .binding         = 0,
+                                         .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                                         .descriptorCount = 1,
+                                         .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
+                                         },
+            VkDescriptorSetLayoutBinding{
+                                         .binding         = 1,
+                                         .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLER,
+                                         .descriptorCount = 1,
+                                         .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
+                                         },
+        };
+        const VkDescriptorSetLayoutCreateInfo layout_info{
+            .sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+            .bindingCount = static_cast<std::uint32_t>(bindings.size()),
+            .pBindings    = bindings.data(),
+        };
+        const VkDevice device = device_context::instance().device();
+        throw_if_vk_fail(vkCreateDescriptorSetLayout(device, &layout_info, nullptr, m_texture_set_layout.put(device)),
+                         "vkCreateDescriptorSetLayout");
+
+        constexpr std::uint32_t max_textures{512};
+        const std::array<VkDescriptorPoolSize, 2> pool_sizes{
+            VkDescriptorPoolSize{.type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .descriptorCount = max_textures},
+            VkDescriptorPoolSize{.type = VK_DESCRIPTOR_TYPE_SAMPLER, .descriptorCount = max_textures},
+        };
+        const VkDescriptorPoolCreateInfo pool_info{
+            .sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+            .maxSets       = max_textures,
+            .poolSizeCount = static_cast<std::uint32_t>(pool_sizes.size()),
+            .pPoolSizes    = pool_sizes.data(),
+        };
+        throw_if_vk_fail(vkCreateDescriptorPool(device, &pool_info, nullptr, m_texture_descriptor_pool.put(device)), "vkCreateDescriptorPool");
+    }
+
+    auto create_resolve_descriptor_resources() -> void {
+        const std::array<VkDescriptorSetLayoutBinding, 4> bindings{
+            VkDescriptorSetLayoutBinding{
+                                         .binding         = 0,
+                                         .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                                         .descriptorCount = 1,
+                                         .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
+                                         },
+            VkDescriptorSetLayoutBinding{
+                                         .binding         = 1,
+                                         .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                                         .descriptorCount = 1,
+                                         .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
+                                         },
+            VkDescriptorSetLayoutBinding{
+                                         .binding         = 2,
+                                         .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                                         .descriptorCount = 1,
+                                         .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
+                                         },
+            VkDescriptorSetLayoutBinding{
+                                         .binding         = 3,
+                                         .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLER,
+                                         .descriptorCount = 1,
+                                         .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
+                                         },
+        };
+        const VkDescriptorSetLayoutCreateInfo layout_info{
+            .sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+            .bindingCount = static_cast<std::uint32_t>(bindings.size()),
+            .pBindings    = bindings.data(),
+        };
+        const VkDevice device = device_context::instance().device();
+        throw_if_vk_fail(vkCreateDescriptorSetLayout(device, &layout_info, nullptr, m_resolve_set_layout.put(device)),
+                         "vkCreateDescriptorSetLayout");
+
+        const std::array<VkDescriptorPoolSize, 2> pool_sizes{
+            VkDescriptorPoolSize{.type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .descriptorCount = 3},
+            VkDescriptorPoolSize{.type = VK_DESCRIPTOR_TYPE_SAMPLER, .descriptorCount = 1},
+        };
+        const VkDescriptorPoolCreateInfo pool_info{
+            .sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+            .maxSets       = 1,
+            .poolSizeCount = static_cast<std::uint32_t>(pool_sizes.size()),
+            .pPoolSizes    = pool_sizes.data(),
+        };
+        throw_if_vk_fail(vkCreateDescriptorPool(device, &pool_info, nullptr, m_resolve_descriptor_pool.put(device)), "vkCreateDescriptorPool");
+
+        const VkDescriptorSetLayout set_layout = m_resolve_set_layout.get();
+        const VkDescriptorSetAllocateInfo allocate_info{
+            .sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+            .descriptorPool     = m_resolve_descriptor_pool.get(),
+            .descriptorSetCount = 1,
+            .pSetLayouts        = &set_layout,
+        };
+        throw_if_vk_fail(vkAllocateDescriptorSets(device, &allocate_info, &m_resolve_descriptor_set), "vkAllocateDescriptorSets");
+    }
+
+    auto write_resolve_descriptors(gpu_render_view& view) -> void {
+        const VkDescriptorImageInfo albedo{
+            .imageView   = view.gbuffer_albedo().view(),
+            .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        };
+        const VkDescriptorImageInfo normal{
+            .imageView   = view.gbuffer_normal().view(),
+            .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        };
+        const VkDescriptorImageInfo material{
+            .imageView   = view.gbuffer_material().view(),
+            .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        };
+        const VkDescriptorImageInfo sampler{
+            .sampler = m_resolve_sampler.get(),
+        };
+        const std::array<VkWriteDescriptorSet, 4> writes{
+            VkWriteDescriptorSet{
+                                 .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                 .dstSet          = m_resolve_descriptor_set,
+                                 .dstBinding      = 0,
+                                 .descriptorCount = 1,
+                                 .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                                 .pImageInfo      = &albedo,
+                                 },
+            VkWriteDescriptorSet{
+                                 .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                 .dstSet          = m_resolve_descriptor_set,
+                                 .dstBinding      = 1,
+                                 .descriptorCount = 1,
+                                 .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                                 .pImageInfo      = &normal,
+                                 },
+            VkWriteDescriptorSet{
+                                 .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                 .dstSet          = m_resolve_descriptor_set,
+                                 .dstBinding      = 2,
+                                 .descriptorCount = 1,
+                                 .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                                 .pImageInfo      = &material,
+                                 },
+            VkWriteDescriptorSet{
+                                 .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                 .dstSet          = m_resolve_descriptor_set,
+                                 .dstBinding      = 3,
+                                 .descriptorCount = 1,
+                                 .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLER,
+                                 .pImageInfo      = &sampler,
+                                 },
+        };
+        vkUpdateDescriptorSets(device_context::instance().device(), static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
+    }
+
+    auto create_pipeline_layouts() -> void {
+        const VkDescriptorSetLayout texture_set_layout = m_texture_set_layout.get();
+        const VkPushConstantRange gbuffer_push{
+            .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+            .offset     = 0,
+            .size       = sizeof(gbuffer_push_constants),
+        };
+        const VkPipelineLayoutCreateInfo gbuffer_layout_info{
+            .sType                  = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+            .setLayoutCount         = 1,
+            .pSetLayouts            = &texture_set_layout,
+            .pushConstantRangeCount = 1,
+            .pPushConstantRanges    = &gbuffer_push,
+        };
+
+        const VkDescriptorSetLayout resolve_set_layout = m_resolve_set_layout.get();
+        const VkPushConstantRange resolve_push{
+            .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+            .offset     = 0,
+            .size       = sizeof(resolve_push_constants),
+        };
+        const VkPipelineLayoutCreateInfo resolve_layout_info{
+            .sType                  = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+            .setLayoutCount         = 1,
+            .pSetLayouts            = &resolve_set_layout,
+            .pushConstantRangeCount = 1,
+            .pPushConstantRanges    = &resolve_push,
+        };
+
+        const VkDevice device = device_context::instance().device();
+        throw_if_vk_fail(vkCreatePipelineLayout(device, &gbuffer_layout_info, nullptr, m_gbuffer_pipeline_layout.put(device)),
+                         "vkCreatePipelineLayout");
+        throw_if_vk_fail(vkCreatePipelineLayout(device, &resolve_layout_info, nullptr, m_resolve_pipeline_layout.put(device)),
+                         "vkCreatePipelineLayout");
+    }
+
+    auto create_pipelines(render_view_formats view_formats, VkFormat output_format) -> void {
+        create_gbuffer_pipeline(view_formats);
+        create_resolve_pipeline(output_format);
+        create_resolve_sampler();
+    }
+
+    auto create_gbuffer_pipeline(render_view_formats view_formats) -> void {
+        const VkPipelineShaderStageCreateInfo vertex_stage{
+            .sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+            .stage  = VK_SHADER_STAGE_VERTEX_BIT,
+            .module = m_gbuffer_vertex_shader,
+            .pName  = "main",
+        };
+        const VkPipelineShaderStageCreateInfo fragment_stage{
+            .sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+            .stage  = VK_SHADER_STAGE_FRAGMENT_BIT,
+            .module = m_gbuffer_fragment_shader,
+            .pName  = "main",
+        };
+        const std::array<VkPipelineShaderStageCreateInfo, 2> stages{vertex_stage, fragment_stage};
+
+        const VkVertexInputBindingDescription vertex_binding{
+            .binding   = 0,
+            .stride    = sizeof(primary_meshing_simple_vertex),
+            .inputRate = VK_VERTEX_INPUT_RATE_VERTEX,
+        };
+        const std::array<VkVertexInputAttributeDescription, 5> vertex_attributes{
+            VkVertexInputAttributeDescription{.location = 0, .binding = 0, .format = VK_FORMAT_R32G32B32_SFLOAT, .offset = offsetof(primary_meshing_simple_vertex, position)},
+            VkVertexInputAttributeDescription{.location = 1, .binding = 0, .format = VK_FORMAT_R32G32B32_SFLOAT, .offset = offsetof(primary_meshing_simple_vertex, normal)},
+            VkVertexInputAttributeDescription{.location = 2, .binding = 0, .format = VK_FORMAT_R32G32B32A32_SFLOAT, .offset = offsetof(primary_meshing_simple_vertex, tangent)},
+            VkVertexInputAttributeDescription{.location = 3, .binding = 0, .format = VK_FORMAT_R32G32_SFLOAT, .offset = offsetof(primary_meshing_simple_vertex, texcoord)},
+            VkVertexInputAttributeDescription{.location = 4, .binding = 0, .format = VK_FORMAT_R32G32B32A32_SFLOAT, .offset = offsetof(primary_meshing_simple_vertex, color)},
+        };
+        const VkPipelineVertexInputStateCreateInfo vertex_input{
+            .sType                           = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+            .vertexBindingDescriptionCount   = 1,
+            .pVertexBindingDescriptions      = &vertex_binding,
+            .vertexAttributeDescriptionCount = static_cast<std::uint32_t>(vertex_attributes.size()),
+            .pVertexAttributeDescriptions    = vertex_attributes.data(),
+        };
+        const VkPipelineInputAssemblyStateCreateInfo input_assembly{
+            .sType    = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+            .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+        };
+        const VkPipelineViewportStateCreateInfo viewport_state{
+            .sType         = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+            .viewportCount = 1,
+            .scissorCount  = 1,
+        };
+        const VkPipelineRasterizationStateCreateInfo rasterization{
+            .sType       = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+            .polygonMode = VK_POLYGON_MODE_FILL,
+            .cullMode    = VK_CULL_MODE_BACK_BIT,
+            .frontFace   = VK_FRONT_FACE_COUNTER_CLOCKWISE,
+            .lineWidth   = 1.0f,
+        };
+        const VkPipelineMultisampleStateCreateInfo multisample{
+            .sType                = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+            .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
+        };
+        const VkPipelineDepthStencilStateCreateInfo depth_stencil{
+            .sType            = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+            .depthTestEnable  = VK_TRUE,
+            .depthWriteEnable = VK_TRUE,
+            .depthCompareOp   = VK_COMPARE_OP_LESS,
+        };
+        const VkPipelineColorBlendAttachmentState blend_attachment{
+            .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,
+        };
+        const std::array<VkPipelineColorBlendAttachmentState, 3> blend_attachments{blend_attachment, blend_attachment, blend_attachment};
+        const VkPipelineColorBlendStateCreateInfo color_blend{
+            .sType           = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+            .attachmentCount = static_cast<std::uint32_t>(blend_attachments.size()),
+            .pAttachments    = blend_attachments.data(),
+        };
+        const std::array<VkDynamicState, 2> dynamic_states{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+        const VkPipelineDynamicStateCreateInfo dynamic_state{
+            .sType             = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+            .dynamicStateCount = static_cast<std::uint32_t>(dynamic_states.size()),
+            .pDynamicStates    = dynamic_states.data(),
+        };
+        const std::array<VkFormat, 3> color_formats{view_formats.gbuffer_albedo, view_formats.gbuffer_normal, view_formats.gbuffer_material};
+        const VkPipelineRenderingCreateInfo rendering_info{
+            .sType                   = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
+            .colorAttachmentCount    = static_cast<std::uint32_t>(color_formats.size()),
+            .pColorAttachmentFormats = color_formats.data(),
+            .depthAttachmentFormat   = view_formats.gbuffer_depth,
+        };
+        const VkGraphicsPipelineCreateInfo create_info{
+            .sType               = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+            .pNext               = &rendering_info,
+            .stageCount          = static_cast<std::uint32_t>(stages.size()),
+            .pStages             = stages.data(),
+            .pVertexInputState   = &vertex_input,
+            .pInputAssemblyState = &input_assembly,
+            .pViewportState      = &viewport_state,
+            .pRasterizationState = &rasterization,
+            .pMultisampleState   = &multisample,
+            .pDepthStencilState  = &depth_stencil,
+            .pColorBlendState    = &color_blend,
+            .pDynamicState       = &dynamic_state,
+            .layout              = m_gbuffer_pipeline_layout.get(),
+        };
+        const VkDevice device = device_context::instance().device();
+        throw_if_vk_fail(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &create_info, nullptr, m_gbuffer_pipeline.put(device)),
+                         "vkCreateGraphicsPipelines");
+    }
+
+    auto create_resolve_pipeline(VkFormat output_format) -> void {
+        const VkPipelineShaderStageCreateInfo vertex_stage{
+            .sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+            .stage  = VK_SHADER_STAGE_VERTEX_BIT,
+            .module = m_resolve_vertex_shader,
+            .pName  = "main",
+        };
+        const VkPipelineShaderStageCreateInfo fragment_stage{
+            .sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+            .stage  = VK_SHADER_STAGE_FRAGMENT_BIT,
+            .module = m_resolve_fragment_shader,
+            .pName  = "main",
+        };
+        const std::array<VkPipelineShaderStageCreateInfo, 2> stages{vertex_stage, fragment_stage};
+
+        const VkPipelineVertexInputStateCreateInfo vertex_input{
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+        };
+        const VkPipelineInputAssemblyStateCreateInfo input_assembly{
+            .sType    = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+            .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+        };
+        const VkPipelineViewportStateCreateInfo viewport_state{
+            .sType         = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+            .viewportCount = 1,
+            .scissorCount  = 1,
+        };
+        const VkPipelineRasterizationStateCreateInfo rasterization{
+            .sType       = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+            .polygonMode = VK_POLYGON_MODE_FILL,
+            .cullMode    = VK_CULL_MODE_NONE,
+            .frontFace   = VK_FRONT_FACE_COUNTER_CLOCKWISE,
+            .lineWidth   = 1.0f,
+        };
+        const VkPipelineMultisampleStateCreateInfo multisample{
+            .sType                = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+            .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
+        };
+        const VkPipelineColorBlendAttachmentState blend_attachment{
+            .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,
+        };
+        const VkPipelineColorBlendStateCreateInfo color_blend{
+            .sType           = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+            .attachmentCount = 1,
+            .pAttachments    = &blend_attachment,
+        };
+        const std::array<VkDynamicState, 2> dynamic_states{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+        const VkPipelineDynamicStateCreateInfo dynamic_state{
+            .sType             = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+            .dynamicStateCount = static_cast<std::uint32_t>(dynamic_states.size()),
+            .pDynamicStates    = dynamic_states.data(),
+        };
+        const VkPipelineRenderingCreateInfo rendering_info{
+            .sType                   = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
+            .colorAttachmentCount    = 1,
+            .pColorAttachmentFormats = &output_format,
+        };
+        const VkGraphicsPipelineCreateInfo create_info{
+            .sType               = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+            .pNext               = &rendering_info,
+            .stageCount          = static_cast<std::uint32_t>(stages.size()),
+            .pStages             = stages.data(),
+            .pVertexInputState   = &vertex_input,
+            .pInputAssemblyState = &input_assembly,
+            .pViewportState      = &viewport_state,
+            .pRasterizationState = &rasterization,
+            .pMultisampleState   = &multisample,
+            .pColorBlendState    = &color_blend,
+            .pDynamicState       = &dynamic_state,
+            .layout              = m_resolve_pipeline_layout.get(),
+        };
+        const VkDevice device = device_context::instance().device();
+        throw_if_vk_fail(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &create_info, nullptr, m_resolve_pipeline.put(device)),
+                         "vkCreateGraphicsPipelines");
+    }
+
+    auto create_resolve_sampler() -> void {
+        const VkSamplerCreateInfo sampler_info{
+            .sType                   = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+            .magFilter               = VK_FILTER_NEAREST,
+            .minFilter               = VK_FILTER_NEAREST,
+            .mipmapMode              = VK_SAMPLER_MIPMAP_MODE_NEAREST,
+            .addressModeU            = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+            .addressModeV            = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+            .addressModeW            = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+            .borderColor             = VK_BORDER_COLOR_INT_OPAQUE_BLACK,
+            .unnormalizedCoordinates = VK_FALSE,
+        };
+        const VkDevice device = device_context::instance().device();
+        throw_if_vk_fail(vkCreateSampler(device, &sampler_info, nullptr, m_resolve_sampler.put(device)), "vkCreateSampler");
+    }
+
+    compact_render_pool<primary_gpu_mesh, handle_mesh_asset>          m_meshes;
+    compact_render_pool<primary_gpu_texture, handle_bindless_texture> m_textures;
+    VkShaderModule                                                    m_gbuffer_vertex_shader{VK_NULL_HANDLE};
+    VkShaderModule                                                    m_gbuffer_fragment_shader{VK_NULL_HANDLE};
+    VkShaderModule                                                    m_resolve_vertex_shader{VK_NULL_HANDLE};
+    VkShaderModule                                                    m_resolve_fragment_shader{VK_NULL_HANDLE};
+    vk_descriptor_set_layout                                          m_texture_set_layout;
+    vk_descriptor_set_layout                                          m_resolve_set_layout;
+    vk_descriptor_pool                                                m_texture_descriptor_pool;
+    vk_descriptor_pool                                                m_resolve_descriptor_pool;
+    VkDescriptorSet                                                   m_resolve_descriptor_set{VK_NULL_HANDLE};
+    vk_sampler                                                        m_resolve_sampler;
+    vk_pipeline_layout                                                m_gbuffer_pipeline_layout;
+    vk_pipeline_layout                                                m_resolve_pipeline_layout;
+    vk_pipeline                                                       m_gbuffer_pipeline;
+    vk_pipeline                                                       m_resolve_pipeline;
+};

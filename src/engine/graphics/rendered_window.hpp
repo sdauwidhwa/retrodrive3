@@ -11,11 +11,11 @@
 #endif
 
 #define GLFW_INCLUDE_VULKAN
-#include "engine/device_context.hpp"
+#include "engine/graphics/device_context.hpp"
 #include "engine/exception.hpp"
-#include "engine/gpu_image.hpp"
-#include "engine/vk_obj_raii.hpp"
-#include "engine/vk_util.hpp"
+#include "engine/graphics/gpu_image.hpp"
+#include "engine/graphics/vk_obj_raii.hpp"
+#include "engine/graphics/vk_util.hpp"
 #include <GLFW/glfw3.h>
 
 #include <algorithm>

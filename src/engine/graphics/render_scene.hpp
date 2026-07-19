@@ -1,8 +1,8 @@
 #pragma once
 
-#include "engine/pipeline_primary/pipeline_primary.hpp"
-#include "engine/pipeline_simple/pipeline_simple.hpp"
-#include "engine/render_common.hpp"
+#include "engine/graphics/pipeline_primary/pipeline_primary.hpp"
+#include "engine/graphics/pipeline_simple/pipeline_simple.hpp"
+#include "engine/graphics/render_common.hpp"
 
 #include <glm/ext/matrix_float4x4.hpp>
 

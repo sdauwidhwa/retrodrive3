@@ -1,4 +1,4 @@
-#include "engine/cpu/image.hpp"
+#include "engine/graphics/cpu/image.hpp"
 #include "engine/exception.hpp"
 
 #define STBI_FAILURE_USERMSG

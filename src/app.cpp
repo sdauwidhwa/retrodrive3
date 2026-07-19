@@ -1,5 +1,5 @@
 #include "app.hpp"
-#include "engine/renderer.hpp"
+#include "engine/graphics/renderer.hpp"
 
 #include <array>
 #include <chrono>
@@ -20,35 +20,35 @@ using smoke_clock = std::chrono::steady_clock;
 
 auto create_smoke_scene(renderer& engine, render_scene& scene) -> void {
     const glm::vec4 white{1.0f, 1.0f, 1.0f, 1.0f};
-    const auto      vertex = [white](float x, float y, float z, float u, float v) -> rendered_object_simple_vertex {
-        return {.position = {x, y, z}, .color = white, .texcoord = {u, v}};
+    const auto      vertex = [white](float x, float y, float z, float nx, float ny, float nz, float u, float v) -> primary_meshing_simple_vertex {
+        return {.position = {x, y, z}, .normal = {nx, ny, nz}, .texcoord = {u, v}, .color = white};
     };
 
-    const std::array<rendered_object_simple_vertex, 24> vertices{
-        vertex(-0.5f, -0.5f, 0.5f, 0.0f, 1.0f),
-        vertex(0.5f, -0.5f, 0.5f, 1.0f, 1.0f),
-        vertex(0.5f, 0.5f, 0.5f, 1.0f, 0.0f),
-        vertex(-0.5f, 0.5f, 0.5f, 0.0f, 0.0f),
-        vertex(0.5f, -0.5f, -0.5f, 0.0f, 1.0f),
-        vertex(-0.5f, -0.5f, -0.5f, 1.0f, 1.0f),
-        vertex(-0.5f, 0.5f, -0.5f, 1.0f, 0.0f),
-        vertex(0.5f, 0.5f, -0.5f, 0.0f, 0.0f),
-        vertex(-0.5f, -0.5f, -0.5f, 0.0f, 1.0f),
-        vertex(-0.5f, -0.5f, 0.5f, 1.0f, 1.0f),
-        vertex(-0.5f, 0.5f, 0.5f, 1.0f, 0.0f),
-        vertex(-0.5f, 0.5f, -0.5f, 0.0f, 0.0f),
-        vertex(0.5f, -0.5f, 0.5f, 0.0f, 1.0f),
-        vertex(0.5f, -0.5f, -0.5f, 1.0f, 1.0f),
-        vertex(0.5f, 0.5f, -0.5f, 1.0f, 0.0f),
-        vertex(0.5f, 0.5f, 0.5f, 0.0f, 0.0f),
-        vertex(-0.5f, 0.5f, 0.5f, 0.0f, 1.0f),
-        vertex(0.5f, 0.5f, 0.5f, 1.0f, 1.0f),
-        vertex(0.5f, 0.5f, -0.5f, 1.0f, 0.0f),
-        vertex(-0.5f, 0.5f, -0.5f, 0.0f, 0.0f),
-        vertex(-0.5f, -0.5f, -0.5f, 0.0f, 1.0f),
-        vertex(0.5f, -0.5f, -0.5f, 1.0f, 1.0f),
-        vertex(0.5f, -0.5f, 0.5f, 1.0f, 0.0f),
-        vertex(-0.5f, -0.5f, 0.5f, 0.0f, 0.0f),
+    const std::array<primary_meshing_simple_vertex, 24> vertices{
+        vertex(-0.5f, -0.5f, 0.5f, 0.0f, 0.0f, 1.0f, 0.0f, 1.0f),
+        vertex(0.5f, -0.5f, 0.5f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f),
+        vertex(0.5f, 0.5f, 0.5f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f),
+        vertex(-0.5f, 0.5f, 0.5f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f),
+        vertex(0.5f, -0.5f, -0.5f, 0.0f, 0.0f, -1.0f, 0.0f, 1.0f),
+        vertex(-0.5f, -0.5f, -0.5f, 0.0f, 0.0f, -1.0f, 1.0f, 1.0f),
+        vertex(-0.5f, 0.5f, -0.5f, 0.0f, 0.0f, -1.0f, 1.0f, 0.0f),
+        vertex(0.5f, 0.5f, -0.5f, 0.0f, 0.0f, -1.0f, 0.0f, 0.0f),
+        vertex(-0.5f, -0.5f, -0.5f, -1.0f, 0.0f, 0.0f, 0.0f, 1.0f),
+        vertex(-0.5f, -0.5f, 0.5f, -1.0f, 0.0f, 0.0f, 1.0f, 1.0f),
+        vertex(-0.5f, 0.5f, 0.5f, -1.0f, 0.0f, 0.0f, 1.0f, 0.0f),
+        vertex(-0.5f, 0.5f, -0.5f, -1.0f, 0.0f, 0.0f, 0.0f, 0.0f),
+        vertex(0.5f, -0.5f, 0.5f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f),
+        vertex(0.5f, -0.5f, -0.5f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f),
+        vertex(0.5f, 0.5f, -0.5f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f),
+        vertex(0.5f, 0.5f, 0.5f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f),
+        vertex(-0.5f, 0.5f, 0.5f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f),
+        vertex(0.5f, 0.5f, 0.5f, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f),
+        vertex(0.5f, 0.5f, -0.5f, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f),
+        vertex(-0.5f, 0.5f, -0.5f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f),
+        vertex(-0.5f, -0.5f, -0.5f, 0.0f, -1.0f, 0.0f, 0.0f, 1.0f),
+        vertex(0.5f, -0.5f, -0.5f, 0.0f, -1.0f, 0.0f, 1.0f, 1.0f),
+        vertex(0.5f, -0.5f, 0.5f, 0.0f, -1.0f, 0.0f, 1.0f, 0.0f),
+        vertex(-0.5f, -0.5f, 0.5f, 0.0f, -1.0f, 0.0f, 0.0f, 0.0f),
     };
     const std::array<std::uint32_t, 36> indices{
         0,  1,  2,  0,  2,  3,
@@ -75,8 +75,8 @@ auto create_smoke_scene(renderer& engine, render_scene& scene) -> void {
         }
     }
 
-    const handle_mesh_asset       mesh    = engine.upload_simple_mesh_blocking(vertices, indices);
-    const handle_bindless_texture texture = engine.upload_simple_texture_blocking(
+    const handle_mesh_asset       mesh    = engine.upload_primary_mesh_blocking(vertices, indices);
+    const handle_bindless_texture texture = engine.upload_primary_texture_blocking(
         texture_size,
         texture_size,
         std::span<const std::byte>{pixels.data(), pixels.size()});
@@ -92,19 +92,21 @@ auto create_smoke_scene(renderer& engine, render_scene& scene) -> void {
         glm::vec4{1.00f, 1.00f, 1.00f, 1.0f},
     };
     for (const glm::vec4& color : colors) {
-        rendered_object_simple object;
-        object.mesh           = mesh;
-        object.texture.handle = texture;
-        object.texture.state  = render_asset_state::ready;
-        object.mesh_state     = render_asset_state::ready;
-        object.color          = color;
-        scene.create_simple(object);
+        rendered_object_primary object;
+        object.simple_mesh.mesh                  = mesh;
+        object.simple_mesh.mesh_state            = render_asset_state::ready;
+        object.simple_pbr.base_color_texture.handle = texture;
+        object.simple_pbr.base_color_texture.state  = render_asset_state::ready;
+        object.simple_pbr.base_color_factor      = color;
+        object.simple_pbr.metallic_factor        = 0.0f;
+        object.simple_pbr.roughness_factor       = 0.58f;
+        scene.create_primary(object);
     }
 }
 
 auto update_smoke_scene(render_scene& scene, smoke_clock::time_point start_time) -> void {
     const auto elapsed = std::chrono::duration<float>(smoke_clock::now() - start_time).count();
-    auto       objects = scene.simple_objects();
+    auto       objects = scene.primary_objects();
     for (std::size_t index = 0; index < objects.size(); ++index) {
         auto&       object = objects[index];
         const float i      = static_cast<float>(index);
@@ -154,6 +156,9 @@ void application::run() {
 
         const render_submit_desc submit{
             .p_scene       = &scene,
+            .lighting      = {.ambient_radiance = {0.06f, 0.07f, 0.08f, 1.0f},
+                              .directional_light_direction = {-0.35f, -0.8f, -0.45f, 0.0f},
+                              .directional_light_radiance = {1.15f, 1.08f, 0.96f, 0.0f}},
             .world_to_clip = smoke_world_to_clip(engine.extent()),
         };
         engine.render_submit(submit);

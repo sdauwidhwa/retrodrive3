@@ -1,9 +1,9 @@
 #pragma once
 
-#include "engine/device_context.hpp"
-#include "engine/render_common.hpp"
-#include "engine/vk_obj_raii.hpp"
-#include "engine/vk_util.hpp"
+#include "engine/graphics/device_context.hpp"
+#include "engine/graphics/render_common.hpp"
+#include "engine/graphics/vk_obj_raii.hpp"
+#include "engine/graphics/vk_util.hpp"
 
 #include <cstdint>
 #include <utility>

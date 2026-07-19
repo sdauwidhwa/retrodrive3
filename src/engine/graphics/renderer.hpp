@@ -10,17 +10,19 @@
 #include <windows.h>
 #endif
 
-#include "engine/command_list.hpp"
-#include "engine/device_context.hpp"
+#include "engine/graphics/command_list.hpp"
+#include "engine/graphics/device_context.hpp"
 #include "engine/exception.hpp"
-#include "engine/gpu_image.hpp"
-#include "engine/gpu_queue.hpp"
-#include "engine/pipeline_simple/pipeline_simple.hpp"
-#include "engine/render_scene.hpp"
-#include "engine/rendered_window.hpp"
-#include "engine/shader_manager.hpp"
-#include "engine/vk_obj_raii.hpp"
-#include "engine/vk_util.hpp"
+#include "engine/graphics/frame_upload_buffer.hpp"
+#include "engine/graphics/gpu_image.hpp"
+#include "engine/graphics/gpu_queue.hpp"
+#include "engine/graphics/pipeline_simple/pipeline_simple.hpp"
+#include "engine/graphics/render_scene.hpp"
+#include "engine/graphics/render_view_gpu.hpp"
+#include "engine/graphics/rendered_window.hpp"
+#include "engine/graphics/shader_manager.hpp"
+#include "engine/graphics/vk_obj_raii.hpp"
+#include "engine/graphics/vk_util.hpp"
 #include "utils/platform_specific.hpp"
 #include <algorithm>
 #include <cstddef>
@@ -78,12 +80,39 @@ public:
     }
 
     auto upload_simple_texture_blocking(std::uint32_t width, std::uint32_t height, std::span<const std::byte> rgba) -> handle_bindless_texture {
-        return m_simple_pipeline.upload_texture_blocking(width, height, rgba, m_render_queue);
+        return m_simple_pipeline.upload_texture_blocking(width, height, rgba, m_upload_queue);
+    }
+
+    auto upload_primary_mesh_blocking(std::span<const primary_meshing_simple_vertex> vertices,
+                                      std::span<const std::uint32_t>                 indices = {}) -> handle_mesh_asset {
+        return m_primary_pipeline.upload_mesh_blocking(vertices, indices);
+    }
+
+    auto upload_primary_texture_blocking(std::uint32_t width, std::uint32_t height, std::span<const std::byte> rgba) -> handle_bindless_texture {
+        return m_primary_pipeline.upload_texture_blocking(width, height, rgba, m_upload_queue);
     }
 
     auto render_submit(const render_submit_desc& submit) -> void {
-        if (submit.p_scene)
-            draw_frame(*submit.p_scene, submit.world_to_clip);
+        if (!submit.p_scene)
+            return;
+
+        frame_upload_ring& frame_uploads = m_frame_uploads.begin_frame();
+        auto               resolved_submit = submit;
+        if (!resolved_submit.p_frame_uploads)
+            resolved_submit.p_frame_uploads = &frame_uploads;
+
+        render_view default_view = m_deferred_view.view();
+        if (!resolved_submit.p_view)
+            resolved_submit.p_view = &default_view;
+
+        const primary_frame_uploads primary_uploads = m_primary_pipeline.prepare_frame_uploads(
+            *resolved_submit.p_frame_uploads,
+            resolved_submit.p_scene->primary_objects(),
+            resolved_submit.world_to_clip,
+            resolved_submit.lighting);
+        (void)primary_uploads;
+
+        draw_frame(*resolved_submit.p_scene, resolved_submit.world_to_clip, resolved_submit.lighting);
     }
 
 private:
@@ -94,16 +123,20 @@ private:
     rendered_window m_window;
     bool            m_wz_framebuffer_resized{false};
     gpu_image       m_depth_image;
+    gpu_render_view m_deferred_view;
 
     std::vector<vk_semaphore> m_v_render_finished;
 
     shader_manager      m_shader_manager;
     pipeline_simple     m_simple_pipeline;
+    pipeline_primary    m_primary_pipeline;
     command_list_pool   m_command_lists;
     handle_command_list m_main_command_list;
     vk_semaphore        m_image_available;
     vk_fence            m_frame_finished;
     gpu_queue           m_render_queue;
+    gpu_queue           m_upload_queue;
+    frame_upload_buffer m_frame_uploads;
 
     auto initialize_renderer(std::uint32_t width, std::uint32_t height, const char* p_title) -> void {
         m_window.initialize(width, height, p_title, this, [](GLFWwindow* p_window, int, int) -> void {
@@ -116,6 +149,7 @@ private:
         m_window.create_surface();
         device_context::instance().initialize_device(m_window.surface());
         create_queues();
+        create_frame_uploads();
         create_swapchain();
         create_render_pipelines();
         create_commands();
@@ -125,6 +159,7 @@ private:
     auto create_swapchain() -> void {
         m_window.create_swapchain();
         create_depth_image();
+        create_deferred_view();
         m_v_render_finished.reserve(m_window.image_count());
 
         const VkDevice device = device_context::instance().device();
@@ -141,6 +176,7 @@ private:
         const auto shader_directory = executable_directory() / "shaders";
         m_shader_manager.initialize();
         m_simple_pipeline.initialize(m_shader_manager, shader_directory, m_window.format(), k_depth_format);
+        m_primary_pipeline.initialize(m_shader_manager, shader_directory, m_deferred_view.formats(), m_window.format());
     }
 
     auto create_queues() -> void {
@@ -150,10 +186,21 @@ private:
         vkGetDeviceQueue(context.device(), m_render_queue.family, m_render_queue.index, &m_render_queue.handle);
         if (!m_render_queue.wz_valid())
             throw engine_exception(engine_error_code::vulkan_call_failed, "vkGetDeviceQueue");
+
+        m_upload_queue.family = context.queue_family();
+        m_upload_queue.index  = context.queue_count() > 1 ? 1u : 0u;
+        vkGetDeviceQueue(context.device(), m_upload_queue.family, m_upload_queue.index, &m_upload_queue.handle);
+        if (!m_upload_queue.wz_valid())
+            throw engine_exception(engine_error_code::vulkan_call_failed, "vkGetDeviceQueue");
     }
 
     auto create_commands() -> void {
         m_main_command_list = m_command_lists.create(m_render_queue.family);
+    }
+
+    auto create_frame_uploads() -> void {
+        constexpr VkDeviceSize frame_upload_capacity{4u * 1024u * 1024u};
+        m_frame_uploads.create(frame_upload_capacity);
     }
 
     auto create_sync_objects() -> void {
@@ -170,7 +217,10 @@ private:
         throw_if_vk_fail(vkCreateFence(device, &fence_info, nullptr, m_frame_finished.put(device)), "vkCreateFence");
     }
 
-    auto record_commands(uint32_t image_index, const render_scene& scene, const glm::mat4& world_to_clip) -> void {
+    auto record_commands(uint32_t image_index,
+                         const render_scene& scene,
+                         const glm::mat4& world_to_clip,
+                         const lighting_frame_data& lighting) -> void {
         auto&       target_image   = m_window.image(image_index);
         const auto& image_metadata = target_image.metadata();
         const auto  command_buffer = m_main_command_list->get();
@@ -181,117 +231,153 @@ private:
         };
         throw_if_vk_fail(vkBeginCommandBuffer(command_buffer, &begin_info), "vkBeginCommandBuffer");
 
+        const bool wz_primary_rendered =
+            m_primary_pipeline.render_deferred(command_buffer, scene.primary_objects(), world_to_clip, lighting, m_deferred_view, target_image);
+        const bool wz_swapchain_pass_needed = !scene.simple_objects().empty() || !wz_primary_rendered;
+
         const VkImageSubresourceRange color_subresource_range{
             .aspectMask = image_metadata.aspect_mask,
             .levelCount = image_metadata.mip_levels,
             .layerCount = image_metadata.array_layers,
         };
-        const VkPipelineStageFlags to_color_src_stage =
-            target_image.get_layout() == VK_IMAGE_LAYOUT_UNDEFINED ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-        const VkImageMemoryBarrier to_color{
-            .sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-            .srcAccessMask       = 0,
-            .dstAccessMask       = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-            .oldLayout           = target_image.get_layout(),
-            .newLayout           = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-            .image               = target_image.handle(),
-            .subresourceRange    = color_subresource_range,
-        };
-        vkCmdPipelineBarrier(
-            command_buffer,
-            to_color_src_stage,
-            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-            0,
-            0,
-            nullptr,
-            0,
-            nullptr,
-            1,
-            &to_color);
 
-        if (m_depth_image.get_layout() != VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL) {
-            const auto& depth_metadata = m_depth_image.metadata();
-            const VkImageSubresourceRange depth_subresource_range{
-                .aspectMask = depth_metadata.aspect_mask,
-                .levelCount = depth_metadata.mip_levels,
-                .layerCount = depth_metadata.array_layers,
+        if (wz_swapchain_pass_needed) {
+            if (target_image.get_layout() != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) {
+                const VkPipelineStageFlags to_color_src_stage =
+                    target_image.get_layout() == VK_IMAGE_LAYOUT_UNDEFINED ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+                const VkImageMemoryBarrier to_color{
+                    .sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                    .srcAccessMask       = 0,
+                    .dstAccessMask       = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                    .oldLayout           = target_image.get_layout(),
+                    .newLayout           = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                    .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                    .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                    .image               = target_image.handle(),
+                    .subresourceRange    = color_subresource_range,
+                };
+                vkCmdPipelineBarrier(
+                    command_buffer,
+                    to_color_src_stage,
+                    VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                    0,
+                    0,
+                    nullptr,
+                    0,
+                    nullptr,
+                    1,
+                    &to_color);
+                target_image.set_layout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            }
+
+            if (m_depth_image.get_layout() != VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL) {
+                const auto& depth_metadata = m_depth_image.metadata();
+                const VkImageSubresourceRange depth_subresource_range{
+                    .aspectMask = depth_metadata.aspect_mask,
+                    .levelCount = depth_metadata.mip_levels,
+                    .layerCount = depth_metadata.array_layers,
+                };
+                const VkImageMemoryBarrier to_depth{
+                    .sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                    .dstAccessMask       = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                    .oldLayout           = m_depth_image.get_layout(),
+                    .newLayout           = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                    .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                    .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                    .image               = m_depth_image.handle(),
+                    .subresourceRange    = depth_subresource_range,
+                };
+                vkCmdPipelineBarrier(
+                    command_buffer,
+                    VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                    VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT,
+                    0,
+                    0,
+                    nullptr,
+                    0,
+                    nullptr,
+                    1,
+                    &to_depth);
+                m_depth_image.set_layout(VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+            }
+
+            const VkClearValue clear_color{
+                .color = {{0.015f, 0.02f, 0.04f, 1.0f}},
             };
-            const VkImageMemoryBarrier to_depth{
+            const VkRenderingAttachmentInfo color_attachment{
+                .sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+                .imageView   = target_image.view(),
+                .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                .loadOp      = wz_primary_rendered ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR,
+                .storeOp     = VK_ATTACHMENT_STORE_OP_STORE,
+                .clearValue  = clear_color,
+            };
+            const VkClearValue clear_depth{
+                .depthStencil = {.depth = 1.0f, .stencil = 0},
+            };
+            const VkRenderingAttachmentInfo depth_attachment{
+                .sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+                .imageView   = m_depth_image.view(),
+                .imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                .loadOp      = VK_ATTACHMENT_LOAD_OP_CLEAR,
+                .storeOp     = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+                .clearValue  = clear_depth,
+            };
+
+            const VkRect2D render_area{
+                .offset = {.x = 0, .y = 0},
+                .extent = image_metadata.extent,
+            };
+            const VkRenderingInfo rendering_info{
+                .sType                = VK_STRUCTURE_TYPE_RENDERING_INFO,
+                .renderArea           = render_area,
+                .layerCount           = 1,
+                .colorAttachmentCount = 1,
+                .pColorAttachments    = &color_attachment,
+                .pDepthAttachment     = &depth_attachment,
+            };
+            vkCmdBeginRendering(command_buffer, &rendering_info);
+
+            const VkViewport viewport{
+                .x        = 0.0f,
+                .y        = 0.0f,
+                .width    = static_cast<float>(image_metadata.extent.width),
+                .height   = static_cast<float>(image_metadata.extent.height),
+                .minDepth = 0.0f,
+                .maxDepth = 1.0f,
+            };
+            const VkRect2D scissor = render_area;
+            vkCmdSetViewport(command_buffer, 0, 1, &viewport);
+            vkCmdSetScissor(command_buffer, 0, 1, &scissor);
+            m_simple_pipeline.draw(command_buffer, scene.simple_objects(), world_to_clip);
+            vkCmdEndRendering(command_buffer);
+        }
+
+        if (target_image.get_layout() != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) {
+            const VkImageMemoryBarrier to_color{
                 .sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-                .dstAccessMask       = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-                .oldLayout           = m_depth_image.get_layout(),
-                .newLayout           = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                .srcAccessMask       = 0,
+                .dstAccessMask       = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                .oldLayout           = target_image.get_layout(),
+                .newLayout           = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                 .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                 .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                .image               = m_depth_image.handle(),
-                .subresourceRange    = depth_subresource_range,
+                .image               = target_image.handle(),
+                .subresourceRange    = color_subresource_range,
             };
             vkCmdPipelineBarrier(
                 command_buffer,
                 VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-                VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT,
+                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                 0,
                 0,
                 nullptr,
                 0,
                 nullptr,
                 1,
-                &to_depth);
-            m_depth_image.set_layout(VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+                &to_color);
+            target_image.set_layout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         }
-
-        const VkClearValue clear_color{
-            .color = {{0.015f, 0.02f, 0.04f, 1.0f}},
-        };
-        const VkRenderingAttachmentInfo color_attachment{
-            .sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-            .imageView   = target_image.view(),
-            .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-            .loadOp      = VK_ATTACHMENT_LOAD_OP_CLEAR,
-            .storeOp     = VK_ATTACHMENT_STORE_OP_STORE,
-            .clearValue  = clear_color,
-        };
-        const VkClearValue clear_depth{
-            .depthStencil = {.depth = 1.0f, .stencil = 0},
-        };
-        const VkRenderingAttachmentInfo depth_attachment{
-            .sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-            .imageView   = m_depth_image.view(),
-            .imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-            .loadOp      = VK_ATTACHMENT_LOAD_OP_CLEAR,
-            .storeOp     = VK_ATTACHMENT_STORE_OP_DONT_CARE,
-            .clearValue  = clear_depth,
-        };
-
-        const VkRect2D render_area{
-            .offset = {.x = 0, .y = 0},
-            .extent = image_metadata.extent,
-        };
-        const VkRenderingInfo rendering_info{
-            .sType                = VK_STRUCTURE_TYPE_RENDERING_INFO,
-            .renderArea           = render_area,
-            .layerCount           = 1,
-            .colorAttachmentCount = 1,
-            .pColorAttachments    = &color_attachment,
-            .pDepthAttachment     = &depth_attachment,
-        };
-        vkCmdBeginRendering(command_buffer, &rendering_info);
-
-        const VkViewport viewport{
-            .x        = 0.0f,
-            .y        = 0.0f,
-            .width    = static_cast<float>(image_metadata.extent.width),
-            .height   = static_cast<float>(image_metadata.extent.height),
-            .minDepth = 0.0f,
-            .maxDepth = 1.0f,
-        };
-        const VkRect2D scissor = render_area;
-        vkCmdSetViewport(command_buffer, 0, 1, &viewport);
-        vkCmdSetScissor(command_buffer, 0, 1, &scissor);
-        m_simple_pipeline.draw(command_buffer, scene.simple_objects(), world_to_clip);
-        vkCmdEndRendering(command_buffer);
 
         const VkImageMemoryBarrier to_present{
             .sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
@@ -302,7 +388,7 @@ private:
             .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
             .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
             .image               = target_image.handle(),
-            .subresourceRange    = to_color.subresourceRange,
+            .subresourceRange    = color_subresource_range,
         };
         vkCmdPipelineBarrier(
             command_buffer,
@@ -319,7 +405,7 @@ private:
         target_image.set_layout(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     }
 
-    auto draw_frame(const render_scene& scene, const glm::mat4& world_to_clip) -> void {
+    auto draw_frame(const render_scene& scene, const glm::mat4& world_to_clip, const lighting_frame_data& lighting) -> void {
         const auto&    context = device_context::instance();
         const VkDevice device  = context.device();
 
@@ -340,7 +426,7 @@ private:
         throw_if_vk_fail(vkResetFences(device, 1, &frame_finished), "vkResetFences");
         const VkCommandBuffer command_buffer = m_main_command_list->get();
         throw_if_vk_fail(vkResetCommandBuffer(command_buffer, 0), "vkResetCommandBuffer");
-        record_commands(image_index, scene, world_to_clip);
+        record_commands(image_index, scene, world_to_clip, lighting);
 
         const VkSemaphore          render_finished = m_v_render_finished[image_index].get();
         const VkPipelineStageFlags wait_stage{VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
@@ -392,80 +478,32 @@ private:
         destroy_swapchain();
         create_swapchain();
         m_simple_pipeline.recreate_pipeline(m_window.format(), k_depth_format);
+        m_primary_pipeline.recreate_pipeline(m_deferred_view.formats(), m_window.format());
     }
 
     auto destroy_pipeline() noexcept -> void {
         m_simple_pipeline.reset_pipeline();
+        m_primary_pipeline.reset_pipeline();
     }
 
     auto destroy_swapchain() noexcept -> void {
         m_v_render_finished.clear();
+        m_deferred_view.reset();
         m_depth_image.reset();
 
         m_window.reset_swapchain();
     }
 
+    auto create_deferred_view() -> void {
+        m_deferred_view.create(m_window.extent());
+    }
+
     auto create_depth_image() -> void {
-        m_depth_image.reset();
-
-        const VkExtent2D extent = m_window.extent();
-        const VkDevice   device = device_context::instance().device();
-        const VkImageCreateInfo image_info{
-            .sType         = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-            .imageType     = VK_IMAGE_TYPE_2D,
-            .format        = k_depth_format,
-            .extent        = {.width = extent.width, .height = extent.height, .depth = 1},
-            .mipLevels     = 1,
-            .arrayLayers   = 1,
-            .samples       = VK_SAMPLE_COUNT_1_BIT,
-            .tiling        = VK_IMAGE_TILING_OPTIMAL,
-            .usage         = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
-            .sharingMode   = VK_SHARING_MODE_EXCLUSIVE,
-            .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-        };
-
-        vk_image image;
-        throw_if_vk_fail(vkCreateImage(device, &image_info, nullptr, image.put(device)), "vkCreateImage");
-
-        VkMemoryRequirements requirements{};
-        vkGetImageMemoryRequirements(device, image.get(), &requirements);
-        const VkMemoryAllocateInfo allocate_info{
-            .sType           = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-            .allocationSize  = requirements.size,
-            .memoryTypeIndex = vk_find_memory_type(
-                device_context::instance().physical_device(),
-                requirements.memoryTypeBits,
-                VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT),
-        };
-        vk_device_memory memory;
-        throw_if_vk_fail(vkAllocateMemory(device, &allocate_info, nullptr, memory.put(device)), "vkAllocateMemory");
-        throw_if_vk_fail(vkBindImageMemory(device, image.get(), memory.get(), 0), "vkBindImageMemory");
-
-        const VkImageSubresourceRange subresource_range{
-            .aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT,
-            .levelCount = 1,
-            .layerCount = 1,
-        };
-        const VkImageViewCreateInfo view_info{
-            .sType            = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-            .image            = image.get(),
-            .viewType         = VK_IMAGE_VIEW_TYPE_2D,
-            .format           = k_depth_format,
-            .subresourceRange = subresource_range,
-        };
-        vk_image_view view;
-        throw_if_vk_fail(vkCreateImageView(device, &view_info, nullptr, view.put(device)), "vkCreateImageView");
-
-        const gpu_image_metadata metadata{
-            .format       = k_depth_format,
-            .extent       = extent,
-            .usage        = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
-            .aspect_mask  = VK_IMAGE_ASPECT_DEPTH_BIT,
-            .mip_levels   = 1,
-            .array_layers = 1,
-            .layout       = VK_IMAGE_LAYOUT_UNDEFINED,
-        };
-        m_depth_image = gpu_image::owned(image.release(), view.release(), memory.release(), metadata);
+        m_depth_image = gpu_image::create_2d(
+            m_window.extent(),
+            k_depth_format,
+            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+            VK_IMAGE_ASPECT_DEPTH_BIT);
     }
 
     auto cleanup() noexcept -> void {
@@ -473,12 +511,15 @@ private:
         context.wait_idle_noexcept();
 
         m_simple_pipeline.reset();
+        m_primary_pipeline.reset();
 
         m_frame_finished.reset();
         m_image_available.reset();
         m_main_command_list = {};
         m_command_lists.clear();
         m_render_queue = {};
+        m_upload_queue = {};
+        m_frame_uploads.reset();
 
         m_shader_manager.reset();
         destroy_swapchain();

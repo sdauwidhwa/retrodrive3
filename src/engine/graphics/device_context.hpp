@@ -11,7 +11,7 @@
 #endif
 
 #include "engine/exception.hpp"
-#include "engine/vk_util.hpp"
+#include "engine/graphics/vk_util.hpp"
 
 #include <algorithm>
 #include <array>
@@ -127,6 +127,7 @@ public:
         m_device          = VK_NULL_HANDLE;
         m_physical_device = VK_NULL_HANDLE;
         m_queue_family    = std::numeric_limits<uint32_t>::max();
+        m_queue_count     = 0;
         m_device_name.clear();
     }
 
@@ -169,6 +170,8 @@ public:
     auto device() const noexcept -> VkDevice { return m_device; }
 
     auto queue_family() const noexcept -> uint32_t { return m_queue_family; }
+
+    auto queue_count() const noexcept -> uint32_t { return m_queue_count; }
 
     auto device_name() const noexcept -> std::string_view { return m_device_name; }
 
@@ -255,12 +258,17 @@ private:
     }
 
     auto create_device() -> void {
-        constexpr float               queue_priority{1.0f};
+        const auto queue_families = vk_enum(vkGetPhysicalDeviceQueueFamilyProperties, m_physical_device);
+        m_queue_count             = std::min(queue_families[m_queue_family].queueCount, 2u);
+        if (m_queue_count == 0)
+            throw engine_exception(engine_error_code::no_suitable_vulkan_device);
+
+        constexpr std::array<float, 2> queue_priorities{1.0f, 1.0f};
         const VkDeviceQueueCreateInfo queue_info{
             .sType            = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
             .queueFamilyIndex = m_queue_family,
-            .queueCount       = 1,
-            .pQueuePriorities = &queue_priority,
+            .queueCount       = m_queue_count,
+            .pQueuePriorities = queue_priorities.data(),
         };
 
         const VkPhysicalDeviceVulkan13Features features_13{
@@ -285,5 +293,6 @@ private:
     VkPhysicalDevice         m_physical_device{VK_NULL_HANDLE};
     VkDevice                 m_device{VK_NULL_HANDLE};
     uint32_t                 m_queue_family{std::numeric_limits<uint32_t>::max()};
+    uint32_t                 m_queue_count{0};
     std::string              m_device_name;
 };
