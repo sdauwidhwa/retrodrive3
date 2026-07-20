@@ -4,8 +4,13 @@
 
 auto main(int argc, const char** argv) -> int {
     try {
-        auto& app = application::instance();
-        app.parse_and_save_process_args(argc, argv);
+        application& app = application::initialize(argc, argv);
+        struct application_shutdown {
+            ~application_shutdown() {
+                application::shutdown();
+            }
+        } shutdown;
+
         app.run();
         return 0;
     } catch (const std::exception& error) {

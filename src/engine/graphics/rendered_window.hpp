@@ -108,9 +108,25 @@ public:
         if (formats.empty() || present_modes.empty())
             throw engine_exception(engine_error_code::surface_presentation_unsupported);
 
-        const auto surface_format = choose_surface_format(formats);
-        m_format                  = surface_format.format;
-        m_extent                  = choose_extent(capabilities);
+        const auto surface_format = [&] {
+            // Prefer the common SRGB swapchain format and fall back to the first supported one.
+            const auto match = std::ranges::find_if(formats, [](const VkSurfaceFormatKHR& format) {
+                return format.format == VK_FORMAT_B8G8R8A8_SRGB && format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+            });
+            return match == formats.end() ? formats.front() : *match;
+        }();
+        m_format = surface_format.format;
+        m_extent = [&] {
+            // Use the surface-selected extent when fixed; otherwise clamp the framebuffer size.
+            if (capabilities.currentExtent.width != std::numeric_limits<uint32_t>::max())
+                return capabilities.currentExtent;
+
+            const auto [width, height] = framebuffer_size();
+            return VkExtent2D{
+                .width  = std::clamp(static_cast<uint32_t>(width), capabilities.minImageExtent.width, capabilities.maxImageExtent.width),
+                .height = std::clamp(static_cast<uint32_t>(height), capabilities.minImageExtent.height, capabilities.maxImageExtent.height),
+            };
+        }();
 
         uint32_t image_count = capabilities.minImageCount + 1;
         if (capabilities.maxImageCount > 0)
@@ -120,6 +136,11 @@ public:
         if (!(capabilities.supportedCompositeAlpha & composite_alpha))
             composite_alpha = static_cast<VkCompositeAlphaFlagBitsKHR>(capabilities.supportedCompositeAlpha & -capabilities.supportedCompositeAlpha);
 
+        const VkPresentModeKHR present_mode = [&] {
+            // Mailbox gives low-latency presentation when available; FIFO is always supported.
+            return std::ranges::find(present_modes, VK_PRESENT_MODE_MAILBOX_KHR) == present_modes.end() ? VK_PRESENT_MODE_FIFO_KHR
+                                                                                                       : VK_PRESENT_MODE_MAILBOX_KHR;
+        }();
         const VkSwapchainCreateInfoKHR create_info{
             .sType            = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
             .surface          = m_surface.get(),
@@ -132,7 +153,7 @@ public:
             .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE,
             .preTransform     = capabilities.currentTransform,
             .compositeAlpha   = composite_alpha,
-            .presentMode      = choose_present_mode(present_modes),
+            .presentMode      = present_mode,
             .clipped          = VK_TRUE,
         };
         rendered_window_detail::check(vkCreateSwapchainKHR(device, &create_info, nullptr, m_swapchain.put(device)), "vkCreateSwapchainKHR");
@@ -260,28 +281,6 @@ private:
         auto* p_rendered_window = static_cast<rendered_window*>(glfwGetWindowUserPointer(p_window));
         if (p_rendered_window)
             p_rendered_window->m_wz_framebuffer_resized = true;
-    }
-
-    auto choose_surface_format(const std::vector<VkSurfaceFormatKHR>& v_formats) const -> VkSurfaceFormatKHR {
-        const auto match = std::ranges::find_if(v_formats, [](const VkSurfaceFormatKHR& format) {
-            return format.format == VK_FORMAT_B8G8R8A8_SRGB && format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
-        });
-        return match == v_formats.end() ? v_formats.front() : *match;
-    }
-
-    auto choose_present_mode(const std::vector<VkPresentModeKHR>& v_modes) const -> VkPresentModeKHR {
-        return std::ranges::find(v_modes, VK_PRESENT_MODE_MAILBOX_KHR) == v_modes.end() ? VK_PRESENT_MODE_FIFO_KHR : VK_PRESENT_MODE_MAILBOX_KHR;
-    }
-
-    auto choose_extent(const VkSurfaceCapabilitiesKHR& capabilities) const -> VkExtent2D {
-        if (capabilities.currentExtent.width != std::numeric_limits<uint32_t>::max())
-            return capabilities.currentExtent;
-
-        const auto [width, height] = framebuffer_size();
-        return VkExtent2D{
-            .width  = std::clamp(static_cast<uint32_t>(width), capabilities.minImageExtent.width, capabilities.maxImageExtent.width),
-            .height = std::clamp(static_cast<uint32_t>(height), capabilities.minImageExtent.height, capabilities.maxImageExtent.height),
-        };
     }
 
     inline static uint32_t s_glfw_window_count{0};

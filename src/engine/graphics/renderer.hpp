@@ -53,7 +53,63 @@ public:
     auto operator=(renderer&&) -> renderer&      = delete;
 
     auto initialize(rendered_window& window, std::filesystem::path shader_directory = executable_directory() / "shaders") -> void {
-        initialize_renderer(window, std::move(shader_directory));
+        m_p_window          = &window;
+        m_shader_directory  = std::move(shader_directory);
+        auto& context       = device_context::instance();
+        context.initialize(rendered_window::required_instance_extensions());
+        window.create_surface();
+        context.initialize_device(window.surface());
+
+        {
+            // Split render and upload queue handles when the chosen family exposes more than one queue.
+            m_render_queue.family = context.queue_family();
+            m_render_queue.index  = 0;
+            vkGetDeviceQueue(context.device(), m_render_queue.family, m_render_queue.index, &m_render_queue.handle);
+            if (!m_render_queue.wz_valid())
+                throw engine_exception(engine_error_code::vulkan_call_failed, "vkGetDeviceQueue");
+
+            m_upload_queue.family = context.queue_family();
+            m_upload_queue.index  = context.queue_count() > 1 ? 1u : 0u;
+            vkGetDeviceQueue(context.device(), m_upload_queue.family, m_upload_queue.index, &m_upload_queue.handle);
+            if (!m_upload_queue.wz_valid())
+                throw engine_exception(engine_error_code::vulkan_call_failed, "vkGetDeviceQueue");
+        }
+
+        {
+            // Reserve the per-frame blocking upload ring used by render_submit().
+            constexpr VkDeviceSize frame_upload_capacity{4u * 1024u * 1024u};
+            m_frame_uploads.create(frame_upload_capacity);
+        }
+
+        create_swapchain();
+
+        {
+            // Load shader modules and build the initial pipeline objects against current view formats.
+            m_shader_manager.initialize();
+            m_simple_pipeline.initialize(m_shader_manager, m_shader_directory, window.format(), k_depth_format);
+            m_primary_pipeline.initialize(m_shader_manager, m_shader_directory, m_deferred_view.formats(), window.format());
+        }
+
+        {
+            // The renderer currently records the whole frame into one reusable command list.
+            m_main_command_list = m_command_lists.create(m_render_queue.family);
+        }
+
+        {
+            // Create frame pacing primitives that live across swapchain images.
+            const VkDevice              device = context.device();
+            const VkSemaphoreCreateInfo semaphore_info{
+                .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
+            };
+            throw_if_vk_fail(vkCreateSemaphore(device, &semaphore_info, nullptr, m_image_available.put(device)), "vkCreateSemaphore");
+
+            const VkFenceCreateInfo fence_info{
+                .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
+                .flags = VK_FENCE_CREATE_SIGNALED_BIT,
+            };
+            throw_if_vk_fail(vkCreateFence(device, &fence_info, nullptr, m_frame_finished.put(device)), "vkCreateFence");
+        }
+
         fmt::print("RetroDrive Vulkan 1.4 renderer started on {}\n", device_context::instance().device_name());
     }
 
@@ -143,24 +199,20 @@ private:
         return *m_p_window;
     }
 
-    auto initialize_renderer(rendered_window& window, std::filesystem::path shader_directory) -> void {
-        m_p_window = &window;
-        m_shader_directory = std::move(shader_directory);
-        device_context::instance().initialize(rendered_window::required_instance_extensions());
-        window.create_surface();
-        device_context::instance().initialize_device(window.surface());
-        create_queues();
-        create_frame_uploads();
-        create_swapchain();
-        create_render_pipelines();
-        create_commands();
-        create_sync_objects();
-    }
-
     auto create_swapchain() -> void {
         window().create_swapchain();
-        create_depth_image();
-        create_deferred_view();
+        {
+            // Allocate the simple forward pass depth target with the swapchain extent.
+            m_depth_image = gpu_image::create_2d(
+                window().extent(),
+                k_depth_format,
+                VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                VK_IMAGE_ASPECT_DEPTH_BIT);
+        }
+        {
+            // Allocate deferred pass render targets with the swapchain extent.
+            m_deferred_view.create(window().extent());
+        }
         m_v_render_finished.reserve(window().image_count());
 
         const VkDevice device = device_context::instance().device();
@@ -171,50 +223,6 @@ private:
             auto& semaphore = m_v_render_finished.emplace_back();
             throw_if_vk_fail(vkCreateSemaphore(device, &semaphore_info, nullptr, semaphore.put(device)), "vkCreateSemaphore");
         }
-    }
-
-    auto create_render_pipelines() -> void {
-        m_shader_manager.initialize();
-        m_simple_pipeline.initialize(m_shader_manager, m_shader_directory, window().format(), k_depth_format);
-        m_primary_pipeline.initialize(m_shader_manager, m_shader_directory, m_deferred_view.formats(), window().format());
-    }
-
-    auto create_queues() -> void {
-        const auto& context = device_context::instance();
-        m_render_queue.family = context.queue_family();
-        m_render_queue.index  = 0;
-        vkGetDeviceQueue(context.device(), m_render_queue.family, m_render_queue.index, &m_render_queue.handle);
-        if (!m_render_queue.wz_valid())
-            throw engine_exception(engine_error_code::vulkan_call_failed, "vkGetDeviceQueue");
-
-        m_upload_queue.family = context.queue_family();
-        m_upload_queue.index  = context.queue_count() > 1 ? 1u : 0u;
-        vkGetDeviceQueue(context.device(), m_upload_queue.family, m_upload_queue.index, &m_upload_queue.handle);
-        if (!m_upload_queue.wz_valid())
-            throw engine_exception(engine_error_code::vulkan_call_failed, "vkGetDeviceQueue");
-    }
-
-    auto create_commands() -> void {
-        m_main_command_list = m_command_lists.create(m_render_queue.family);
-    }
-
-    auto create_frame_uploads() -> void {
-        constexpr VkDeviceSize frame_upload_capacity{4u * 1024u * 1024u};
-        m_frame_uploads.create(frame_upload_capacity);
-    }
-
-    auto create_sync_objects() -> void {
-        const VkDevice              device = device_context::instance().device();
-        const VkSemaphoreCreateInfo semaphore_info{
-            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
-        };
-        throw_if_vk_fail(vkCreateSemaphore(device, &semaphore_info, nullptr, m_image_available.put(device)), "vkCreateSemaphore");
-
-        const VkFenceCreateInfo fence_info{
-            .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
-            .flags = VK_FENCE_CREATE_SIGNALED_BIT,
-        };
-        throw_if_vk_fail(vkCreateFence(device, &fence_info, nullptr, m_frame_finished.put(device)), "vkCreateFence");
     }
 
     auto record_commands(uint32_t image_index,
@@ -474,16 +482,15 @@ private:
             return;
 
         device_context::instance().wait_idle();
-        destroy_pipeline();
+        {
+            // Pipelines depend on swapchain/deferred-view formats, so drop them before rebuilding image resources.
+            m_simple_pipeline.reset_pipeline();
+            m_primary_pipeline.reset_pipeline();
+        }
         destroy_swapchain();
         create_swapchain();
         m_simple_pipeline.recreate_pipeline(window().format(), k_depth_format);
         m_primary_pipeline.recreate_pipeline(m_deferred_view.formats(), window().format());
-    }
-
-    auto destroy_pipeline() noexcept -> void {
-        m_simple_pipeline.reset_pipeline();
-        m_primary_pipeline.reset_pipeline();
     }
 
     auto destroy_swapchain() noexcept -> void {
@@ -493,18 +500,6 @@ private:
 
         if (m_p_window)
             m_p_window->reset_swapchain();
-    }
-
-    auto create_deferred_view() -> void {
-        m_deferred_view.create(window().extent());
-    }
-
-    auto create_depth_image() -> void {
-        m_depth_image = gpu_image::create_2d(
-            window().extent(),
-            k_depth_format,
-            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
-            VK_IMAGE_ASPECT_DEPTH_BIT);
     }
 
     auto cleanup() noexcept -> void {

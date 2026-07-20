@@ -56,8 +56,65 @@ public:
         reset();
         m_vertex_shader   = shader_manager.load(shader_directory / "simple_object.vert.hlsl", L"vs_6_7");
         m_fragment_shader = shader_manager.load(shader_directory / "simple_object.frag.hlsl", L"ps_6_7");
-        create_texture_descriptors();
-        create_pipeline_layout();
+        {
+            // Create the per-texture descriptor layout and pool used by uploaded simple textures.
+            constexpr std::uint32_t max_textures{256};
+
+            const std::array<VkDescriptorSetLayoutBinding, 2> bindings{
+                VkDescriptorSetLayoutBinding{
+                                             .binding         = 0,
+                                             .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                                             .descriptorCount = 1,
+                                             .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
+                                             },
+                VkDescriptorSetLayoutBinding{
+                                             .binding         = 1,
+                                             .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLER,
+                                             .descriptorCount = 1,
+                                             .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
+                                             },
+            };
+            const VkDescriptorSetLayoutCreateInfo layout_info{
+                .sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+                .bindingCount = static_cast<std::uint32_t>(bindings.size()),
+                .pBindings    = bindings.data(),
+            };
+
+            const VkDevice device = device_context::instance().device();
+            throw_if_vk_fail(vkCreateDescriptorSetLayout(device, &layout_info, nullptr, m_texture_set_layout.put(device)),
+                             "vkCreateDescriptorSetLayout");
+
+            const std::array<VkDescriptorPoolSize, 2> pool_sizes{
+                VkDescriptorPoolSize{.type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .descriptorCount = max_textures},
+                VkDescriptorPoolSize{.type = VK_DESCRIPTOR_TYPE_SAMPLER, .descriptorCount = max_textures},
+            };
+            const VkDescriptorPoolCreateInfo pool_info{
+                .sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+                .maxSets       = max_textures,
+                .poolSizeCount = static_cast<std::uint32_t>(pool_sizes.size()),
+                .pPoolSizes    = pool_sizes.data(),
+            };
+            throw_if_vk_fail(vkCreateDescriptorPool(device, &pool_info, nullptr, m_descriptor_pool.put(device)), "vkCreateDescriptorPool");
+        }
+        {
+            // Bind one texture descriptor set plus per-object constants.
+            const VkPushConstantRange push_constants{
+                .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                .offset     = 0,
+                .size       = sizeof(simple_push_constants),
+            };
+            const VkDescriptorSetLayout texture_set_layout = m_texture_set_layout.get();
+
+            const VkPipelineLayoutCreateInfo create_info{
+                .sType                  = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+                .setLayoutCount         = 1,
+                .pSetLayouts            = &texture_set_layout,
+                .pushConstantRangeCount = 1,
+                .pPushConstantRanges    = &push_constants,
+            };
+            const VkDevice device = device_context::instance().device();
+            throw_if_vk_fail(vkCreatePipelineLayout(device, &create_info, nullptr, m_pipeline_layout.put(device)), "vkCreatePipelineLayout");
+        }
         create_pipeline(color_format, depth_format);
     }
 
@@ -222,65 +279,6 @@ private:
         glm::mat4 object_to_clip{1.0f};
         glm::vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
     };
-
-    auto create_texture_descriptors() -> void {
-        constexpr std::uint32_t max_textures{256};
-
-        const std::array<VkDescriptorSetLayoutBinding, 2> bindings{
-            VkDescriptorSetLayoutBinding{
-                                         .binding         = 0,
-                                         .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                                         .descriptorCount = 1,
-                                         .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
-                                         },
-            VkDescriptorSetLayoutBinding{
-                                         .binding         = 1,
-                                         .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLER,
-                                         .descriptorCount = 1,
-                                         .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
-                                         },
-        };
-        const VkDescriptorSetLayoutCreateInfo layout_info{
-            .sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-            .bindingCount = static_cast<std::uint32_t>(bindings.size()),
-            .pBindings    = bindings.data(),
-        };
-
-        const VkDevice device = device_context::instance().device();
-        throw_if_vk_fail(vkCreateDescriptorSetLayout(device, &layout_info, nullptr, m_texture_set_layout.put(device)),
-                         "vkCreateDescriptorSetLayout");
-
-        const std::array<VkDescriptorPoolSize, 2> pool_sizes{
-            VkDescriptorPoolSize{.type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .descriptorCount = max_textures},
-            VkDescriptorPoolSize{.type = VK_DESCRIPTOR_TYPE_SAMPLER, .descriptorCount = max_textures},
-        };
-        const VkDescriptorPoolCreateInfo pool_info{
-            .sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-            .maxSets       = max_textures,
-            .poolSizeCount = static_cast<std::uint32_t>(pool_sizes.size()),
-            .pPoolSizes    = pool_sizes.data(),
-        };
-        throw_if_vk_fail(vkCreateDescriptorPool(device, &pool_info, nullptr, m_descriptor_pool.put(device)), "vkCreateDescriptorPool");
-    }
-
-    auto create_pipeline_layout() -> void {
-        const VkPushConstantRange push_constants{
-            .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-            .offset     = 0,
-            .size       = sizeof(simple_push_constants),
-        };
-        const VkDescriptorSetLayout texture_set_layout = m_texture_set_layout.get();
-
-        const VkPipelineLayoutCreateInfo create_info{
-            .sType                  = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-            .setLayoutCount         = 1,
-            .pSetLayouts            = &texture_set_layout,
-            .pushConstantRangeCount = 1,
-            .pPushConstantRanges    = &push_constants,
-        };
-        const VkDevice device = device_context::instance().device();
-        throw_if_vk_fail(vkCreatePipelineLayout(device, &create_info, nullptr, m_pipeline_layout.put(device)), "vkCreatePipelineLayout");
-    }
 
     auto create_pipeline(VkFormat color_format, VkFormat depth_format) -> void {
         const VkPipelineShaderStageCreateInfo vertex_stage{

@@ -113,7 +113,12 @@ public:
     }
 
     auto allocate(VkDeviceSize size, VkDeviceSize alignment) noexcept -> frame_upload_allocation {
-        const VkDeviceSize aligned_offset = align_up(m_offset, alignment);
+        const VkDeviceSize aligned_offset = [&] {
+            // Align the ring cursor for this one allocation.
+            if (alignment <= 1)
+                return m_offset;
+            return (m_offset + alignment - 1) & ~(alignment - 1);
+        }();
         if (size == 0 || m_buffer == VK_NULL_HANDLE || !m_p_mapped || aligned_offset > m_capacity || size > m_capacity - aligned_offset)
             return {};
 
@@ -155,12 +160,6 @@ public:
     }
 
 private:
-    static auto align_up(VkDeviceSize value, VkDeviceSize alignment) noexcept -> VkDeviceSize {
-        if (alignment <= 1)
-            return value;
-        return (value + alignment - 1) & ~(alignment - 1);
-    }
-
     VkBuffer     m_buffer{VK_NULL_HANDLE};
     std::byte*   m_p_mapped{nullptr};
     VkDeviceSize m_capacity{0};
@@ -201,8 +200,7 @@ public:
     }
 
     auto destroy(THandle handle) noexcept -> void {
-        TData* p_item = get(handle);
-        if (!p_item)
+        if (!wz_alive(handle))
             return;
 
         const std::uint32_t dense_index = m_v_sparse_to_dense[handle.index];
@@ -217,7 +215,11 @@ public:
         m_v_data.pop_back();
         m_v_dense_to_sparse.pop_back();
         m_v_sparse_to_dense[handle.index] = THandle::invalid_index;
-        m_v_generations[handle.index]     = next_generation(m_v_generations[handle.index]);
+        {
+            // Advance generation while keeping zero reserved as invalid.
+            const auto next               = m_v_generations[handle.index] + 1;
+            m_v_generations[handle.index] = next == 0 ? 1 : next;
+        }
         m_v_free_sparse.push_back(handle.index);
     }
 
@@ -263,11 +265,6 @@ public:
     }
 
 private:
-    static auto next_generation(std::uint32_t generation) noexcept -> std::uint32_t {
-        const auto next = generation + 1;
-        return next == 0 ? 1 : next;
-    }
-
     std::vector<TData>         m_v_data;
     std::vector<std::uint32_t> m_v_dense_to_sparse;
     std::vector<std::uint32_t> m_v_sparse_to_dense;

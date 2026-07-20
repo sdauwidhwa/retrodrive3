@@ -113,8 +113,97 @@ public:
         };
         m_image = gpu_image::owned(image, view, memory, metadata);
 
-        upload_staged_pixels(staging, subresource_range, width, height, upload_queue);
-        create_sampler();
+        {
+            // Copy the staging pixels and leave the image shader-readable for texture sampling.
+            command_list list;
+            list.create(upload_queue.family, VK_COMMAND_POOL_CREATE_TRANSIENT_BIT);
+
+            const VkCommandBuffer command_buffer = list.get();
+            const VkCommandBufferBeginInfo begin_info{
+                .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+            };
+            throw_if_vk_fail(vkBeginCommandBuffer(command_buffer, &begin_info), "vkBeginCommandBuffer");
+
+            const VkImageMemoryBarrier to_transfer{
+                .sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                .dstAccessMask       = VK_ACCESS_TRANSFER_WRITE_BIT,
+                .oldLayout           = VK_IMAGE_LAYOUT_UNDEFINED,
+                .newLayout           = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .image               = m_image.handle(),
+                .subresourceRange    = subresource_range,
+            };
+            vkCmdPipelineBarrier(
+                command_buffer,
+                VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT,
+                0,
+                0,
+                nullptr,
+                0,
+                nullptr,
+                1,
+                &to_transfer);
+
+            const VkBufferImageCopy copy_region{
+                .imageSubresource = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .layerCount = 1},
+                .imageExtent      = {.width = width, .height = height, .depth = 1},
+            };
+            vkCmdCopyBufferToImage(command_buffer, staging.handle(), m_image.handle(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy_region);
+
+            const VkImageMemoryBarrier to_shader{
+                .sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                .srcAccessMask       = VK_ACCESS_TRANSFER_WRITE_BIT,
+                .dstAccessMask       = VK_ACCESS_SHADER_READ_BIT,
+                .oldLayout           = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                .newLayout           = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .image               = m_image.handle(),
+                .subresourceRange    = subresource_range,
+            };
+            vkCmdPipelineBarrier(
+                command_buffer,
+                VK_PIPELINE_STAGE_TRANSFER_BIT,
+                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                0,
+                0,
+                nullptr,
+                0,
+                nullptr,
+                1,
+                &to_shader);
+
+            throw_if_vk_fail(vkEndCommandBuffer(command_buffer), "vkEndCommandBuffer");
+
+            const VkSubmitInfo submit_info{
+                .sType              = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                .commandBufferCount = 1,
+                .pCommandBuffers    = &command_buffer,
+            };
+            throw_if_vk_fail(vkQueueSubmit(upload_queue.handle, 1, &submit_info, VK_NULL_HANDLE), "vkQueueSubmit");
+            throw_if_vk_fail(vkQueueWaitIdle(upload_queue.handle), "vkQueueWaitIdle");
+
+            m_image.set_layout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        }
+        {
+            // Create the sampler paired with this 2D RGBA texture.
+            const VkSamplerCreateInfo sampler_info{
+                .sType                   = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+                .magFilter               = VK_FILTER_LINEAR,
+                .minFilter               = VK_FILTER_LINEAR,
+                .mipmapMode              = VK_SAMPLER_MIPMAP_MODE_LINEAR,
+                .addressModeU            = VK_SAMPLER_ADDRESS_MODE_REPEAT,
+                .addressModeV            = VK_SAMPLER_ADDRESS_MODE_REPEAT,
+                .addressModeW            = VK_SAMPLER_ADDRESS_MODE_REPEAT,
+                .maxAnisotropy           = 1.0f,
+                .borderColor             = VK_BORDER_COLOR_INT_OPAQUE_BLACK,
+                .unnormalizedCoordinates = VK_FALSE,
+            };
+            throw_if_vk_fail(vkCreateSampler(device, &sampler_info, nullptr, m_sampler.put(device)), "vkCreateSampler");
+        }
     }
 
     auto reset() noexcept -> void {
@@ -140,102 +229,6 @@ public:
 
 private:
     static constexpr VkFormat k_format{VK_FORMAT_R8G8B8A8_UNORM};
-
-    auto upload_staged_pixels(const gpu_buffer& staging,
-                              VkImageSubresourceRange subresource_range,
-                              std::uint32_t width,
-                              std::uint32_t height,
-                              gpu_queue upload_queue) -> void {
-        command_list list;
-        list.create(upload_queue.family, VK_COMMAND_POOL_CREATE_TRANSIENT_BIT);
-
-        const VkCommandBuffer command_buffer = list.get();
-        const VkCommandBufferBeginInfo begin_info{
-            .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-            .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
-        };
-        throw_if_vk_fail(vkBeginCommandBuffer(command_buffer, &begin_info), "vkBeginCommandBuffer");
-
-        const VkImageMemoryBarrier to_transfer{
-            .sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-            .dstAccessMask       = VK_ACCESS_TRANSFER_WRITE_BIT,
-            .oldLayout           = VK_IMAGE_LAYOUT_UNDEFINED,
-            .newLayout           = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-            .image               = m_image.handle(),
-            .subresourceRange    = subresource_range,
-        };
-        vkCmdPipelineBarrier(
-            command_buffer,
-            VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-            VK_PIPELINE_STAGE_TRANSFER_BIT,
-            0,
-            0,
-            nullptr,
-            0,
-            nullptr,
-            1,
-            &to_transfer);
-
-        const VkBufferImageCopy copy_region{
-            .imageSubresource = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .layerCount = 1},
-            .imageExtent      = {.width = width, .height = height, .depth = 1},
-        };
-        vkCmdCopyBufferToImage(command_buffer, staging.handle(), m_image.handle(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy_region);
-
-        const VkImageMemoryBarrier to_shader{
-            .sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-            .srcAccessMask       = VK_ACCESS_TRANSFER_WRITE_BIT,
-            .dstAccessMask       = VK_ACCESS_SHADER_READ_BIT,
-            .oldLayout           = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-            .newLayout           = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-            .image               = m_image.handle(),
-            .subresourceRange    = subresource_range,
-        };
-        vkCmdPipelineBarrier(
-            command_buffer,
-            VK_PIPELINE_STAGE_TRANSFER_BIT,
-            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-            0,
-            0,
-            nullptr,
-            0,
-            nullptr,
-            1,
-            &to_shader);
-
-        throw_if_vk_fail(vkEndCommandBuffer(command_buffer), "vkEndCommandBuffer");
-
-        const VkSubmitInfo submit_info{
-            .sType              = VK_STRUCTURE_TYPE_SUBMIT_INFO,
-            .commandBufferCount = 1,
-            .pCommandBuffers    = &command_buffer,
-        };
-        throw_if_vk_fail(vkQueueSubmit(upload_queue.handle, 1, &submit_info, VK_NULL_HANDLE), "vkQueueSubmit");
-        throw_if_vk_fail(vkQueueWaitIdle(upload_queue.handle), "vkQueueWaitIdle");
-
-        m_image.set_layout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    }
-
-    auto create_sampler() -> void {
-        const VkSamplerCreateInfo sampler_info{
-            .sType                   = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-            .magFilter               = VK_FILTER_LINEAR,
-            .minFilter               = VK_FILTER_LINEAR,
-            .mipmapMode              = VK_SAMPLER_MIPMAP_MODE_LINEAR,
-            .addressModeU            = VK_SAMPLER_ADDRESS_MODE_REPEAT,
-            .addressModeV            = VK_SAMPLER_ADDRESS_MODE_REPEAT,
-            .addressModeW            = VK_SAMPLER_ADDRESS_MODE_REPEAT,
-            .maxAnisotropy           = 1.0f,
-            .borderColor             = VK_BORDER_COLOR_INT_OPAQUE_BLACK,
-            .unnormalizedCoordinates = VK_FALSE,
-        };
-        const VkDevice device = device_context::instance().device();
-        throw_if_vk_fail(vkCreateSampler(device, &sampler_info, nullptr, m_sampler.put(device)), "vkCreateSampler");
-    }
 
     auto move_from(gpu_texture& other) noexcept -> void {
         m_image   = std::move(other.m_image);

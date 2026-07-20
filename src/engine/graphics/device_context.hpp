@@ -114,8 +114,102 @@ public:
         if (m_device != VK_NULL_HANDLE)
             throw engine_exception(engine_error_code::device_context_device_already_initialized);
 
-        pick_physical_device(surface);
-        create_device();
+        {
+            // Choose the best physical device that supports the renderer's baseline Vulkan requirements.
+            const auto physical_devices = vk_enum(vkEnumeratePhysicalDevices, m_instance);
+            int32_t    best_score{-1};
+
+            for (const auto physical_device : physical_devices) {
+                VkPhysicalDeviceProperties properties{};
+                vkGetPhysicalDeviceProperties(physical_device, &properties);
+                if (properties.apiVersion < VK_API_VERSION_1_4)
+                    continue;
+
+                uint32_t queue_family{std::numeric_limits<uint32_t>::max()};
+                {
+                    // Select the one queue family this context currently needs: graphics plus presentation.
+                    const auto queue_families = vk_enum(vkGetPhysicalDeviceQueueFamilyProperties, physical_device);
+                    for (uint32_t index = 0; index < queue_families.size(); ++index) {
+                        VkBool32 wz_present_supported{VK_FALSE};
+                        check(vkGetPhysicalDeviceSurfaceSupportKHR(physical_device, index, surface, &wz_present_supported),
+                              "vkGetPhysicalDeviceSurfaceSupportKHR");
+                        if ((queue_families[index].queueFlags & VK_QUEUE_GRAPHICS_BIT) && wz_present_supported) {
+                            queue_family = index;
+                            break;
+                        }
+                    }
+                }
+                if (queue_family == std::numeric_limits<uint32_t>::max())
+                    continue;
+
+                {
+                    // Swapchain support is mandatory for any device that can back a rendered_window.
+                    const auto extensions   = vk_enum(vkEnumerateDeviceExtensionProperties, physical_device, nullptr);
+                    const bool wz_swapchain = std::ranges::any_of(
+                        extensions,
+                        [](const VkExtensionProperties& extension) { return std::string_view(extension.extensionName) == VK_KHR_SWAPCHAIN_EXTENSION_NAME; });
+                    if (!wz_swapchain)
+                        continue;
+                }
+
+                {
+                    // The renderer records with VK_KHR_dynamic_rendering style entry points.
+                    VkPhysicalDeviceVulkan13Features features_13{
+                        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
+                    };
+                    VkPhysicalDeviceFeatures2 features{
+                        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+                        .pNext = &features_13,
+                    };
+                    vkGetPhysicalDeviceFeatures2(physical_device, &features);
+                    if (features_13.dynamicRendering != VK_TRUE)
+                        continue;
+                }
+
+                const int32_t score = properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 2 : 1;
+                if (score > best_score) {
+                    best_score        = score;
+                    m_physical_device = physical_device;
+                    m_queue_family    = queue_family;
+                    m_device_name     = properties.deviceName;
+                }
+            }
+
+            if (m_physical_device == VK_NULL_HANDLE)
+                throw engine_exception(engine_error_code::no_suitable_vulkan_device);
+        }
+
+        {
+            // Create the logical device and reserve handles for render/upload queues.
+            const auto queue_families = vk_enum(vkGetPhysicalDeviceQueueFamilyProperties, m_physical_device);
+            m_queue_count             = std::min(queue_families[m_queue_family].queueCount, 2u);
+            if (m_queue_count == 0)
+                throw engine_exception(engine_error_code::no_suitable_vulkan_device);
+
+            constexpr std::array<float, 2> queue_priorities{1.0f, 1.0f};
+            const VkDeviceQueueCreateInfo  queue_info{
+                .sType            = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+                .queueFamilyIndex = m_queue_family,
+                .queueCount       = m_queue_count,
+                .pQueuePriorities = queue_priorities.data(),
+            };
+
+            const VkPhysicalDeviceVulkan13Features features_13{
+                .sType            = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
+                .dynamicRendering = VK_TRUE,
+            };
+
+            const std::array<const char*, 1> v_extensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+            const VkDeviceCreateInfo         create_info{
+                .sType                   = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+                .pNext                   = &features_13,
+                .queueCreateInfoCount    = 1,
+                .pQueueCreateInfos       = &queue_info,
+                .enabledExtensionCount   = static_cast<uint32_t>(v_extensions.size()),
+                .ppEnabledExtensionNames = v_extensions.data(),
+            };
+            check(vkCreateDevice(m_physical_device, &create_info, nullptr, &m_device), "vkCreateDevice");
+        }
     }
 
     auto reset_device() noexcept -> void {
@@ -195,98 +289,6 @@ private:
     }
 
     device_context() = default;
-
-    auto find_queue_family(VkPhysicalDevice physical_device, VkSurfaceKHR surface) const -> uint32_t {
-        const auto queue_families = vk_enum(vkGetPhysicalDeviceQueueFamilyProperties, physical_device);
-        for (uint32_t index = 0; index < queue_families.size(); ++index) {
-            VkBool32 wz_present_supported{VK_FALSE};
-            check(vkGetPhysicalDeviceSurfaceSupportKHR(physical_device, index, surface, &wz_present_supported),
-                  "vkGetPhysicalDeviceSurfaceSupportKHR");
-            if ((queue_families[index].queueFlags & VK_QUEUE_GRAPHICS_BIT) && wz_present_supported)
-                return index;
-        }
-        return std::numeric_limits<uint32_t>::max();
-    }
-
-    auto wz_device_suitable(VkPhysicalDevice physical_device, VkSurfaceKHR surface) const -> bool {
-        VkPhysicalDeviceProperties properties{};
-        vkGetPhysicalDeviceProperties(physical_device, &properties);
-        if (properties.apiVersion < VK_API_VERSION_1_4)
-            return false;
-        if (find_queue_family(physical_device, surface) == std::numeric_limits<uint32_t>::max())
-            return false;
-
-        const auto extensions   = vk_enum(vkEnumerateDeviceExtensionProperties, physical_device, nullptr);
-        const bool wz_swapchain = std::ranges::any_of(
-            extensions,
-            [](const VkExtensionProperties& extension) { return std::string_view(extension.extensionName) == VK_KHR_SWAPCHAIN_EXTENSION_NAME; });
-        if (!wz_swapchain)
-            return false;
-
-        VkPhysicalDeviceVulkan13Features features_13{
-            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
-        };
-        VkPhysicalDeviceFeatures2 features{
-            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
-            .pNext = &features_13,
-        };
-        vkGetPhysicalDeviceFeatures2(physical_device, &features);
-        return features_13.dynamicRendering == VK_TRUE;
-    }
-
-    auto pick_physical_device(VkSurfaceKHR surface) -> void {
-        const auto physical_devices = vk_enum(vkEnumeratePhysicalDevices, m_instance);
-        int32_t    best_score{-1};
-
-        for (const auto physical_device : physical_devices) {
-            if (!wz_device_suitable(physical_device, surface))
-                continue;
-
-            VkPhysicalDeviceProperties properties{};
-            vkGetPhysicalDeviceProperties(physical_device, &properties);
-            const int32_t score = properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 2 : 1;
-            if (score > best_score) {
-                best_score        = score;
-                m_physical_device = physical_device;
-                m_queue_family    = find_queue_family(physical_device, surface);
-                m_device_name     = properties.deviceName;
-            }
-        }
-
-        if (m_physical_device == VK_NULL_HANDLE)
-            throw engine_exception(engine_error_code::no_suitable_vulkan_device);
-    }
-
-    auto create_device() -> void {
-        const auto queue_families = vk_enum(vkGetPhysicalDeviceQueueFamilyProperties, m_physical_device);
-        m_queue_count             = std::min(queue_families[m_queue_family].queueCount, 2u);
-        if (m_queue_count == 0)
-            throw engine_exception(engine_error_code::no_suitable_vulkan_device);
-
-        constexpr std::array<float, 2> queue_priorities{1.0f, 1.0f};
-        const VkDeviceQueueCreateInfo queue_info{
-            .sType            = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
-            .queueFamilyIndex = m_queue_family,
-            .queueCount       = m_queue_count,
-            .pQueuePriorities = queue_priorities.data(),
-        };
-
-        const VkPhysicalDeviceVulkan13Features features_13{
-            .sType            = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
-            .dynamicRendering = VK_TRUE,
-        };
-
-        const std::array<const char*, 1> v_extensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
-        const VkDeviceCreateInfo         create_info{
-            .sType                   = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
-            .pNext                   = &features_13,
-            .queueCreateInfoCount    = 1,
-            .pQueueCreateInfos       = &queue_info,
-            .enabledExtensionCount   = static_cast<uint32_t>(v_extensions.size()),
-            .ppEnabledExtensionNames = v_extensions.data(),
-        };
-        check(vkCreateDevice(m_physical_device, &create_info, nullptr, &m_device), "vkCreateDevice");
-    }
 
     VkInstance               m_instance{VK_NULL_HANDLE};
     VkDebugUtilsMessengerEXT m_debug_messenger{VK_NULL_HANDLE};
