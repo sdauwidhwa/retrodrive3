@@ -7,15 +7,23 @@
 #include <vector>
 
 #include <glm/ext/vector_float3.hpp>
+#include <glm/ext/vector_float4.hpp>
 #include <glm/gtc/quaternion.hpp>
 
 struct cpu_gltf_node_transform {
     glm::vec3 translation{0.0f, 0.0f, 0.0f};
     glm::quat rotation{1.0f, 0.0f, 0.0f, 0.0f};
+    glm::vec3 scale{1.0f, 1.0f, 1.0f};
 };
 
 struct cpu_gltf_material {
     std::filesystem::path base_color_image;
+    std::filesystem::path normal_image;
+    std::filesystem::path metallic_roughness_image;
+    glm::vec4              base_color_factor{1.0f, 1.0f, 1.0f, 1.0f};
+    float                  metallic_factor{1.0f};
+    float                  roughness_factor{1.0f};
+    float                  normal_scale{1.0f};
 };
 
 struct cpu_gltf_primitive {

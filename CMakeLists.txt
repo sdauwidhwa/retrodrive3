@@ -76,12 +76,11 @@ FetchContent_Declare(
   GIT_SHALLOW    TRUE
 )
 
-# nlohmann/json
-set(JSON_BuildTests OFF CACHE INTERNAL "")
+# cgltf
 FetchContent_Declare(
-  json
-  GIT_REPOSITORY https://github.com/nlohmann/json.git
-  GIT_TAG        v3.11.3
+  cgltf
+  GIT_REPOSITORY https://github.com/jkuhlmann/cgltf.git
+  GIT_TAG        v1.15
   GIT_SHALLOW    TRUE
 )
 
@@ -90,10 +89,13 @@ FetchContent_MakeAvailable(
   glm
   fmt
   stb
-  json
+  cgltf
 )
 add_library(stb_headers INTERFACE)
 target_include_directories(stb_headers INTERFACE "${stb_SOURCE_DIR}")
+
+add_library(cgltf_headers INTERFACE)
+target_include_directories(cgltf_headers INTERFACE "${cgltf_SOURCE_DIR}")
 
 # Vulkan remains a system dependency. RetroDrive deliberately targets 1.4.
 find_package(Vulkan 1.4 REQUIRED)
@@ -120,7 +122,7 @@ add_executable(client)
 target_sources_search(client "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
 target_include_directories(client PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
-target_link_libraries(client PRIVATE Vulkan::Vulkan glfw glm::glm fmt::fmt stb_headers nlohmann_json::nlohmann_json)
+target_link_libraries(client PRIVATE Vulkan::Vulkan glfw glm::glm fmt::fmt stb_headers cgltf_headers)
 target_compile_definitions(client PRIVATE GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
 
 

@@ -35,6 +35,7 @@
 #include <vector>
 
 #include <glm/ext/matrix_float4x4.hpp>
+#include <glm/ext/vector_float3.hpp>
 
 
 
@@ -143,31 +144,18 @@ public:
         return m_primary_pipeline.upload_mesh_blocking(vertices, indices);
     }
 
-    auto upload_primary_texture_blocking(std::uint32_t width, std::uint32_t height, std::span<const std::byte> rgba) -> handle_bindless_texture {
-        return m_primary_pipeline.upload_texture_blocking(width, height, rgba, m_upload_queue);
+    auto upload_primary_material_blocking(texture_rgba8_desc base_color,
+                                          texture_rgba8_desc normal,
+                                          texture_rgba8_desc metallic_roughness) -> handle_primary_pbr_material {
+        return m_primary_pipeline.upload_material_blocking(base_color, normal, metallic_roughness, m_upload_queue);
     }
 
     auto render_submit(const render_submit_desc& submit) -> void {
         if (!submit.p_scene)
             return;
 
-        frame_upload_ring& frame_uploads = m_frame_uploads.begin_frame();
-        auto               resolved_submit = submit;
-        if (!resolved_submit.p_frame_uploads)
-            resolved_submit.p_frame_uploads = &frame_uploads;
-
-        render_view default_view = m_deferred_view.view();
-        if (!resolved_submit.p_view)
-            resolved_submit.p_view = &default_view;
-
-        const primary_frame_uploads primary_uploads = m_primary_pipeline.prepare_frame_uploads(
-            *resolved_submit.p_frame_uploads,
-            resolved_submit.p_scene->primary_objects(),
-            resolved_submit.world_to_clip,
-            resolved_submit.lighting);
-        (void)primary_uploads;
-
-        draw_frame(*resolved_submit.p_scene, resolved_submit.world_to_clip, resolved_submit.lighting);
+        m_frame_uploads.begin_frame();
+        draw_frame(*submit.p_scene, submit.world_to_clip, submit.camera_world_position, submit.lighting);
     }
 
 private:
@@ -228,6 +216,7 @@ private:
     auto record_commands(uint32_t image_index,
                          const render_scene& scene,
                          const glm::mat4& world_to_clip,
+                         const glm::vec3& camera_world_position,
                          const lighting_frame_data& lighting) -> void {
         auto&       target_image   = window().image(image_index);
         const auto& image_metadata = target_image.metadata();
@@ -239,8 +228,8 @@ private:
         };
         throw_if_vk_fail(vkBeginCommandBuffer(command_buffer, &begin_info), "vkBeginCommandBuffer");
 
-        const bool wz_primary_rendered =
-            m_primary_pipeline.render_deferred(command_buffer, scene.primary_objects(), world_to_clip, lighting, m_deferred_view, target_image);
+        const bool wz_primary_rendered = m_primary_pipeline.render_deferred(
+            command_buffer, scene.primary_objects(), world_to_clip, camera_world_position, lighting, m_deferred_view, target_image);
         const bool wz_swapchain_pass_needed = !scene.simple_objects().empty() || !wz_primary_rendered;
 
         const VkImageSubresourceRange color_subresource_range{
@@ -413,7 +402,10 @@ private:
         target_image.set_layout(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     }
 
-    auto draw_frame(const render_scene& scene, const glm::mat4& world_to_clip, const lighting_frame_data& lighting) -> void {
+    auto draw_frame(const render_scene& scene,
+                    const glm::mat4& world_to_clip,
+                    const glm::vec3& camera_world_position,
+                    const lighting_frame_data& lighting) -> void {
         const auto&    context = device_context::instance();
         const VkDevice device  = context.device();
 
@@ -434,7 +426,7 @@ private:
         throw_if_vk_fail(vkResetFences(device, 1, &frame_finished), "vkResetFences");
         const VkCommandBuffer command_buffer = m_main_command_list->get();
         throw_if_vk_fail(vkResetCommandBuffer(command_buffer, 0), "vkResetCommandBuffer");
-        record_commands(image_index, scene, world_to_clip, lighting);
+        record_commands(image_index, scene, world_to_clip, camera_world_position, lighting);
 
         const VkSemaphore          render_finished = m_v_render_finished[image_index].get();
         const VkPipelineStageFlags wait_stage{VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};

@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -36,8 +37,6 @@ constexpr float         smoke_generator_floor_offset{-1.15f};
 constexpr float         smoke_camera_fov_y{1.0471975512f};
 constexpr float         smoke_camera_near_z{0.1f};
 constexpr float         smoke_camera_far_z{100.0f};
-constexpr float         smoke_material_metallic{0.08f};
-constexpr float         smoke_material_roughness{0.72f};
 
 auto make_portable_generator_transform(const cpu_gltf_node_transform& part, float elapsed) -> transform {
     const glm::quat root_rotation = glm::angleAxis(elapsed * smoke_generator_rotation_speed, glm::vec3{0.0f, 1.0f, 0.0f});
@@ -45,7 +44,7 @@ auto make_portable_generator_transform(const cpu_gltf_node_transform& part, floa
         .translation = glm::vec3{0.0f, smoke_generator_floor_offset, 0.0f}
           + root_rotation * (part.translation * smoke_generator_scale),
         .rotation    = root_rotation * part.rotation,
-        .scale       = glm::vec3{smoke_generator_scale},
+        .scale       = smoke_generator_scale * part.scale,
     };
 }
 
@@ -191,50 +190,80 @@ void application::run() {
         const cpu_gltf_scene asset = load_gltf_scene(asset_dir / "portable_generator_4k.gltf");
         scene.clear();
         generator_parts.reserve(asset.primitives.size());
-        std::vector<handle_bindless_texture> material_textures(asset.materials.size());
-        handle_bindless_texture              fallback_texture;
-        {
-            // Use a 1x1 white texture when a material has no base color image.
-            const std::array<std::byte, 4> white{
-                std::byte{255},
-                std::byte{255},
-                std::byte{255},
-                std::byte{255},
+
+        struct material_cache_entry {
+            handle_primary_pbr_material material;
+            bool                        loaded{false};
+        };
+        std::vector<material_cache_entry> material_cache(asset.materials.size());
+
+        constexpr std::array<std::byte, 4> k_white_pixel{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}};
+        constexpr std::array<std::byte, 4> k_flat_normal_pixel{std::byte{128}, std::byte{128}, std::byte{255}, std::byte{255}};
+
+        // Builds an upload descriptor for a material image slot, falling back to a 1x1 constant
+        // texture when the glTF material has no image in that slot; `storage` keeps the loaded
+        // pixels alive for the duration of the (synchronous) upload call.
+        const auto resolve_texture_desc = [&](const std::filesystem::path& relative_path,
+                                              std::span<const std::byte>   fallback_pixel,
+                                              std::optional<cpu_image>&    storage) -> texture_rgba8_desc {
+            if (relative_path.empty())
+                return {.width = 1, .height = 1, .pixels = fallback_pixel};
+
+            storage.emplace(cpu_image::load(asset.directory / relative_path, 4));
+            return {
+                .width  = static_cast<std::uint32_t>(storage->width()),
+                .height = static_cast<std::uint32_t>(storage->height()),
+                .pixels = std::as_bytes(storage->pixels()),
             };
-            fallback_texture = engine.upload_primary_texture_blocking(1, 1, white);
-        }
+        };
+
+        const handle_primary_pbr_material fallback_material = engine.upload_primary_material_blocking(
+            {.width = 1, .height = 1, .pixels = k_white_pixel},
+            {.width = 1, .height = 1, .pixels = k_flat_normal_pixel},
+            {.width = 1, .height = 1, .pixels = k_white_pixel});
 
         for (const auto& primitive : asset.primitives) {
-            handle_bindless_texture texture = fallback_texture;
+            handle_primary_pbr_material material = fallback_material;
+            glm::vec4                   base_color_factor{1.0f, 1.0f, 1.0f, 1.0f};
+            float                       metallic_factor{1.0f};
+            float                       roughness_factor{1.0f};
+            float                       normal_scale{1.0f};
             {
-                // Resolve and upload the material base color texture for this primitive.
+                // Resolve and upload this primitive's material textures, caching by material index.
                 if (primitive.material >= 0 && static_cast<std::size_t>(primitive.material) < asset.materials.size()) {
-                    const auto&              material       = asset.materials[static_cast<std::size_t>(primitive.material)];
-                    handle_bindless_texture& cached_texture = material_textures[static_cast<std::size_t>(primitive.material)];
-                    if (!cached_texture) {
-                        if (!material.base_color_image.empty()) {
-                            const auto image = cpu_image::load(asset.directory / material.base_color_image, 4);
-                            cached_texture   = engine.upload_primary_texture_blocking(
-                                static_cast<std::uint32_t>(image.width()),
-                                static_cast<std::uint32_t>(image.height()),
-                                std::as_bytes(image.pixels()));
-                        } else {
-                            cached_texture = fallback_texture;
-                        }
+                    const auto&           gltf_material = asset.materials[static_cast<std::size_t>(primitive.material)];
+                    material_cache_entry& cache_entry   = material_cache[static_cast<std::size_t>(primitive.material)];
+                    if (!cache_entry.loaded) {
+                        std::optional<cpu_image> base_color_image;
+                        std::optional<cpu_image> normal_image;
+                        std::optional<cpu_image> metallic_roughness_image;
+                        const texture_rgba8_desc base_color_desc =
+                            resolve_texture_desc(gltf_material.base_color_image, k_white_pixel, base_color_image);
+                        const texture_rgba8_desc normal_desc = resolve_texture_desc(gltf_material.normal_image, k_flat_normal_pixel, normal_image);
+                        const texture_rgba8_desc metallic_roughness_desc =
+                            resolve_texture_desc(gltf_material.metallic_roughness_image, k_white_pixel, metallic_roughness_image);
+
+                        cache_entry.material = engine.upload_primary_material_blocking(base_color_desc, normal_desc, metallic_roughness_desc);
+                        cache_entry.loaded   = true;
                     }
-                    texture = cached_texture;
+                    material          = cache_entry.material;
+                    base_color_factor = gltf_material.base_color_factor;
+                    metallic_factor   = gltf_material.metallic_factor;
+                    roughness_factor  = gltf_material.roughness_factor;
+                    normal_scale      = gltf_material.normal_scale;
                 }
             }
 
             rendered_object_primary object;
-            object.local_to_world                       = make_portable_generator_transform(primitive.node_transform, 0.0f);
-            object.simple_mesh.mesh                     = engine.upload_primary_mesh_blocking(primitive.vertices, primitive.indices);
-            object.simple_mesh.mesh_state               = render_asset_state::ready;
-            object.simple_pbr.base_color_texture.handle = texture;
-            object.simple_pbr.base_color_texture.state  = render_asset_state::ready;
-            object.simple_pbr.base_color_factor         = {1.0f, 1.0f, 1.0f, 1.0f};
-            object.simple_pbr.metallic_factor           = smoke_material_metallic;
-            object.simple_pbr.roughness_factor          = smoke_material_roughness;
+            object.local_to_world               = make_portable_generator_transform(primitive.node_transform, 0.0f);
+            object.simple_mesh.mesh              = engine.upload_primary_mesh_blocking(primitive.vertices, primitive.indices);
+            object.simple_mesh.mesh_state        = render_asset_state::ready;
+            object.simple_pbr.material.handle    = material;
+            object.simple_pbr.material.state     = render_asset_state::ready;
+            object.simple_pbr.base_color_factor  = base_color_factor;
+            object.simple_pbr.metallic_factor    = metallic_factor;
+            object.simple_pbr.roughness_factor   = roughness_factor;
+            object.simple_pbr.normal_scale       = normal_scale;
             scene.create_primary(object);
             generator_parts.push_back(primitive.node_transform);
         }
@@ -255,7 +284,8 @@ void application::run() {
 
         {
             // Submit the smoke-test scene with fixed directional lighting.
-            glm::mat4 world_to_clip{1.0f};
+            const glm::vec3 camera_position{0.0f, 0.6f, 6.2f};
+            glm::mat4       world_to_clip{1.0f};
             {
                 // Build the smoke-test camera matrix.
                 const VkExtent2D extent = window.extent();
@@ -273,16 +303,17 @@ void application::run() {
                     projection[3][2] = (smoke_camera_far_z * smoke_camera_near_z) / (smoke_camera_far_z - smoke_camera_near_z);
                 }
 
-                const auto view = glm::lookAt(glm::vec3{0.0f, 0.6f, 6.2f}, glm::vec3{0.0f, 0.0f, 0.0f}, glm::vec3{0.0f, 1.0f, 0.0f});
+                const auto view = glm::lookAt(camera_position, glm::vec3{0.0f, 0.0f, 0.0f}, glm::vec3{0.0f, 1.0f, 0.0f});
                 world_to_clip   = projection * view;
             }
 
             const render_submit_desc submit{
-                .p_scene       = &scene,
-                .lighting      = {.ambient_radiance            = {0.06f, 0.07f, 0.08f, 1.0f},
-                                  .directional_light_direction = {-0.35f, -0.8f, -0.45f, 0.0f},
-                                  .directional_light_radiance  = {1.15f, 1.08f, 0.96f, 0.0f}},
-                .world_to_clip = world_to_clip,
+                .p_scene               = &scene,
+                .lighting              = {.ambient_radiance            = {0.06f, 0.07f, 0.08f, 1.0f},
+                                          .directional_light_direction = {-0.35f, -0.8f, -0.45f, 0.0f},
+                                          .directional_light_radiance  = {1.15f, 1.08f, 0.96f, 0.0f}},
+                .world_to_clip          = world_to_clip,
+                .camera_world_position  = camera_position,
             };
             engine.render_submit(submit);
         }

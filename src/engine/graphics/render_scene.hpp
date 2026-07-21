@@ -5,6 +5,7 @@
 #include "engine/graphics/render_common.hpp"
 
 #include <glm/ext/matrix_float4x4.hpp>
+#include <glm/ext/vector_float3.hpp>
 
 #include <span>
 #include <utility>
@@ -78,4 +79,5 @@ struct render_submit_desc {
     external_render_target                  depth_target;
     lighting_frame_data                     lighting;
     glm::mat4                               world_to_clip{1.0f};
+    glm::vec3                               camera_world_position{0.0f};
 };

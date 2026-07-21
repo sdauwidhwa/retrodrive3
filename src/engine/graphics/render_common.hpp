@@ -50,11 +50,19 @@ struct tag_bindless_texture {};
 struct tag_mesh_asset {};
 struct tag_rendered_object_simple {};
 struct tag_rendered_object_primary {};
+struct tag_primary_pbr_material {};
 
 using handle_bindless_texture        = compact_render_handle<tag_bindless_texture>;
 using handle_mesh_asset              = compact_render_handle<tag_mesh_asset>;
 using handle_rendered_object_simple  = compact_render_handle<tag_rendered_object_simple>;
 using handle_rendered_object_primary = compact_render_handle<tag_rendered_object_primary>;
+using handle_primary_pbr_material    = compact_render_handle<tag_primary_pbr_material>;
+
+struct texture_rgba8_desc {
+    std::uint32_t               width{0};
+    std::uint32_t               height{0};
+    std::span<const std::byte> pixels;
+};
 
 struct async_upload_ticket {
     std::uint64_t value{0};
