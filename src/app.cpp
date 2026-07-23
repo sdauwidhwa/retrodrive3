@@ -3,8 +3,8 @@
 #include "engine/graphics/cpu/gltf.hpp"
 #include "engine/graphics/cpu/image.hpp"
 #include "engine/graphics/renderer.hpp"
+#include "engine/scene/game_object.hpp"
 
-#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -38,12 +38,13 @@ constexpr float         smoke_camera_fov_y{1.0471975512f};
 constexpr float         smoke_camera_near_z{0.1f};
 constexpr float         smoke_camera_far_z{100.0f};
 
-auto make_portable_generator_transform(const cpu_gltf_node_transform& part, float elapsed) -> transform {
-    const glm::quat root_rotation = glm::angleAxis(elapsed * smoke_generator_rotation_speed, glm::vec3{0.0f, 1.0f, 0.0f});
+// Local transform of one glTF part relative to the generator's root game_object; the root's own
+// spin (see application::run()) composes with this through game_object_registry::tick() instead
+// of being folded in by hand here.
+auto make_generator_part_local_transform(const cpu_gltf_node_transform& part) -> transform {
     return {
-        .translation = glm::vec3{0.0f, smoke_generator_floor_offset, 0.0f}
-          + root_rotation * (part.translation * smoke_generator_scale),
-        .rotation    = root_rotation * part.rotation,
+        .translation = part.translation * smoke_generator_scale,
+        .rotation    = part.rotation,
         .scale       = smoke_generator_scale * part.scale,
     };
 }
@@ -150,8 +151,9 @@ void application::run() {
     }
     engine.initialize(window, shader_dir);
 
-    render_scene                          scene;
-    std::vector<cpu_gltf_node_transform>  generator_parts;
+    render_scene         scene;
+    game_object_registry object_registry;
+    handle_game_object   generator_root;
     {
         // Load the portable generator glTF scene and upload its render assets.
         std::filesystem::path asset_dir;
@@ -189,7 +191,7 @@ void application::run() {
 
         const cpu_gltf_scene asset = load_gltf_scene(asset_dir / "portable_generator_4k.gltf");
         scene.clear();
-        generator_parts.reserve(asset.primitives.size());
+        generator_root = object_registry.create();
 
         struct material_cache_entry {
             handle_primary_pbr_material material;
@@ -224,12 +226,10 @@ void application::run() {
 
         for (const auto& primitive : asset.primitives) {
             handle_primary_pbr_material material = fallback_material;
-            glm::vec4                   base_color_factor{1.0f, 1.0f, 1.0f, 1.0f};
-            float                       metallic_factor{1.0f};
-            float                       roughness_factor{1.0f};
-            float                       normal_scale{1.0f};
             {
-                // Resolve and upload this primitive's material textures, caching by material index.
+                // Resolve and upload this primitive's material (textures + factors), caching by
+                // material index — factors now travel with the material itself so the resolve
+                // pass can fetch them by material_id instead of them being baked per object.
                 if (primitive.material >= 0 && static_cast<std::size_t>(primitive.material) < asset.materials.size()) {
                     const auto&           gltf_material = asset.materials[static_cast<std::size_t>(primitive.material)];
                     material_cache_entry& cache_entry   = material_cache[static_cast<std::size_t>(primitive.material)];
@@ -243,29 +243,29 @@ void application::run() {
                         const texture_rgba8_desc metallic_roughness_desc =
                             resolve_texture_desc(gltf_material.metallic_roughness_image, k_white_pixel, metallic_roughness_image);
 
-                        cache_entry.material = engine.upload_primary_material_blocking(base_color_desc, normal_desc, metallic_roughness_desc);
+                        const primary_pbr_material_factors factors{
+                            .base_color_factor = gltf_material.base_color_factor,
+                            .metallic_factor    = gltf_material.metallic_factor,
+                            .roughness_factor   = gltf_material.roughness_factor,
+                            .normal_scale       = gltf_material.normal_scale,
+                        };
+                        cache_entry.material = engine.upload_primary_material_blocking(base_color_desc, normal_desc, metallic_roughness_desc, factors);
                         cache_entry.loaded   = true;
                     }
-                    material          = cache_entry.material;
-                    base_color_factor = gltf_material.base_color_factor;
-                    metallic_factor   = gltf_material.metallic_factor;
-                    roughness_factor  = gltf_material.roughness_factor;
-                    normal_scale      = gltf_material.normal_scale;
+                    material = cache_entry.material;
                 }
             }
 
             rendered_object_primary object;
-            object.local_to_world               = make_portable_generator_transform(primitive.node_transform, 0.0f);
-            object.simple_mesh.mesh              = engine.upload_primary_mesh_blocking(primitive.vertices, primitive.indices);
-            object.simple_mesh.mesh_state        = render_asset_state::ready;
-            object.simple_pbr.material.handle    = material;
-            object.simple_pbr.material.state     = render_asset_state::ready;
-            object.simple_pbr.base_color_factor  = base_color_factor;
-            object.simple_pbr.metallic_factor    = metallic_factor;
-            object.simple_pbr.roughness_factor   = roughness_factor;
-            object.simple_pbr.normal_scale       = normal_scale;
-            scene.create_primary(object);
-            generator_parts.push_back(primitive.node_transform);
+            object.simple_mesh.mesh           = engine.upload_primary_mesh_blocking(primitive.vertices, primitive.indices);
+            object.simple_mesh.mesh_state     = render_asset_state::ready;
+            object.simple_pbr.material.handle = material;
+            object.simple_pbr.material.state  = render_asset_state::ready;
+            const handle_rendered_object_primary render_handle = scene.create_primary(object);
+
+            const handle_game_object part =
+                object_registry.create(make_generator_part_local_transform(primitive.node_transform), generator_root);
+            object_registry.get(part)->render_primary = render_handle;
         }
     }
     const auto start_time = smoke_clock::now();
@@ -274,12 +274,15 @@ void application::run() {
         rendered_window::poll_events();
 
         {
-            // Animate the portable generator parts.
+            // Spin the whole generator around Y by rotating the tree root; every part's world
+            // transform is derived from this through object_registry::tick().
             const auto elapsed = std::chrono::duration<float>(smoke_clock::now() - start_time).count();
-            auto       objects = scene.primary_objects();
-            const auto count   = std::min(objects.size(), generator_parts.size());
-            for (std::size_t index = 0; index < count; ++index)
-                objects[index].local_to_world = make_portable_generator_transform(generator_parts[index], elapsed);
+            if (game_object* p_root = object_registry.get(generator_root)) {
+                p_root->local_transform.translation = glm::vec3{0.0f, smoke_generator_floor_offset, 0.0f};
+                p_root->local_transform.rotation    = glm::angleAxis(elapsed * smoke_generator_rotation_speed, glm::vec3{0.0f, 1.0f, 0.0f});
+            }
+            object_registry.tick();
+            object_registry.sync_render_transforms(scene);
         }
 
         {

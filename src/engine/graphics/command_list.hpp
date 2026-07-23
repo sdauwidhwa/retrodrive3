@@ -80,7 +80,7 @@ private:
 };
 
 struct tag_command_list {};
-using handle_command_list_storage = compact_render_handle<tag_command_list>;
+using handle_command_list_storage = compact_handle<tag_command_list>;
 
 class command_list_pool;
 
@@ -153,7 +153,7 @@ private:
         return m_lists.get(id);
     }
 
-    compact_render_pool<command_list, handle_command_list_storage> m_lists;
+    compact_pool<command_list, handle_command_list_storage> m_lists;
 };
 
 inline auto handle_command_list::get() noexcept -> command_list* {

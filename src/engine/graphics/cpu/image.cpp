@@ -5,6 +5,13 @@
 #define STBI_ONLY_BMP
 #define STBI_ONLY_JPEG
 #define STBI_ONLY_PNG
+// GCC 16's <emmintrin.h> rejects _mm_slli_si128/_mm_srli_si128 in stb_image's SSE2 chroma
+// resample path as "not an 8-bit immediate" specifically when compiled through a precompiled
+// header (reproduces with -include cmake_pch.hxx, not without it) — an always-inline-across-PCH-
+// boundary front-end quirk, not a real non-constant argument. Disabling stb_image's SIMD path
+// (its own documented escape hatch, see the "defining STBI_NO_SIMD" comment in stb_image.h) only
+// costs some throughput on one JPEG chroma-upsampling code path; there's always a scalar fallback.
+#define STBI_NO_SIMD
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb_image.h>
 

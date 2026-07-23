@@ -15,13 +15,40 @@ struct push_constants {
     lighting_frame_data  lighting;
 };
 
-[[vk::binding(0, 0)]] Texture2D<float4> g_gbuffer_albedo;
+// material_factors mirrors primary_pbr_material_factors (shading_simple_pbr.hpp): the values
+// travel with material_id instead of being baked into the G-buffer per object.
+struct material_factors {
+    float4 base_color_factor;
+    float  metallic_factor;
+    float  roughness_factor;
+    float  normal_scale;
+    float  emissive_strength;
+};
+
+// Set 0: G-buffer reads — only ids + raw interpolated surface attributes + depth. No material
+// texture is ever bound here; fetched via .Load at the exact integer pixel coordinate so no
+// sampler is needed for this set.
+[[vk::binding(0, 0)]] Texture2D<uint2>  g_gbuffer_ids;
 [[vk::binding(1, 0)]] Texture2D<float4> g_gbuffer_normal;
-[[vk::binding(2, 0)]] Texture2D<float4> g_gbuffer_material;
-[[vk::binding(3, 0)]] Texture2D<float>  g_gbuffer_depth;
-[[vk::binding(4, 0)]] SamplerState g_gbuffer_sampler;
+[[vk::binding(2, 0)]] Texture2D<float4> g_gbuffer_tangent;
+[[vk::binding(3, 0)]] Texture2D<float2> g_gbuffer_texcoord;
+[[vk::binding(4, 0)]] Texture2D<float4> g_gbuffer_color;
+[[vk::binding(5, 0)]] Texture2D<float>  g_gbuffer_depth;
+
+// Set 1: bindless material atlas. material_id (from the G-buffer ids channel) indexes straight
+// into these arrays — the base color / normal / metallic-roughness textures are fetched here,
+// once per visible pixel, instead of during the (possibly overdrawn) G-buffer pass.
+static const uint k_max_materials = 512;
+[[vk::binding(0, 1)]] Texture2D<float4> g_material_base_color[k_max_materials];
+[[vk::binding(1, 1)]] Texture2D<float4> g_material_normal[k_max_materials];
+[[vk::binding(2, 1)]] Texture2D<float4> g_material_metallic_roughness[k_max_materials];
+[[vk::binding(3, 1)]] SamplerState                       g_material_sampler;
+[[vk::binding(4, 1)]] StructuredBuffer<material_factors> g_material_factors;
+
 [[vk::push_constant]] push_constants pc;
 
+static const uint  k_shading_type_id_none = 0xFFFFu;
+static const float3 k_background_color    = float3(0.015, 0.02, 0.04);
 static const float k_pi = 3.14159265359;
 
 float3 fresnel_schlick(float cos_theta, float3 f0) {
@@ -42,20 +69,48 @@ float geometry_smith_ggx(float n_dot_v, float n_dot_l, float roughness) {
     return ggx_v * ggx_l;
 }
 
+// Only one shading kind exists today (simple_pbr); the early-out above plus this single body is
+// the whole "switch" — future shading kinds would each fetch only the channels/textures they
+// actually need for a pixel of that kind.
 float4 main(pixel_in input) : SV_Target {
-    const float4 albedo_sample   = g_gbuffer_albedo.Sample(g_gbuffer_sampler, input.texcoord);
-    const float3 normal          = normalize(g_gbuffer_normal.Sample(g_gbuffer_sampler, input.texcoord).xyz * 2.0 - 1.0);
-    const float4 material_sample = g_gbuffer_material.Sample(g_gbuffer_sampler, input.texcoord);
-    const float  depth           = g_gbuffer_depth.Sample(g_gbuffer_sampler, input.texcoord).r;
+    const int3  pixel_coord = int3(int2(input.position.xy), 0);
+    const uint2 ids         = g_gbuffer_ids.Load(pixel_coord);
+    const uint  shading_type_id = ids.x;
+    const uint  material_id     = ids.y;
 
-    const float metallic  = material_sample.x;
-    const float roughness = clamp(material_sample.y, 0.045, 1.0);
+    if (shading_type_id == k_shading_type_id_none)
+        return float4(k_background_color, 1.0);
+
+    const float depth = g_gbuffer_depth.Load(pixel_coord);
+
+    const float3 geometric_normal   = normalize(g_gbuffer_normal.Load(pixel_coord).xyz);
+    const float  tangent_handedness = g_gbuffer_normal.Load(pixel_coord).w;
+    const float3 world_tangent      = normalize(g_gbuffer_tangent.Load(pixel_coord).xyz);
+    const float2 texcoord           = g_gbuffer_texcoord.Load(pixel_coord);
+    const float4 vertex_color       = g_gbuffer_color.Load(pixel_coord);
+
+    const float3 tangent   = normalize(world_tangent - geometric_normal * dot(geometric_normal, world_tangent));
+    const float3 bitangent = cross(geometric_normal, tangent) * tangent_handedness;
+
+    const material_factors factors = g_material_factors[material_id];
+    const uint              tex    = NonUniformResourceIndex(material_id);
+
+    const float4 base_color = g_material_base_color[tex].Sample(g_material_sampler, texcoord) * vertex_color * factors.base_color_factor;
+
+    const float3 tangent_space_normal = g_material_normal[tex].Sample(g_material_sampler, texcoord).xyz * 2.0 - 1.0;
+    const float3 scaled_normal        = normalize(float3(tangent_space_normal.xy * factors.normal_scale, tangent_space_normal.z));
+    const float3 normal = normalize(scaled_normal.x * tangent + scaled_normal.y * bitangent + scaled_normal.z * geometric_normal);
+
+    // glTF metallicRoughnessTexture packs roughness in G and metalness in B.
+    const float4 metallic_roughness_sample = g_material_metallic_roughness[tex].Sample(g_material_sampler, texcoord);
+    const float  roughness                 = clamp(factors.roughness_factor * metallic_roughness_sample.g, 0.045, 1.0);
+    const float  metallic                  = saturate(factors.metallic_factor * metallic_roughness_sample.b);
 
     // Reconstruct the world-space position of this pixel from depth using the same NDC mapping
     // the fullscreen-triangle vertex shader used to build its clip-space position.
-    const float2 ndc_xy         = input.texcoord * float2(2.0, -2.0) + float2(-1.0, 1.0);
+    const float2 ndc_xy           = input.texcoord * float2(2.0, -2.0) + float2(-1.0, 1.0);
     const float4 world_position_h = mul(pc.inverse_view_projection, float4(ndc_xy, depth, 1.0));
-    const float3 world_position = world_position_h.xyz / world_position_h.w;
+    const float3 world_position   = world_position_h.xyz / world_position_h.w;
 
     const float3 view_direction  = normalize(pc.camera_world_position.xyz - world_position);
     const float3 light_direction = normalize(-pc.lighting.directional_light_direction.xyz);
@@ -68,16 +123,16 @@ float4 main(pixel_in input) : SV_Target {
 
     // Dielectrics reflect ~4% at normal incidence; metals tint their (specular-only) reflectance
     // with the base color instead.
-    const float3 f0            = lerp(float3(0.04, 0.04, 0.04), albedo_sample.rgb, metallic);
+    const float3 f0            = lerp(float3(0.04, 0.04, 0.04), base_color.rgb, metallic);
     const float3 fresnel       = fresnel_schlick(v_dot_h, f0);
     const float  distribution  = distribution_ggx(n_dot_h, roughness);
     const float  geometry      = geometry_smith_ggx(n_dot_v, n_dot_l, roughness);
     const float3 specular      = (distribution * geometry * fresnel) / max(4.0 * n_dot_v * n_dot_l, 1e-4);
-    const float3 diffuse_color = albedo_sample.rgb * (1.0 - metallic) * (1.0 - fresnel);
+    const float3 diffuse_color = base_color.rgb * (1.0 - metallic) * (1.0 - fresnel);
 
     const float3 direct_light = (diffuse_color / k_pi + specular) * pc.lighting.directional_light_radiance.xyz * n_dot_l;
-    const float3 ambient      = pc.lighting.ambient_radiance.xyz * albedo_sample.rgb * (1.0 - metallic);
-    const float3 emissive     = albedo_sample.rgb * material_sample.z;
+    const float3 ambient      = pc.lighting.ambient_radiance.xyz * base_color.rgb * (1.0 - metallic);
+    const float3 emissive     = base_color.rgb * factors.emissive_strength;
 
-    return float4(ambient + direct_light + emissive, albedo_sample.a);
+    return float4(ambient + direct_light + emissive, base_color.a);
 }

@@ -153,16 +153,26 @@ public:
                 }
 
                 {
-                    // The renderer records with VK_KHR_dynamic_rendering style entry points.
+                    // The renderer records with VK_KHR_dynamic_rendering style entry points and
+                    // indexes bindless material texture arrays by a per-pixel material id fetched
+                    // from the G-buffer, which needs non-uniform descriptor indexing support.
                     VkPhysicalDeviceVulkan13Features features_13{
                         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
                     };
+                    VkPhysicalDeviceVulkan12Features features_12{
+                        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
+                        .pNext = &features_13,
+                    };
                     VkPhysicalDeviceFeatures2 features{
                         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
-                        .pNext = &features_13,
+                        .pNext = &features_12,
                     };
                     vkGetPhysicalDeviceFeatures2(physical_device, &features);
                     if (features_13.dynamicRendering != VK_TRUE)
+                        continue;
+                    if (features_12.shaderSampledImageArrayNonUniformIndexing != VK_TRUE ||
+                        features_12.descriptorBindingPartiallyBound != VK_TRUE ||
+                        features_12.descriptorBindingSampledImageUpdateAfterBind != VK_TRUE)
                         continue;
                 }
 
@@ -194,10 +204,17 @@ public:
                 .pQueuePriorities = queue_priorities.data(),
             };
 
-            const VkPhysicalDeviceVulkan13Features features_13{
+            VkPhysicalDeviceVulkan13Features features_13{
                 .sType            = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
                 .dynamicRendering = VK_TRUE,
             };
+            VkPhysicalDeviceVulkan12Features features_12{
+                .sType                                        = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
+                .shaderSampledImageArrayNonUniformIndexing     = VK_TRUE,
+                .descriptorBindingSampledImageUpdateAfterBind  = VK_TRUE,
+                .descriptorBindingPartiallyBound               = VK_TRUE,
+            };
+            features_13.pNext = &features_12;
 
             const std::array<const char*, 1> v_extensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
             const VkDeviceCreateInfo         create_info{

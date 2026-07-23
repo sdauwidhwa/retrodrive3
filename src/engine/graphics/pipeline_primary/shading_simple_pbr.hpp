@@ -2,6 +2,19 @@
 
 #include "engine/graphics/render_common.hpp"
 
+#include <glm/ext/vector_float4.hpp>
+
+// GPU-resident per-material constants. Uploaded once when the material is created and fetched at
+// resolve time by the same material_id that selects the material's bindless texture slot — the
+// G-buffer never carries these values, only the id.
+struct primary_pbr_material_factors {
+    glm::vec4 base_color_factor{1.0f, 1.0f, 1.0f, 1.0f};
+    float     metallic_factor{1.0f};
+    float     roughness_factor{1.0f};
+    float     normal_scale{1.0f};
+    float     emissive_strength{0.0f};
+};
+
 struct primary_pbr_material_ref {
     handle_primary_pbr_material handle;
     render_asset_state          state{render_asset_state::missing};
@@ -13,10 +26,5 @@ struct primary_pbr_material_ref {
 };
 
 struct primary_shading_simple_pbr {
-    glm::vec4                base_color_factor{1.0f, 1.0f, 1.0f, 1.0f};
     primary_pbr_material_ref material;
-    float                    metallic_factor{1.0f};
-    float                    roughness_factor{1.0f};
-    float                    normal_scale{1.0f};
-    float                    emissive_strength{0.0f};
 };

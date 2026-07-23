@@ -5,7 +5,7 @@
             "name": "debug-client",
             "type": "lldb",
             "request": "launch",
-            "program": "${workspaceFolder}/build/linux/client",
+            "program": "${workspaceFolder}/build/client",
             "args": [
                 "--assets", "${workspaceFolder}/assets",
                 "--shaders", "${workspaceFolder}/src/engine/graphics/shaders"

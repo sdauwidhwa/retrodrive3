@@ -36,8 +36,12 @@ enum class primary_shading_kind : std::uint8_t {
     simple_pbr,
 };
 
+// Written into the G-buffer ids channel for pixels no primary object covers, so the resolve pass
+// can early-out before touching any bindless material texture.
+inline constexpr std::uint32_t k_primary_shading_type_id_none{0xFFFFu};
+
 struct rendered_object_primary {
-    transform                  local_to_world;
+    glm::mat4                  local_to_world{1.0f};
     primary_meshing_kind       meshing{primary_meshing_kind::simple};
     primary_shading_kind       shading{primary_shading_kind::simple_pbr};
     primary_meshing_simple     simple_mesh;
@@ -69,26 +73,45 @@ public:
         m_resolve_vertex_shader   = shader_manager.load(shader_directory / "primary_shading_simple_pbr_resolve.vert.hlsl", L"vs_6_7");
         m_resolve_fragment_shader = shader_manager.load(shader_directory / "primary_shading_simple_pbr_resolve.frag.hlsl", L"ps_6_7");
 
+        const VkDevice device = device_context::instance().device();
+
         {
-            // Create descriptor resources for uploaded materials: base color, normal, and metallic-roughness
-            // images sharing one sampler, so a single set binds a whole material for the G-buffer pass.
-            const std::array<VkDescriptorSetLayoutBinding, 4> bindings{
+            // Bindless material atlas: base color / normal / metallic-roughness texture arrays,
+            // indexed per-pixel by the material_id fetched from the G-buffer ids channel at
+            // resolve time, plus the per-material factor constants (base_color_factor,
+            // metallic_factor, roughness_factor, normal_scale, emissive_strength) that travel
+            // with the same material_id instead of being baked into the G-buffer per object.
+            // Array size (k_max_materials) must match the fixed-size arrays declared in
+            // primary_shading_simple_pbr_resolve.frag.hlsl.
+            const std::array<VkDescriptorBindingFlags, 5> binding_flags{
+                VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT,
+                VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT,
+                VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT,
+                0,
+                0,
+            };
+            const VkDescriptorSetLayoutBindingFlagsCreateInfo binding_flags_info{
+                .sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO,
+                .bindingCount  = static_cast<std::uint32_t>(binding_flags.size()),
+                .pBindingFlags = binding_flags.data(),
+            };
+            const std::array<VkDescriptorSetLayoutBinding, 5> bindings{
                 VkDescriptorSetLayoutBinding{
                                              .binding         = 0,
                                              .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                                             .descriptorCount = 1,
+                                             .descriptorCount = k_max_materials,
                                              .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
                                              },
                 VkDescriptorSetLayoutBinding{
                                              .binding         = 1,
                                              .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                                             .descriptorCount = 1,
+                                             .descriptorCount = k_max_materials,
                                              .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
                                              },
                 VkDescriptorSetLayoutBinding{
                                              .binding         = 2,
                                              .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                                             .descriptorCount = 1,
+                                             .descriptorCount = k_max_materials,
                                              .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
                                              },
                 VkDescriptorSetLayoutBinding{
@@ -97,28 +120,45 @@ public:
                                              .descriptorCount = 1,
                                              .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
                                              },
+                VkDescriptorSetLayoutBinding{
+                                             .binding         = 4,
+                                             .descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                                             .descriptorCount = 1,
+                                             .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
+                                             },
             };
             const VkDescriptorSetLayoutCreateInfo layout_info{
                 .sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+                .pNext        = &binding_flags_info,
+                .flags        = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT,
                 .bindingCount = static_cast<std::uint32_t>(bindings.size()),
                 .pBindings    = bindings.data(),
             };
-            const VkDevice device = device_context::instance().device();
             throw_if_vk_fail(vkCreateDescriptorSetLayout(device, &layout_info, nullptr, m_material_set_layout.put(device)),
                              "vkCreateDescriptorSetLayout");
 
-            constexpr std::uint32_t max_materials{512};
-            const std::array<VkDescriptorPoolSize, 2> pool_sizes{
-                VkDescriptorPoolSize{.type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .descriptorCount = max_materials * 3},
-                VkDescriptorPoolSize{.type = VK_DESCRIPTOR_TYPE_SAMPLER, .descriptorCount = max_materials},
+            const std::array<VkDescriptorPoolSize, 3> pool_sizes{
+                VkDescriptorPoolSize{.type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .descriptorCount = k_max_materials * 3},
+                VkDescriptorPoolSize{.type = VK_DESCRIPTOR_TYPE_SAMPLER, .descriptorCount = 1},
+                VkDescriptorPoolSize{.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 1},
             };
             const VkDescriptorPoolCreateInfo pool_info{
                 .sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-                .maxSets       = max_materials,
+                .flags         = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT,
+                .maxSets       = 1,
                 .poolSizeCount = static_cast<std::uint32_t>(pool_sizes.size()),
                 .pPoolSizes    = pool_sizes.data(),
             };
             throw_if_vk_fail(vkCreateDescriptorPool(device, &pool_info, nullptr, m_material_descriptor_pool.put(device)), "vkCreateDescriptorPool");
+
+            const VkDescriptorSetLayout set_layout = m_material_set_layout.get();
+            const VkDescriptorSetAllocateInfo allocate_info{
+                .sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+                .descriptorPool     = m_material_descriptor_pool.get(),
+                .descriptorSetCount = 1,
+                .pSetLayouts        = &set_layout,
+            };
+            throw_if_vk_fail(vkAllocateDescriptorSets(device, &allocate_info, &m_material_set), "vkAllocateDescriptorSets");
 
             const VkSamplerCreateInfo sampler_info{
                 .sType                   = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
@@ -133,10 +173,46 @@ public:
                 .unnormalizedCoordinates = VK_FALSE,
             };
             throw_if_vk_fail(vkCreateSampler(device, &sampler_info, nullptr, m_material_sampler.put(device)), "vkCreateSampler");
+
+            // One factors slot per material_id; contents are updated with plain host writes
+            // (gpu_buffer::upload_blocking), never by rewriting the descriptor itself, so this
+            // binding needs no update-after-bind flag despite streaming in after first use.
+            m_material_factors_buffer.create(
+                static_cast<VkDeviceSize>(k_max_materials) * sizeof(primary_pbr_material_factors),
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+
+            const VkDescriptorImageInfo sampler_write{
+                .sampler = m_material_sampler.get(),
+            };
+            const VkDescriptorBufferInfo factors_buffer_write{
+                .buffer = m_material_factors_buffer.handle(),
+                .range  = VK_WHOLE_SIZE,
+            };
+            const std::array<VkWriteDescriptorSet, 2> static_writes{
+                VkWriteDescriptorSet{
+                                     .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                     .dstSet          = m_material_set,
+                                     .dstBinding      = 3,
+                                     .descriptorCount = 1,
+                                     .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLER,
+                                     .pImageInfo      = &sampler_write,
+                                     },
+                VkWriteDescriptorSet{
+                                     .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                     .dstSet          = m_material_set,
+                                     .dstBinding      = 4,
+                                     .descriptorCount = 1,
+                                     .descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                                     .pBufferInfo     = &factors_buffer_write,
+                                     },
+            };
+            vkUpdateDescriptorSets(device, static_cast<std::uint32_t>(static_writes.size()), static_writes.data(), 0, nullptr);
         }
         {
-            // Create descriptor resources for sampling G-buffer attachments during resolve.
-            const std::array<VkDescriptorSetLayoutBinding, 5> bindings{
+            // Create descriptor resources for sampling G-buffer attachments during resolve: just
+            // the ids + raw surface attributes + depth, no material texture ever lives here.
+            const std::array<VkDescriptorSetLayoutBinding, 6> bindings{
                 VkDescriptorSetLayoutBinding{
                                              .binding         = 0,
                                              .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
@@ -163,7 +239,13 @@ public:
                                              },
                 VkDescriptorSetLayoutBinding{
                                              .binding         = 4,
-                                             .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLER,
+                                             .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                                             .descriptorCount = 1,
+                                             .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
+                                             },
+                VkDescriptorSetLayoutBinding{
+                                             .binding         = 5,
+                                             .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
                                              .descriptorCount = 1,
                                              .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
                                              },
@@ -173,13 +255,11 @@ public:
                 .bindingCount = static_cast<std::uint32_t>(bindings.size()),
                 .pBindings    = bindings.data(),
             };
-            const VkDevice device = device_context::instance().device();
             throw_if_vk_fail(vkCreateDescriptorSetLayout(device, &layout_info, nullptr, m_resolve_set_layout.put(device)),
                              "vkCreateDescriptorSetLayout");
 
-            const std::array<VkDescriptorPoolSize, 2> pool_sizes{
-                VkDescriptorPoolSize{.type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .descriptorCount = 4},
-                VkDescriptorPoolSize{.type = VK_DESCRIPTOR_TYPE_SAMPLER, .descriptorCount = 1},
+            const std::array<VkDescriptorPoolSize, 1> pool_sizes{
+                VkDescriptorPoolSize{.type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .descriptorCount = static_cast<std::uint32_t>(bindings.size())},
             };
             const VkDescriptorPoolCreateInfo pool_info{
                 .sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
@@ -199,8 +279,10 @@ public:
             throw_if_vk_fail(vkAllocateDescriptorSets(device, &allocate_info, &m_resolve_descriptor_set), "vkAllocateDescriptorSets");
         }
         {
-            // Create the G-buffer and resolve pipeline layouts after their descriptor layouts exist.
-            const VkDescriptorSetLayout material_set_layout = m_material_set_layout.get();
+            // Create the G-buffer and resolve pipeline layouts after their descriptor layouts
+            // exist. The G-buffer pass never samples a texture any more, so it needs no
+            // descriptor sets at all — only the resolve pass binds the G-buffer-read set (0) and
+            // the bindless material atlas (1).
             const VkPushConstantRange gbuffer_push{
                 .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                 .offset     = 0,
@@ -208,13 +290,11 @@ public:
             };
             const VkPipelineLayoutCreateInfo gbuffer_layout_info{
                 .sType                  = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-                .setLayoutCount         = 1,
-                .pSetLayouts            = &material_set_layout,
                 .pushConstantRangeCount = 1,
                 .pPushConstantRanges    = &gbuffer_push,
             };
 
-            const VkDescriptorSetLayout resolve_set_layout = m_resolve_set_layout.get();
+            const std::array<VkDescriptorSetLayout, 2> resolve_set_layouts{m_resolve_set_layout.get(), m_material_set_layout.get()};
             const VkPushConstantRange resolve_push{
                 .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
                 .offset     = 0,
@@ -222,13 +302,12 @@ public:
             };
             const VkPipelineLayoutCreateInfo resolve_layout_info{
                 .sType                  = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-                .setLayoutCount         = 1,
-                .pSetLayouts            = &resolve_set_layout,
+                .setLayoutCount         = static_cast<std::uint32_t>(resolve_set_layouts.size()),
+                .pSetLayouts            = resolve_set_layouts.data(),
                 .pushConstantRangeCount = 1,
                 .pPushConstantRanges    = &resolve_push,
             };
 
-            const VkDevice device = device_context::instance().device();
             throw_if_vk_fail(vkCreatePipelineLayout(device, &gbuffer_layout_info, nullptr, m_gbuffer_pipeline_layout.put(device)),
                              "vkCreatePipelineLayout");
             throw_if_vk_fail(vkCreatePipelineLayout(device, &resolve_layout_info, nullptr, m_resolve_pipeline_layout.put(device)),
@@ -261,8 +340,9 @@ public:
     auto upload_material_blocking(texture_rgba8_desc base_color,
                                   texture_rgba8_desc normal,
                                   texture_rgba8_desc metallic_roughness,
+                                  primary_pbr_material_factors factors,
                                   gpu_queue upload_queue) -> handle_primary_pbr_material {
-        if (m_material_descriptor_pool.wz_empty() || m_material_set_layout.wz_empty())
+        if (m_material_set == VK_NULL_HANDLE)
             throw engine_exception(engine_error_code::vulkan_call_failed, "pipeline_primary::upload_material_blocking");
 
         primary_pbr_material_gpu material;
@@ -271,68 +351,19 @@ public:
         material.metallic_roughness.create_2d_rgba8_blocking(
             metallic_roughness.width, metallic_roughness.height, metallic_roughness.pixels, upload_queue);
 
-        const VkDevice              device     = device_context::instance().device();
-        const VkDescriptorSetLayout set_layout = m_material_set_layout.get();
-        const VkDescriptorSetAllocateInfo allocate_info{
-            .sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-            .descriptorPool     = m_material_descriptor_pool.get(),
-            .descriptorSetCount = 1,
-            .pSetLayouts        = &set_layout,
-        };
-        throw_if_vk_fail(vkAllocateDescriptorSets(device, &allocate_info, &material.descriptor_set), "vkAllocateDescriptorSets");
+        const handle_primary_pbr_material handle = m_materials.create(std::move(material));
+        if (handle.index >= k_max_materials)
+            throw engine_exception(engine_error_code::vulkan_call_failed, "pipeline_primary::upload_material_blocking (material slot overflow)");
 
-        const VkDescriptorImageInfo base_color_info{
-            .imageView   = material.base_color.image_view(),
-            .imageLayout = material.base_color.layout(),
-        };
-        const VkDescriptorImageInfo normal_info{
-            .imageView   = material.normal.image_view(),
-            .imageLayout = material.normal.layout(),
-        };
-        const VkDescriptorImageInfo metallic_roughness_info{
-            .imageView   = material.metallic_roughness.image_view(),
-            .imageLayout = material.metallic_roughness.layout(),
-        };
-        const VkDescriptorImageInfo sampler_info{
-            .sampler = m_material_sampler.get(),
-        };
-        const std::array<VkWriteDescriptorSet, 4> writes{
-            VkWriteDescriptorSet{
-                                 .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                                 .dstSet          = material.descriptor_set,
-                                 .dstBinding      = 0,
-                                 .descriptorCount = 1,
-                                 .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                                 .pImageInfo      = &base_color_info,
-                                 },
-            VkWriteDescriptorSet{
-                                 .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                                 .dstSet          = material.descriptor_set,
-                                 .dstBinding      = 1,
-                                 .descriptorCount = 1,
-                                 .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                                 .pImageInfo      = &normal_info,
-                                 },
-            VkWriteDescriptorSet{
-                                 .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                                 .dstSet          = material.descriptor_set,
-                                 .dstBinding      = 2,
-                                 .descriptorCount = 1,
-                                 .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                                 .pImageInfo      = &metallic_roughness_info,
-                                 },
-            VkWriteDescriptorSet{
-                                 .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                                 .dstSet          = material.descriptor_set,
-                                 .dstBinding      = 3,
-                                 .descriptorCount = 1,
-                                 .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLER,
-                                 .pImageInfo      = &sampler_info,
-                                 },
-        };
-        vkUpdateDescriptorSets(device, static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
+        // The material's sparse pool index is stable for its lifetime (compact_pool keeps
+        // dense storage separate from sparse indices), so it doubles as the bindless material_id
+        // written into the G-buffer and used to index the atlas below.
+        const auto material_id = handle.index;
+        write_material_texture_descriptors(material_id, *m_materials.get(handle));
+        m_material_factors_buffer.upload_blocking(
+            std::as_bytes(std::span{&factors, 1}), static_cast<VkDeviceSize>(material_id) * sizeof(primary_pbr_material_factors));
 
-        return m_materials.create(std::move(material));
+        return handle;
     }
 
     auto render_deferred(VkCommandBuffer command_buffer,
@@ -359,7 +390,7 @@ public:
             // Move G-buffer attachments into layouts required by the mesh pass.
             transition_image(
                 command_buffer,
-                view.gbuffer_albedo(),
+                view.gbuffer_ids(),
                 VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                 VK_ACCESS_SHADER_READ_BIT,
                 VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
@@ -375,7 +406,23 @@ public:
                 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
             transition_image(
                 command_buffer,
-                view.gbuffer_material(),
+                view.gbuffer_tangent(),
+                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                VK_ACCESS_SHADER_READ_BIT,
+                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+            transition_image(
+                command_buffer,
+                view.gbuffer_texcoord(),
+                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                VK_ACCESS_SHADER_READ_BIT,
+                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+            transition_image(
+                command_buffer,
+                view.gbuffer_color(),
                 VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                 VK_ACCESS_SHADER_READ_BIT,
                 VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
@@ -395,7 +442,7 @@ public:
             // Move color G-buffer attachments into shader-read layout for the resolve pass.
             transition_image(
                 command_buffer,
-                view.gbuffer_albedo(),
+                view.gbuffer_ids(),
                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                 VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
                 VK_ACCESS_SHADER_READ_BIT,
@@ -411,7 +458,23 @@ public:
                 VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
             transition_image(
                 command_buffer,
-                view.gbuffer_material(),
+                view.gbuffer_tangent(),
+                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                VK_ACCESS_SHADER_READ_BIT,
+                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+            transition_image(
+                command_buffer,
+                view.gbuffer_texcoord(),
+                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                VK_ACCESS_SHADER_READ_BIT,
+                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+            transition_image(
+                command_buffer,
+                view.gbuffer_color(),
                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                 VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
                 VK_ACCESS_SHADER_READ_BIT,
@@ -453,15 +516,18 @@ public:
         m_material_set_layout.reset();
         m_resolve_set_layout.reset();
         m_material_sampler.reset();
-        m_resolve_sampler.reset();
-        m_resolve_descriptor_set = VK_NULL_HANDLE;
-        m_gbuffer_vertex_shader  = VK_NULL_HANDLE;
+        m_material_factors_buffer.reset();
+        m_material_set             = VK_NULL_HANDLE;
+        m_resolve_descriptor_set   = VK_NULL_HANDLE;
+        m_gbuffer_vertex_shader    = VK_NULL_HANDLE;
         m_gbuffer_fragment_shader = VK_NULL_HANDLE;
-        m_resolve_vertex_shader  = VK_NULL_HANDLE;
+        m_resolve_vertex_shader   = VK_NULL_HANDLE;
         m_resolve_fragment_shader = VK_NULL_HANDLE;
     }
 
 private:
+    static constexpr std::uint32_t k_max_materials{512};
+
     struct primary_gpu_mesh {
         gpu_buffer    vertex_buffer;
         gpu_buffer    index_buffer;
@@ -470,17 +536,16 @@ private:
     };
 
     struct primary_pbr_material_gpu {
-        gpu_texture     base_color;
-        gpu_texture     normal;
-        gpu_texture     metallic_roughness;
-        VkDescriptorSet descriptor_set{VK_NULL_HANDLE};
+        gpu_texture base_color;
+        gpu_texture normal;
+        gpu_texture metallic_roughness;
     };
 
     struct gbuffer_push_constants {
-        glm::mat4 object_to_clip{1.0f};
-        glm::mat4 object_to_world{1.0f};
-        glm::vec4 base_color_factor{1.0f, 1.0f, 1.0f, 1.0f};
-        glm::vec4 material_factors{0.0f, 1.0f, 1.0f, 0.0f};
+        glm::mat4     object_to_clip{1.0f};
+        glm::mat4     object_to_world{1.0f};
+        std::uint32_t shading_type_id{0};
+        std::uint32_t material_id{0};
     };
 
     struct resolve_push_constants {
@@ -499,8 +564,7 @@ private:
 
         const auto* p_mesh     = m_meshes.get(object.simple_mesh.mesh);
         const auto* p_material = m_materials.get(object.simple_pbr.material.handle);
-        return p_mesh && !p_mesh->vertex_buffer.wz_empty() && p_mesh->vertex_count != 0 && p_material &&
-               p_material->descriptor_set != VK_NULL_HANDLE;
+        return p_mesh && !p_mesh->vertex_buffer.wz_empty() && p_mesh->vertex_count != 0 && p_material && !p_material->base_color.wz_empty();
     }
 
     static auto transition_image(VkCommandBuffer command_buffer,
@@ -542,17 +606,20 @@ private:
                       std::span<const rendered_object_primary> objects,
                       const glm::mat4& world_to_clip,
                       gpu_render_view& view) -> void {
-        const VkClearValue clear_color{
+        const VkClearValue clear_ids{
+            .color = {.uint32 = {k_primary_shading_type_id_none, k_primary_shading_type_id_none, 0, 0}},
+        };
+        const VkClearValue clear_attribute{
             .color = {{0.0f, 0.0f, 0.0f, 1.0f}},
         };
-        const std::array<VkRenderingAttachmentInfo, 3> color_attachments{
+        const std::array<VkRenderingAttachmentInfo, 5> color_attachments{
             VkRenderingAttachmentInfo{
                                       .sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-                                      .imageView   = view.gbuffer_albedo().view(),
+                                      .imageView   = view.gbuffer_ids().view(),
                                       .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                                       .loadOp      = VK_ATTACHMENT_LOAD_OP_CLEAR,
                                       .storeOp     = VK_ATTACHMENT_STORE_OP_STORE,
-                                      .clearValue  = clear_color,
+                                      .clearValue  = clear_ids,
                                       },
             VkRenderingAttachmentInfo{
                                       .sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
@@ -560,15 +627,31 @@ private:
                                       .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                                       .loadOp      = VK_ATTACHMENT_LOAD_OP_CLEAR,
                                       .storeOp     = VK_ATTACHMENT_STORE_OP_STORE,
-                                      .clearValue  = clear_color,
+                                      .clearValue  = clear_attribute,
                                       },
             VkRenderingAttachmentInfo{
                                       .sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-                                      .imageView   = view.gbuffer_material().view(),
+                                      .imageView   = view.gbuffer_tangent().view(),
                                       .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                                       .loadOp      = VK_ATTACHMENT_LOAD_OP_CLEAR,
                                       .storeOp     = VK_ATTACHMENT_STORE_OP_STORE,
-                                      .clearValue  = clear_color,
+                                      .clearValue  = clear_attribute,
+                                      },
+            VkRenderingAttachmentInfo{
+                                      .sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+                                      .imageView   = view.gbuffer_texcoord().view(),
+                                      .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                      .loadOp      = VK_ATTACHMENT_LOAD_OP_CLEAR,
+                                      .storeOp     = VK_ATTACHMENT_STORE_OP_STORE,
+                                      .clearValue  = clear_attribute,
+                                      },
+            VkRenderingAttachmentInfo{
+                                      .sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+                                      .imageView   = view.gbuffer_color().view(),
+                                      .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                      .loadOp      = VK_ATTACHMENT_LOAD_OP_CLEAR,
+                                      .storeOp     = VK_ATTACHMENT_STORE_OP_STORE,
+                                      .clearValue  = clear_attribute,
                                       },
         };
         const VkClearValue clear_depth{
@@ -612,29 +695,14 @@ private:
             if (!wz_object_ready(object))
                 continue;
 
-            const auto* p_mesh     = m_meshes.get(object.simple_mesh.mesh);
-            const auto* p_material = m_materials.get(object.simple_pbr.material.handle);
-            vkCmdBindDescriptorSets(
-                command_buffer,
-                VK_PIPELINE_BIND_POINT_GRAPHICS,
-                m_gbuffer_pipeline_layout.get(),
-                0,
-                1,
-                &p_material->descriptor_set,
-                0,
-                nullptr);
+            const auto* p_mesh = m_meshes.get(object.simple_mesh.mesh);
 
-            const glm::mat4 object_to_world = object.local_to_world.matrix();
+            const glm::mat4 object_to_world = object.local_to_world;
             const gbuffer_push_constants push_constants{
-                .object_to_clip    = world_to_clip * object_to_world,
-                .object_to_world   = object_to_world,
-                .base_color_factor = object.simple_pbr.base_color_factor,
-                .material_factors  = {
-                    object.simple_pbr.metallic_factor,
-                    object.simple_pbr.roughness_factor,
-                    object.simple_pbr.normal_scale,
-                    object.simple_pbr.emissive_strength,
-                },
+                .object_to_clip  = world_to_clip * object_to_world,
+                .object_to_world = object_to_world,
+                .shading_type_id = static_cast<std::uint32_t>(object.shading),
+                .material_id     = object.simple_pbr.material.handle.index,
             };
             vkCmdPushConstants(
                 command_buffer,
@@ -711,13 +779,14 @@ private:
         vkCmdSetViewport(command_buffer, 0, 1, &viewport);
         vkCmdSetScissor(command_buffer, 0, 1, &render_area);
         vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_resolve_pipeline.get());
+        const std::array<VkDescriptorSet, 2> resolve_sets{m_resolve_descriptor_set, m_material_set};
         vkCmdBindDescriptorSets(
             command_buffer,
             VK_PIPELINE_BIND_POINT_GRAPHICS,
             m_resolve_pipeline_layout.get(),
             0,
-            1,
-            &m_resolve_descriptor_set,
+            static_cast<std::uint32_t>(resolve_sets.size()),
+            resolve_sets.data(),
             0,
             nullptr);
 
@@ -737,34 +806,84 @@ private:
         vkCmdEndRendering(command_buffer);
     }
 
+    auto write_material_texture_descriptors(std::uint32_t material_id, const primary_pbr_material_gpu& material) -> void {
+        const VkDescriptorImageInfo base_color_info{
+            .imageView   = material.base_color.image_view(),
+            .imageLayout = material.base_color.layout(),
+        };
+        const VkDescriptorImageInfo normal_info{
+            .imageView   = material.normal.image_view(),
+            .imageLayout = material.normal.layout(),
+        };
+        const VkDescriptorImageInfo metallic_roughness_info{
+            .imageView   = material.metallic_roughness.image_view(),
+            .imageLayout = material.metallic_roughness.layout(),
+        };
+        const std::array<VkWriteDescriptorSet, 3> writes{
+            VkWriteDescriptorSet{
+                                 .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                 .dstSet          = m_material_set,
+                                 .dstBinding      = 0,
+                                 .dstArrayElement = material_id,
+                                 .descriptorCount = 1,
+                                 .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                                 .pImageInfo      = &base_color_info,
+                                 },
+            VkWriteDescriptorSet{
+                                 .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                 .dstSet          = m_material_set,
+                                 .dstBinding      = 1,
+                                 .dstArrayElement = material_id,
+                                 .descriptorCount = 1,
+                                 .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                                 .pImageInfo      = &normal_info,
+                                 },
+            VkWriteDescriptorSet{
+                                 .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                 .dstSet          = m_material_set,
+                                 .dstBinding      = 2,
+                                 .dstArrayElement = material_id,
+                                 .descriptorCount = 1,
+                                 .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                                 .pImageInfo      = &metallic_roughness_info,
+                                 },
+        };
+        vkUpdateDescriptorSets(device_context::instance().device(), static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
+    }
+
     auto write_resolve_descriptors(gpu_render_view& view) -> void {
-        const VkDescriptorImageInfo albedo{
-            .imageView   = view.gbuffer_albedo().view(),
+        const VkDescriptorImageInfo ids{
+            .imageView   = view.gbuffer_ids().view(),
             .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
         };
         const VkDescriptorImageInfo normal{
             .imageView   = view.gbuffer_normal().view(),
             .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
         };
-        const VkDescriptorImageInfo material{
-            .imageView   = view.gbuffer_material().view(),
+        const VkDescriptorImageInfo tangent{
+            .imageView   = view.gbuffer_tangent().view(),
+            .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        };
+        const VkDescriptorImageInfo texcoord{
+            .imageView   = view.gbuffer_texcoord().view(),
+            .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        };
+        const VkDescriptorImageInfo color{
+            .imageView   = view.gbuffer_color().view(),
             .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
         };
         const VkDescriptorImageInfo depth{
             .imageView   = view.gbuffer_depth().view(),
             .imageLayout = VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL,
         };
-        const VkDescriptorImageInfo sampler{
-            .sampler = m_resolve_sampler.get(),
-        };
-        const std::array<VkWriteDescriptorSet, 5> writes{
+        const std::array<VkWriteDescriptorSet, 6> writes{
             VkWriteDescriptorSet{
                                  .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                                  .dstSet          = m_resolve_descriptor_set,
                                  .dstBinding      = 0,
                                  .descriptorCount = 1,
                                  .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                                 .pImageInfo      = &albedo,
+                                 .pImageInfo      = &ids,
                                  },
             VkWriteDescriptorSet{
                                  .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
@@ -780,7 +899,7 @@ private:
                                  .dstBinding      = 2,
                                  .descriptorCount = 1,
                                  .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                                 .pImageInfo      = &material,
+                                 .pImageInfo      = &tangent,
                                  },
             VkWriteDescriptorSet{
                                  .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
@@ -788,15 +907,23 @@ private:
                                  .dstBinding      = 3,
                                  .descriptorCount = 1,
                                  .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                                 .pImageInfo      = &depth,
+                                 .pImageInfo      = &texcoord,
                                  },
             VkWriteDescriptorSet{
                                  .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                                  .dstSet          = m_resolve_descriptor_set,
                                  .dstBinding      = 4,
                                  .descriptorCount = 1,
-                                 .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLER,
-                                 .pImageInfo      = &sampler,
+                                 .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                                 .pImageInfo      = &color,
+                                 },
+            VkWriteDescriptorSet{
+                                 .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                 .dstSet          = m_resolve_descriptor_set,
+                                 .dstBinding      = 5,
+                                 .descriptorCount = 1,
+                                 .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                                 .pImageInfo      = &depth,
                                  },
         };
         vkUpdateDescriptorSets(device_context::instance().device(), static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
@@ -805,22 +932,6 @@ private:
     auto create_pipelines(render_view_formats view_formats, VkFormat output_format) -> void {
         create_gbuffer_pipeline(view_formats);
         create_resolve_pipeline(output_format);
-        {
-            // The resolve pass samples G-buffer pixels without filtering.
-            const VkSamplerCreateInfo sampler_info{
-                .sType                   = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-                .magFilter               = VK_FILTER_NEAREST,
-                .minFilter               = VK_FILTER_NEAREST,
-                .mipmapMode              = VK_SAMPLER_MIPMAP_MODE_NEAREST,
-                .addressModeU            = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-                .addressModeV            = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-                .addressModeW            = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-                .borderColor             = VK_BORDER_COLOR_INT_OPAQUE_BLACK,
-                .unnormalizedCoordinates = VK_FALSE,
-            };
-            const VkDevice device = device_context::instance().device();
-            throw_if_vk_fail(vkCreateSampler(device, &sampler_info, nullptr, m_resolve_sampler.put(device)), "vkCreateSampler");
-        }
     }
 
     auto create_gbuffer_pipeline(render_view_formats view_formats) -> void {
@@ -886,7 +997,8 @@ private:
         const VkPipelineColorBlendAttachmentState blend_attachment{
             .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,
         };
-        const std::array<VkPipelineColorBlendAttachmentState, 3> blend_attachments{blend_attachment, blend_attachment, blend_attachment};
+        const std::array<VkPipelineColorBlendAttachmentState, 5> blend_attachments{
+            blend_attachment, blend_attachment, blend_attachment, blend_attachment, blend_attachment};
         const VkPipelineColorBlendStateCreateInfo color_blend{
             .sType           = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
             .attachmentCount = static_cast<std::uint32_t>(blend_attachments.size()),
@@ -898,7 +1010,13 @@ private:
             .dynamicStateCount = static_cast<std::uint32_t>(dynamic_states.size()),
             .pDynamicStates    = dynamic_states.data(),
         };
-        const std::array<VkFormat, 3> color_formats{view_formats.gbuffer_albedo, view_formats.gbuffer_normal, view_formats.gbuffer_material};
+        const std::array<VkFormat, 5> color_formats{
+            view_formats.gbuffer_ids,
+            view_formats.gbuffer_normal,
+            view_formats.gbuffer_tangent,
+            view_formats.gbuffer_texcoord,
+            view_formats.gbuffer_color,
+        };
         const VkPipelineRenderingCreateInfo rendering_info{
             .sType                   = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
             .colorAttachmentCount    = static_cast<std::uint32_t>(color_formats.size()),
@@ -1001,8 +1119,8 @@ private:
                          "vkCreateGraphicsPipelines");
     }
 
-    compact_render_pool<primary_gpu_mesh, handle_mesh_asset>                 m_meshes;
-    compact_render_pool<primary_pbr_material_gpu, handle_primary_pbr_material> m_materials;
+    compact_pool<primary_gpu_mesh, handle_mesh_asset>                   m_meshes;
+    compact_pool<primary_pbr_material_gpu, handle_primary_pbr_material> m_materials;
     VkShaderModule                                                    m_gbuffer_vertex_shader{VK_NULL_HANDLE};
     VkShaderModule                                                    m_gbuffer_fragment_shader{VK_NULL_HANDLE};
     VkShaderModule                                                    m_resolve_vertex_shader{VK_NULL_HANDLE};
@@ -1011,9 +1129,10 @@ private:
     vk_descriptor_set_layout                                          m_resolve_set_layout;
     vk_descriptor_pool                                                m_material_descriptor_pool;
     vk_descriptor_pool                                                m_resolve_descriptor_pool;
+    VkDescriptorSet                                                   m_material_set{VK_NULL_HANDLE};
     VkDescriptorSet                                                   m_resolve_descriptor_set{VK_NULL_HANDLE};
     vk_sampler                                                        m_material_sampler;
-    vk_sampler                                                        m_resolve_sampler;
+    gpu_buffer                                                        m_material_factors_buffer;
     vk_pipeline_layout                                                m_gbuffer_pipeline_layout;
     vk_pipeline_layout                                                m_resolve_pipeline_layout;
     vk_pipeline                                                       m_gbuffer_pipeline;

@@ -146,8 +146,9 @@ public:
 
     auto upload_primary_material_blocking(texture_rgba8_desc base_color,
                                           texture_rgba8_desc normal,
-                                          texture_rgba8_desc metallic_roughness) -> handle_primary_pbr_material {
-        return m_primary_pipeline.upload_material_blocking(base_color, normal, metallic_roughness, m_upload_queue);
+                                          texture_rgba8_desc metallic_roughness,
+                                          primary_pbr_material_factors factors = {}) -> handle_primary_pbr_material {
+        return m_primary_pipeline.upload_material_blocking(base_color, normal, metallic_roughness, factors, m_upload_queue);
     }
 
     auto render_submit(const render_submit_desc& submit) -> void {

@@ -17,8 +17,8 @@ struct vertex_out {
 struct push_constants {
     float4x4 object_to_clip;
     float4x4 object_to_world;
-    float4   base_color_factor;
-    float4   material_factors;
+    uint     shading_type_id;
+    uint     material_id;
 };
 
 [[vk::push_constant]] push_constants pc;

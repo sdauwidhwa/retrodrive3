@@ -24,7 +24,7 @@
 #include <glm/matrix.hpp>
 
 struct rendered_object_simple {
-    transform            local_to_world;
+    glm::mat4            local_to_world{1.0f};
     handle_mesh_asset    mesh;
     bindless_texture_ref texture;
     glm::vec4            color{1.0f, 1.0f, 1.0f, 1.0f};
@@ -218,7 +218,7 @@ public:
                 nullptr);
 
             const simple_push_constants push_constants{
-                .object_to_clip = world_to_clip * object.local_to_world.matrix(),
+                .object_to_clip = world_to_clip * object.local_to_world,
                 .color          = object.color,
             };
             vkCmdPushConstants(
@@ -395,8 +395,8 @@ private:
                          "vkCreateGraphicsPipelines");
     }
 
-    compact_render_pool<simple_gpu_mesh, handle_mesh_asset>          m_meshes;
-    compact_render_pool<simple_gpu_texture, handle_bindless_texture> m_textures;
+    compact_pool<simple_gpu_mesh, handle_mesh_asset>          m_meshes;
+    compact_pool<simple_gpu_texture, handle_bindless_texture> m_textures;
     VkShaderModule                                                   m_vertex_shader{VK_NULL_HANDLE};
     VkShaderModule                                                   m_fragment_shader{VK_NULL_HANDLE};
     vk_descriptor_set_layout                                         m_texture_set_layout;

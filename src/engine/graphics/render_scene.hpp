@@ -66,8 +66,8 @@ public:
     }
 
 private:
-    compact_render_pool<rendered_object_simple, handle_rendered_object_simple>   m_simple;
-    compact_render_pool<rendered_object_primary, handle_rendered_object_primary> m_primary;
+    compact_pool<rendered_object_simple, handle_rendered_object_simple>   m_simple;
+    compact_pool<rendered_object_primary, handle_rendered_object_primary> m_primary;
 };
 
 struct render_submit_desc {

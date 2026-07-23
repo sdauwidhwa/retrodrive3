@@ -6,9 +6,15 @@
 #include <vulkan/vulkan.h>
 
 struct render_view_formats {
-    VkFormat gbuffer_albedo{VK_FORMAT_R8G8B8A8_UNORM};
+    // The G-buffer only carries geometric/interpolated attributes plus two small id channels
+    // (shading_type_id, material_id) — no material texture is ever sampled during the geometry
+    // pass. The resolve pass reads the ids and bindlessly samples the real material textures by
+    // material_id, once per visible pixel, instead of once per (possibly overdrawn) G-buffer pixel.
+    VkFormat gbuffer_ids{VK_FORMAT_R16G16_UINT};
     VkFormat gbuffer_normal{VK_FORMAT_R16G16B16A16_SFLOAT};
-    VkFormat gbuffer_material{VK_FORMAT_R8G8B8A8_UNORM};
+    VkFormat gbuffer_tangent{VK_FORMAT_R16G16B16A16_SFLOAT};
+    VkFormat gbuffer_texcoord{VK_FORMAT_R16G16_SFLOAT};
+    VkFormat gbuffer_color{VK_FORMAT_R8G8B8A8_UNORM};
     VkFormat gbuffer_depth{VK_FORMAT_D32_SFLOAT};
     VkFormat post_process_temporary{VK_FORMAT_R16G16B16A16_SFLOAT};
 };
@@ -30,9 +36,11 @@ public:
 
         constexpr VkImageUsageFlags gbuffer_color_usage =
             VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-        m_gbuffer_albedo   = gpu_image::create_2d(extent, formats.gbuffer_albedo, gbuffer_color_usage, VK_IMAGE_ASPECT_COLOR_BIT);
+        m_gbuffer_ids      = gpu_image::create_2d(extent, formats.gbuffer_ids, gbuffer_color_usage, VK_IMAGE_ASPECT_COLOR_BIT);
         m_gbuffer_normal   = gpu_image::create_2d(extent, formats.gbuffer_normal, gbuffer_color_usage, VK_IMAGE_ASPECT_COLOR_BIT);
-        m_gbuffer_material = gpu_image::create_2d(extent, formats.gbuffer_material, gbuffer_color_usage, VK_IMAGE_ASPECT_COLOR_BIT);
+        m_gbuffer_tangent  = gpu_image::create_2d(extent, formats.gbuffer_tangent, gbuffer_color_usage, VK_IMAGE_ASPECT_COLOR_BIT);
+        m_gbuffer_texcoord = gpu_image::create_2d(extent, formats.gbuffer_texcoord, gbuffer_color_usage, VK_IMAGE_ASPECT_COLOR_BIT);
+        m_gbuffer_color    = gpu_image::create_2d(extent, formats.gbuffer_color, gbuffer_color_usage, VK_IMAGE_ASPECT_COLOR_BIT);
         m_gbuffer_depth    = gpu_image::create_2d(
             extent,
             formats.gbuffer_depth,
@@ -48,9 +56,11 @@ public:
     auto reset() noexcept -> void {
         m_post_process_temporary.reset();
         m_gbuffer_depth.reset();
-        m_gbuffer_material.reset();
+        m_gbuffer_color.reset();
+        m_gbuffer_texcoord.reset();
+        m_gbuffer_tangent.reset();
         m_gbuffer_normal.reset();
-        m_gbuffer_albedo.reset();
+        m_gbuffer_ids.reset();
         m_extent  = {};
         m_formats = {};
     }
@@ -60,9 +70,11 @@ public:
             .extent = m_extent,
             .resources =
                 {
-                    .gbuffer_albedo         = m_gbuffer_albedo.view(),
+                    .gbuffer_ids            = m_gbuffer_ids.view(),
                     .gbuffer_normal         = m_gbuffer_normal.view(),
-                    .gbuffer_material       = m_gbuffer_material.view(),
+                    .gbuffer_tangent        = m_gbuffer_tangent.view(),
+                    .gbuffer_texcoord       = m_gbuffer_texcoord.view(),
+                    .gbuffer_color          = m_gbuffer_color.view(),
                     .gbuffer_depth          = m_gbuffer_depth.view(),
                     .post_process_temporary = m_post_process_temporary.view(),
                 },
@@ -77,16 +89,24 @@ public:
         return m_formats;
     }
 
-    auto gbuffer_albedo() noexcept -> gpu_image& {
-        return m_gbuffer_albedo;
+    auto gbuffer_ids() noexcept -> gpu_image& {
+        return m_gbuffer_ids;
     }
 
     auto gbuffer_normal() noexcept -> gpu_image& {
         return m_gbuffer_normal;
     }
 
-    auto gbuffer_material() noexcept -> gpu_image& {
-        return m_gbuffer_material;
+    auto gbuffer_tangent() noexcept -> gpu_image& {
+        return m_gbuffer_tangent;
+    }
+
+    auto gbuffer_texcoord() noexcept -> gpu_image& {
+        return m_gbuffer_texcoord;
+    }
+
+    auto gbuffer_color() noexcept -> gpu_image& {
+        return m_gbuffer_color;
     }
 
     auto gbuffer_depth() noexcept -> gpu_image& {
@@ -100,9 +120,11 @@ public:
 private:
     VkExtent2D          m_extent{};
     render_view_formats m_formats{};
-    gpu_image           m_gbuffer_albedo;
+    gpu_image           m_gbuffer_ids;
     gpu_image           m_gbuffer_normal;
-    gpu_image           m_gbuffer_material;
+    gpu_image           m_gbuffer_tangent;
+    gpu_image           m_gbuffer_texcoord;
+    gpu_image           m_gbuffer_color;
     gpu_image           m_gbuffer_depth;
     gpu_image           m_post_process_temporary;
 };

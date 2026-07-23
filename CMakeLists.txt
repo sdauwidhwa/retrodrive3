@@ -124,6 +124,7 @@ target_include_directories(client PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 target_link_libraries(client PRIVATE Vulkan::Vulkan glfw glm::glm fmt::fmt stb_headers cgltf_headers)
 target_compile_definitions(client PRIVATE GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
+target_precompile_headers(client PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/pch.hpp")
 
 
 
