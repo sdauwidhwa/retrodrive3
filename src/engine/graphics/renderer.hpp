@@ -29,6 +29,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fmt/format.h>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -53,10 +54,13 @@ public:
     renderer(renderer&&)                         = delete;
     auto operator=(renderer&&) -> renderer&      = delete;
 
-    auto initialize(rendered_window& window, std::filesystem::path shader_directory = executable_directory() / "shaders") -> void {
-        m_p_window          = &window;
-        m_shader_directory  = std::move(shader_directory);
-        auto& context       = device_context::instance();
+    auto initialize(rendered_window& window,
+                    std::filesystem::path shader_directory = executable_directory() / "shaders",
+                    std::uint32_t max_frames_in_flight = 2) -> void {
+        m_p_window             = &window;
+        m_shader_directory     = std::move(shader_directory);
+        m_max_frames_in_flight = std::max<std::uint32_t>(1, max_frames_in_flight);
+        auto& context          = device_context::instance();
         context.initialize(rendered_window::required_instance_extensions());
         window.create_surface();
         context.initialize_device(window.surface());
@@ -88,27 +92,36 @@ public:
             // Load shader modules and build the initial pipeline objects against current view formats.
             m_shader_manager.initialize();
             m_simple_pipeline.initialize(m_shader_manager, m_shader_directory, window.format(), k_depth_format);
-            m_primary_pipeline.initialize(m_shader_manager, m_shader_directory, m_deferred_view.formats(), window.format());
+            m_primary_pipeline.initialize(
+                m_shader_manager, m_shader_directory, m_v_deferred_view[0]->formats(), window.format(), m_max_frames_in_flight);
         }
 
         {
-            // The renderer currently records the whole frame into one reusable command list.
-            m_main_command_list = m_command_lists.create(m_render_queue.family);
-        }
+            // One command list, in-flight fence, and image-available semaphore per
+            // frame-in-flight slot — each slot's resources are only ever touched by that slot's
+            // own draw_frame iteration, m_max_frames_in_flight apart.
+            const VkDevice device = context.device();
+            m_v_command_lists.reserve(m_max_frames_in_flight);
+            m_v_frame_finished.reserve(m_max_frames_in_flight);
+            m_v_image_available.reserve(m_max_frames_in_flight);
+            for (std::uint32_t i = 0; i < m_max_frames_in_flight; ++i) {
+                m_v_command_lists.push_back(m_command_lists.create(m_render_queue.family));
 
-        {
-            // Create frame pacing primitives that live across swapchain images.
-            const VkDevice              device = context.device();
-            const VkSemaphoreCreateInfo semaphore_info{
-                .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
-            };
-            throw_if_vk_fail(vkCreateSemaphore(device, &semaphore_info, nullptr, m_image_available.put(device)), "vkCreateSemaphore");
+                const VkSemaphoreCreateInfo semaphore_info{
+                    .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
+                };
+                auto& image_available = m_v_image_available.emplace_back();
+                throw_if_vk_fail(vkCreateSemaphore(device, &semaphore_info, nullptr, image_available.put(device)), "vkCreateSemaphore");
 
-            const VkFenceCreateInfo fence_info{
-                .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
-                .flags = VK_FENCE_CREATE_SIGNALED_BIT,
-            };
-            throw_if_vk_fail(vkCreateFence(device, &fence_info, nullptr, m_frame_finished.put(device)), "vkCreateFence");
+                // Signaled at creation so the first m_max_frames_in_flight draw_frame calls don't
+                // block waiting on a fence that was never submitted.
+                const VkFenceCreateInfo fence_info{
+                    .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
+                    .flags = VK_FENCE_CREATE_SIGNALED_BIT,
+                };
+                auto& frame_finished = m_v_frame_finished.emplace_back();
+                throw_if_vk_fail(vkCreateFence(device, &fence_info, nullptr, frame_finished.put(device)), "vkCreateFence");
+            }
         }
 
         fmt::print("RetroDrive Vulkan 1.4 renderer started on {}\n", device_context::instance().device_name());
@@ -163,18 +176,28 @@ private:
     static constexpr VkFormat k_depth_format = VK_FORMAT_D32_SFLOAT;
 
     rendered_window* m_p_window{nullptr};
-    gpu_image       m_depth_image;
-    gpu_render_view m_deferred_view;
 
-    std::vector<vk_semaphore> m_v_render_finished;
+    // One depth target and one deferred-pass G-buffer view per frame-in-flight slot (size
+    // m_max_frames_in_flight) — see the comment in create_swapchain() for why these can't be
+    // shared across overlapping frames.
+    std::vector<gpu_image> m_v_depth_image;
+    // unique_ptr because gpu_render_view deletes both its copy and move constructors.
+    std::vector<std::unique_ptr<gpu_render_view>> m_v_deferred_view;
+
+    std::vector<vk_semaphore> m_v_render_finished; // per swapchain image, not per frame-in-flight slot
 
     shader_manager      m_shader_manager;
     pipeline_simple     m_simple_pipeline;
     pipeline_primary    m_primary_pipeline;
     command_list_pool   m_command_lists;
-    handle_command_list m_main_command_list;
-    vk_semaphore        m_image_available;
-    vk_fence            m_frame_finished;
+
+    // Per-frame-in-flight slot (size m_max_frames_in_flight); indexed by m_current_frame_in_flight.
+    std::vector<handle_command_list> m_v_command_lists;
+    std::vector<vk_semaphore>        m_v_image_available;
+    std::vector<vk_fence>            m_v_frame_finished;
+    std::uint32_t                    m_max_frames_in_flight{1};
+    std::uint32_t                    m_current_frame_in_flight{0};
+
     gpu_queue           m_render_queue;
     gpu_queue           m_upload_queue;
     frame_upload_buffer m_frame_uploads;
@@ -191,16 +214,23 @@ private:
     auto create_swapchain() -> void {
         window().create_swapchain();
         {
-            // Allocate the simple forward pass depth target with the swapchain extent.
-            m_depth_image = gpu_image::create_2d(
-                window().extent(),
-                k_depth_format,
-                VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
-                VK_IMAGE_ASPECT_DEPTH_BIT);
-        }
-        {
-            // Allocate deferred pass render targets with the swapchain extent.
-            m_deferred_view.create(window().extent());
+            // One depth target and one deferred-pass G-buffer view per frame-in-flight slot —
+            // both are written then read within a single frame's rendering, so sharing one
+            // instance across overlapping frames would let frame N's writes race frame N-1's
+            // still-in-flight reads/writes of the same images.
+            m_v_depth_image.clear();
+            m_v_deferred_view.clear();
+            m_v_depth_image.reserve(m_max_frames_in_flight);
+            m_v_deferred_view.reserve(m_max_frames_in_flight);
+            for (std::uint32_t i = 0; i < m_max_frames_in_flight; ++i) {
+                m_v_depth_image.push_back(gpu_image::create_2d(
+                    window().extent(),
+                    k_depth_format,
+                    VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                    VK_IMAGE_ASPECT_DEPTH_BIT));
+                m_v_deferred_view.push_back(std::make_unique<gpu_render_view>());
+                m_v_deferred_view.back()->create(window().extent());
+            }
         }
         m_v_render_finished.reserve(window().image_count());
 
@@ -215,13 +245,15 @@ private:
     }
 
     auto record_commands(uint32_t image_index,
+                         uint32_t frame_in_flight_index,
                          const render_scene& scene,
                          const glm::mat4& world_to_clip,
                          const glm::vec3& camera_world_position,
                          const lighting_frame_data& lighting) -> void {
         auto&       target_image   = window().image(image_index);
         const auto& image_metadata = target_image.metadata();
-        const auto  command_buffer = m_main_command_list->get();
+        const auto  command_buffer = m_v_command_lists[frame_in_flight_index]->get();
+        gpu_image&  depth_image    = m_v_depth_image[frame_in_flight_index];
 
         const VkCommandBufferBeginInfo begin_info{
             .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
@@ -230,7 +262,14 @@ private:
         throw_if_vk_fail(vkBeginCommandBuffer(command_buffer, &begin_info), "vkBeginCommandBuffer");
 
         const bool wz_primary_rendered = m_primary_pipeline.render_deferred(
-            command_buffer, scene.primary_objects(), world_to_clip, camera_world_position, lighting, m_deferred_view, target_image);
+            command_buffer,
+            frame_in_flight_index,
+            scene.primary_objects(),
+            world_to_clip,
+            camera_world_position,
+            lighting,
+            *m_v_deferred_view[frame_in_flight_index],
+            target_image);
         const bool wz_swapchain_pass_needed = !scene.simple_objects().empty() || !wz_primary_rendered;
 
         const VkImageSubresourceRange color_subresource_range{
@@ -268,8 +307,8 @@ private:
                 target_image.set_layout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
             }
 
-            if (m_depth_image.get_layout() != VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL) {
-                const auto& depth_metadata = m_depth_image.metadata();
+            if (depth_image.get_layout() != VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL) {
+                const auto& depth_metadata = depth_image.metadata();
                 const VkImageSubresourceRange depth_subresource_range{
                     .aspectMask = depth_metadata.aspect_mask,
                     .levelCount = depth_metadata.mip_levels,
@@ -278,11 +317,11 @@ private:
                 const VkImageMemoryBarrier to_depth{
                     .sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
                     .dstAccessMask       = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-                    .oldLayout           = m_depth_image.get_layout(),
+                    .oldLayout           = depth_image.get_layout(),
                     .newLayout           = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
                     .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                     .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                    .image               = m_depth_image.handle(),
+                    .image               = depth_image.handle(),
                     .subresourceRange    = depth_subresource_range,
                 };
                 vkCmdPipelineBarrier(
@@ -296,7 +335,7 @@ private:
                     nullptr,
                     1,
                     &to_depth);
-                m_depth_image.set_layout(VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+                depth_image.set_layout(VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
             }
 
             const VkClearValue clear_color{
@@ -315,7 +354,7 @@ private:
             };
             const VkRenderingAttachmentInfo depth_attachment{
                 .sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-                .imageView   = m_depth_image.view(),
+                .imageView   = depth_image.view(),
                 .imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
                 .loadOp      = VK_ATTACHMENT_LOAD_OP_CLEAR,
                 .storeOp     = VK_ATTACHMENT_STORE_OP_DONT_CARE,
@@ -409,17 +448,18 @@ private:
                     const lighting_frame_data& lighting) -> void {
         const auto&    context = device_context::instance();
         const VkDevice device  = context.device();
+        const uint32_t current = m_current_frame_in_flight;
 
-        const VkFence frame_finished = m_frame_finished.get();
+        const VkFence frame_finished = m_v_frame_finished[current].get();
         throw_if_vk_fail(vkWaitForFences(device, 1, &frame_finished, VK_TRUE, UINT64_MAX), "vkWaitForFences");
 
-        // The wait above just proved the previous frame's GPU work is complete, so anything
-        // destroy()'d on this scene up to this point (this frame's or an earlier one's) is now
-        // provably safe to actually remove from the pool.
-        scene.flush_pending_destructions();
+        // The wait above just proved this frame-in-flight slot's most recent submission is
+        // complete; render_scene::flush_pending_destructions() itself accounts for the fact that
+        // proves only one of the m_max_frames_in_flight slots, not all of them (see its comment).
+        scene.flush_pending_destructions(m_max_frames_in_flight);
 
         uint32_t          image_index{0};
-        const VkSemaphore image_available = m_image_available.get();
+        const VkSemaphore image_available = m_v_image_available[current].get();
         const auto        acquire_result =
             vkAcquireNextImageKHR(device, window().swapchain(), UINT64_MAX, image_available, VK_NULL_HANDLE, &image_index);
         if (acquire_result == VK_ERROR_OUT_OF_DATE_KHR) {
@@ -430,10 +470,14 @@ private:
             throw_if_vk_fail(acquire_result, "vkAcquireNextImageKHR");
 
         throw_if_vk_fail(vkResetFences(device, 1, &frame_finished), "vkResetFences");
-        const VkCommandBuffer command_buffer = m_main_command_list->get();
+        const VkCommandBuffer command_buffer = m_v_command_lists[current]->get();
         throw_if_vk_fail(vkResetCommandBuffer(command_buffer, 0), "vkResetCommandBuffer");
-        record_commands(image_index, scene, world_to_clip, camera_world_position, lighting);
+        record_commands(image_index, current, scene, world_to_clip, camera_world_position, lighting);
 
+        // render_finished stays indexed by swapchain image (not frame-in-flight slot) — signaling
+        // per presented image, rather than per frame-in-flight slot, is what avoids a semaphore
+        // being re-signaled before the presentation engine has consumed its previous wait when
+        // the two counts differ from each other.
         const VkSemaphore          render_finished = m_v_render_finished[image_index].get();
         const VkPipelineStageFlags wait_stage{VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
         const VkSubmitInfo         submit_info{
@@ -459,6 +503,8 @@ private:
         };
         const auto present_result = vkQueuePresentKHR(m_render_queue.handle, &present_info);
         const bool wz_framebuffer_resized = window().consume_framebuffer_resized();
+
+        m_current_frame_in_flight = (current + 1) % m_max_frames_in_flight;
 
         if (present_result == VK_ERROR_OUT_OF_DATE_KHR || present_result == VK_SUBOPTIMAL_KHR || acquire_result == VK_SUBOPTIMAL_KHR ||
             wz_framebuffer_resized) {
@@ -488,13 +534,13 @@ private:
         destroy_swapchain();
         create_swapchain();
         m_simple_pipeline.recreate_pipeline(window().format(), k_depth_format);
-        m_primary_pipeline.recreate_pipeline(m_deferred_view.formats(), window().format());
+        m_primary_pipeline.recreate_pipeline(m_v_deferred_view[0]->formats(), window().format());
     }
 
     auto destroy_swapchain() noexcept -> void {
         m_v_render_finished.clear();
-        m_deferred_view.reset();
-        m_depth_image.reset();
+        m_v_deferred_view.clear();
+        m_v_depth_image.clear();
 
         if (m_p_window)
             m_p_window->reset_swapchain();
@@ -507,9 +553,9 @@ private:
         m_simple_pipeline.reset();
         m_primary_pipeline.reset();
 
-        m_frame_finished.reset();
-        m_image_available.reset();
-        m_main_command_list = {};
+        m_v_frame_finished.clear();
+        m_v_image_available.clear();
+        m_v_command_lists.clear();
         m_command_lists.clear();
         m_render_queue = {};
         m_upload_queue = {};

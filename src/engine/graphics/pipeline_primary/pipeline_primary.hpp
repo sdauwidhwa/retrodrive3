@@ -14,12 +14,14 @@
 #include "engine/graphics/vk_obj_raii.hpp"
 #include "engine/graphics/vk_util.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <span>
 #include <utility>
+#include <vector>
 #include <vulkan/vulkan.h>
 
 #include <glm/ext/matrix_float4x4.hpp>
@@ -65,8 +67,10 @@ public:
     auto initialize(shader_manager& shader_manager,
                     const std::filesystem::path& shader_directory,
                     render_view_formats view_formats,
-                    VkFormat output_format) -> void {
+                    VkFormat output_format,
+                    std::uint32_t max_frames_in_flight = 1) -> void {
         reset();
+        m_max_frames_in_flight = std::max<std::uint32_t>(1, max_frames_in_flight);
 
         m_gbuffer_vertex_shader   = shader_manager.load(shader_directory / "primary_mesh_simple_gbuffer.vert.hlsl", L"vs_6_7");
         m_gbuffer_fragment_shader = shader_manager.load(shader_directory / "primary_mesh_simple_gbuffer.frag.hlsl", L"ps_6_7");
@@ -258,25 +262,35 @@ public:
             throw_if_vk_fail(vkCreateDescriptorSetLayout(device, &layout_info, nullptr, m_resolve_set_layout.put(device)),
                              "vkCreateDescriptorSetLayout");
 
+            // One set per frame-in-flight slot: this set is rewritten every frame to point at
+            // that frame's G-buffer image views (see write_resolve_descriptors), and with more
+            // than one frame in flight a previous frame's command buffer can still have its own
+            // set bound and in use on the GPU while the next frame is being recorded — a single
+            // shared set (created without UPDATE_AFTER_BIND, unlike the material atlas above)
+            // would make that rewrite illegal and unsafe.
             const std::array<VkDescriptorPoolSize, 1> pool_sizes{
-                VkDescriptorPoolSize{.type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .descriptorCount = static_cast<std::uint32_t>(bindings.size())},
+                VkDescriptorPoolSize{
+                                     .type            = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                                     .descriptorCount = static_cast<std::uint32_t>(bindings.size()) * m_max_frames_in_flight,
+                                     },
             };
             const VkDescriptorPoolCreateInfo pool_info{
                 .sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-                .maxSets       = 1,
+                .maxSets       = m_max_frames_in_flight,
                 .poolSizeCount = static_cast<std::uint32_t>(pool_sizes.size()),
                 .pPoolSizes    = pool_sizes.data(),
             };
             throw_if_vk_fail(vkCreateDescriptorPool(device, &pool_info, nullptr, m_resolve_descriptor_pool.put(device)), "vkCreateDescriptorPool");
 
-            const VkDescriptorSetLayout set_layout = m_resolve_set_layout.get();
+            const std::vector<VkDescriptorSetLayout> set_layouts(m_max_frames_in_flight, m_resolve_set_layout.get());
+            m_v_resolve_descriptor_set.resize(m_max_frames_in_flight);
             const VkDescriptorSetAllocateInfo allocate_info{
                 .sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
                 .descriptorPool     = m_resolve_descriptor_pool.get(),
-                .descriptorSetCount = 1,
-                .pSetLayouts        = &set_layout,
+                .descriptorSetCount = m_max_frames_in_flight,
+                .pSetLayouts        = set_layouts.data(),
             };
-            throw_if_vk_fail(vkAllocateDescriptorSets(device, &allocate_info, &m_resolve_descriptor_set), "vkAllocateDescriptorSets");
+            throw_if_vk_fail(vkAllocateDescriptorSets(device, &allocate_info, m_v_resolve_descriptor_set.data()), "vkAllocateDescriptorSets");
         }
         {
             // Create the G-buffer and resolve pipeline layouts after their descriptor layouts
@@ -367,6 +381,7 @@ public:
     }
 
     auto render_deferred(VkCommandBuffer command_buffer,
+                         std::uint32_t frame_in_flight_index,
                          std::span<const rendered_object_primary> objects,
                          const glm::mat4& world_to_clip,
                          const glm::vec3& camera_world_position,
@@ -489,8 +504,8 @@ public:
                 VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
                 VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
         }
-        write_resolve_descriptors(view);
-        resolve_lighting(command_buffer, world_to_clip, camera_world_position, lighting, view.extent(), output);
+        write_resolve_descriptors(view, frame_in_flight_index);
+        resolve_lighting(command_buffer, frame_in_flight_index, world_to_clip, camera_world_position, lighting, view.extent(), output);
         return true;
     }
 
@@ -518,7 +533,7 @@ public:
         m_material_sampler.reset();
         m_material_factors_buffer.reset();
         m_material_set             = VK_NULL_HANDLE;
-        m_resolve_descriptor_set   = VK_NULL_HANDLE;
+        m_v_resolve_descriptor_set.clear();
         m_gbuffer_vertex_shader    = VK_NULL_HANDLE;
         m_gbuffer_fragment_shader = VK_NULL_HANDLE;
         m_resolve_vertex_shader   = VK_NULL_HANDLE;
@@ -727,6 +742,7 @@ private:
     }
 
     auto resolve_lighting(VkCommandBuffer command_buffer,
+                          std::uint32_t frame_in_flight_index,
                           const glm::mat4& world_to_clip,
                           const glm::vec3& camera_world_position,
                           const lighting_frame_data& lighting,
@@ -779,7 +795,7 @@ private:
         vkCmdSetViewport(command_buffer, 0, 1, &viewport);
         vkCmdSetScissor(command_buffer, 0, 1, &render_area);
         vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_resolve_pipeline.get());
-        const std::array<VkDescriptorSet, 2> resolve_sets{m_resolve_descriptor_set, m_material_set};
+        const std::array<VkDescriptorSet, 2> resolve_sets{m_v_resolve_descriptor_set[frame_in_flight_index], m_material_set};
         vkCmdBindDescriptorSets(
             command_buffer,
             VK_PIPELINE_BIND_POINT_GRAPHICS,
@@ -851,7 +867,8 @@ private:
         vkUpdateDescriptorSets(device_context::instance().device(), static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
     }
 
-    auto write_resolve_descriptors(gpu_render_view& view) -> void {
+    auto write_resolve_descriptors(gpu_render_view& view, std::uint32_t frame_in_flight_index) -> void {
+        const VkDescriptorSet resolve_set = m_v_resolve_descriptor_set[frame_in_flight_index];
         const VkDescriptorImageInfo ids{
             .imageView   = view.gbuffer_ids().view(),
             .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
@@ -879,7 +896,7 @@ private:
         const std::array<VkWriteDescriptorSet, 6> writes{
             VkWriteDescriptorSet{
                                  .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                                 .dstSet          = m_resolve_descriptor_set,
+                                 .dstSet          = resolve_set,
                                  .dstBinding      = 0,
                                  .descriptorCount = 1,
                                  .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
@@ -887,7 +904,7 @@ private:
                                  },
             VkWriteDescriptorSet{
                                  .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                                 .dstSet          = m_resolve_descriptor_set,
+                                 .dstSet          = resolve_set,
                                  .dstBinding      = 1,
                                  .descriptorCount = 1,
                                  .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
@@ -895,7 +912,7 @@ private:
                                  },
             VkWriteDescriptorSet{
                                  .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                                 .dstSet          = m_resolve_descriptor_set,
+                                 .dstSet          = resolve_set,
                                  .dstBinding      = 2,
                                  .descriptorCount = 1,
                                  .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
@@ -903,7 +920,7 @@ private:
                                  },
             VkWriteDescriptorSet{
                                  .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                                 .dstSet          = m_resolve_descriptor_set,
+                                 .dstSet          = resolve_set,
                                  .dstBinding      = 3,
                                  .descriptorCount = 1,
                                  .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
@@ -911,7 +928,7 @@ private:
                                  },
             VkWriteDescriptorSet{
                                  .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                                 .dstSet          = m_resolve_descriptor_set,
+                                 .dstSet          = resolve_set,
                                  .dstBinding      = 4,
                                  .descriptorCount = 1,
                                  .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
@@ -919,7 +936,7 @@ private:
                                  },
             VkWriteDescriptorSet{
                                  .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                                 .dstSet          = m_resolve_descriptor_set,
+                                 .dstSet          = resolve_set,
                                  .dstBinding      = 5,
                                  .descriptorCount = 1,
                                  .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
@@ -1130,7 +1147,8 @@ private:
     vk_descriptor_pool                                                m_material_descriptor_pool;
     vk_descriptor_pool                                                m_resolve_descriptor_pool;
     VkDescriptorSet                                                   m_material_set{VK_NULL_HANDLE};
-    VkDescriptorSet                                                   m_resolve_descriptor_set{VK_NULL_HANDLE};
+    std::vector<VkDescriptorSet>                                      m_v_resolve_descriptor_set; // one per frame-in-flight slot
+    std::uint32_t                                                     m_max_frames_in_flight{1};
     vk_sampler                                                        m_material_sampler;
     gpu_buffer                                                        m_material_factors_buffer;
     vk_pipeline_layout                                                m_gbuffer_pipeline_layout;

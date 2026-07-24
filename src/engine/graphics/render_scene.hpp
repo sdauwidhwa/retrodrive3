@@ -7,6 +7,7 @@
 #include <glm/ext/matrix_float4x4.hpp>
 #include <glm/ext/vector_float3.hpp>
 
+#include <cstdint>
 #include <span>
 #include <utility>
 #include <vector>
@@ -23,28 +24,31 @@ public:
 
     // Does not remove the pooled entry immediately — a resource a just-submitted frame's command
     // buffer still references can't be safely freed the instant something decides to destroy it.
-    // The handle is queued and only actually removed by flush_pending_destructions(), which the
-    // renderer calls once it has proven (via the frame fence) that no in-flight GPU work can still
-    // be reading it. Until then, get()/simple_objects() still report the object as present.
+    // The handle is tagged with the frame it was queued on and only actually removed by
+    // flush_pending_destructions() once enough frames have passed that every frame-in-flight slot
+    // is provably past it (see that method). Until then, get()/simple_objects() still report the
+    // object as present.
     auto destroy(handle_rendered_object_simple handle) noexcept -> void {
-        m_pending_simple_destroy.push_back(handle);
+        m_pending_simple_destroy.push_back({.handle = handle, .queued_at_frame = m_frame_counter});
     }
 
     auto destroy(handle_rendered_object_primary handle) noexcept -> void {
-        m_pending_primary_destroy.push_back(handle);
+        m_pending_primary_destroy.push_back({.handle = handle, .queued_at_frame = m_frame_counter});
     }
 
-    // Called by the renderer right after it confirms (via fence wait) that the previous frame's
-    // GPU work has completed — the one point at which anything queued by destroy() above is
-    // provably safe to actually remove from the pool.
-    auto flush_pending_destructions() noexcept -> void {
-        for (handle_rendered_object_simple handle : m_pending_simple_destroy)
-            m_simple.destroy(handle);
-        m_pending_simple_destroy.clear();
-
-        for (handle_rendered_object_primary handle : m_pending_primary_destroy)
-            m_primary.destroy(handle);
-        m_pending_primary_destroy.clear();
+    // Called by the renderer once per frame, right after it confirms (via that frame-in-flight
+    // slot's fence) that slot's most recent submission has completed. With max_frames_in_flight
+    // slots cycling, that alone doesn't prove every other slot is also done — see flush_pending()
+    // below for exactly how old an entry needs to be before that's provable. This generalizes the
+    // original single-frame-in-flight version (where "queued, then the next fence wait" was
+    // always old enough) to N frames in flight, not a full per-frame duplication of scene data —
+    // nothing here frees GPU-owned memory yet (mesh/material pools have no destroy path today),
+    // and per-object data reaches the GPU via push constants baked at record time, not a live
+    // buffer read that could race with this.
+    auto flush_pending_destructions(std::uint32_t max_frames_in_flight) noexcept -> void {
+        flush_pending(m_pending_simple_destroy, m_simple, max_frames_in_flight);
+        flush_pending(m_pending_primary_destroy, m_primary, max_frames_in_flight);
+        ++m_frame_counter;
     }
 
     auto get(handle_rendered_object_simple handle) noexcept -> rendered_object_simple* {
@@ -84,13 +88,43 @@ public:
         m_primary.clear();
         m_pending_simple_destroy.clear();
         m_pending_primary_destroy.clear();
+        m_frame_counter = 0;
     }
 
 private:
+    template <typename THandle>
+    struct pending_destroy {
+        THandle       handle;
+        std::uint32_t queued_at_frame;
+    };
+
+    // An entry queued at frame Q is provably safe once this call's slot's fence wait proves the
+    // *same slot's* previous submission (Q frames' worth of calls ago, module-N periodic) is
+    // done — which happens once max_frames_in_flight-1 *more* flush calls have completed since Q
+    // (one less than the naive "N more frames" guess: at N=1 this reduces to "safe on the very
+    // next call", matching the original single-frame-in-flight behavior exactly, since Vulkan
+    // submissions to one queue retire in submission order, so proving that slot's last use is
+    // done also proves everything submitted before it is done too).
+    template <typename TData, typename THandle>
+    auto flush_pending(std::vector<pending_destroy<THandle>>& pending,
+                       compact_pool<TData, THandle>& pool,
+                       std::uint32_t                 max_frames_in_flight) noexcept -> void {
+        std::vector<pending_destroy<THandle>> still_pending;
+        still_pending.reserve(pending.size());
+        for (const pending_destroy<THandle>& entry : pending) {
+            if (m_frame_counter - entry.queued_at_frame >= max_frames_in_flight - 1)
+                pool.destroy(entry.handle);
+            else
+                still_pending.push_back(entry);
+        }
+        pending = std::move(still_pending);
+    }
+
     compact_pool<rendered_object_simple, handle_rendered_object_simple>   m_simple;
     compact_pool<rendered_object_primary, handle_rendered_object_primary> m_primary;
-    std::vector<handle_rendered_object_simple>                           m_pending_simple_destroy;
-    std::vector<handle_rendered_object_primary>                          m_pending_primary_destroy;
+    std::vector<pending_destroy<handle_rendered_object_simple>>          m_pending_simple_destroy;
+    std::vector<pending_destroy<handle_rendered_object_primary>>         m_pending_primary_destroy;
+    std::uint32_t                                                        m_frame_counter{0};
 };
 
 struct render_submit_desc {
