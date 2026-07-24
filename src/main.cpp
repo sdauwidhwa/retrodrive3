@@ -1,15 +1,16 @@
 #include "app.hpp"
+#include "utils/defer.hpp"
 #include <exception>
 #include <fmt/format.h>
 
 auto main(int argc, const char** argv) -> int {
     try {
         application& app = application::initialize(argc, argv);
-        struct application_shutdown {
-            ~application_shutdown() {
-                application::shutdown();
-            }
-        } shutdown;
+
+        defer defer1([] {
+            application::shutdown();
+        });
+
 
         app.run();
         return 0;

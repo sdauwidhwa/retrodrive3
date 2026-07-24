@@ -44,5 +44,13 @@ Deferred. Rendering split into 3 aspect. Meshing, shading and lighting.
 ### pipeline_simple
 Simple forward pipeline.
 
+## Physics
+
+### physics_world
+class
+Thin wrapper around a Bullet3 `btDiscreteDynamicsWorld`. Rigid bodies are tracked by `handle_rigid_body` (index + generation), the same `compact_handle`/`compact_pool` idiom used for every other handle in the engine, so `game_object` can hold one directly alongside `render_primary`/`render_simple`. Collision shapes are not owned by `physics_world` — they're normally shared across many bodies (e.g. every spawned instance of the same kind of object sharing one shape), so the caller owns shape lifetime, the same way it already owns mesh/material upload lifetime for rendering.
+
+`game_object_registry::destroy()` bridges to `physics_world` exactly like it already does to `render_scene`: a destroyed object's rigid body is detached and destroyed as part of the same call, so gameplay never has to know a `handle_rigid_body` exists. `game_object_registry::sync_physics_transforms()` is the physics-to-transform-tree counterpart of `sync_render_transforms()` — it runs before `tick()` and writes each physics-driven object's simulated position/rotation into `local_transform`, which `tick()` then composes into `world_transform` like any other object.
+
 
 

@@ -9,29 +9,6 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-if(CMAKE_EXPORT_COMPILE_COMMANDS AND NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
-  set(ROOT_COMPILE_COMMANDS "${CMAKE_SOURCE_DIR}/compile_commands.json")
-  set(BUILD_COMPILE_COMMANDS "${CMAKE_BINARY_DIR}/compile_commands.json")
-  file(RELATIVE_PATH BUILD_COMPILE_COMMANDS_LINK_TARGET
-    "${CMAKE_SOURCE_DIR}"
-    "${BUILD_COMPILE_COMMANDS}"
-  )
-
-  # CMake writes the database after generation; a link keeps editor tooling current.
-  file(REMOVE "${ROOT_COMPILE_COMMANDS}")
-  execute_process(
-    COMMAND ${CMAKE_COMMAND} -E create_symlink
-      "${BUILD_COMPILE_COMMANDS_LINK_TARGET}"
-      "${ROOT_COMPILE_COMMANDS}"
-    RESULT_VARIABLE COMPILE_COMMANDS_LINK_RESULT
-    ERROR_VARIABLE COMPILE_COMMANDS_LINK_ERROR
-  )
-  if(COMPILE_COMMANDS_LINK_RESULT)
-    string(STRIP "${COMPILE_COMMANDS_LINK_ERROR}" COMPILE_COMMANDS_LINK_ERROR)
-    message(WARNING "Failed to link ${ROOT_COMPILE_COMMANDS}: ${COMPILE_COMMANDS_LINK_ERROR}")
-  endif()
-endif()
-
 
 
 
@@ -84,18 +61,43 @@ FetchContent_Declare(
   GIT_SHALLOW    TRUE
 )
 
+# Bullet3
+set(BUILD_BULLET2_DEMOS OFF CACHE BOOL "" FORCE)
+set(BUILD_CPU_DEMOS OFF CACHE BOOL "" FORCE)
+set(BUILD_OPENGL3_DEMOS OFF CACHE BOOL "" FORCE)
+set(BUILD_BULLET3 OFF CACHE BOOL "" FORCE)
+set(BUILD_UNIT_TESTS OFF CACHE BOOL "" FORCE)
+set(BUILD_EXTRAS OFF CACHE BOOL "" FORCE)
+set(BUILD_PYBULLET_MODULE OFF CACHE BOOL "" FORCE)
+set(BULLET2_MULTITHREADING OFF CACHE BOOL "" FORCE)
+set(USE_GRAPHICAL_BENCHMARK OFF CACHE BOOL "" FORCE)
+set(INSTALL_LIBS OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(
+  bullet3
+  GIT_REPOSITORY https://github.com/bulletphysics/bullet3.git
+  GIT_TAG        3.25
+  GIT_SHALLOW    TRUE
+)
+# bullet3's own CMakeLists.txt declares a cmake_minimum_required() predating CMake's later
+# minimum-version floor; this tells CMake to tolerate that instead of hard-erroring.
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+
 FetchContent_MakeAvailable(
   glfw
   glm
   fmt
   stb
   cgltf
+  bullet3
 )
 add_library(stb_headers INTERFACE)
 target_include_directories(stb_headers INTERFACE "${stb_SOURCE_DIR}")
 
 add_library(cgltf_headers INTERFACE)
 target_include_directories(cgltf_headers INTERFACE "${cgltf_SOURCE_DIR}")
+
+add_library(bullet3_headers INTERFACE)
+target_include_directories(bullet3_headers INTERFACE "${bullet3_SOURCE_DIR}/src")
 
 # Vulkan remains a system dependency. RetroDrive deliberately targets 1.4.
 find_package(Vulkan 1.4 REQUIRED)
@@ -122,7 +124,7 @@ add_executable(client)
 target_sources_search(client "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
 target_include_directories(client PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
-target_link_libraries(client PRIVATE Vulkan::Vulkan glfw glm::glm fmt::fmt stb_headers cgltf_headers)
+target_link_libraries(client PRIVATE Vulkan::Vulkan glfw glm::glm fmt::fmt stb_headers cgltf_headers bullet3_headers BulletDynamics BulletCollision LinearMath)
 target_compile_definitions(client PRIVATE GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
 target_precompile_headers(client PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/pch.hpp")
 

@@ -403,7 +403,7 @@ private:
         target_image.set_layout(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     }
 
-    auto draw_frame(const render_scene& scene,
+    auto draw_frame(render_scene& scene,
                     const glm::mat4& world_to_clip,
                     const glm::vec3& camera_world_position,
                     const lighting_frame_data& lighting) -> void {
@@ -412,6 +412,11 @@ private:
 
         const VkFence frame_finished = m_frame_finished.get();
         throw_if_vk_fail(vkWaitForFences(device, 1, &frame_finished, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+
+        // The wait above just proved the previous frame's GPU work is complete, so anything
+        // destroy()'d on this scene up to this point (this frame's or an earlier one's) is now
+        // provably safe to actually remove from the pool.
+        scene.flush_pending_destructions();
 
         uint32_t          image_index{0};
         const VkSemaphore image_available = m_image_available.get();

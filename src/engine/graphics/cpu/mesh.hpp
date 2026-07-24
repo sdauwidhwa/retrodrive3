@@ -596,6 +596,15 @@ public:
         check_not_null(m_p_vert, "cpu_mesh vertex data cannot be null");
     }
 
+    // Procedural generators. Each fills position/normal/texcoord0/tangent channels only (no
+    // color/joint/weight) with per-face or per-seam-column vertices duplicated rather than
+    // shared, so every vertex gets its own correct normal/UV/tangent — implemented in mesh.cpp.
+    static auto make_cube(float size_x, float size_y, float size_z, std::uint32_t face_subdivision) -> cpu_mesh;
+    static auto make_cylinder(float radius, float length, std::uint32_t circular_subdivision, std::uint32_t radial_subdivision)
+        -> cpu_mesh;
+    static auto make_sphere_latlong(float radius, std::uint32_t subdivision) -> cpu_mesh;
+    static auto make_sphere_octa(float radius, std::uint32_t trig_face_subdivision) -> cpu_mesh;
+
     auto indices() noexcept -> cpu_mesh_index& {
         return *m_p_index;
     }

@@ -1,10 +1,11 @@
 #include "app.hpp"
 #include "engine/exception.hpp"
-#include "engine/graphics/cpu/gltf.hpp"
-#include "engine/graphics/cpu/image.hpp"
+#include "engine/graphics/cpu/mesh.hpp"
 #include "engine/graphics/renderer.hpp"
+#include "engine/physics/physics_world.hpp"
 #include "engine/scene/game_object.hpp"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -12,7 +13,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
-#include <optional>
+#include <random>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -31,22 +32,50 @@ std::unique_ptr<application> g_application;
 
 constexpr std::uint32_t smoke_window_width{1280};
 constexpr std::uint32_t smoke_window_height{720};
-constexpr float         smoke_generator_scale{4.0f};
-constexpr float         smoke_generator_rotation_speed{0.32f};
-constexpr float         smoke_generator_floor_offset{-1.15f};
-constexpr float         smoke_camera_fov_y{1.0471975512f};
-constexpr float         smoke_camera_near_z{0.1f};
-constexpr float         smoke_camera_far_z{100.0f};
 
-// Local transform of one glTF part relative to the generator's root game_object; the root's own
-// spin (see application::run()) composes with this through game_object_registry::tick() instead
-// of being folded in by hand here.
-auto make_generator_part_local_transform(const cpu_gltf_node_transform& part) -> transform {
-    return {
-        .translation = part.translation * smoke_generator_scale,
-        .rotation    = part.rotation,
-        .scale       = smoke_generator_scale * part.scale,
-    };
+constexpr float smoke_camera_fov_y{1.0471975512f};
+constexpr float smoke_camera_near_z{0.1f};
+constexpr float smoke_camera_far_z{100.0f};
+constexpr float smoke_camera_height{6.0f};
+constexpr float smoke_camera_distance{10.0f};
+constexpr float smoke_camera_target_height{0.5f};
+
+constexpr float smoke_gravity{-9.81f};
+constexpr float smoke_max_frame_dt{0.05f}; // clamp dt so a stall doesn't destabilize the physics step
+
+constexpr float         smoke_cylinder_radius{0.35f};
+constexpr float         smoke_cylinder_length{1.0f};
+constexpr std::uint32_t smoke_cylinder_circular_subdivision{16};
+constexpr std::uint32_t smoke_cylinder_radial_subdivision{1};
+constexpr float         smoke_cylinder_mass{1.0f};
+
+constexpr float       smoke_spawn_interval{0.12f};
+constexpr float       smoke_spawn_height{6.0f};
+constexpr float       smoke_spawn_radius{3.0f};
+constexpr std::size_t smoke_max_concurrent{150};
+
+constexpr float smoke_lifespan_min{3.0f};
+constexpr float smoke_lifespan_max{5.0f};
+
+// cpu_mesh stays pipeline-agnostic (generic channels only) — this is the stress-test-specific
+// glue that interleaves it into the concrete vertex layout pipeline_primary's gbuffer pass reads.
+auto to_primary_vertices(const cpu_mesh& mesh) -> std::vector<primary_meshing_simple_vertex> {
+    const auto positions = mesh.vertices().positions();
+    const auto normals   = mesh.vertices().normals();
+    const auto texcoords = mesh.vertices().texcoords0();
+    const auto tangents  = mesh.vertices().tangents();
+
+    std::vector<primary_meshing_simple_vertex> result(mesh.vertices().vertex_count());
+    for (std::size_t i = 0; i < result.size(); ++i) {
+        result[i] = primary_meshing_simple_vertex{
+            .position = positions[i],
+            .normal   = normals[i],
+            .tangent  = tangents[i],
+            .texcoord = texcoords[i],
+            .color    = glm::vec4{1.0f, 1.0f, 1.0f, 1.0f},
+        };
+    }
+    return result;
 }
 
 } // namespace
@@ -153,141 +182,103 @@ void application::run() {
 
     render_scene         scene;
     game_object_registry object_registry;
-    handle_game_object   generator_root;
+
+    // Shared render mesh/material for every spawned cylinder — spawn/destroy churn below only
+    // ever touches the lightweight per-instance game_object/rendered_object_primary/rigid body,
+    // never mesh/material data.
+    handle_mesh_asset cylinder_mesh_handle;
     {
-        // Load the portable generator glTF scene and upload its render assets.
-        std::filesystem::path asset_dir;
-        {
-            // Resolve the portable generator asset directory.
-            const std::array asset_names{
-                "protable_generator",
-                "portable_generator",
-            };
-
-            bool found_asset_dir{false};
-            for (const auto& asset_root : paths.assets) {
-                if (std::filesystem::exists(asset_root / "portable_generator.bin")) {
-                    asset_dir       = asset_root;
-                    found_asset_dir = true;
-                    break;
-                }
-
-                for (const char* p_name : asset_names) {
-                    const auto candidate = asset_root / p_name;
-                    if (std::filesystem::exists(candidate / "portable_generator.bin")) {
-                        asset_dir       = candidate;
-                        found_asset_dir = true;
-                        break;
-                    }
-                }
-
-                if (found_asset_dir)
-                    break;
-            }
-
-            if (!found_asset_dir)
-                throw std::runtime_error("failed to find assets/portable_generator");
-        }
-
-        const cpu_gltf_scene asset = load_gltf_scene(asset_dir / "portable_generator_4k.gltf");
-        scene.clear();
-        generator_root = object_registry.create();
-
-        struct material_cache_entry {
-            handle_primary_pbr_material material;
-            bool                        loaded{false};
-        };
-        std::vector<material_cache_entry> material_cache(asset.materials.size());
-
-        constexpr std::array<std::byte, 4> k_white_pixel{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}};
-        constexpr std::array<std::byte, 4> k_flat_normal_pixel{std::byte{128}, std::byte{128}, std::byte{255}, std::byte{255}};
-
-        // Builds an upload descriptor for a material image slot, falling back to a 1x1 constant
-        // texture when the glTF material has no image in that slot; `storage` keeps the loaded
-        // pixels alive for the duration of the (synchronous) upload call.
-        const auto resolve_texture_desc = [&](const std::filesystem::path& relative_path,
-                                              std::span<const std::byte>   fallback_pixel,
-                                              std::optional<cpu_image>&    storage) -> texture_rgba8_desc {
-            if (relative_path.empty())
-                return {.width = 1, .height = 1, .pixels = fallback_pixel};
-
-            storage.emplace(cpu_image::load(asset.directory / relative_path, 4));
-            return {
-                .width  = static_cast<std::uint32_t>(storage->width()),
-                .height = static_cast<std::uint32_t>(storage->height()),
-                .pixels = std::as_bytes(storage->pixels()),
-            };
-        };
-
-        const handle_primary_pbr_material fallback_material = engine.upload_primary_material_blocking(
-            {.width = 1, .height = 1, .pixels = k_white_pixel},
-            {.width = 1, .height = 1, .pixels = k_flat_normal_pixel},
-            {.width = 1, .height = 1, .pixels = k_white_pixel});
-
-        for (const auto& primitive : asset.primitives) {
-            handle_primary_pbr_material material = fallback_material;
-            {
-                // Resolve and upload this primitive's material (textures + factors), caching by
-                // material index — factors now travel with the material itself so the resolve
-                // pass can fetch them by material_id instead of them being baked per object.
-                if (primitive.material >= 0 && static_cast<std::size_t>(primitive.material) < asset.materials.size()) {
-                    const auto&           gltf_material = asset.materials[static_cast<std::size_t>(primitive.material)];
-                    material_cache_entry& cache_entry   = material_cache[static_cast<std::size_t>(primitive.material)];
-                    if (!cache_entry.loaded) {
-                        std::optional<cpu_image> base_color_image;
-                        std::optional<cpu_image> normal_image;
-                        std::optional<cpu_image> metallic_roughness_image;
-                        const texture_rgba8_desc base_color_desc =
-                            resolve_texture_desc(gltf_material.base_color_image, k_white_pixel, base_color_image);
-                        const texture_rgba8_desc normal_desc = resolve_texture_desc(gltf_material.normal_image, k_flat_normal_pixel, normal_image);
-                        const texture_rgba8_desc metallic_roughness_desc =
-                            resolve_texture_desc(gltf_material.metallic_roughness_image, k_white_pixel, metallic_roughness_image);
-
-                        const primary_pbr_material_factors factors{
-                            .base_color_factor = gltf_material.base_color_factor,
-                            .metallic_factor    = gltf_material.metallic_factor,
-                            .roughness_factor   = gltf_material.roughness_factor,
-                            .normal_scale       = gltf_material.normal_scale,
-                        };
-                        cache_entry.material = engine.upload_primary_material_blocking(base_color_desc, normal_desc, metallic_roughness_desc, factors);
-                        cache_entry.loaded   = true;
-                    }
-                    material = cache_entry.material;
-                }
-            }
-
-            rendered_object_primary object;
-            object.simple_mesh.mesh           = engine.upload_primary_mesh_blocking(primitive.vertices, primitive.indices);
-            object.simple_mesh.mesh_state     = render_asset_state::ready;
-            object.simple_pbr.material.handle = material;
-            object.simple_pbr.material.state  = render_asset_state::ready;
-            const handle_rendered_object_primary render_handle = scene.create_primary(object);
-
-            const handle_game_object part =
-                object_registry.create(make_generator_part_local_transform(primitive.node_transform), generator_root);
-            object_registry.get(part)->render_primary = render_handle;
-        }
+        const cpu_mesh cylinder_cpu_mesh = cpu_mesh::make_cylinder(
+            smoke_cylinder_radius, smoke_cylinder_length, smoke_cylinder_circular_subdivision, smoke_cylinder_radial_subdivision);
+        const std::vector<primary_meshing_simple_vertex> vertices = to_primary_vertices(cylinder_cpu_mesh);
+        cylinder_mesh_handle = engine.upload_primary_mesh_blocking(vertices, cylinder_cpu_mesh.indices().data());
     }
-    const auto start_time = smoke_clock::now();
+
+    constexpr std::array<std::byte, 4> k_white_pixel{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}};
+    constexpr std::array<std::byte, 4> k_flat_normal_pixel{std::byte{128}, std::byte{128}, std::byte{255}, std::byte{255}};
+    const handle_primary_pbr_material cylinder_material = engine.upload_primary_material_blocking(
+        {.width = 1, .height = 1, .pixels = k_white_pixel},
+        {.width = 1, .height = 1, .pixels = k_flat_normal_pixel},
+        {.width = 1, .height = 1, .pixels = k_white_pixel});
+
+    // Shapes are declared before physics_world so C++'s reverse local-destruction order tears the
+    // world (and every body referencing these shapes) down first — the opposite order would
+    // leave rigid bodies referencing an already-freed shape during physics_world's own teardown.
+    auto cylinder_shape = make_cylinder_shape(smoke_cylinder_radius, smoke_cylinder_length * 0.5f);
+    auto ground_shape    = make_static_plane_shape(glm::vec3{0.0f, 1.0f, 0.0f}, 0.0f);
+
+    physics_world physics;
+    physics.initialize(glm::vec3{0.0f, smoke_gravity, 0.0f});
+    physics.create_rigid_body(ground_shape.get(), 0.0f, glm::vec3{0.0f}, glm::quat{1.0f, 0.0f, 0.0f, 0.0f});
+
+    struct spawned_entry {
+        handle_game_object object;
+        float              expire_time;
+    };
+    std::vector<spawned_entry> spawned;
+
+    std::mt19937                          rng{std::random_device{}()};
+    std::uniform_real_distribution<float> lifespan_dist{smoke_lifespan_min, smoke_lifespan_max};
+    std::uniform_real_distribution<float> spawn_offset_dist{-smoke_spawn_radius, smoke_spawn_radius};
+
+    auto  last_time   = smoke_clock::now();
+    float elapsed     = 0.0f;
+    float spawn_timer = 0.0f;
 
     while (!window.wz_should_close()) {
         rendered_window::poll_events();
 
-        {
-            // Spin the whole generator around Y by rotating the tree root; every part's world
-            // transform is derived from this through object_registry::tick().
-            const auto elapsed = std::chrono::duration<float>(smoke_clock::now() - start_time).count();
-            if (game_object* p_root = object_registry.get(generator_root)) {
-                p_root->local_transform.translation = glm::vec3{0.0f, smoke_generator_floor_offset, 0.0f};
-                p_root->local_transform.rotation    = glm::angleAxis(elapsed * smoke_generator_rotation_speed, glm::vec3{0.0f, 1.0f, 0.0f});
+        const auto  now = smoke_clock::now();
+        const float dt  = std::min(std::chrono::duration<float>(now - last_time).count(), smoke_max_frame_dt);
+        last_time       = now;
+        elapsed += dt;
+
+        physics.step(dt);
+
+        // Spawner: this — sustained create/destroy churn under a random 1-3s lifespan per
+        // object — is the actual pressure test on game_object_registry::destroy() /
+        // render_scene::flush_pending_destructions().
+        spawn_timer += dt;
+        while (spawn_timer >= smoke_spawn_interval) {
+            spawn_timer -= smoke_spawn_interval;
+            if (spawned.size() >= smoke_max_concurrent)
+                continue;
+
+            const glm::vec3 spawn_position{spawn_offset_dist(rng), smoke_spawn_height, spawn_offset_dist(rng)};
+
+            rendered_object_primary object;
+            object.simple_mesh.mesh           = cylinder_mesh_handle;
+            object.simple_mesh.mesh_state     = render_asset_state::ready;
+            object.simple_pbr.material.handle = cylinder_material;
+            object.simple_pbr.material.state  = render_asset_state::ready;
+            const handle_rendered_object_primary render_handle = scene.create_primary(object);
+
+            const handle_game_object cylinder_object = object_registry.create();
+            game_object*             p_object         = object_registry.get(cylinder_object);
+            p_object->render_primary                  = render_handle;
+            p_object->physics_body                    = physics.create_rigid_body(
+                cylinder_shape.get(), smoke_cylinder_mass, spawn_position, glm::quat{1.0f, 0.0f, 0.0f, 0.0f});
+
+            spawned.push_back({.object = cylinder_object, .expire_time = elapsed + lifespan_dist(rng)});
+        }
+
+        object_registry.sync_physics_transforms(physics);
+        object_registry.tick();
+        object_registry.sync_render_transforms(scene);
+
+        for (std::size_t i = 0; i < spawned.size();) {
+            if (elapsed >= spawned[i].expire_time) {
+                object_registry.destroy(spawned[i].object, scene, physics);
+                spawned[i] = spawned.back();
+                spawned.pop_back();
+            } else {
+                ++i;
             }
-            object_registry.tick();
-            object_registry.sync_render_transforms(scene);
         }
 
         {
-            // Submit the smoke-test scene with fixed directional lighting.
-            const glm::vec3 camera_position{0.0f, 0.6f, 6.2f};
+            // Submit the stress-test scene with fixed directional lighting.
+            const glm::vec3 camera_position{0.0f, smoke_camera_height, smoke_camera_distance};
             glm::mat4       world_to_clip{1.0f};
             {
                 // Build the smoke-test camera matrix.
@@ -306,8 +297,9 @@ void application::run() {
                     projection[3][2] = (smoke_camera_far_z * smoke_camera_near_z) / (smoke_camera_far_z - smoke_camera_near_z);
                 }
 
-                const auto view = glm::lookAt(camera_position, glm::vec3{0.0f, 0.0f, 0.0f}, glm::vec3{0.0f, 1.0f, 0.0f});
-                world_to_clip   = projection * view;
+                const auto view =
+                    glm::lookAt(camera_position, glm::vec3{0.0f, smoke_camera_target_height, 0.0f}, glm::vec3{0.0f, 1.0f, 0.0f});
+                world_to_clip = projection * view;
             }
 
             const render_submit_desc submit{

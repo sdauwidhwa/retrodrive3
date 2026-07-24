@@ -2,6 +2,7 @@
 
 #include "engine/core/handle_pool.hpp"
 #include "engine/graphics/render_scene.hpp"
+#include "engine/physics/physics_world.hpp"
 
 #include <algorithm>
 #include <vector>
@@ -18,11 +19,13 @@ struct game_object {
     std::vector<handle_game_object> children;
     handle_rendered_object_primary  render_primary;
     handle_rendered_object_simple   render_simple;
+    handle_rigid_body               physics_body;
 };
 
-struct destroyed_render_handles {
+struct destroyed_subtree_handles {
     std::vector<handle_rendered_object_primary> v_primary;
     std::vector<handle_rendered_object_simple>  v_simple;
+    std::vector<handle_rigid_body>              v_physics;
 };
 
 // Parent/child transform tree. Objects are referenced by handle_game_object (index +
@@ -45,18 +48,24 @@ public:
         return handle;
     }
 
-    // Destroys handle and its whole subtree, returning any render handles they carried so the
-    // caller can clean those up in render_scene (this class never touches render_scene itself
-    // except in sync_render_transforms, keeping the dependency one-directional).
-    auto destroy(handle_game_object handle) noexcept -> destroyed_render_handles {
-        destroyed_render_handles orphaned;
+    // Destroys handle and its whole subtree. Any render objects the subtree carried are detached
+    // and destroyed too — the caller never sees a render handle and never touches render_scene
+    // directly; this is the one place that bridges the two. render_scene itself won't necessarily
+    // free the underlying pool slot immediately (see render_scene::destroy()'s own comment — it
+    // defers to whenever the renderer proves no in-flight GPU work can still reference it), but
+    // that's purely an internal render_scene/renderer timing detail: every game_object's own
+    // render_primary/render_simple/physics_body field is invalidated right here, immediately, so
+    // anything that reaches a render object or rigid body *through* game_object (the intended
+    // path) sees the detachment as final the instant this call returns.
+    auto destroy(handle_game_object handle, render_scene& scene, physics_world& physics) noexcept -> void {
         if (!m_objects.wz_alive(handle))
-            return orphaned;
+            return;
 
         // compact_pool::destroy() is swap-remove: it can relocate an unrelated live
         // element, so a game_object* obtained before another destroy() call in this pool is not
         // safe to use afterward. Collect the whole subtree read-only first, mutate only after.
         std::vector<handle_game_object> subtree;
+        destroyed_subtree_handles       orphaned;
         collect_subtree(handle, subtree, orphaned);
 
         const handle_game_object parent = m_objects.get(handle)->parent;
@@ -65,12 +74,17 @@ public:
         for (handle_game_object member : subtree)
             m_objects.destroy(member);
 
-        return orphaned;
+        for (handle_rendered_object_primary render_handle : orphaned.v_primary)
+            scene.destroy(render_handle);
+        for (handle_rendered_object_simple render_handle : orphaned.v_simple)
+            scene.destroy(render_handle);
+        for (handle_rigid_body physics_handle : orphaned.v_physics)
+            physics.destroy(physics_handle);
     }
 
     // Re-parents child under new_parent (or to root, if new_parent is invalid — this is how
     // "unparent" is expressed; there's no separate method for it). Silently no-ops on a dead
-    // child/new_parent or a reparent that would create a cycle, matching compact_pool's existing
+    // child/new_parent or a re-parent that would create a cycle, matching compact_pool's existing
     // convention of silently no-op'ing on a dead handle rather than throwing.
     auto set_parent(handle_game_object child, handle_game_object new_parent) noexcept -> void {
         if (!m_objects.wz_alive(child))
@@ -119,6 +133,22 @@ public:
         }
     }
 
+    // Mirrors sync_render_transforms but runs the other direction and *before* tick(): physics is
+    // the authoritative source for a physics-driven object's pose, so its transform flows into
+    // local_transform (translation/rotation only — Bullet has no notion of scale, and hands back
+    // a vector+quaternion directly with no matrix decomposition needed), then tick() composes
+    // that into world_transform exactly like any other object. Physics-driven objects are
+    // expected to be roots (no parent), so world_transform ends up equal to the physics pose.
+    auto sync_physics_transforms(const physics_world& physics) noexcept -> void {
+        for (game_object& object : m_objects.items()) {
+            if (!object.physics_body)
+                continue;
+            const physics_world::rigid_body_transform pose = physics.get_transform(object.physics_body);
+            object.local_transform.translation              = pose.position;
+            object.local_transform.rotation                 = pose.rotation;
+        }
+    }
+
 private:
     auto tick_recursive(handle_game_object handle, const glm::mat4& parent_world) noexcept -> void {
         game_object* p_object = m_objects.get(handle);
@@ -133,16 +163,28 @@ private:
 
     auto collect_subtree(handle_game_object handle,
                          std::vector<handle_game_object>& out_subtree,
-                         destroyed_render_handles& out_render) const -> void {
-        const game_object* p_object = m_objects.get(handle);
+                         destroyed_subtree_handles& out_render) -> void {
+        game_object* p_object = m_objects.get(handle);
         if (!p_object)
             return;
 
         out_subtree.push_back(handle);
-        if (p_object->render_primary)
+        // Collect the handle value, then immediately invalidate the object's own field — the
+        // handle is already copied into out_render by this point, so clearing the source loses
+        // nothing, and it's what lets destroy() guarantee the detachment looks final right away
+        // regardless of when render_scene/physics_world actually get around to freeing it.
+        if (p_object->render_primary) {
             out_render.v_primary.push_back(p_object->render_primary);
-        if (p_object->render_simple)
+            p_object->render_primary = {};
+        }
+        if (p_object->render_simple) {
             out_render.v_simple.push_back(p_object->render_simple);
+            p_object->render_simple = {};
+        }
+        if (p_object->physics_body) {
+            out_render.v_physics.push_back(p_object->physics_body);
+            p_object->physics_body = {};
+        }
 
         // Copy before recursing: destroy() will later swap-remove pool slots for handles
         // collected here, which must never invalidate a children list we're still iterating.
