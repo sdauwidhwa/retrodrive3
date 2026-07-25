@@ -194,7 +194,9 @@ public:
     // top-left, +X right, +Y down) straight to clip space, computed fresh each frame from the
     // current window extent — not the 3D scene's world_to_clip. object.local_to_world therefore
     // places a simple object in that same pixel coordinate system, not the 3D world.
-    auto draw(VkCommandBuffer command_buffer, std::span<const rendered_object_simple> objects, const glm::mat4& screen_to_clip) const -> void {
+    auto draw(VkCommandBuffer command_buffer,
+              compact_pool<rendered_object_simple, handle_rendered_object_simple>::const_view objects,
+              const glm::mat4& screen_to_clip) const -> void {
         if (objects.empty() || m_pipeline.wz_empty())
             return;
 

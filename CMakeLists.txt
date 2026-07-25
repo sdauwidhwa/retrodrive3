@@ -130,9 +130,15 @@ target_precompile_headers(client PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/pch.hp
 
 
 
-find_path(DXC_INCLUDE_DIR NAMES dxc/dxcapi.h dxcapi.h)
+find_path(DXC_INCLUDE_DIR
+  NAMES dxc/dxcapi.h dxcapi.h
+  HINTS "$ENV{VULKAN_SDK}/Include"
+)
 require_found(DXC_INCLUDE_DIR "DXC headers not found")
-find_library(DXC_LIBRARY NAMES dxcompiler libdxcompiler)
+find_library(DXC_LIBRARY
+  NAMES dxcompiler libdxcompiler
+  HINTS "$ENV{VULKAN_SDK}/Lib"
+)
 require_found(DXC_LIBRARY "DXC library not found")
 target_include_directories(client PRIVATE "${DXC_INCLUDE_DIR}")
 target_link_libraries(client PRIVATE "${DXC_LIBRARY}")
@@ -143,12 +149,18 @@ if(WIN32)
   get_filename_component(DXC_LIBRARY_DIR "${DXC_LIBRARY}" DIRECTORY)
   find_file(DXC_RUNTIME_SHARED
     NAMES dxcompiler.dll
-    HINTS "${DXC_LIBRARY_DIR}" "${DXC_LIBRARY_DIR}/../bin"
+    HINTS
+      "${DXC_LIBRARY_DIR}"
+      "${DXC_LIBRARY_DIR}/../bin"
+      "$ENV{VULKAN_SDK}/Bin"
   )
   require_found(DXC_RUNTIME_SHARED "DXC runtime DLL not found")
   find_file(DXIL_RUNTIME_SHARED
     NAMES dxil.dll
-    HINTS "${DXC_LIBRARY_DIR}" "${DXC_LIBRARY_DIR}/../bin"
+    HINTS
+      "${DXC_LIBRARY_DIR}"
+      "${DXC_LIBRARY_DIR}/../bin"
+      "$ENV{VULKAN_SDK}/Bin"
   )
 else()
   get_filename_component(DXC_RUNTIME_SHARED "${DXC_LIBRARY}" REALPATH)

@@ -12,7 +12,10 @@ struct fn_traits<R (*)(Args...)> {
     using last_arg = std::tuple_element_t<sizeof...(Args) - 1, std::tuple<Args...>>;
 };
 
-#ifdef _WIN32
+// On 64-bit Windows, __stdcall is the platform's default calling convention,
+// so this would duplicate the specialization above. It is a distinct function
+// type only on 32-bit x86.
+#if defined(_WIN32) && (defined(_M_IX86) || defined(__i386__))
 template <typename R, typename... Args>
 struct fn_traits<R(__stdcall*)(Args...)> {
     using last_arg = std::tuple_element_t<sizeof...(Args) - 1, std::tuple<Args...>>;

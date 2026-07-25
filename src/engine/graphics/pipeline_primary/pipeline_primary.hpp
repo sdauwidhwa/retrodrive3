@@ -382,7 +382,7 @@ public:
 
     auto render_deferred(VkCommandBuffer command_buffer,
                          std::uint32_t frame_in_flight_index,
-                         std::span<const rendered_object_primary> objects,
+                         compact_pool<rendered_object_primary, handle_rendered_object_primary>::const_view objects,
                          const glm::mat4& world_to_clip,
                          const glm::vec3& camera_world_position,
                          const lighting_frame_data& lighting,
@@ -618,7 +618,7 @@ private:
     }
 
     auto draw_gbuffer(VkCommandBuffer command_buffer,
-                      std::span<const rendered_object_primary> objects,
+                      compact_pool<rendered_object_primary, handle_rendered_object_primary>::const_view objects,
                       const glm::mat4& world_to_clip,
                       gpu_render_view& view) -> void {
         const VkClearValue clear_ids{

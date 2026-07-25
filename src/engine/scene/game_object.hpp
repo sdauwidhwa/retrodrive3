@@ -96,9 +96,11 @@ public:
         if (!m_objects.wz_alive(handle))
             return;
 
-        // compact_pool::destroy() is swap-remove: it can relocate an unrelated live
-        // element, so a game_object* obtained before another destroy() call in this pool is not
-        // safe to use afterward. Collect the whole subtree read-only first, mutate only after.
+        // compact_pool now owns each object as its own heap allocation, so destroying one handle
+        // never relocates another live game_object elsewhere in the pool — a game_object* stays
+        // valid across any number of other destroy() calls. Subtree collection still happens
+        // read-only before any mutation purely because collect_subtree walks live children lists
+        // that destroy() is about to invalidate, not because of pool relocation.
         std::vector<handle_game_object> subtree;
         destroyed_subtree_handles       orphaned;
         collect_subtree(handle, subtree, orphaned);
@@ -259,8 +261,9 @@ private:
             p_object->physics_body = {};
         }
 
-        // Copy before recursing: destroy() will later swap-remove pool slots for handles
-        // collected here, which must never invalidate a children list we're still iterating.
+        // Copy before recursing: keeps this loop independent of p_object->children's own storage
+        // for the rest of the walk, rather than relying on the recursive calls below never
+        // touching it.
         const std::vector<handle_game_object> children = p_object->children;
         for (handle_game_object child : children)
             collect_subtree(child, out_subtree, out_render);

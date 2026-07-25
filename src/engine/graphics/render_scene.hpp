@@ -67,19 +67,19 @@ public:
         return m_primary.get(handle);
     }
 
-    auto simple_objects() noexcept -> std::span<rendered_object_simple> {
+    auto simple_objects() noexcept -> compact_pool<rendered_object_simple, handle_rendered_object_simple>::view {
         return m_simple.items();
     }
 
-    auto simple_objects() const noexcept -> std::span<const rendered_object_simple> {
+    auto simple_objects() const noexcept -> compact_pool<rendered_object_simple, handle_rendered_object_simple>::const_view {
         return m_simple.items();
     }
 
-    auto primary_objects() noexcept -> std::span<rendered_object_primary> {
+    auto primary_objects() noexcept -> compact_pool<rendered_object_primary, handle_rendered_object_primary>::view {
         return m_primary.items();
     }
 
-    auto primary_objects() const noexcept -> std::span<const rendered_object_primary> {
+    auto primary_objects() const noexcept -> compact_pool<rendered_object_primary, handle_rendered_object_primary>::const_view {
         return m_primary.items();
     }
 
