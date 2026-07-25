@@ -12,21 +12,24 @@ Game targeting Linux and Windows, built natively on each system.
 
 ## Gameplay World
 
-The game world is represented with grid density field. 
-The game world is partitioned.
+The game world is represented with grid density field.  
+The game world is partitioned as constant sized chunks along axis.  
+The game generate chunks in multiple steps, from lower to higher resolutions. For faster generation and loading, the world might be generated or loaded not to the hightest detail level.  
 
-Gravity is not uniformly `-Y`. Gravity is a constant vector field correlated to terrain generation. Terrain change will affect it.
+Gravity is not uniformly `-Y`. Gravity is a constant vector field correlated to terrain generation. Terrain change will affect it.  
+Temperature is a state that could be changed. For compute efficiency temperature is updated at lower frequency and is of lower resolution.  
+Terminal ambient temperature is relative to average local density minus larger area's average local density. Which means high peaks should have lower terminal ambient temperature. There is an imaginary heat source/sink that pulls current temperature towards terminal ambient temperature.  
+
 
 
 ## Rendering
+Use bindless texture. Sampler baked into SRV.
 
 ### Shader compilation
 Use HLSL, compile to SPIR-V in runtime. Ship the DXC library with the application.  
 
 ### rendered_window
 A package of a window and a swapchain.
-
-
 
 ### rendered_scene
 class
@@ -40,6 +43,12 @@ It does not own the final render target so that we can stack different scenes on
 
 ### pipeline_primary
 Deferred. Rendering split into 3 aspect. Meshing, shading and lighting.
+GBuffer uses a pipeline and material id.
+
+#### mesh_simple
+
+#### shading_simple_pbr
+
 
 ### pipeline_simple
 Simple forward pipeline.
