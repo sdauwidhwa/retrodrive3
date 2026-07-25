@@ -35,6 +35,7 @@
 #include <string_view>
 #include <vector>
 
+#include <glm/ext/matrix_clip_space.hpp>
 #include <glm/ext/matrix_float4x4.hpp>
 #include <glm/ext/vector_float3.hpp>
 
@@ -148,8 +149,11 @@ public:
         return m_simple_pipeline.upload_mesh_blocking(vertices, indices);
     }
 
-    auto upload_simple_texture_blocking(std::uint32_t width, std::uint32_t height, std::span<const std::byte> rgba) -> handle_bindless_texture {
-        return m_simple_pipeline.upload_texture_blocking(width, height, rgba, m_upload_queue);
+    auto upload_simple_texture_blocking(std::uint32_t width,
+                                        std::uint32_t height,
+                                        std::span<const std::byte> rgba,
+                                        VkFilter filter = VK_FILTER_LINEAR) -> handle_bindless_texture {
+        return m_simple_pipeline.upload_texture_blocking(width, height, rgba, m_upload_queue, filter);
     }
 
     auto upload_primary_mesh_blocking(std::span<const primary_meshing_simple_vertex> vertices,
@@ -386,7 +390,20 @@ private:
             const VkRect2D scissor = render_area;
             vkCmdSetViewport(command_buffer, 0, 1, &viewport);
             vkCmdSetScissor(command_buffer, 0, 1, &scissor);
-            m_simple_pipeline.draw(command_buffer, scene.simple_objects(), world_to_clip);
+
+            // Screen-space UI, not the 3D scene: orthographic projection straight from screen
+            // pixel coordinates (origin top-left, +X right, +Y down) to clip space, independent
+            // of the 3D camera's world_to_clip. Matches this renderer's negative-viewport-height
+            // convention (see the VkViewport above) — swapping the bottom/top arguments here is
+            // what makes pixel y=0 land at the top of the screen rather than the bottom.
+            const glm::mat4 screen_to_clip = glm::ortho(
+                0.0f,
+                static_cast<float>(image_metadata.extent.width),
+                static_cast<float>(image_metadata.extent.height),
+                0.0f,
+                -1.0f,
+                1.0f);
+            m_simple_pipeline.draw(command_buffer, scene.simple_objects(), screen_to_clip);
             vkCmdEndRendering(command_buffer);
         }
 

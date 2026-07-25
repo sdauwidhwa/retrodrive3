@@ -38,7 +38,14 @@ public:
         return *this;
     }
 
-    auto create_2d_rgba8_blocking(std::uint32_t width, std::uint32_t height, std::span<const std::byte> pixels, gpu_queue upload_queue) -> void {
+    // filter picks both the sampler's mag/min filter and its (currently moot, since mipLevels is
+    // always 1 here) mipmap mode, baked into this texture's own sampler at creation time — every
+    // gpu_texture owns its sampler outright, never a shared/pooled one, so different textures are
+    // free to pick different filtering (e.g. VK_FILTER_NEAREST for a crisp, unfiltered bitmap
+    // atlas) without affecting each other.
+    auto create_2d_rgba8_blocking(
+        std::uint32_t width, std::uint32_t height, std::span<const std::byte> pixels, gpu_queue upload_queue, VkFilter filter = VK_FILTER_LINEAR)
+        -> void {
         if (width == 0 || height == 0 || pixels.size_bytes() != static_cast<std::size_t>(width) * height * 4)
             throw engine_exception(engine_error_code::vulkan_call_failed, "gpu_texture::create_2d_rgba8_blocking");
         if (!upload_queue.wz_valid())
@@ -190,11 +197,13 @@ public:
         }
         {
             // Create the sampler paired with this 2D RGBA texture.
+            const VkSamplerMipmapMode mipmap_mode =
+                filter == VK_FILTER_NEAREST ? VK_SAMPLER_MIPMAP_MODE_NEAREST : VK_SAMPLER_MIPMAP_MODE_LINEAR;
             const VkSamplerCreateInfo sampler_info{
                 .sType                   = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-                .magFilter               = VK_FILTER_LINEAR,
-                .minFilter               = VK_FILTER_LINEAR,
-                .mipmapMode              = VK_SAMPLER_MIPMAP_MODE_LINEAR,
+                .magFilter               = filter,
+                .minFilter               = filter,
+                .mipmapMode              = mipmap_mode,
                 .addressModeU            = VK_SAMPLER_ADDRESS_MODE_REPEAT,
                 .addressModeV            = VK_SAMPLER_ADDRESS_MODE_REPEAT,
                 .addressModeW            = VK_SAMPLER_ADDRESS_MODE_REPEAT,

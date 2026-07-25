@@ -142,12 +142,13 @@ public:
     auto upload_texture_blocking(std::uint32_t width,
                                  std::uint32_t height,
                                  std::span<const std::byte> rgba,
-                                 gpu_queue upload_queue) -> handle_bindless_texture {
+                                 gpu_queue upload_queue,
+                                 VkFilter filter = VK_FILTER_LINEAR) -> handle_bindless_texture {
         if (m_descriptor_pool.wz_empty() || m_texture_set_layout.wz_empty())
             throw engine_exception(engine_error_code::vulkan_call_failed, "pipeline_simple::upload_texture_blocking");
 
         simple_gpu_texture texture;
-        texture.texture.create_2d_rgba8_blocking(width, height, rgba, upload_queue);
+        texture.texture.create_2d_rgba8_blocking(width, height, rgba, upload_queue, filter);
 
         const VkDevice              device     = device_context::instance().device();
         const VkDescriptorSetLayout set_layout = m_texture_set_layout.get();
@@ -189,7 +190,11 @@ public:
         return m_textures.create(std::move(texture));
     }
 
-    auto draw(VkCommandBuffer command_buffer, std::span<const rendered_object_simple> objects, const glm::mat4& world_to_clip) const -> void {
+    // screen_to_clip is an orthographic projection from screen pixel coordinates (origin
+    // top-left, +X right, +Y down) straight to clip space, computed fresh each frame from the
+    // current window extent — not the 3D scene's world_to_clip. object.local_to_world therefore
+    // places a simple object in that same pixel coordinate system, not the 3D world.
+    auto draw(VkCommandBuffer command_buffer, std::span<const rendered_object_simple> objects, const glm::mat4& screen_to_clip) const -> void {
         if (objects.empty() || m_pipeline.wz_empty())
             return;
 
@@ -218,7 +223,7 @@ public:
                 nullptr);
 
             const simple_push_constants push_constants{
-                .object_to_clip = world_to_clip * object.local_to_world,
+                .object_to_clip = screen_to_clip * object.local_to_world,
                 .color          = object.color,
             };
             vkCmdPushConstants(
@@ -347,14 +352,30 @@ private:
             .sType                = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
             .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
         };
+        // pipeline_simple is now the screen-space UI pipeline (see draw()'s screen_to_clip
+        // parameter) rather than a 3D world-space one — depth testing against the 3D scene's
+        // depth buffer would make UI content incorrectly occludable by whatever 3D geometry
+        // happens to be in front of it at that screen position. UI layering is by draw order.
         const VkPipelineDepthStencilStateCreateInfo depth_stencil{
             .sType            = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
-            .depthTestEnable  = VK_TRUE,
-            .depthWriteEnable = VK_TRUE,
-            .depthCompareOp   = VK_COMPARE_OP_GREATER_OR_EQUAL,
+            .depthTestEnable  = VK_FALSE,
+            .depthWriteEnable = VK_FALSE,
+            .depthCompareOp   = VK_COMPARE_OP_ALWAYS,
         };
+        // Standard non-premultiplied alpha blending. A no-op for fully-opaque objects (alpha=1
+        // makes dstFactor=1-1=0, so output==src exactly, same as no blending), so this doesn't
+        // change anything for hypothetical future opaque simple-pipeline content — it's needed
+        // now for text: glyph quads carry an ink/alpha mask (opaque ink, transparent background)
+        // rather than being opaque themselves.
         const VkPipelineColorBlendAttachmentState blend_attachment{
-            .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,
+            .blendEnable         = VK_TRUE,
+            .srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA,
+            .dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+            .colorBlendOp        = VK_BLEND_OP_ADD,
+            .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
+            .dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+            .alphaBlendOp        = VK_BLEND_OP_ADD,
+            .colorWriteMask      = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,
         };
         const VkPipelineColorBlendStateCreateInfo color_blend{
             .sType           = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,

@@ -1,6 +1,7 @@
 #include "app.hpp"
 #include "engine/exception.hpp"
 #include "engine/graphics/cpu/mesh.hpp"
+#include "engine/graphics/cpu/text.hpp"
 #include "engine/graphics/renderer.hpp"
 #include "engine/physics/physics_world.hpp"
 #include "engine/scene/game_object.hpp"
@@ -41,7 +42,15 @@ constexpr float smoke_camera_distance{10.0f};
 constexpr float smoke_camera_target_height{0.5f};
 
 constexpr float smoke_gravity{-9.81f};
-constexpr float smoke_max_frame_dt{0.05f}; // clamp dt so a stall doesn't destabilize the physics step
+
+// Fixed-timestep gameplay loop ("fix your timestep"): gameplay_tick always advances by exactly
+// smoke_fixed_dt, decoupled from the render/display rate, so simulation behavior (physics,
+// spawn/lifespan timing) is deterministic regardless of how fast frames actually render.
+// smoke_max_frame_time clamps how much *real* time one rendered frame is allowed to feed into the
+// accumulator, so a stall (e.g. a debugger pause) can't force a long burst of catch-up ticks that
+// takes even longer to render, digging the delay deeper (the classic "spiral of death").
+constexpr float smoke_fixed_dt{1.0f / 60.0f};
+constexpr float smoke_max_frame_time{0.25f};
 
 constexpr float         smoke_cylinder_radius{0.35f};
 constexpr float         smoke_cylinder_length{1.0f};
@@ -55,7 +64,7 @@ constexpr float       smoke_spawn_radius{3.0f};
 constexpr std::size_t smoke_max_concurrent{150};
 
 constexpr float smoke_lifespan_min{3.0f};
-constexpr float smoke_lifespan_max{5.0f};
+constexpr float smoke_lifespan_max{50.0f};
 
 // cpu_mesh stays pipeline-agnostic (generic channels only) — this is the stress-test-specific
 // glue that interleaves it into the concrete vertex layout pipeline_primary's gbuffer pass reads.
@@ -76,6 +85,173 @@ auto to_primary_vertices(const cpu_mesh& mesh) -> std::vector<primary_meshing_si
         };
     }
     return result;
+}
+
+struct spawned_entry {
+    handle_game_object object;
+    float              expire_time;
+};
+
+// Everything a gameplay_tick reads/mutates: game_object_registry, physics, and the stress test's
+// own spawner bookkeeping. render_scene stays a separate top-level object in run() (like
+// physics_world and game_object_registry already are with each other) — it's the rendering-side
+// bridge, not gameplay state itself.
+struct gameplay_state {
+    // Declared before physics so C++'s reverse member-destruction order tears physics down
+    // first — the opposite order would leave rigid bodies referencing an already-freed shape
+    // during physics_world's own teardown.
+    std::unique_ptr<btCollisionShape> cylinder_shape;
+    std::unique_ptr<btCollisionShape> ground_shape;
+
+    game_object_registry object_registry;
+    physics_world        physics;
+
+    handle_mesh_asset           cylinder_mesh_handle;
+    handle_primary_pbr_material cylinder_material;
+
+    std::vector<spawned_entry>            spawned;
+    std::mt19937                          rng{std::random_device{}()};
+    std::uniform_real_distribution<float> lifespan_dist{smoke_lifespan_min, smoke_lifespan_max};
+    std::uniform_real_distribution<float> spawn_offset_dist{-smoke_spawn_radius, smoke_spawn_radius};
+
+    // Advanced by smoke_fixed_dt once per gameplay tick (not real frame time) — spawn interval
+    // and lifespans are gameplay concepts, so they stay deterministic/frame-rate-independent.
+    float elapsed{0.0f};
+    float spawn_timer{0.0f};
+};
+
+// Uploads the shared cylinder mesh/material, builds the shared physics shapes, and seeds the
+// static ground body — everything gameplay_tick's spawner needs but only has to be set up once.
+// gameplay_state isn't returned by value on purpose: physics_world deletes its move constructor
+// (see physics_world.hpp), so it's built in place via a reference instead of relying on NRVO.
+auto initialize_gameplay_state(gameplay_state& state, renderer& engine) -> void {
+    {
+        const cpu_mesh cylinder_cpu_mesh = cpu_mesh::make_cylinder(
+            smoke_cylinder_radius, smoke_cylinder_length, smoke_cylinder_circular_subdivision, smoke_cylinder_radial_subdivision);
+        const std::vector<primary_meshing_simple_vertex> vertices = to_primary_vertices(cylinder_cpu_mesh);
+        state.cylinder_mesh_handle = engine.upload_primary_mesh_blocking(vertices, cylinder_cpu_mesh.indices().data());
+    }
+
+    constexpr std::array<std::byte, 4> k_white_pixel{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}};
+    constexpr std::array<std::byte, 4> k_flat_normal_pixel{std::byte{128}, std::byte{128}, std::byte{255}, std::byte{255}};
+    // The 1x1 white metallic-roughness fallback reads as fully metallic (B=1) and fully rough
+    // (G=1); primary_pbr_material_factors' own default metallic_factor is also 1.0 (matching
+    // glTF's spec default, sensible when real per-material factors override it, as they do for
+    // the portable-generator asset). Left alone here, that makes a fully metallic surface with a
+    // single directional light and no ambient/IBL specular term — everywhere but the direct
+    // specular highlight renders pure black. Explicit dielectric factors give this purpose-built
+    // stress-test material a normal diffuse+ambient response instead.
+    state.cylinder_material = engine.upload_primary_material_blocking(
+        {.width = 1, .height = 1, .pixels = k_white_pixel},
+        {.width = 1, .height = 1, .pixels = k_flat_normal_pixel},
+        {.width = 1, .height = 1, .pixels = k_white_pixel},
+        {.metallic_factor = 0.0f, .roughness_factor = 0.6f});
+
+    state.cylinder_shape = make_cylinder_shape(smoke_cylinder_radius, smoke_cylinder_length * 0.5f);
+    state.ground_shape    = make_static_plane_shape(glm::vec3{0.0f, 1.0f, 0.0f}, 0.0f);
+
+    state.physics.initialize(glm::vec3{0.0f, smoke_gravity, 0.0f});
+    state.physics.create_rigid_body(state.ground_shape.get(), 0.0f, glm::vec3{0.0f}, glm::quat{1.0f, 0.0f, 0.0f, 0.0f});
+}
+
+// Fixed-rate simulation step: physics, the stress test's spawn/despawn churn (the actual pressure
+// test on game_object_registry::destroy()/render_scene::flush_pending_destructions()), and the
+// transform tree tick. Always called with fixed_dt == smoke_fixed_dt from run()'s accumulator
+// loop — see the smoke_fixed_dt comment above for why. Never touches rendering directly beyond
+// creating/destroying render_scene entries (the same bridging render_scene already provides).
+auto gameplay_tick(gameplay_state& state, render_scene& scene, float fixed_dt) -> void {
+    // Must run before anything below mutates local_transform for this tick — see
+    // snapshot_previous_transforms's own comment.
+    state.object_registry.snapshot_previous_transforms();
+
+    state.physics.step(fixed_dt);
+
+    state.elapsed += fixed_dt;
+    state.spawn_timer += fixed_dt;
+    while (state.spawn_timer >= smoke_spawn_interval) {
+        state.spawn_timer -= smoke_spawn_interval;
+        if (state.spawned.size() >= smoke_max_concurrent)
+            continue;
+
+        const glm::vec3 spawn_position{
+            state.spawn_offset_dist(state.rng), smoke_spawn_height, state.spawn_offset_dist(state.rng)};
+
+        rendered_object_primary object;
+        object.simple_mesh.mesh           = state.cylinder_mesh_handle;
+        object.simple_mesh.mesh_state     = render_asset_state::ready;
+        object.simple_pbr.material.handle = state.cylinder_material;
+        object.simple_pbr.material.state  = render_asset_state::ready;
+        const handle_rendered_object_primary render_handle = scene.create_primary(object);
+
+        // Seed local_transform/previous_local_transform with the real spawn pose (create()'s
+        // `local` param sets both) rather than leaving them at the default identity — otherwise
+        // the very next sync_physics_transforms would move local_transform to the spawn position
+        // while previous_local_transform stayed at the origin, and the object would visibly fly
+        // in from (0,0,0) on its first rendered frame instead of simply appearing.
+        const handle_game_object cylinder_object = state.object_registry.create(transform{.translation = spawn_position});
+        game_object*             p_object         = state.object_registry.get(cylinder_object);
+        p_object->render_primary                  = render_handle;
+        p_object->physics_body                    = state.physics.create_rigid_body(
+            state.cylinder_shape.get(), smoke_cylinder_mass, spawn_position, glm::quat{1.0f, 0.0f, 0.0f, 0.0f});
+
+        state.spawned.push_back({.object = cylinder_object, .expire_time = state.elapsed + state.lifespan_dist(state.rng)});
+    }
+
+    state.object_registry.sync_physics_transforms(state.physics);
+    state.object_registry.tick();
+
+    for (std::size_t i = 0; i < state.spawned.size();) {
+        if (state.elapsed >= state.spawned[i].expire_time) {
+            state.object_registry.destroy(state.spawned[i].object, scene, state.physics);
+            state.spawned[i] = state.spawned.back();
+            state.spawned.pop_back();
+        } else {
+            ++i;
+        }
+    }
+}
+
+// Runs once per rendered frame (variable rate) rather than once per gameplay tick (fixed rate):
+// blends each object's transform toward its current gameplay-tick pose at fraction `alpha` of the
+// tick still left in the accumulator, then submits. Camera/lighting are rebuilt fresh every call
+// since they depend on the window's current extent, a per-render-frame concern.
+auto render_tick(gameplay_state& state, render_scene& scene, renderer& engine, rendered_window& window, float alpha) -> void {
+    state.object_registry.sync_render_transforms(scene, alpha);
+
+    // Submit the stress-test scene with fixed directional lighting.
+    const glm::vec3 camera_position{0.0f, smoke_camera_height, smoke_camera_distance};
+    glm::mat4       world_to_clip{1.0f};
+    {
+        // Build the smoke-test camera matrix.
+        const VkExtent2D extent = window.extent();
+        const float      aspect = extent.height == 0 ? 1.0f : static_cast<float>(extent.width) / static_cast<float>(extent.height);
+
+        glm::mat4 projection{0.0f};
+        {
+            // Build a right-handed reverse-Z projection; viewport state handles screen-space Y.
+            const float tan_half_fov = std::tan(smoke_camera_fov_y * 0.5f);
+
+            projection[0][0] = 1.0f / (aspect * tan_half_fov);
+            projection[1][1] = 1.0f / tan_half_fov;
+            projection[2][2] = smoke_camera_near_z / (smoke_camera_far_z - smoke_camera_near_z);
+            projection[2][3] = -1.0f;
+            projection[3][2] = (smoke_camera_far_z * smoke_camera_near_z) / (smoke_camera_far_z - smoke_camera_near_z);
+        }
+
+        const auto view =
+            glm::lookAt(camera_position, glm::vec3{0.0f, smoke_camera_target_height, 0.0f}, glm::vec3{0.0f, 1.0f, 0.0f});
+        world_to_clip = projection * view;
+    }
+
+    const render_submit_desc submit{
+        .p_scene               = &scene,
+        .lighting              = {.ambient_radiance            = {0.06f, 0.07f, 0.08f, 1.0f},
+                                  .directional_light_direction = {-0.35f, -0.8f, -0.45f, 0.0f},
+                                  .directional_light_radiance  = {1.15f, 1.08f, 0.96f, 0.0f}},
+        .world_to_clip          = world_to_clip,
+        .camera_world_position  = camera_position,
+    };
+    engine.render_submit(submit);
 }
 
 } // namespace
@@ -180,138 +356,70 @@ void application::run() {
     }
     engine.initialize(window, shader_dir);
 
-    render_scene         scene;
-    game_object_registry object_registry;
+    render_scene scene;
 
-    // Shared render mesh/material for every spawned cylinder — spawn/destroy churn below only
-    // ever touches the lightweight per-instance game_object/rendered_object_primary/rigid body,
-    // never mesh/material data.
-    handle_mesh_asset cylinder_mesh_handle;
+    // Step 1 of bringing pipeline_simple back into the loop: a demo text label, feeding real
+    // vertex data through it for the first time since app.cpp's rewrite for the physics stress
+    // test. This is UI content, not gameplay state, so it lives here rather than in
+    // gameplay_state — static for now; DOM-styled UI rects come later.
     {
-        const cpu_mesh cylinder_cpu_mesh = cpu_mesh::make_cylinder(
-            smoke_cylinder_radius, smoke_cylinder_length, smoke_cylinder_circular_subdivision, smoke_cylinder_radial_subdivision);
-        const std::vector<primary_meshing_simple_vertex> vertices = to_primary_vertices(cylinder_cpu_mesh);
-        cylinder_mesh_handle = engine.upload_primary_mesh_blocking(vertices, cylinder_cpu_mesh.indices().data());
+        std::filesystem::path unifont_path;
+        for (const auto& candidate : paths.assets) {
+            if (std::filesystem::exists(candidate / "Unifont_Full_Map.png")) {
+                unifont_path = candidate / "Unifont_Full_Map.png";
+                break;
+            }
+        }
+        if (unifont_path.empty())
+            throw std::runtime_error("failed to find assets/Unifont_Full_Map.png");
+
+        const ui_text_crude ui_text = ui_text_crude::load(unifont_path);
+        // Nearest-neighbor: a monochrome bitmap font atlas has no business being blurred, and it
+        // rules out cross-glyph bilinear bleeding structurally (see unifont_atlas::load's own UV
+        // inset comment for the other half of that fix).
+        const handle_bindless_texture atlas_texture =
+            engine.upload_simple_texture_blocking(ui_text.atlas_width(), ui_text.atlas_height(), ui_text.atlas_pixels(), VK_FILTER_NEAREST);
+
+        // Screen pixel coordinates now (see pipeline_simple's screen_to_clip) — origin top-left,
+        // +X right, +Y down. 32px glyphs with the top-left corner 20px in from the screen edges.
+        constexpr float         glyph_height_px{32.0f};
+        const text_mesh_result text_mesh =
+            ui_text.build_mesh(U"RetroDrive UI Test", glm::vec2{20.0f, 20.0f}, glyph_height_px, glm::vec4{1.0f, 1.0f, 1.0f, 1.0f});
+        const handle_mesh_asset text_mesh_handle = engine.upload_simple_mesh_blocking(text_mesh.vertices, text_mesh.indices);
+
+        rendered_object_simple text_object;
+        text_object.mesh           = text_mesh_handle;
+        text_object.mesh_state     = render_asset_state::ready;
+        text_object.texture.handle = atlas_texture;
+        text_object.texture.state  = render_asset_state::ready;
+        text_object.color          = glm::vec4{1.0f, 1.0f, 1.0f, 1.0f};
+        text_object.local_to_world = glm::mat4{1.0f}; // mesh vertices already carry the desired screen position
+        scene.create_simple(text_object);
     }
 
-    constexpr std::array<std::byte, 4> k_white_pixel{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}};
-    constexpr std::array<std::byte, 4> k_flat_normal_pixel{std::byte{128}, std::byte{128}, std::byte{255}, std::byte{255}};
-    const handle_primary_pbr_material cylinder_material = engine.upload_primary_material_blocking(
-        {.width = 1, .height = 1, .pixels = k_white_pixel},
-        {.width = 1, .height = 1, .pixels = k_flat_normal_pixel},
-        {.width = 1, .height = 1, .pixels = k_white_pixel});
-
-    // Shapes are declared before physics_world so C++'s reverse local-destruction order tears the
-    // world (and every body referencing these shapes) down first — the opposite order would
-    // leave rigid bodies referencing an already-freed shape during physics_world's own teardown.
-    auto cylinder_shape = make_cylinder_shape(smoke_cylinder_radius, smoke_cylinder_length * 0.5f);
-    auto ground_shape    = make_static_plane_shape(glm::vec3{0.0f, 1.0f, 0.0f}, 0.0f);
-
-    physics_world physics;
-    physics.initialize(glm::vec3{0.0f, smoke_gravity, 0.0f});
-    physics.create_rigid_body(ground_shape.get(), 0.0f, glm::vec3{0.0f}, glm::quat{1.0f, 0.0f, 0.0f, 0.0f});
-
-    struct spawned_entry {
-        handle_game_object object;
-        float              expire_time;
-    };
-    std::vector<spawned_entry> spawned;
-
-    std::mt19937                          rng{std::random_device{}()};
-    std::uniform_real_distribution<float> lifespan_dist{smoke_lifespan_min, smoke_lifespan_max};
-    std::uniform_real_distribution<float> spawn_offset_dist{-smoke_spawn_radius, smoke_spawn_radius};
+    gameplay_state state;
+    initialize_gameplay_state(state, engine);
 
     auto  last_time   = smoke_clock::now();
-    float elapsed     = 0.0f;
-    float spawn_timer = 0.0f;
+    float accumulator = 0.0f;
 
     while (!window.wz_should_close()) {
         rendered_window::poll_events();
 
-        const auto  now = smoke_clock::now();
-        const float dt  = std::min(std::chrono::duration<float>(now - last_time).count(), smoke_max_frame_dt);
-        last_time       = now;
-        elapsed += dt;
+        const auto  now        = smoke_clock::now();
+        const float frame_time = std::min(std::chrono::duration<float>(now - last_time).count(), smoke_max_frame_time);
+        last_time              = now;
+        accumulator += frame_time;
 
-        physics.step(dt);
-
-        // Spawner: this — sustained create/destroy churn under a random 1-3s lifespan per
-        // object — is the actual pressure test on game_object_registry::destroy() /
-        // render_scene::flush_pending_destructions().
-        spawn_timer += dt;
-        while (spawn_timer >= smoke_spawn_interval) {
-            spawn_timer -= smoke_spawn_interval;
-            if (spawned.size() >= smoke_max_concurrent)
-                continue;
-
-            const glm::vec3 spawn_position{spawn_offset_dist(rng), smoke_spawn_height, spawn_offset_dist(rng)};
-
-            rendered_object_primary object;
-            object.simple_mesh.mesh           = cylinder_mesh_handle;
-            object.simple_mesh.mesh_state     = render_asset_state::ready;
-            object.simple_pbr.material.handle = cylinder_material;
-            object.simple_pbr.material.state  = render_asset_state::ready;
-            const handle_rendered_object_primary render_handle = scene.create_primary(object);
-
-            const handle_game_object cylinder_object = object_registry.create();
-            game_object*             p_object         = object_registry.get(cylinder_object);
-            p_object->render_primary                  = render_handle;
-            p_object->physics_body                    = physics.create_rigid_body(
-                cylinder_shape.get(), smoke_cylinder_mass, spawn_position, glm::quat{1.0f, 0.0f, 0.0f, 0.0f});
-
-            spawned.push_back({.object = cylinder_object, .expire_time = elapsed + lifespan_dist(rng)});
+        while (accumulator >= smoke_fixed_dt) {
+            gameplay_tick(state, scene, smoke_fixed_dt);
+            accumulator -= smoke_fixed_dt;
         }
 
-        object_registry.sync_physics_transforms(physics);
-        object_registry.tick();
-        object_registry.sync_render_transforms(scene);
-
-        for (std::size_t i = 0; i < spawned.size();) {
-            if (elapsed >= spawned[i].expire_time) {
-                object_registry.destroy(spawned[i].object, scene, physics);
-                spawned[i] = spawned.back();
-                spawned.pop_back();
-            } else {
-                ++i;
-            }
-        }
-
-        {
-            // Submit the stress-test scene with fixed directional lighting.
-            const glm::vec3 camera_position{0.0f, smoke_camera_height, smoke_camera_distance};
-            glm::mat4       world_to_clip{1.0f};
-            {
-                // Build the smoke-test camera matrix.
-                const VkExtent2D extent = window.extent();
-                const float      aspect = extent.height == 0 ? 1.0f : static_cast<float>(extent.width) / static_cast<float>(extent.height);
-
-                glm::mat4 projection{0.0f};
-                {
-                    // Build a right-handed reverse-Z projection; viewport state handles screen-space Y.
-                    const float tan_half_fov = std::tan(smoke_camera_fov_y * 0.5f);
-
-                    projection[0][0] = 1.0f / (aspect * tan_half_fov);
-                    projection[1][1] = 1.0f / tan_half_fov;
-                    projection[2][2] = smoke_camera_near_z / (smoke_camera_far_z - smoke_camera_near_z);
-                    projection[2][3] = -1.0f;
-                    projection[3][2] = (smoke_camera_far_z * smoke_camera_near_z) / (smoke_camera_far_z - smoke_camera_near_z);
-                }
-
-                const auto view =
-                    glm::lookAt(camera_position, glm::vec3{0.0f, smoke_camera_target_height, 0.0f}, glm::vec3{0.0f, 1.0f, 0.0f});
-                world_to_clip = projection * view;
-            }
-
-            const render_submit_desc submit{
-                .p_scene               = &scene,
-                .lighting              = {.ambient_radiance            = {0.06f, 0.07f, 0.08f, 1.0f},
-                                          .directional_light_direction = {-0.35f, -0.8f, -0.45f, 0.0f},
-                                          .directional_light_radiance  = {1.15f, 1.08f, 0.96f, 0.0f}},
-                .world_to_clip          = world_to_clip,
-                .camera_world_position  = camera_position,
-            };
-            engine.render_submit(submit);
-        }
+        // Fraction of a gameplay tick still left in the accumulator — how far between the last
+        // completed tick and the next one this render frame falls.
+        const float alpha = accumulator / smoke_fixed_dt;
+        render_tick(state, scene, engine, window, alpha);
     }
 
     engine.wait_idle();

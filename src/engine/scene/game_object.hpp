@@ -5,15 +5,23 @@
 #include "engine/physics/physics_world.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <vector>
 
+#include <glm/common.hpp>
 #include <glm/ext/matrix_float4x4.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 struct tag_game_object {};
 using handle_game_object = compact_handle<tag_game_object>;
 
 struct game_object {
     transform                       local_transform;
+    // Snapshotted once per gameplay tick, before that tick's physics/game logic mutates
+    // local_transform — lets sync_render_transforms blend "where this was" toward "where this is
+    // now" for whatever fraction of a tick the current render frame lands on. Never read by
+    // gameplay logic itself, only by rendering.
+    transform                       previous_local_transform;
     glm::mat4                       world_transform{1.0f};
     handle_game_object              parent;
     std::vector<handle_game_object> children;
@@ -28,6 +36,18 @@ struct destroyed_subtree_handles {
     std::vector<handle_rigid_body>              v_physics;
 };
 
+// Whether a local_transform change should be visible to render interpolation as motion or not.
+// continuous (the default) leaves previous_local_transform alone, so sync_render_transforms
+// blends smoothly from wherever the object last was — the right choice for anything that moves
+// tick-to-tick (physics, scripted animation, ...). teleport snaps previous_local_transform to
+// match immediately, so the object simply appears at the new pose on the very next rendered frame
+// with no blend — the right choice for an instant reposition (spawning, respawning, a portal,
+// ...), where blending from the old/default pose would show a spurious "flying in" motion.
+enum class transform_change_kind : std::uint8_t {
+    continuous,
+    teleport,
+};
+
 // Parent/child transform tree. Objects are referenced by handle_game_object (index +
 // generation), never by pointer, so a future networking layer can name "which object" without
 // touching memory addresses — the same compact_handle/compact_pool idiom already used throughout
@@ -36,7 +56,8 @@ class game_object_registry {
 public:
     auto create(transform local = {}, handle_game_object parent = {}) -> handle_game_object {
         game_object object;
-        object.local_transform = local;
+        object.local_transform          = local;
+        object.previous_local_transform = local; // so its first rendered frame doesn't lerp in from a default pose
         const handle_game_object handle = m_objects.create(std::move(object));
 
         if (game_object* p_parent = m_objects.get(parent)) {
@@ -46,6 +67,20 @@ public:
             m_roots.push_back(handle);
         }
         return handle;
+    }
+
+    // The general entry point for moving an object going forward — see transform_change_kind for
+    // what continuous vs teleport actually changes. Silently no-ops on a dead handle, matching
+    // this registry's existing convention elsewhere.
+    auto set_local_transform(handle_game_object handle, const transform& local, transform_change_kind kind = transform_change_kind::continuous) noexcept
+        -> void {
+        game_object* p_object = m_objects.get(handle);
+        if (!p_object)
+            return;
+
+        p_object->local_transform = local;
+        if (kind == transform_change_kind::teleport)
+            p_object->previous_local_transform = local;
     }
 
     // Destroys handle and its whole subtree. Any render objects the subtree carried are detached
@@ -114,23 +149,37 @@ public:
         return m_objects.get(handle);
     }
 
+    // Called once per gameplay tick, before that tick's physics/game logic mutates
+    // local_transform — captures "where things were" so sync_render_transforms can later blend
+    // toward "where things are now" at whatever fraction of a tick the render frame lands on.
+    auto snapshot_previous_transforms() noexcept -> void {
+        for (game_object& object : m_objects.items())
+            object.previous_local_transform = object.local_transform;
+    }
+
     // Pre-order DFS from the roots: every parent's world_transform is finalized before its
     // children are visited. Always recomputes every object rather than dirty-flagging — expected
     // counts (ship parts) are tens to hundreds, not millions, so this isn't worth the complexity
-    // yet. No dependency on rendering types; see sync_render_transforms for that half.
+    // yet. No dependency on rendering types; see sync_render_transforms for that half. This is the
+    // crisp, authoritative, non-interpolated pose — gameplay logic (physics queries, AI, etc.)
+    // should always read world_transform, never the interpolated pose sync_render_transforms
+    // computes below, which exists purely for presentation.
     auto tick() noexcept -> void {
         for (handle_game_object root : m_roots)
             tick_recursive(root, glm::mat4{1.0f});
     }
 
     // Separate from tick() specifically so transform propagation has no render_scene dependency.
-    auto sync_render_transforms(render_scene& scene) const noexcept -> void {
-        for (const game_object& object : m_objects.items()) {
-            if (rendered_object_primary* p_render = scene.get(object.render_primary))
-                p_render->local_to_world = object.world_transform;
-            if (rendered_object_simple* p_render = scene.get(object.render_simple))
-                p_render->local_to_world = object.world_transform;
-        }
+    // Unlike tick(), this recomputes world position from an *interpolated* local_transform (blend
+    // of previous_local_transform -> local_transform at fraction `alpha` of the current gameplay
+    // tick) rather than reading the authoritative world_transform directly — smooths motion for a
+    // render rate that doesn't line up with the fixed gameplay tick rate, without ever feeding
+    // interpolated data back into gameplay's own state. Recomposes the tree fresh each call rather
+    // than decomposing world_transform's mat4, which can hold shear (rotated parent + non-uniform
+    // scale) that a TRS lerp/slerp couldn't reconstruct correctly.
+    auto sync_render_transforms(render_scene& scene, float alpha) const noexcept -> void {
+        for (handle_game_object root : m_roots)
+            sync_render_transforms_recursive(root, glm::mat4{1.0f}, alpha, scene);
     }
 
     // Mirrors sync_render_transforms but runs the other direction and *before* tick(): physics is
@@ -159,6 +208,30 @@ private:
         const glm::mat4 world = p_object->world_transform;
         for (handle_game_object child : p_object->children)
             tick_recursive(child, world);
+    }
+
+    auto sync_render_transforms_recursive(handle_game_object handle,
+                                          const glm::mat4& parent_world,
+                                          float alpha,
+                                          render_scene& scene) const noexcept -> void {
+        const game_object* p_object = m_objects.get(handle);
+        if (!p_object)
+            return;
+
+        const transform interpolated{
+            .translation = glm::mix(p_object->previous_local_transform.translation, p_object->local_transform.translation, alpha),
+            .rotation    = glm::slerp(p_object->previous_local_transform.rotation, p_object->local_transform.rotation, alpha),
+            .scale       = glm::mix(p_object->previous_local_transform.scale, p_object->local_transform.scale, alpha),
+        };
+        const glm::mat4 world = parent_world * interpolated.matrix();
+
+        if (rendered_object_primary* p_render = scene.get(p_object->render_primary))
+            p_render->local_to_world = world;
+        if (rendered_object_simple* p_render = scene.get(p_object->render_simple))
+            p_render->local_to_world = world;
+
+        for (handle_game_object child : p_object->children)
+            sync_render_transforms_recursive(child, world, alpha, scene);
     }
 
     auto collect_subtree(handle_game_object handle,

@@ -54,11 +54,13 @@ public:
         m_world->setGravity(btVector3(gravity.x, gravity.y, gravity.z));
     }
 
-    // maxSubSteps=10 with Bullet's default 1/60 fixed internal step is the standard idiom for
-    // feeding a variable-framerate dt in without a hand-rolled fixed-step accumulator.
+    // The caller (gameplay_tick's fixed-timestep accumulator, see app.cpp) always passes exactly
+    // one fixed gameplay-tick's worth of dt here, never a larger/variable one — so Bullet's own
+    // multi-substep catch-up headroom (maxSubSteps > 1, for when dt exceeds its internal fixed
+    // step) is never needed; maxSubSteps=1 performs exactly one internal step of size dt.
     auto step(float dt) -> void {
         if (m_world)
-            m_world->stepSimulation(dt, 10);
+            m_world->stepSimulation(dt, 1);
     }
 
     // shape is non-owning (see make_*_shape above) — must outlive every body created against it.
