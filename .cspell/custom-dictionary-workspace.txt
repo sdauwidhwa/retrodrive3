@@ -1,2 +1,7 @@
 # Custom Dictionary Words
 gltf
+spir
+hlsl
+broadphase
+
+swapchain

@@ -3,6 +3,7 @@
 #include "engine/graphics/cpu/mesh.hpp"
 #include "engine/graphics/cpu/text.hpp"
 #include "engine/graphics/renderer.hpp"
+#include "engine/input/input_events.hpp"
 #include "engine/physics/physics_world.hpp"
 #include "engine/scene/game_object.hpp"
 
@@ -339,6 +340,10 @@ void application::run() {
 
     rendered_window window;
     window.initialize(smoke_window_width, smoke_window_height, "RetroDrive - Smoke Test");
+    // Smoke test for the input plumbing itself: logs every raw key/mouse/window event as it
+    // fires. See install_input_event_logging's own comment for why this is safe to install
+    // alongside rendered_window's existing framebuffer-resize callback.
+    install_input_event_logging(window.native());
 
     renderer              engine;
     std::filesystem::path shader_dir;
