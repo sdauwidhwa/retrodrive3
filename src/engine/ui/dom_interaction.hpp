@@ -40,6 +40,25 @@ using dom_capture_listener = std::function<void(const dom_capture_event&)>;
 class dom_interaction_state {
 public:
     auto update(dom_tree& tree, handle_dom_node root, const input_state& input, const ui_action_map& actions) -> void {
+        // Every handle this object remembers (hover/press/focus/drag) is only meaningful for the
+        // exact dom_tree instance that minted it — a *different* tree has its own, unrelated
+        // index+generation assignment, so a stale handle from the old one could silently alias an
+        // unrelated node in the new one instead of failing safely (same risk dom_tree's own class
+        // comment already flags: "as long as the caller doesn't destroy/recreate it"). If the
+        // tree instance changes out from under this interaction state, drop everything remembered
+        // rather than risk that. This doesn't catch the same tree instance being cleared and
+        // rebuilt in place (dom_tree has no epoch/generation of its own to detect that) — a rarer,
+        // more advanced usage this v1 doesn't defend against yet.
+        if (&tree != m_p_last_tree) {
+            m_v_focus_order.clear();
+            m_hovered            = {};
+            m_hover_event_target = {};
+            m_pressed            = {};
+            m_drag_target        = {};
+            m_focused            = {};
+            m_p_last_tree        = &tree;
+        }
+
         rebuild_focus_order(tree, root);
 
         const handle_dom_node hit = hit_test(tree, root, input.mouse_position());
@@ -277,6 +296,7 @@ private:
         return {};
     }
 
+    const dom_tree*              m_p_last_tree{nullptr};
     std::vector<handle_dom_node> m_v_focus_order;
     handle_dom_node              m_hovered;
     handle_dom_node              m_hover_event_target;
