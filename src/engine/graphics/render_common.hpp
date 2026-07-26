@@ -14,8 +14,8 @@
 #include <glm/ext/vector_float4.hpp>
 
 struct texture_rgba8_desc {
-    std::uint32_t               width{0};
-    std::uint32_t               height{0};
+    std::uint32_t              width{0};
+    std::uint32_t              height{0};
     std::span<const std::byte> pixels;
 };
 

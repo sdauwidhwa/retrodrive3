@@ -22,7 +22,7 @@
 // only a scope that hears about every event, everywhere, unconditionally, can decide that for
 // itself (typically by checking whether `hit` falls inside the menu's own subtree).
 struct dom_capture_event {
-    handle_dom_node hit;                       // whatever hit_test found this frame; may be invalid
+    handle_dom_node hit; // whatever hit_test found this frame; may be invalid
     glm::vec2       mouse_position{0.0f};
     bool            wz_confirm_down{false};
     bool            wz_confirm_pressed{false};  // this-frame press edge
@@ -215,7 +215,7 @@ private:
         const handle_dom_node target = find_ancestor_with(tree, m_focused, [wz_down](const dom_node& node) {
             return static_cast<bool>(wz_down ? node.on_key_down : node.on_key_up);
         });
-        dom_node* p_node = tree.get(target);
+        dom_node*             p_node = tree.get(target);
         if (!p_node)
             return;
 

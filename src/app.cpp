@@ -4,6 +4,10 @@
 #include "engine/graphics/renderer.hpp"
 #include "engine/input/input_state.hpp"
 #include "engine/input/ui_action_map.hpp"
+#include "engine/log/log.hpp"
+#include "engine/log/log_sink.hpp"
+#include "engine/perf/zone_marker.hpp"
+#include "engine/perf/zone_ring.hpp"
 #include "engine/physics/physics_world.hpp"
 #include "engine/scene/game_object.hpp"
 #include "engine/ui/dom_interaction.hpp"
@@ -134,9 +138,12 @@ struct gameplay_state {
 auto initialize_gameplay_state(gameplay_state& state, renderer& engine) -> void {
     {
         const cpu_mesh cylinder_cpu_mesh = cpu_mesh::make_cylinder(
-            smoke_cylinder_radius, smoke_cylinder_length, smoke_cylinder_circular_subdivision, smoke_cylinder_radial_subdivision);
+            smoke_cylinder_radius,
+            smoke_cylinder_length,
+            smoke_cylinder_circular_subdivision,
+            smoke_cylinder_radial_subdivision);
         const std::vector<primary_meshing_simple_vertex> vertices = to_primary_vertices(cylinder_cpu_mesh);
-        state.cylinder_mesh_handle = engine.upload_primary_mesh_blocking(vertices, cylinder_cpu_mesh.indices().data());
+        state.cylinder_mesh_handle                                = engine.upload_primary_mesh_blocking(vertices, cylinder_cpu_mesh.indices().data());
     }
 
     constexpr std::array<std::byte, 4> k_white_pixel{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}};
@@ -155,7 +162,7 @@ auto initialize_gameplay_state(gameplay_state& state, renderer& engine) -> void 
         {.metallic_factor = 0.0f, .roughness_factor = 0.6f});
 
     state.cylinder_shape = make_cylinder_shape(smoke_cylinder_radius, smoke_cylinder_length * 0.5f);
-    state.ground_shape    = make_static_plane_shape(glm::vec3{0.0f, 1.0f, 0.0f}, 0.0f);
+    state.ground_shape   = make_static_plane_shape(glm::vec3{0.0f, 1.0f, 0.0f}, 0.0f);
 
     state.physics.initialize(glm::vec3{0.0f, smoke_gravity, 0.0f});
     state.physics.create_rigid_body(state.ground_shape.get(), 0.0f, glm::vec3{0.0f}, glm::quat{1.0f, 0.0f, 0.0f, 0.0f});
@@ -167,13 +174,15 @@ auto initialize_gameplay_state(gameplay_state& state, renderer& engine) -> void 
 // loop — see the smoke_fixed_dt comment above for why. Never touches rendering directly beyond
 // creating/destroying render_scene entries (the same bridging render_scene already provides).
 auto gameplay_tick(gameplay_state& state, render_scene& scene, float fixed_dt) -> void {
+    perf_zone_cpu zone("gameplay_tick");
+
     // Must run before anything below mutates local_transform for this tick — see
     // snapshot_previous_transforms's own comment.
     state.object_registry.snapshot_previous_transforms();
 
     state.physics.step(fixed_dt);
 
-    state.elapsed += fixed_dt;
+    state.elapsed     += fixed_dt;
     state.spawn_timer += fixed_dt;
     while (state.spawn_timer >= smoke_spawn_interval) {
         state.spawn_timer -= smoke_spawn_interval;
@@ -181,13 +190,15 @@ auto gameplay_tick(gameplay_state& state, render_scene& scene, float fixed_dt) -
             continue;
 
         const glm::vec3 spawn_position{
-            state.spawn_offset_dist(state.rng), smoke_spawn_height, state.spawn_offset_dist(state.rng)};
+            state.spawn_offset_dist(state.rng),
+            smoke_spawn_height,
+            state.spawn_offset_dist(state.rng)};
 
         rendered_object_primary object;
-        object.simple_mesh.mesh           = state.cylinder_mesh_handle;
-        object.simple_mesh.mesh_state     = render_asset_state::ready;
-        object.simple_pbr.material.handle = state.cylinder_material;
-        object.simple_pbr.material.state  = render_asset_state::ready;
+        object.simple_mesh.mesh                            = state.cylinder_mesh_handle;
+        object.simple_mesh.mesh_state                      = render_asset_state::ready;
+        object.simple_pbr.material.handle                  = state.cylinder_material;
+        object.simple_pbr.material.state                   = render_asset_state::ready;
         const handle_rendered_object_primary render_handle = scene.create_primary(object);
 
         // Seed local_transform/previous_local_transform with the real spawn pose (create()'s
@@ -196,10 +207,13 @@ auto gameplay_tick(gameplay_state& state, render_scene& scene, float fixed_dt) -
         // while previous_local_transform stayed at the origin, and the object would visibly fly
         // in from (0,0,0) on its first rendered frame instead of simply appearing.
         const handle_game_object cylinder_object = state.object_registry.create(transform{.translation = spawn_position});
-        game_object*             p_object         = state.object_registry.get(cylinder_object);
-        p_object->render_primary                  = render_handle;
-        p_object->physics_body                    = state.physics.create_rigid_body(
-            state.cylinder_shape.get(), smoke_cylinder_mass, spawn_position, glm::quat{1.0f, 0.0f, 0.0f, 0.0f});
+        game_object*             p_object        = state.object_registry.get(cylinder_object);
+        p_object->render_primary                 = render_handle;
+        p_object->physics_body                   = state.physics.create_rigid_body(
+            state.cylinder_shape.get(),
+            smoke_cylinder_mass,
+            spawn_position,
+            glm::quat{1.0f, 0.0f, 0.0f, 0.0f});
 
         state.spawned.push_back({.object = cylinder_object, .expire_time = state.elapsed + state.lifespan_dist(state.rng)});
     }
@@ -222,13 +236,15 @@ auto gameplay_tick(gameplay_state& state, render_scene& scene, float fixed_dt) -
 // blends each object's transform toward its current gameplay-tick pose at fraction `alpha` of the
 // tick still left in the accumulator, then submits. Camera/lighting are rebuilt fresh every call
 // since they depend on the window's current extent, a per-render-frame concern.
-auto render_tick(gameplay_state& state,
-                 render_scene& scene,
-                 renderer& engine,
-                 rendered_window& window,
-                 float alpha,
-                 const dom_tree& ui_tree,
+auto render_tick(gameplay_state&   state,
+                 render_scene&     scene,
+                 renderer&         engine,
+                 rendered_window&  window,
+                 float             alpha,
+                 const dom_tree&   ui_tree,
                  const dom_render& ui_renderer) -> void {
+    perf_zone_cpu zone("render_tick");
+
     state.object_registry.sync_render_transforms(scene, alpha);
 
     // UI/DOM content is rebuilt fresh into the per-frame upload ring every frame (never a
@@ -267,8 +283,8 @@ auto render_tick(gameplay_state& state,
         .lighting              = {.ambient_radiance            = {0.06f, 0.07f, 0.08f, 1.0f},
                                   .directional_light_direction = {-0.35f, -0.8f, -0.45f, 0.0f},
                                   .directional_light_radiance  = {1.15f, 1.08f, 0.96f, 0.0f}},
-        .world_to_clip          = world_to_clip,
-        .camera_world_position  = camera_position,
+        .world_to_clip         = world_to_clip,
+        .camera_world_position = camera_position,
     };
     engine.render_submit(submit);
 }
@@ -355,6 +371,13 @@ void application::parse_and_save_process_args(int argc, const char** argv) {
 
 void application::run() {
     paths.fill_default();
+
+    // Both the log and perf systems write per-thread files under the same logs directory (see
+    // path_config::fill_default) — the one deliberate point of overlap between two otherwise
+    // separate components. Must happen before anything else could plausibly log/record a zone.
+    set_log_directory(paths.logs.front());
+    set_perf_dump_directory(paths.logs.front());
+    log_info("RetroDrive starting up (logs/perf directory: {})", paths.logs.front().string());
 
     rendered_window window;
     window.initialize(smoke_window_width, smoke_window_height, "RetroDrive - Smoke Test");
@@ -447,10 +470,10 @@ void application::run() {
         ui_input.new_frame();
         rendered_window::poll_events();
 
-        const auto  now        = smoke_clock::now();
-        const float frame_time = std::min(std::chrono::duration<float>(now - last_time).count(), smoke_max_frame_time);
-        last_time              = now;
-        accumulator += frame_time;
+        const auto  now         = smoke_clock::now();
+        const float frame_time  = std::min(std::chrono::duration<float>(now - last_time).count(), smoke_max_frame_time);
+        last_time               = now;
+        accumulator            += frame_time;
 
         while (accumulator >= smoke_fixed_dt) {
             gameplay_tick(state, scene, smoke_fixed_dt);
@@ -475,4 +498,10 @@ void application::run() {
     }
 
     engine.wait_idle();
+
+    log_info("RetroDrive shutting down");
+    // Explicit dump on the main thread, in addition to the automatic one zone_ring's destructor
+    // already does at thread exit — this one runs while the process is still definitely healthy,
+    // rather than racing whatever else happens during static/thread_local teardown order at exit.
+    zone_ring::instance().dump_to_json();
 }

@@ -110,16 +110,16 @@ auto compute_tangents(std::vector<primary_meshing_simple_vertex>& vertices, std:
         const glm::vec3 bitangent = (edge2 * duv1.x - edge1 * duv2.x) * inverse_denominator;
 
         for (const std::uint32_t vertex_index : {i0, i1, i2}) {
-            tangent_sum[vertex_index] += tangent;
+            tangent_sum[vertex_index]   += tangent;
             bitangent_sum[vertex_index] += bitangent;
         }
     }
 
     for (std::size_t i = 0; i < vertices.size(); ++i) {
-        const glm::vec3& normal          = vertices[i].normal;
-        glm::vec3         tangent        = tangent_sum[i] - normal * glm::dot(normal, tangent_sum[i]);
-        const float       tangent_length = glm::length(tangent);
-        tangent                          = tangent_length > 1e-8f ? tangent / tangent_length : glm::vec3{1.0f, 0.0f, 0.0f};
+        const glm::vec3& normal         = vertices[i].normal;
+        glm::vec3        tangent        = tangent_sum[i] - normal * glm::dot(normal, tangent_sum[i]);
+        const float      tangent_length = glm::length(tangent);
+        tangent                         = tangent_length > 1e-8f ? tangent / tangent_length : glm::vec3{1.0f, 0.0f, 0.0f};
 
         const float handedness = glm::dot(glm::cross(normal, tangent), bitangent_sum[i]) < 0.0f ? -1.0f : 1.0f;
         vertices[i].tangent    = glm::vec4{tangent, handedness};
@@ -148,8 +148,8 @@ auto load_gltf_scene(const std::filesystem::path& manifest_path) -> cpu_gltf_sce
 
     scene.materials.reserve(data->materials_count);
     for (cgltf_size material_index = 0; material_index < data->materials_count; ++material_index) {
-        const cgltf_material&                material = data->materials[material_index];
-        const cgltf_pbr_metallic_roughness&  pbr       = material.pbr_metallic_roughness;
+        const cgltf_material&               material = data->materials[material_index];
+        const cgltf_pbr_metallic_roughness& pbr      = material.pbr_metallic_roughness;
         scene.materials.push_back({
             .base_color_image         = texture_view_image_path(pbr.base_color_texture),
             .normal_image             = texture_view_image_path(material.normal_texture),

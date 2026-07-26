@@ -1,7 +1,7 @@
 #pragma once
 
-#include "engine/graphics/device_context.hpp"
 #include "engine/exception.hpp"
+#include "engine/graphics/device_context.hpp"
 #include "engine/graphics/gpu_buffer.hpp"
 #include "engine/graphics/gpu_queue.hpp"
 #include "engine/graphics/gpu_texture.hpp"
@@ -86,7 +86,7 @@ public:
 
             const std::array<VkDescriptorPoolSize, 2> pool_sizes{
                 VkDescriptorPoolSize{.type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .descriptorCount = max_textures},
-                VkDescriptorPoolSize{.type = VK_DESCRIPTOR_TYPE_SAMPLER, .descriptorCount = max_textures},
+                VkDescriptorPoolSize{.type = VK_DESCRIPTOR_TYPE_SAMPLER,       .descriptorCount = max_textures},
             };
             const VkDescriptorPoolCreateInfo pool_info{
                 .sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
@@ -139,19 +139,19 @@ public:
         return m_meshes.create(std::move(mesh));
     }
 
-    auto upload_texture_blocking(std::uint32_t width,
-                                 std::uint32_t height,
+    auto upload_texture_blocking(std::uint32_t              width,
+                                 std::uint32_t              height,
                                  std::span<const std::byte> rgba,
-                                 gpu_queue upload_queue,
-                                 VkFilter filter = VK_FILTER_LINEAR) -> handle_bindless_texture {
+                                 gpu_queue                  upload_queue,
+                                 VkFilter                   filter = VK_FILTER_LINEAR) -> handle_bindless_texture {
         if (m_descriptor_pool.wz_empty() || m_texture_set_layout.wz_empty())
             throw engine_exception(engine_error_code::vulkan_call_failed, "pipeline_simple::upload_texture_blocking");
 
         simple_gpu_texture texture;
         texture.texture.create_2d_rgba8_blocking(width, height, rgba, upload_queue, filter);
 
-        const VkDevice              device     = device_context::instance().device();
-        const VkDescriptorSetLayout set_layout = m_texture_set_layout.get();
+        const VkDevice                    device     = device_context::instance().device();
+        const VkDescriptorSetLayout       set_layout = m_texture_set_layout.get();
         const VkDescriptorSetAllocateInfo allocate_info{
             .sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
             .descriptorPool     = m_descriptor_pool.get(),
@@ -194,9 +194,9 @@ public:
     // top-left, +X right, +Y down) straight to clip space, computed fresh each frame from the
     // current window extent — not the 3D scene's world_to_clip. object.local_to_world therefore
     // places a simple object in that same pixel coordinate system, not the 3D world.
-    auto draw(VkCommandBuffer command_buffer,
+    auto draw(VkCommandBuffer                                                                command_buffer,
               object_pool<rendered_object_simple, handle_rendered_object_simple>::const_view objects,
-              const glm::mat4& screen_to_clip) const -> void {
+              const glm::mat4&                                                               screen_to_clip) const -> void {
         if (objects.empty() || m_pipeline.wz_empty())
             return;
 
@@ -306,16 +306,16 @@ private:
     // transform/tint, bind its vertex/index data (wherever it lives — a standalone gpu_buffer for
     // draw()'s pool-backed meshes, or an offset into a shared ring buffer for draw_dynamic()'s
     // per-frame batches), and issue the draw call.
-    auto bind_and_draw(VkCommandBuffer command_buffer,
-                       VkDescriptorSet texture_descriptor_set,
+    auto bind_and_draw(VkCommandBuffer  command_buffer,
+                       VkDescriptorSet  texture_descriptor_set,
                        const glm::mat4& object_to_clip,
                        const glm::vec4& color,
-                       VkBuffer vertex_buffer,
-                       VkDeviceSize vertex_offset,
-                       std::uint32_t vertex_count,
-                       VkBuffer index_buffer,
-                       VkDeviceSize index_offset,
-                       std::uint32_t index_count) const -> void {
+                       VkBuffer         vertex_buffer,
+                       VkDeviceSize     vertex_offset,
+                       std::uint32_t    vertex_count,
+                       VkBuffer         index_buffer,
+                       VkDeviceSize     index_offset,
+                       std::uint32_t    index_count) const -> void {
         vkCmdBindDescriptorSets(
             command_buffer,
             VK_PIPELINE_BIND_POINT_GRAPHICS,
@@ -379,13 +379,13 @@ private:
                                               .location = 1,
                                               .binding  = 0,
                                               .format   = VK_FORMAT_R32G32B32A32_SFLOAT,
-                                              .offset   = offsetof(rendered_object_simple_vertex, color),
+                                              .offset   = offsetof(rendered_object_simple_vertex,                                      color),
                                               },
             VkVertexInputAttributeDescription{
                                               .location = 2,
                                               .binding  = 0,
                                               .format   = VK_FORMAT_R32G32_SFLOAT,
-                                              .offset   = offsetof(rendered_object_simple_vertex, texcoord),
+                                              .offset   = offsetof(rendered_object_simple_vertex,                                                                                                 texcoord),
                                               },
         };
         const VkPipelineVertexInputStateCreateInfo vertex_input{
@@ -481,10 +481,10 @@ private:
 
     object_pool<simple_gpu_mesh, handle_mesh_asset>          m_meshes;
     object_pool<simple_gpu_texture, handle_bindless_texture> m_textures;
-    VkShaderModule                                                   m_vertex_shader{VK_NULL_HANDLE};
-    VkShaderModule                                                   m_fragment_shader{VK_NULL_HANDLE};
-    vk_descriptor_set_layout                                         m_texture_set_layout;
-    vk_descriptor_pool                                               m_descriptor_pool;
-    vk_pipeline_layout                                               m_pipeline_layout;
-    vk_pipeline                                                      m_pipeline;
+    VkShaderModule                                           m_vertex_shader{VK_NULL_HANDLE};
+    VkShaderModule                                           m_fragment_shader{VK_NULL_HANDLE};
+    vk_descriptor_set_layout                                 m_texture_set_layout;
+    vk_descriptor_pool                                       m_descriptor_pool;
+    vk_pipeline_layout                                       m_pipeline_layout;
+    vk_pipeline                                              m_pipeline;
 };

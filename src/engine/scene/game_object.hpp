@@ -195,8 +195,8 @@ public:
             if (!object.physics_body)
                 continue;
             const physics_world::rigid_body_transform pose = physics.get_transform(object.physics_body);
-            object.local_transform.translation              = pose.position;
-            object.local_transform.rotation                 = pose.rotation;
+            object.local_transform.translation             = pose.position;
+            object.local_transform.rotation                = pose.rotation;
         }
     }
 
@@ -207,15 +207,15 @@ private:
             return;
 
         p_object->world_transform = parent_world * p_object->local_transform.matrix();
-        const glm::mat4 world = p_object->world_transform;
+        const glm::mat4 world     = p_object->world_transform;
         for (handle_game_object child : p_object->children)
             tick_recursive(child, world);
     }
 
     auto sync_render_transforms_recursive(handle_game_object handle,
-                                          const glm::mat4& parent_world,
-                                          float alpha,
-                                          render_scene& scene) const noexcept -> void {
+                                          const glm::mat4&   parent_world,
+                                          float              alpha,
+                                          render_scene&      scene) const noexcept -> void {
         const game_object* p_object = m_objects.get(handle);
         if (!p_object)
             return;
@@ -236,9 +236,9 @@ private:
             sync_render_transforms_recursive(child, world, alpha, scene);
     }
 
-    auto collect_subtree(handle_game_object handle,
+    auto collect_subtree(handle_game_object               handle,
                          std::vector<handle_game_object>& out_subtree,
-                         destroyed_subtree_handles& out_render) -> void {
+                         destroyed_subtree_handles&       out_render) -> void {
         game_object* p_object = m_objects.get(handle);
         if (!p_object)
             return;
@@ -290,5 +290,5 @@ private:
     }
 
     object_pool<game_object, handle_game_object> m_objects;
-    std::vector<handle_game_object>                      m_roots;
+    std::vector<handle_game_object>              m_roots;
 };

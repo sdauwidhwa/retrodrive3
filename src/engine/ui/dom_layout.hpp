@@ -49,8 +49,8 @@ inline auto layout_node(dom_tree& tree, handle_dom_node handle, glm::vec2 origin
     // (or use its fixed height, if set — either way, this is the one thing height_mode=fixed vs.
     // auto_size actually changes for a box; width was already decided by the caller).
     const dom_style& style         = p_node->style;
-    const float       content_width = std::max(0.0f, resolved_width - style.padding_left - style.padding_right);
-    const glm::vec2   content_origin{origin.x + style.padding_left, origin.y + style.padding_top};
+    const float      content_width = std::max(0.0f, resolved_width - style.padding_left - style.padding_right);
+    const glm::vec2  content_origin{origin.x + style.padding_left, origin.y + style.padding_top};
 
     std::vector<child_metrics> children;
     children.reserve(p_node->v_children.size());
@@ -69,8 +69,8 @@ inline auto layout_node(dom_tree& tree, handle_dom_node handle, glm::vec2 origin
         const float total_gap = children.empty() ? 0.0f : style.gap * static_cast<float>(children.size() - 1);
         float       total_basis{total_gap};
         for (auto& child : children) {
-            child.resolved_width = child.p_node->style.width_mode == dom_size_mode::fixed ? child.p_node->style.width : 0.0f;
-            total_basis += child.resolved_width;
+            child.resolved_width  = child.p_node->style.width_mode == dom_size_mode::fixed ? child.p_node->style.width : 0.0f;
+            total_basis          += child.resolved_width;
         }
 
         const float remaining = content_width - total_basis;
@@ -88,8 +88,8 @@ inline auto layout_node(dom_tree& tree, handle_dom_node handle, glm::vec2 origin
                 total_shrink_weighted += child.p_node->style.flex_shrink * child.resolved_width;
             if (total_shrink_weighted > 0.0f) {
                 for (auto& child : children) {
-                    const float weight    = child.p_node->style.flex_shrink * child.resolved_width;
-                    child.resolved_width  = std::max(0.0f, child.resolved_width + remaining * (weight / total_shrink_weighted));
+                    const float weight   = child.p_node->style.flex_shrink * child.resolved_width;
+                    child.resolved_width = std::max(0.0f, child.resolved_width + remaining * (weight / total_shrink_weighted));
                 }
             }
         }
@@ -100,9 +100,9 @@ inline auto layout_node(dom_tree& tree, handle_dom_node handle, glm::vec2 origin
         float cursor_x{content_origin.x};
         float max_height{0.0f};
         for (auto& child : children) {
-            child.resolved_height = layout_node(tree, child.handle, glm::vec2{cursor_x, content_origin.y}, child.resolved_width, atlas);
-            max_height            = std::max(max_height, child.resolved_height);
-            cursor_x += child.resolved_width + style.gap;
+            child.resolved_height  = layout_node(tree, child.handle, glm::vec2{cursor_x, content_origin.y}, child.resolved_width, atlas);
+            max_height             = std::max(max_height, child.resolved_height);
+            cursor_x              += child.resolved_width + style.gap;
         }
 
         const float own_height =
@@ -117,11 +117,11 @@ inline auto layout_node(dom_tree& tree, handle_dom_node handle, glm::vec2 origin
     float cursor_y{content_origin.y};
     float total_height{0.0f};
     for (std::size_t i = 0; i < children.size(); ++i) {
-        child_metrics& child = children[i];
-        child.resolved_width = child.p_node->style.width_mode == dom_size_mode::fixed ? child.p_node->style.width : content_width;
-        child.resolved_height = layout_node(tree, child.handle, glm::vec2{content_origin.x, cursor_y}, child.resolved_width, atlas);
-        cursor_y += child.resolved_height + style.gap;
-        total_height += child.resolved_height + (i + 1 < children.size() ? style.gap : 0.0f);
+        child_metrics& child   = children[i];
+        child.resolved_width   = child.p_node->style.width_mode == dom_size_mode::fixed ? child.p_node->style.width : content_width;
+        child.resolved_height  = layout_node(tree, child.handle, glm::vec2{content_origin.x, cursor_y}, child.resolved_width, atlas);
+        cursor_y              += child.resolved_height + style.gap;
+        total_height          += child.resolved_height + (i + 1 < children.size() ? style.gap : 0.0f);
     }
 
     const float own_height =

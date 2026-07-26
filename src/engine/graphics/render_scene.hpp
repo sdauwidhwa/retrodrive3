@@ -124,8 +124,8 @@ private:
     // done also proves everything submitted before it is done too).
     template <typename TData, typename THandle>
     auto flush_pending(std::vector<pending_destroy<THandle>>& pending,
-                       object_pool<TData, THandle>& pool,
-                       std::uint32_t                 max_frames_in_flight) noexcept -> void {
+                       object_pool<TData, THandle>&           pool,
+                       std::uint32_t                          max_frames_in_flight) noexcept -> void {
         std::vector<pending_destroy<THandle>> still_pending;
         still_pending.reserve(pending.size());
         for (const pending_destroy<THandle>& entry : pending) {
@@ -141,7 +141,7 @@ private:
     object_pool<rendered_object_primary, handle_rendered_object_primary> m_primary;
     std::vector<pending_destroy<handle_rendered_object_simple>>          m_pending_simple_destroy;
     std::vector<pending_destroy<handle_rendered_object_primary>>         m_pending_primary_destroy;
-    std::vector<dynamic_simple_draw>                                    m_v_dynamic_simple;
+    std::vector<dynamic_simple_draw>                                     m_v_dynamic_simple;
     std::uint32_t                                                        m_frame_counter{0};
 };
 

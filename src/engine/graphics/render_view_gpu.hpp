@@ -70,14 +70,14 @@ public:
             .extent = m_extent,
             .resources =
                 {
-                    .gbuffer_ids            = m_gbuffer_ids.view(),
-                    .gbuffer_normal         = m_gbuffer_normal.view(),
-                    .gbuffer_tangent        = m_gbuffer_tangent.view(),
-                    .gbuffer_texcoord       = m_gbuffer_texcoord.view(),
-                    .gbuffer_color          = m_gbuffer_color.view(),
-                    .gbuffer_depth          = m_gbuffer_depth.view(),
-                    .post_process_temporary = m_post_process_temporary.view(),
-                },
+                            .gbuffer_ids            = m_gbuffer_ids.view(),
+                            .gbuffer_normal         = m_gbuffer_normal.view(),
+                            .gbuffer_tangent        = m_gbuffer_tangent.view(),
+                            .gbuffer_texcoord       = m_gbuffer_texcoord.view(),
+                            .gbuffer_color          = m_gbuffer_color.view(),
+                            .gbuffer_depth          = m_gbuffer_depth.view(),
+                            .post_process_temporary = m_post_process_temporary.view(),
+                            },
         };
     }
 

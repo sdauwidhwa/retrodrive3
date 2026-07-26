@@ -46,7 +46,7 @@ struct dom_style {
     float padding_bottom{0.0f};
 
     dom_stack_direction stack_direction{dom_stack_direction::column};
-    float                gap{0.0f}; // space between consecutive children along stack_direction
+    float               gap{0.0f}; // space between consecutive children along stack_direction
 
     // Row-direction (main-axis) proportional sizing, single-line CSS-flexbox-style: once every
     // row child's own basis width is resolved, remaining space (positive: parent wider than the
@@ -60,7 +60,7 @@ struct dom_style {
 
     glm::vec4 background_color{0.0f, 0.0f, 0.0f, 0.0f}; // alpha 0 => no quad emitted by dom_render
 
-    bool wz_focusable{false}; // participates in Tab/Shift+Tab navigation (see dom_interaction.hpp)
+    bool wz_focusable{false};                           // participates in Tab/Shift+Tab navigation (see dom_interaction.hpp)
 };
 
 struct dom_text_style {
@@ -79,18 +79,18 @@ struct dom_node {
 
     // Filled by dom_layout::layout_tree() every frame (layout is never incremental — see that
     // file's own comment); read by dom_render/dom_hit_test.
-    glm::vec2 computed_position{0.0f}; // top-left, in the same screen-pixel space as pipeline_simple
-    glm::vec2 computed_size{0.0f};
+    glm::vec2                  computed_position{0.0f}; // top-left, in the same screen-pixel space as pipeline_simple
+    glm::vec2                  computed_size{0.0f};
     // Text nodes only: codepoint index into `text` where each wrapped line begins (line i spans
     // [v_computed_line_starts[i], v_computed_line_starts[i+1]) for i+1 < count, else to text's
     // end) — lets dom_render re-walk glyphs per line without re-running word-wrap.
     std::vector<std::uint32_t> v_computed_line_starts;
 
     // Filled/read by dom_interaction::update() every frame; read by game/UI code.
-    bool                   wz_hovered{false};
-    bool                   wz_pressed{false};
-    bool                   wz_focused{false};
-    std::function<void()>  on_click;
+    bool                  wz_hovered{false};
+    bool                  wz_pressed{false};
+    bool                  wz_focused{false};
+    std::function<void()> on_click;
 
     // Keyboard events bubble from whichever node is currently focused (see dom_interaction.hpp's
     // update_keyboard) up through ancestors to the nearest one with a handler set — same bubbling

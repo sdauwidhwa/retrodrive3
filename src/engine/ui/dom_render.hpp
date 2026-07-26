@@ -53,12 +53,12 @@ public:
     }
 
 private:
-    auto collect(const dom_tree& tree,
-                handle_dom_node handle,
-                std::vector<rendered_object_simple_vertex>& background_vertices,
-                std::vector<std::uint32_t>& background_indices,
-                std::vector<rendered_object_simple_vertex>& glyph_vertices,
-                std::vector<std::uint32_t>& glyph_indices) const -> void {
+    auto collect(const dom_tree&                             tree,
+                 handle_dom_node                             handle,
+                 std::vector<rendered_object_simple_vertex>& background_vertices,
+                 std::vector<std::uint32_t>&                 background_indices,
+                 std::vector<rendered_object_simple_vertex>& glyph_vertices,
+                 std::vector<std::uint32_t>&                 glyph_indices) const -> void {
         const dom_node* p_node = tree.get(handle);
         if (!p_node)
             return;
@@ -112,26 +112,42 @@ private:
     }
 
     static auto push_quad(std::vector<rendered_object_simple_vertex>& vertices,
-                          std::vector<std::uint32_t>& indices,
-                          glm::vec2 position,
-                          glm::vec2 size,
-                          glm::vec4 color,
-                          glm::vec2 uv_min,
-                          glm::vec2 uv_max) -> void {
+                          std::vector<std::uint32_t>&                 indices,
+                          glm::vec2                                   position,
+                          glm::vec2                                   size,
+                          glm::vec4                                   color,
+                          glm::vec2                                   uv_min,
+                          glm::vec2                                   uv_max) -> void {
         const auto base = static_cast<std::uint32_t>(vertices.size());
-        vertices.push_back({.position = {position.x, position.y, 0.0f}, .color = color, .texcoord = {uv_min.x, uv_min.y}});
-        vertices.push_back({.position = {position.x + size.x, position.y, 0.0f}, .color = color, .texcoord = {uv_max.x, uv_min.y}});
+        vertices.push_back({
+            .position = {position.x, position.y, 0.0f},
+            .color    = color,
+            .texcoord = {uv_min.x, uv_min.y}
+        });
+        vertices.push_back({
+            .position = {position.x + size.x, position.y, 0.0f},
+            .color    = color,
+            .texcoord = {uv_max.x, uv_min.y}
+        });
         vertices.push_back(
-            {.position = {position.x + size.x, position.y + size.y, 0.0f}, .color = color, .texcoord = {uv_max.x, uv_max.y}});
-        vertices.push_back({.position = {position.x, position.y + size.y, 0.0f}, .color = color, .texcoord = {uv_min.x, uv_max.y}});
+            {
+                .position = {position.x + size.x, position.y + size.y, 0.0f},
+                .color    = color,
+                .texcoord = {uv_max.x, uv_max.y}
+        });
+        vertices.push_back({
+            .position = {position.x, position.y + size.y, 0.0f},
+            .color    = color,
+            .texcoord = {uv_min.x, uv_max.y}
+        });
         indices.insert(indices.end(), {base + 0, base + 1, base + 2, base + 0, base + 2, base + 3});
     }
 
-    static auto queue_batch(render_scene& scene,
-                            frame_upload_ring& ring,
+    static auto queue_batch(render_scene&                                     scene,
+                            frame_upload_ring&                                ring,
                             const std::vector<rendered_object_simple_vertex>& vertices,
-                            const std::vector<std::uint32_t>& indices,
-                            handle_bindless_texture texture) -> void {
+                            const std::vector<std::uint32_t>&                 indices,
+                            handle_bindless_texture                           texture) -> void {
         if (vertices.empty())
             return;
 

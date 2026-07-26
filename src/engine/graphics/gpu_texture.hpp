@@ -1,8 +1,8 @@
 #pragma once
 
+#include "engine/exception.hpp"
 #include "engine/graphics/command_list.hpp"
 #include "engine/graphics/device_context.hpp"
-#include "engine/exception.hpp"
 #include "engine/graphics/gpu_buffer.hpp"
 #include "engine/graphics/gpu_image.hpp"
 #include "engine/graphics/gpu_queue.hpp"
@@ -44,7 +44,11 @@ public:
     // free to pick different filtering (e.g. VK_FILTER_NEAREST for a crisp, unfiltered bitmap
     // atlas) without affecting each other.
     auto create_2d_rgba8_blocking(
-        std::uint32_t width, std::uint32_t height, std::span<const std::byte> pixels, gpu_queue upload_queue, VkFilter filter = VK_FILTER_LINEAR)
+        std::uint32_t              width,
+        std::uint32_t              height,
+        std::span<const std::byte> pixels,
+        gpu_queue                  upload_queue,
+        VkFilter                   filter = VK_FILTER_LINEAR)
         -> void {
         if (width == 0 || height == 0 || pixels.size_bytes() != static_cast<std::size_t>(width) * height * 4)
             throw engine_exception(engine_error_code::vulkan_call_failed, "gpu_texture::create_2d_rgba8_blocking");
@@ -60,7 +64,7 @@ public:
             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
         staging.upload_blocking(pixels);
 
-        const VkDevice device = device_context::instance().device();
+        const VkDevice          device = device_context::instance().device();
         const VkImageCreateInfo image_info{
             .sType         = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
             .imageType     = VK_IMAGE_TYPE_2D,
@@ -125,7 +129,7 @@ public:
             command_list list;
             list.create(upload_queue.family, VK_COMMAND_POOL_CREATE_TRANSIENT_BIT);
 
-            const VkCommandBuffer command_buffer = list.get();
+            const VkCommandBuffer          command_buffer = list.get();
             const VkCommandBufferBeginInfo begin_info{
                 .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                 .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,

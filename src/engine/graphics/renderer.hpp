@@ -10,9 +10,9 @@
 #include <windows.h>
 #endif
 
+#include "engine/exception.hpp"
 #include "engine/graphics/command_list.hpp"
 #include "engine/graphics/device_context.hpp"
-#include "engine/exception.hpp"
 #include "engine/graphics/frame_upload_buffer.hpp"
 #include "engine/graphics/gpu_image.hpp"
 #include "engine/graphics/gpu_queue.hpp"
@@ -23,6 +23,8 @@
 #include "engine/graphics/shader_manager.hpp"
 #include "engine/graphics/vk_obj_raii.hpp"
 #include "engine/graphics/vk_util.hpp"
+#include "engine/perf/gpu_timestamps.hpp"
+#include "engine/perf/zone_marker.hpp"
 #include "utils/platform_specific.hpp"
 #include <algorithm>
 #include <cstddef>
@@ -55,9 +57,9 @@ public:
     renderer(renderer&&)                         = delete;
     auto operator=(renderer&&) -> renderer&      = delete;
 
-    auto initialize(rendered_window& window,
-                    std::filesystem::path shader_directory = executable_directory() / "shaders",
-                    std::uint32_t max_frames_in_flight = 2) -> void {
+    auto initialize(rendered_window&      window,
+                    std::filesystem::path shader_directory     = executable_directory() / "shaders",
+                    std::uint32_t         max_frames_in_flight = 2) -> void {
         m_p_window             = &window;
         m_shader_directory     = std::move(shader_directory);
         m_max_frames_in_flight = std::max<std::uint32_t>(1, max_frames_in_flight);
@@ -81,6 +83,10 @@ public:
                 throw engine_exception(engine_error_code::vulkan_call_failed, "vkGetDeviceQueue");
         }
 
+        // Silently no-ops for the rest of this run if the device/queue can't time anything — see
+        // gpu_zone_recorder's own comment.
+        m_gpu_zones.initialize(context.physical_device(), context.queue_family(), m_max_frames_in_flight);
+
         {
             // Reserve the per-frame blocking upload ring used by render_submit().
             constexpr VkDeviceSize frame_upload_capacity{4u * 1024u * 1024u};
@@ -94,7 +100,11 @@ public:
             m_shader_manager.initialize();
             m_simple_pipeline.initialize(m_shader_manager, m_shader_directory, window.format(), k_depth_format);
             m_primary_pipeline.initialize(
-                m_shader_manager, m_shader_directory, m_v_deferred_view[0]->formats(), window.format(), m_max_frames_in_flight);
+                m_shader_manager,
+                m_shader_directory,
+                m_v_deferred_view[0]->formats(),
+                window.format(),
+                m_max_frames_in_flight);
         }
 
         {
@@ -149,10 +159,10 @@ public:
         return m_simple_pipeline.upload_mesh_blocking(vertices, indices);
     }
 
-    auto upload_simple_texture_blocking(std::uint32_t width,
-                                        std::uint32_t height,
+    auto upload_simple_texture_blocking(std::uint32_t              width,
+                                        std::uint32_t              height,
                                         std::span<const std::byte> rgba,
-                                        VkFilter filter = VK_FILTER_LINEAR) -> handle_bindless_texture {
+                                        VkFilter                   filter = VK_FILTER_LINEAR) -> handle_bindless_texture {
         return m_simple_pipeline.upload_texture_blocking(width, height, rgba, m_upload_queue, filter);
     }
 
@@ -161,9 +171,9 @@ public:
         return m_primary_pipeline.upload_mesh_blocking(vertices, indices);
     }
 
-    auto upload_primary_material_blocking(texture_rgba8_desc base_color,
-                                          texture_rgba8_desc normal,
-                                          texture_rgba8_desc metallic_roughness,
+    auto upload_primary_material_blocking(texture_rgba8_desc           base_color,
+                                          texture_rgba8_desc           normal,
+                                          texture_rgba8_desc           metallic_roughness,
                                           primary_pbr_material_factors factors = {}) -> handle_primary_pbr_material {
         return m_primary_pipeline.upload_material_blocking(base_color, normal, metallic_roughness, factors, m_upload_queue);
     }
@@ -201,16 +211,16 @@ private:
     // One depth target and one deferred-pass G-buffer view per frame-in-flight slot (size
     // m_max_frames_in_flight) — see the comment in create_swapchain() for why these can't be
     // shared across overlapping frames.
-    std::vector<gpu_image> m_v_depth_image;
+    std::vector<gpu_image>                        m_v_depth_image;
     // unique_ptr because gpu_render_view deletes both its copy and move constructors.
     std::vector<std::unique_ptr<gpu_render_view>> m_v_deferred_view;
 
     std::vector<vk_semaphore> m_v_render_finished; // per swapchain image, not per frame-in-flight slot
 
-    shader_manager      m_shader_manager;
-    pipeline_simple     m_simple_pipeline;
-    pipeline_primary    m_primary_pipeline;
-    command_list_pool   m_command_lists;
+    shader_manager    m_shader_manager;
+    pipeline_simple   m_simple_pipeline;
+    pipeline_primary  m_primary_pipeline;
+    command_list_pool m_command_lists;
 
     // Per-frame-in-flight slot (size m_max_frames_in_flight); indexed by m_current_frame_in_flight.
     std::vector<handle_command_list> m_v_command_lists;
@@ -219,9 +229,10 @@ private:
     std::uint32_t                    m_max_frames_in_flight{1};
     std::uint32_t                    m_current_frame_in_flight{0};
 
-    gpu_queue           m_render_queue;
-    gpu_queue           m_upload_queue;
-    frame_upload_buffer m_frame_uploads;
+    gpu_queue             m_render_queue;
+    gpu_queue             m_upload_queue;
+    frame_upload_buffer   m_frame_uploads;
+    gpu_zone_recorder     m_gpu_zones;
     std::filesystem::path m_shader_directory;
 #ifndef NDEBUG
     bool m_wz_frame_uploads_begun{false};
@@ -268,12 +279,14 @@ private:
         }
     }
 
-    auto record_commands(uint32_t image_index,
-                         uint32_t frame_in_flight_index,
-                         const render_scene& scene,
-                         const glm::mat4& world_to_clip,
-                         const glm::vec3& camera_world_position,
+    auto record_commands(uint32_t                   image_index,
+                         uint32_t                   frame_in_flight_index,
+                         const render_scene&        scene,
+                         const glm::mat4&           world_to_clip,
+                         const glm::vec3&           camera_world_position,
                          const lighting_frame_data& lighting) -> void {
+        perf_zone_cpu cpu_zone("record_commands");
+
         auto&       target_image   = window().image(image_index);
         const auto& image_metadata = target_image.metadata();
         const auto  command_buffer = m_v_command_lists[frame_in_flight_index]->get();
@@ -285,6 +298,9 @@ private:
         };
         throw_if_vk_fail(vkBeginCommandBuffer(command_buffer, &begin_info), "vkBeginCommandBuffer");
 
+        m_gpu_zones.reset(command_buffer, frame_in_flight_index);
+        m_gpu_zones.write_begin(command_buffer, frame_in_flight_index, gpu_zone_id::frame);
+
         const bool wz_primary_rendered = m_primary_pipeline.render_deferred(
             command_buffer,
             frame_in_flight_index,
@@ -293,7 +309,8 @@ private:
             camera_world_position,
             lighting,
             *m_v_deferred_view[frame_in_flight_index],
-            target_image);
+            target_image,
+            m_gpu_zones);
         const bool wz_swapchain_pass_needed =
             !scene.simple_objects().empty() || !scene.dynamic_simple_draws().empty() || !wz_primary_rendered;
 
@@ -303,6 +320,10 @@ private:
             .layerCount = image_metadata.array_layers,
         };
 
+        // Always bracket this zone, even when the pass itself is skipped (a zero-width span is
+        // fine — see render_deferred's matching comment on gbuffer/resolve for why an
+        // unconditionally-written pair matters for readback()).
+        m_gpu_zones.write_begin(command_buffer, frame_in_flight_index, gpu_zone_id::swapchain_pass);
         if (wz_swapchain_pass_needed) {
             if (target_image.get_layout() != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) {
                 const VkPipelineStageFlags to_color_src_stage =
@@ -333,7 +354,7 @@ private:
             }
 
             if (depth_image.get_layout() != VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL) {
-                const auto& depth_metadata = depth_image.metadata();
+                const auto&                   depth_metadata = depth_image.metadata();
                 const VkImageSubresourceRange depth_subresource_range{
                     .aspectMask = depth_metadata.aspect_mask,
                     .levelCount = depth_metadata.mip_levels,
@@ -428,6 +449,7 @@ private:
             m_simple_pipeline.draw_dynamic(command_buffer, scene.dynamic_simple_draws(), screen_to_clip);
             vkCmdEndRendering(command_buffer);
         }
+        m_gpu_zones.write_end(command_buffer, frame_in_flight_index, gpu_zone_id::swapchain_pass);
 
         if (target_image.get_layout() != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) {
             const VkImageMemoryBarrier to_color{
@@ -477,20 +499,28 @@ private:
             nullptr,
             1,
             &to_present);
+        m_gpu_zones.write_end(command_buffer, frame_in_flight_index, gpu_zone_id::frame);
         throw_if_vk_fail(vkEndCommandBuffer(command_buffer), "vkEndCommandBuffer");
         target_image.set_layout(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     }
 
-    auto draw_frame(render_scene& scene,
-                    const glm::mat4& world_to_clip,
-                    const glm::vec3& camera_world_position,
+    auto draw_frame(render_scene&              scene,
+                    const glm::mat4&           world_to_clip,
+                    const glm::vec3&           camera_world_position,
                     const lighting_frame_data& lighting) -> void {
+        perf_zone_cpu cpu_zone("draw_frame");
+
         const auto&    context = device_context::instance();
         const VkDevice device  = context.device();
         const uint32_t current = m_current_frame_in_flight;
 
         const VkFence frame_finished = m_v_frame_finished[current].get();
         throw_if_vk_fail(vkWaitForFences(device, 1, &frame_finished, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+
+        // Safe exactly here, and only here: the wait above just proved slot `current`'s last
+        // submission — which wrote these same timestamps, m_max_frames_in_flight frames ago — is
+        // complete, so reading them back now can't race the GPU still writing them.
+        m_gpu_zones.readback(device, current);
 
         // The wait above just proved this frame-in-flight slot's most recent submission is
         // complete; render_scene::flush_pending_destructions() itself accounts for the fact that
@@ -540,7 +570,7 @@ private:
             .pSwapchains        = &swapchain,
             .pImageIndices      = &image_index,
         };
-        const auto present_result = vkQueuePresentKHR(m_render_queue.handle, &present_info);
+        const auto present_result         = vkQueuePresentKHR(m_render_queue.handle, &present_info);
         const bool wz_framebuffer_resized = window().consume_framebuffer_resized();
 
         m_current_frame_in_flight = (current + 1) % m_max_frames_in_flight;
@@ -599,6 +629,7 @@ private:
         m_render_queue = {};
         m_upload_queue = {};
         m_frame_uploads.reset();
+        m_gpu_zones.shutdown(); // must destroy its query pools before context.reset_device() below
 
         m_shader_manager.reset();
         destroy_swapchain();

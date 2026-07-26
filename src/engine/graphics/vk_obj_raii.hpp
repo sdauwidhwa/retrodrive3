@@ -88,18 +88,19 @@ private:
 template <typename THandle, auto TDestroy>
 using vk_device_object = vk_owned_object<THandle, VkDevice, TDestroy>;
 
-using vk_command_pool    = vk_device_object<VkCommandPool, vkDestroyCommandPool>;
-using vk_buffer          = vk_device_object<VkBuffer, vkDestroyBuffer>;
-using vk_device_memory   = vk_device_object<VkDeviceMemory, vkFreeMemory>;
-using vk_fence           = vk_device_object<VkFence, vkDestroyFence>;
-using vk_image           = vk_device_object<VkImage, vkDestroyImage>;
-using vk_image_view      = vk_device_object<VkImageView, vkDestroyImageView>;
-using vk_pipeline        = vk_device_object<VkPipeline, vkDestroyPipeline>;
-using vk_pipeline_layout = vk_device_object<VkPipelineLayout, vkDestroyPipelineLayout>;
-using vk_descriptor_pool = vk_device_object<VkDescriptorPool, vkDestroyDescriptorPool>;
+using vk_command_pool          = vk_device_object<VkCommandPool, vkDestroyCommandPool>;
+using vk_buffer                = vk_device_object<VkBuffer, vkDestroyBuffer>;
+using vk_device_memory         = vk_device_object<VkDeviceMemory, vkFreeMemory>;
+using vk_fence                 = vk_device_object<VkFence, vkDestroyFence>;
+using vk_image                 = vk_device_object<VkImage, vkDestroyImage>;
+using vk_image_view            = vk_device_object<VkImageView, vkDestroyImageView>;
+using vk_pipeline              = vk_device_object<VkPipeline, vkDestroyPipeline>;
+using vk_pipeline_layout       = vk_device_object<VkPipelineLayout, vkDestroyPipelineLayout>;
+using vk_query_pool            = vk_device_object<VkQueryPool, vkDestroyQueryPool>;
+using vk_descriptor_pool       = vk_device_object<VkDescriptorPool, vkDestroyDescriptorPool>;
 using vk_descriptor_set_layout = vk_device_object<VkDescriptorSetLayout, vkDestroyDescriptorSetLayout>;
-using vk_sampler         = vk_device_object<VkSampler, vkDestroySampler>;
-using vk_semaphore       = vk_device_object<VkSemaphore, vkDestroySemaphore>;
-using vk_shader_module   = vk_device_object<VkShaderModule, vkDestroyShaderModule>;
-using vk_swapchain       = vk_device_object<VkSwapchainKHR, vkDestroySwapchainKHR>;
-using vk_surface         = vk_owned_object<VkSurfaceKHR, VkInstance, vkDestroySurfaceKHR>;
+using vk_sampler               = vk_device_object<VkSampler, vkDestroySampler>;
+using vk_semaphore             = vk_device_object<VkSemaphore, vkDestroySemaphore>;
+using vk_shader_module         = vk_device_object<VkShaderModule, vkDestroyShaderModule>;
+using vk_swapchain             = vk_device_object<VkSwapchainKHR, vkDestroySwapchainKHR>;
+using vk_surface               = vk_owned_object<VkSurfaceKHR, VkInstance, vkDestroySurfaceKHR>;

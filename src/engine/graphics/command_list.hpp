@@ -35,7 +35,7 @@ public:
     auto create(std::uint32_t queue_family, VkCommandPoolCreateFlags flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT) -> void {
         reset();
 
-        const VkDevice device = device_context::instance().device();
+        const VkDevice                device = device_context::instance().device();
         const VkCommandPoolCreateInfo pool_info{
             .sType            = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
             .flags            = flags,

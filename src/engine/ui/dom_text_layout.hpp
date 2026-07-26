@@ -14,7 +14,9 @@ struct wrapped_line {
 
 namespace dom_text_layout_detail {
 
-enum class token_kind : std::uint8_t { word, space, newline };
+enum class token_kind : std::uint8_t { word,
+                                       space,
+                                       newline };
 
 struct token {
     token_kind    kind;
@@ -48,9 +50,9 @@ inline auto tokenize(std::u32string_view text, const unifont_atlas& atlas, float
             continue;
         }
 
-        const bool           wz_space = wz_whitespace(codepoint);
-        const std::uint32_t  begin    = i;
-        float                 width    = 0.0f;
+        const bool          wz_space = wz_whitespace(codepoint);
+        const std::uint32_t begin    = i;
+        float               width    = 0.0f;
         while (i < size && text[i] != U'\n' && wz_whitespace(text[i]) == wz_space) {
             width += glyph_width(text[i], atlas, glyph_height);
             ++i;
@@ -82,7 +84,7 @@ inline auto wrap_text(std::u32string_view text, float max_width, const unifont_a
     const std::vector<token> tokens = tokenize(text, atlas, glyph_height);
 
     std::uint32_t line_start      = 0;
-    float          line_width      = 0.0f;
+    float         line_width      = 0.0f;
     std::uint32_t line_end_so_far = 0; // end of the last token folded into the current line
 
     const auto push_line = [&](std::uint32_t end) {
@@ -106,7 +108,7 @@ inline auto wrap_text(std::u32string_view text, float max_width, const unifont_a
             // The word alone is wider than max_width even on an empty line: force-break it
             // character by character rather than overflowing or looping forever.
             std::uint32_t chunk_start = tok.begin;
-            float          chunk_width = 0.0f;
+            float         chunk_width = 0.0f;
             for (std::uint32_t i = tok.begin; i < tok.end; ++i) {
                 const float w = glyph_width(text[i], atlas, glyph_height);
                 if (chunk_width > 0.0f && chunk_width + w > max_width) {
@@ -122,8 +124,8 @@ inline auto wrap_text(std::u32string_view text, float max_width, const unifont_a
             continue;
         }
 
-        line_width += tok.width;
-        line_end_so_far = tok.end;
+        line_width      += tok.width;
+        line_end_so_far  = tok.end;
     }
 
     push_line(line_end_so_far);

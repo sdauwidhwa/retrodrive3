@@ -46,11 +46,14 @@ public:
 
     auto initialize(glm::vec3 gravity) -> void {
         m_collision_config = std::make_unique<btDefaultCollisionConfiguration>();
-        m_dispatcher        = std::make_unique<btCollisionDispatcher>(m_collision_config.get());
-        m_broadphase        = std::make_unique<btDbvtBroadphase>();
-        m_solver            = std::make_unique<btSequentialImpulseConstraintSolver>();
-        m_world             = std::make_unique<btDiscreteDynamicsWorld>(
-            m_dispatcher.get(), m_broadphase.get(), m_solver.get(), m_collision_config.get());
+        m_dispatcher       = std::make_unique<btCollisionDispatcher>(m_collision_config.get());
+        m_broadphase       = std::make_unique<btDbvtBroadphase>();
+        m_solver           = std::make_unique<btSequentialImpulseConstraintSolver>();
+        m_world            = std::make_unique<btDiscreteDynamicsWorld>(
+            m_dispatcher.get(),
+            m_broadphase.get(),
+            m_solver.get(),
+            m_collision_config.get());
         m_world->setGravity(btVector3(gravity.x, gravity.y, gravity.z));
     }
 
@@ -75,9 +78,9 @@ public:
             btQuaternion(rotation.x, rotation.y, rotation.z, rotation.w),
             btVector3(position.x, position.y, position.z));
 
-        auto motion_state = std::make_unique<btDefaultMotionState>(start_transform);
+        auto                                           motion_state = std::make_unique<btDefaultMotionState>(start_transform);
         const btRigidBody::btRigidBodyConstructionInfo construction_info(mass, motion_state.get(), shape, local_inertia);
-        auto body = std::make_unique<btRigidBody>(construction_info);
+        auto                                           body = std::make_unique<btRigidBody>(construction_info);
         m_world->addRigidBody(body.get());
 
         return m_bodies.create({.body = std::move(body), .motion_state = std::move(motion_state)});
@@ -124,8 +127,8 @@ public:
 
 private:
     struct rigid_body_entry {
-        std::unique_ptr<btRigidBody>    body;
-        std::unique_ptr<btMotionState>  motion_state;
+        std::unique_ptr<btRigidBody>   body;
+        std::unique_ptr<btMotionState> motion_state;
     };
 
     std::unique_ptr<btDefaultCollisionConfiguration>     m_collision_config;

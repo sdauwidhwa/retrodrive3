@@ -210,9 +210,9 @@ public:
             };
             VkPhysicalDeviceVulkan12Features features_12{
                 .sType                                        = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
-                .shaderSampledImageArrayNonUniformIndexing     = VK_TRUE,
-                .descriptorBindingSampledImageUpdateAfterBind  = VK_TRUE,
-                .descriptorBindingPartiallyBound               = VK_TRUE,
+                .shaderSampledImageArrayNonUniformIndexing    = VK_TRUE,
+                .descriptorBindingSampledImageUpdateAfterBind = VK_TRUE,
+                .descriptorBindingPartiallyBound              = VK_TRUE,
             };
             features_13.pNext = &features_12;
 

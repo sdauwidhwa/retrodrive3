@@ -14,8 +14,8 @@ auto unifont_atlas::load(const std::filesystem::path& path) -> unifont_atlas {
     unifont_atlas atlas;
 
     const cpu_image image = cpu_image::load(path, 4);
-    atlas.m_width          = static_cast<std::uint32_t>(image.width());
-    atlas.m_height         = static_cast<std::uint32_t>(image.height());
+    atlas.m_width         = static_cast<std::uint32_t>(image.width());
+    atlas.m_height        = static_cast<std::uint32_t>(image.height());
 
     const std::span<const std::uint8_t> src = image.pixels();
     atlas.m_pixels.resize(src.size());
@@ -63,12 +63,12 @@ auto unifont_atlas::load(const std::filesystem::path& path) -> unifont_atlas {
         // boundary, so the inset guards that edge case too. advance (the quad's own width) is
         // deliberately left alone — only the sampled UV footprint shrinks, cropping an
         // imperceptible sliver of the glyph's true edge, not the laid-out glyph box itself.
-        constexpr float  k_texel_inset{0.5f};
+        constexpr float k_texel_inset{0.5f};
         const glm::vec2 image_size{static_cast<float>(atlas.m_width), static_cast<float>(atlas.m_height)};
-        glyph_info&      info = atlas.m_glyphs[codepoint];
-        info.uv_min  = (glm::vec2{static_cast<float>(cell_x), static_cast<float>(cell_y)} + k_texel_inset) / image_size;
-        info.uv_max  = (glm::vec2{static_cast<float>(cell_x + used_width), static_cast<float>(cell_y + k_cell_size)} - k_texel_inset) / image_size;
-        info.advance = static_cast<float>(used_width) / static_cast<float>(k_cell_size);
+        glyph_info&     info = atlas.m_glyphs[codepoint];
+        info.uv_min          = (glm::vec2{static_cast<float>(cell_x), static_cast<float>(cell_y)} + k_texel_inset) / image_size;
+        info.uv_max          = (glm::vec2{static_cast<float>(cell_x + used_width), static_cast<float>(cell_y + k_cell_size)} - k_texel_inset) / image_size;
+        info.advance         = static_cast<float>(used_width) / static_cast<float>(k_cell_size);
     }
 
     return atlas;

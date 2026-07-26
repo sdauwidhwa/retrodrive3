@@ -226,7 +226,7 @@ public:
             m_v_generations.push_back(1);
             m_v_slots.push_back(std::make_unique<TData>(std::move(data)));
         } else {
-            index            = m_v_free.back();
+            index = m_v_free.back();
             m_v_free.pop_back();
             m_v_slots[index] = std::make_unique<TData>(std::move(data));
         }
@@ -290,8 +290,8 @@ public:
     }
 
 private:
-    slot_vector                 m_v_slots;
+    slot_vector                m_v_slots;
     std::vector<std::uint32_t> m_v_generations;
     std::vector<std::uint32_t> m_v_free;
-    std::size_t                 m_live_count{0};
+    std::size_t                m_live_count{0};
 };

@@ -48,6 +48,17 @@ public:
             };
             shaders.push_back(first_existing(candidates, pwd / "shaders"));
         }
+
+        if (logs.empty()) {
+            // Unlike assets/shaders (search for an existing directory), this is a *write*
+            // directory the engine creates for itself — one sensible default, no candidate
+            // search. First real consumer: engine/log and engine/perf's per-thread output files.
+            logs.push_back(pwd / "logs");
+        }
+        {
+            std::error_code error_code;
+            std::filesystem::create_directories(logs.front(), error_code); // best-effort; a failure here is not fatal to startup
+        }
     }
 };
 
@@ -58,11 +69,11 @@ public:
     static auto wz_is_initialized() noexcept -> bool;
     static auto shutdown() noexcept -> void;
 
-    application(const application&)            = delete;
-    application(application&&)                 = delete;
+    application(const application&)                    = delete;
+    application(application&&)                         = delete;
     auto operator=(const application&) -> application& = delete;
     auto operator=(application&&) -> application&      = delete;
-    ~application() = default;
+    ~application()                                     = default;
 
     void run();
 

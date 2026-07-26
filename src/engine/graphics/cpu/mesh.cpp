@@ -35,8 +35,8 @@ auto spherical_tangent(const glm::vec3& normalized_position) -> glm::vec3 {
 } // namespace
 
 auto cpu_mesh::make_cube(float size_x, float size_y, float size_z, std::uint32_t face_subdivision) -> cpu_mesh {
-    const std::uint32_t n    = std::max<std::uint32_t>(1, face_subdivision);
-    const glm::vec3      half{size_x * 0.5f, size_y * 0.5f, size_z * 0.5f};
+    const std::uint32_t n = std::max<std::uint32_t>(1, face_subdivision);
+    const glm::vec3     half{size_x * 0.5f, size_y * 0.5f, size_z * 0.5f};
 
     // Each face's own basis: (u=0,v=0) corner, full-extent u/v edge vectors, outward normal.
     // u_axis/v_axis are chosen per face so cross(u_axis, v_axis) always points along +normal —
@@ -50,12 +50,12 @@ auto cpu_mesh::make_cube(float size_x, float size_y, float size_z, std::uint32_t
         glm::vec3 normal;
     };
     const std::array<face_desc, 6> faces{
-        face_desc{{ half.x, -half.y, -half.z}, {0.0f, 2.0f * half.y, 0.0f}, {0.0f, 0.0f, 2.0f * half.z}, { 1.0f,  0.0f,  0.0f}}, // +X
-        face_desc{{-half.x, -half.y, -half.z}, {0.0f, 0.0f, 2.0f * half.z}, {0.0f, 2.0f * half.y, 0.0f}, {-1.0f,  0.0f,  0.0f}}, // -X
-        face_desc{{-half.x,  half.y, -half.z}, {0.0f, 0.0f, 2.0f * half.z}, {2.0f * half.x, 0.0f, 0.0f}, { 0.0f,  1.0f,  0.0f}}, // +Y
-        face_desc{{-half.x, -half.y, -half.z}, {2.0f * half.x, 0.0f, 0.0f}, {0.0f, 0.0f, 2.0f * half.z}, { 0.0f, -1.0f,  0.0f}}, // -Y
-        face_desc{{-half.x, -half.y,  half.z}, {2.0f * half.x, 0.0f, 0.0f}, {0.0f, 2.0f * half.y, 0.0f}, { 0.0f,  0.0f,  1.0f}}, // +Z
-        face_desc{{-half.x, -half.y, -half.z}, {0.0f, 2.0f * half.y, 0.0f}, {2.0f * half.x, 0.0f, 0.0f}, { 0.0f,  0.0f, -1.0f}}, // -Z
+        face_desc{{half.x, -half.y, -half.z},  {0.0f, 2.0f * half.y, 0.0f}, {0.0f, 0.0f, 2.0f * half.z}, {1.0f, 0.0f, 0.0f} }, // +X
+        face_desc{{-half.x, -half.y, -half.z}, {0.0f, 0.0f, 2.0f * half.z}, {0.0f, 2.0f * half.y, 0.0f}, {-1.0f, 0.0f, 0.0f}}, // -X
+        face_desc{{-half.x, half.y, -half.z},  {0.0f, 0.0f, 2.0f * half.z}, {2.0f * half.x, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f} }, // +Y
+        face_desc{{-half.x, -half.y, -half.z}, {2.0f * half.x, 0.0f, 0.0f}, {0.0f, 0.0f, 2.0f * half.z}, {0.0f, -1.0f, 0.0f}}, // -Y
+        face_desc{{-half.x, -half.y, half.z},  {2.0f * half.x, 0.0f, 0.0f}, {0.0f, 2.0f * half.y, 0.0f}, {0.0f, 0.0f, 1.0f} }, // +Z
+        face_desc{{-half.x, -half.y, -half.z}, {0.0f, 2.0f * half.y, 0.0f}, {2.0f * half.x, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f}}, // -Z
     };
 
     const std::uint32_t verts_per_face = (n + 1) * (n + 1);
@@ -69,19 +69,19 @@ auto cpu_mesh::make_cube(float size_x, float size_y, float size_z, std::uint32_t
     mesh.indices().reserve(static_cast<std::size_t>(n) * n * 2 * 3 * faces.size());
 
     for (std::size_t face_index = 0; face_index < faces.size(); ++face_index) {
-        const face_desc&     face    = faces[face_index];
-        const glm::vec3      tangent = glm::normalize(face.u_axis);
-        const std::uint32_t  base    = static_cast<std::uint32_t>(face_index) * verts_per_face;
+        const face_desc&    face    = faces[face_index];
+        const glm::vec3     tangent = glm::normalize(face.u_axis);
+        const std::uint32_t base    = static_cast<std::uint32_t>(face_index) * verts_per_face;
 
         for (std::uint32_t j = 0; j <= n; ++j) {
             for (std::uint32_t i = 0; i <= n; ++i) {
-                const float          u     = static_cast<float>(i) / static_cast<float>(n);
-                const float          v     = static_cast<float>(j) / static_cast<float>(n);
-                const std::uint32_t  index = base + j * (n + 1) + i;
-                positions[index] = face.origin + face.u_axis * u + face.v_axis * v;
-                normals[index]   = face.normal;
-                texcoords[index] = glm::vec2{u, v};
-                tangents[index]  = glm::vec4{tangent, 1.0f};
+                const float         u     = static_cast<float>(i) / static_cast<float>(n);
+                const float         v     = static_cast<float>(j) / static_cast<float>(n);
+                const std::uint32_t index = base + j * (n + 1) + i;
+                positions[index]          = face.origin + face.u_axis * u + face.v_axis * v;
+                normals[index]            = face.normal;
+                texcoords[index]          = glm::vec2{u, v};
+                tangents[index]           = glm::vec4{tangent, 1.0f};
             }
         }
 
@@ -104,10 +104,10 @@ auto cpu_mesh::make_cylinder(float radius, float length, std::uint32_t circular_
     -> cpu_mesh {
     const std::uint32_t s           = std::max<std::uint32_t>(3, circular_subdivision); // segments around
     const std::uint32_t l           = std::max<std::uint32_t>(1, radial_subdivision);   // segments along length
-    const float          half_length = length * 0.5f;
+    const float         half_length = length * 0.5f;
 
-    const std::uint32_t side_verts = (l + 1) * (s + 1);
-    const std::uint32_t cap_verts  = 1 + s; // 1 center + s rim, per cap
+    const std::uint32_t side_verts  = (l + 1) * (s + 1);
+    const std::uint32_t cap_verts   = 1 + s; // 1 center + s rim, per cap
     const std::uint32_t total_verts = side_verts + 2 * cap_verts;
 
     cpu_mesh mesh;
@@ -122,14 +122,14 @@ auto cpu_mesh::make_cylinder(float radius, float length, std::uint32_t circular_
     for (std::uint32_t k = 0; k <= l; ++k) {
         const float y = -half_length + length * (static_cast<float>(k) / static_cast<float>(l));
         for (std::uint32_t i = 0; i <= s; ++i) {
-            const float          theta = static_cast<float>(i) / static_cast<float>(s) * 2.0f * k_pi;
-            const float           c     = std::cos(theta);
-            const float           sn    = std::sin(theta);
-            const std::uint32_t  index = k * (s + 1) + i;
-            positions[index] = glm::vec3{radius * c, y, radius * sn};
-            normals[index]   = glm::vec3{c, 0.0f, sn};
-            texcoords[index] = glm::vec2{static_cast<float>(i) / static_cast<float>(s), static_cast<float>(k) / static_cast<float>(l)};
-            tangents[index]  = glm::vec4{-sn, 0.0f, c, 1.0f};
+            const float         theta = static_cast<float>(i) / static_cast<float>(s) * 2.0f * k_pi;
+            const float         c     = std::cos(theta);
+            const float         sn    = std::sin(theta);
+            const std::uint32_t index = k * (s + 1) + i;
+            positions[index]          = glm::vec3{radius * c, y, radius * sn};
+            normals[index]            = glm::vec3{c, 0.0f, sn};
+            texcoords[index]          = glm::vec2{static_cast<float>(i) / static_cast<float>(s), static_cast<float>(k) / static_cast<float>(l)};
+            tangents[index]           = glm::vec4{-sn, 0.0f, c, 1.0f};
         }
     }
     // cross(tangent, +Y) = -normal here (unlike the cube's per-face basis), so the winding is the
@@ -158,14 +158,14 @@ auto cpu_mesh::make_cylinder(float radius, float length, std::uint32_t circular_
         tangents[base]  = glm::vec4{1.0f, 0.0f, 0.0f, 1.0f};
 
         for (std::uint32_t i = 0; i < s; ++i) {
-            const float          theta = static_cast<float>(i) / static_cast<float>(s) * 2.0f * k_pi;
-            const float           c     = std::cos(theta);
-            const float           sn    = std::sin(theta);
-            const std::uint32_t  index = base + 1 + i;
-            positions[index] = glm::vec3{radius * c, y, radius * sn};
-            normals[index]   = glm::vec3{0.0f, normal_y, 0.0f};
-            texcoords[index] = glm::vec2{0.5f + 0.5f * c, 0.5f + 0.5f * sn};
-            tangents[index]  = glm::vec4{1.0f, 0.0f, 0.0f, 1.0f};
+            const float         theta = static_cast<float>(i) / static_cast<float>(s) * 2.0f * k_pi;
+            const float         c     = std::cos(theta);
+            const float         sn    = std::sin(theta);
+            const std::uint32_t index = base + 1 + i;
+            positions[index]          = glm::vec3{radius * c, y, radius * sn};
+            normals[index]            = glm::vec3{0.0f, normal_y, 0.0f};
+            texcoords[index]          = glm::vec2{0.5f + 0.5f * c, 0.5f + 0.5f * sn};
+            tangents[index]           = glm::vec4{1.0f, 0.0f, 0.0f, 1.0f};
         }
     };
     build_cap(top_base, half_length, 1.0f);
@@ -203,15 +203,15 @@ auto cpu_mesh::make_sphere_latlong(float radius, std::uint32_t subdivision) -> c
         const float sin_theta = std::sin(theta);
         const float cos_theta = std::cos(theta);
         for (std::uint32_t q = 0; q <= segments; ++q) {
-            const float phi     = static_cast<float>(q) / static_cast<float>(segments) * 2.0f * k_pi;
-            const float cos_phi = std::cos(phi);
-            const float sin_phi = std::sin(phi);
-            const glm::vec3      direction{sin_theta * cos_phi, cos_theta, sin_theta * sin_phi};
-            const std::uint32_t  index = p * verts_per_row + q;
-            positions[index] = direction * radius;
-            normals[index]   = direction;
-            texcoords[index] = glm::vec2{static_cast<float>(q) / static_cast<float>(segments), static_cast<float>(p) / static_cast<float>(bands)};
-            tangents[index]  = glm::vec4{-sin_phi, 0.0f, cos_phi, 1.0f};
+            const float         phi     = static_cast<float>(q) / static_cast<float>(segments) * 2.0f * k_pi;
+            const float         cos_phi = std::cos(phi);
+            const float         sin_phi = std::sin(phi);
+            const glm::vec3     direction{sin_theta * cos_phi, cos_theta, sin_theta * sin_phi};
+            const std::uint32_t index = p * verts_per_row + q;
+            positions[index]          = direction * radius;
+            normals[index]            = direction;
+            texcoords[index]          = glm::vec2{static_cast<float>(q) / static_cast<float>(segments), static_cast<float>(p) / static_cast<float>(bands)};
+            tangents[index]           = glm::vec4{-sin_phi, 0.0f, cos_phi, 1.0f};
         }
     }
 
@@ -253,8 +253,8 @@ auto cpu_mesh::make_sphere_octa(float radius, std::uint32_t trig_face_subdivisio
                     // Corner order (X,Y,Z) gives outward-CCW winding for an even number of
                     // negative axes; an odd count needs two corners swapped ((X,Z,Y)) to
                     // compensate the orientation flip — verified by hand per-octant.
-                    faces[face_count++] = neg_count % 2 == 0 ? face_desc{x_corner, y_corner, z_corner}
-                                                              : face_desc{x_corner, z_corner, y_corner};
+                    faces[face_count++]       = neg_count % 2 == 0 ? face_desc{x_corner, y_corner, z_corner}
+                                                                   : face_desc{x_corner, z_corner, y_corner};
                 }
             }
         }
@@ -278,21 +278,21 @@ auto cpu_mesh::make_sphere_octa(float radius, std::uint32_t trig_face_subdivisio
     };
 
     for (std::size_t face_index = 0; face_index < faces.size(); ++face_index) {
-        const face_desc&     face = faces[face_index];
-        const std::uint32_t  base = static_cast<std::uint32_t>(face_index) * verts_per_face;
+        const face_desc&    face = faces[face_index];
+        const std::uint32_t base = static_cast<std::uint32_t>(face_index) * verts_per_face;
 
         for (std::uint32_t i = 0; i <= n; ++i) {
             for (std::uint32_t j = 0; i + j <= n; ++j) {
-                const float wi = static_cast<float>(i) / static_cast<float>(n);
-                const float wj = static_cast<float>(j) / static_cast<float>(n);
-                const float w0 = 1.0f - wi - wj;
-                const glm::vec3      point     = face.c0 * w0 + face.c1 * wi + face.c2 * wj;
-                const glm::vec3      direction = glm::normalize(point);
-                const std::uint32_t  index     = base + row_start(i) + j;
-                positions[index] = direction * radius;
-                normals[index]   = direction;
-                texcoords[index] = spherical_uv(direction);
-                tangents[index]  = glm::vec4{spherical_tangent(direction), 1.0f};
+                const float         wi        = static_cast<float>(i) / static_cast<float>(n);
+                const float         wj        = static_cast<float>(j) / static_cast<float>(n);
+                const float         w0        = 1.0f - wi - wj;
+                const glm::vec3     point     = face.c0 * w0 + face.c1 * wi + face.c2 * wj;
+                const glm::vec3     direction = glm::normalize(point);
+                const std::uint32_t index     = base + row_start(i) + j;
+                positions[index]              = direction * radius;
+                normals[index]                = direction;
+                texcoords[index]              = spherical_uv(direction);
+                tangents[index]               = glm::vec4{spherical_tangent(direction), 1.0f};
             }
         }
 

@@ -1,6 +1,6 @@
 #include "engine/graphics/shader_manager.hpp"
-#include "engine/graphics/device_context.hpp"
 #include "engine/exception.hpp"
+#include "engine/graphics/device_context.hpp"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -9,9 +9,9 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
-#include <windows.h>
 #include <objidl.h>
 #include <unknwn.h>
+#include <windows.h>
 #endif
 
 #include <array>

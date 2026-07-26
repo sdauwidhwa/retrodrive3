@@ -11,8 +11,8 @@
 #endif
 
 #define GLFW_INCLUDE_VULKAN
-#include "engine/graphics/device_context.hpp"
 #include "engine/exception.hpp"
+#include "engine/graphics/device_context.hpp"
 #include "engine/graphics/gpu_image.hpp"
 #include "engine/graphics/vk_obj_raii.hpp"
 #include "engine/graphics/vk_util.hpp"
@@ -139,7 +139,7 @@ public:
         const VkPresentModeKHR present_mode = [&] {
             // Mailbox gives low-latency presentation when available; FIFO is always supported.
             return std::ranges::find(present_modes, VK_PRESENT_MODE_MAILBOX_KHR) == present_modes.end() ? VK_PRESENT_MODE_FIFO_KHR
-                                                                                                       : VK_PRESENT_MODE_MAILBOX_KHR;
+                                                                                                        : VK_PRESENT_MODE_MAILBOX_KHR;
         }();
         const VkSwapchainCreateInfoKHR create_info{
             .sType            = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
