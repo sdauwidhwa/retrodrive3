@@ -47,12 +47,14 @@ struct tag_mesh_asset {};
 struct tag_rendered_object_simple {};
 struct tag_rendered_object_primary {};
 struct tag_primary_pbr_material {};
+struct tag_dom_node {};
 
 using handle_bindless_texture        = compact_handle<tag_bindless_texture>;
 using handle_mesh_asset              = compact_handle<tag_mesh_asset>;
 using handle_rendered_object_simple  = compact_handle<tag_rendered_object_simple>;
 using handle_rendered_object_primary = compact_handle<tag_rendered_object_primary>;
 using handle_primary_pbr_material    = compact_handle<tag_primary_pbr_material>;
+using handle_dom_node                = compact_handle<tag_dom_node>;
 
 // Naive pointer pool: every live object is its own heap allocation (owned by the slot vector),
 // addressed directly by sparse index — never packed into a single contiguous array. That's the
@@ -63,7 +65,7 @@ using handle_primary_pbr_material    = compact_handle<tag_primary_pbr_material>;
 // (tens to hundreds of live objects per pool), and simpler than a paged/tombstone compromise that
 // would still add complexity without yet having a concrete need for it.
 template <typename TData, typename THandle>
-class compact_pool {
+class object_pool {
 private:
     using slot_vector = std::vector<std::unique_ptr<TData>>;
 
@@ -101,7 +103,7 @@ public:
         friend auto operator==(const iterator&, const iterator&) -> bool = default;
 
     private:
-        friend class compact_pool;
+        friend class object_pool;
 
         iterator(typename slot_vector::iterator current, typename slot_vector::iterator end) noexcept
             : m_current(current)
@@ -151,7 +153,7 @@ public:
         friend auto operator==(const const_iterator&, const const_iterator&) -> bool = default;
 
     private:
-        friend class compact_pool;
+        friend class object_pool;
 
         const_iterator(typename slot_vector::const_iterator current, typename slot_vector::const_iterator end) noexcept
             : m_current(current)

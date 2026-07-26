@@ -1,11 +1,15 @@
 #include "app.hpp"
 #include "engine/exception.hpp"
 #include "engine/graphics/cpu/mesh.hpp"
-#include "engine/graphics/cpu/text.hpp"
 #include "engine/graphics/renderer.hpp"
-#include "engine/input/input_events.hpp"
+#include "engine/input/input_state.hpp"
+#include "engine/input/ui_action_map.hpp"
 #include "engine/physics/physics_world.hpp"
 #include "engine/scene/game_object.hpp"
+#include "engine/ui/dom_interaction.hpp"
+#include "engine/ui/dom_layout.hpp"
+#include "engine/ui/dom_node.hpp"
+#include "engine/ui/dom_render.hpp"
 
 #include <algorithm>
 #include <array>
@@ -21,6 +25,8 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include <fmt/format.h>
 
 #include <glm/ext/matrix_transform.hpp>
 #include <glm/ext/vector_float3.hpp>
@@ -216,8 +222,20 @@ auto gameplay_tick(gameplay_state& state, render_scene& scene, float fixed_dt) -
 // blends each object's transform toward its current gameplay-tick pose at fraction `alpha` of the
 // tick still left in the accumulator, then submits. Camera/lighting are rebuilt fresh every call
 // since they depend on the window's current extent, a per-render-frame concern.
-auto render_tick(gameplay_state& state, render_scene& scene, renderer& engine, rendered_window& window, float alpha) -> void {
+auto render_tick(gameplay_state& state,
+                 render_scene& scene,
+                 renderer& engine,
+                 rendered_window& window,
+                 float alpha,
+                 const dom_tree& ui_tree,
+                 const dom_render& ui_renderer) -> void {
     state.object_registry.sync_render_transforms(scene, alpha);
+
+    // UI/DOM content is rebuilt fresh into the per-frame upload ring every frame (never a
+    // pool-backed static mesh, since the tree's layout can change every frame) — must happen
+    // before render_submit() below, which is why begin_frame_uploads() is a separate call the
+    // caller controls the timing of rather than something render_submit() does itself.
+    ui_renderer.submit(ui_tree, ui_tree.root(), engine.begin_frame_uploads(), scene);
 
     // Submit the stress-test scene with fixed directional lighting.
     const glm::vec3 camera_position{0.0f, smoke_camera_height, smoke_camera_distance};
@@ -340,10 +358,10 @@ void application::run() {
 
     rendered_window window;
     window.initialize(smoke_window_width, smoke_window_height, "RetroDrive - Smoke Test");
-    // Smoke test for the input plumbing itself: logs every raw key/mouse/window event as it
-    // fires. See install_input_event_logging's own comment for why this is safe to install
-    // alongside rendered_window's existing framebuffer-resize callback.
-    install_input_event_logging(window.native());
+
+    input_state ui_input;
+    install_input_state(window.native(), ui_input);
+    const ui_action_map ui_actions = make_default_ui_action_map();
 
     renderer              engine;
     std::filesystem::path shader_dir;
@@ -363,10 +381,11 @@ void application::run() {
 
     render_scene scene;
 
-    // Step 1 of bringing pipeline_simple back into the loop: a demo text label, feeding real
-    // vertex data through it for the first time since app.cpp's rewrite for the physics stress
-    // test. This is UI content, not gameplay state, so it lives here rather than in
-    // gameplay_state — static for now; DOM-styled UI rects come later.
+    // Demo UI content: a small focusable/clickable panel with a wrapped text label — first real
+    // content through the DOM tree/layout/render/interaction stack, replacing the single-line
+    // ui_text_crude demo this used to be. Static for now (built once here rather than driven by
+    // gameplay), same as the label it replaces was.
+    dom_render ui_renderer;
     {
         std::filesystem::path unifont_path;
         for (const auto& candidate : paths.assets) {
@@ -378,29 +397,42 @@ void application::run() {
         if (unifont_path.empty())
             throw std::runtime_error("failed to find assets/Unifont_Full_Map.png");
 
-        const ui_text_crude ui_text = ui_text_crude::load(unifont_path);
-        // Nearest-neighbor: a monochrome bitmap font atlas has no business being blurred, and it
-        // rules out cross-glyph bilinear bleeding structurally (see unifont_atlas::load's own UV
-        // inset comment for the other half of that fix).
-        const handle_bindless_texture atlas_texture =
-            engine.upload_simple_texture_blocking(ui_text.atlas_width(), ui_text.atlas_height(), ui_text.atlas_pixels(), VK_FILTER_NEAREST);
-
-        // Screen pixel coordinates now (see pipeline_simple's screen_to_clip) — origin top-left,
-        // +X right, +Y down. 32px glyphs with the top-left corner 20px in from the screen edges.
-        constexpr float         glyph_height_px{32.0f};
-        const text_mesh_result text_mesh =
-            ui_text.build_mesh(U"RetroDrive UI Test", glm::vec2{20.0f, 20.0f}, glyph_height_px, glm::vec4{1.0f, 1.0f, 1.0f, 1.0f});
-        const handle_mesh_asset text_mesh_handle = engine.upload_simple_mesh_blocking(text_mesh.vertices, text_mesh.indices);
-
-        rendered_object_simple text_object;
-        text_object.mesh           = text_mesh_handle;
-        text_object.mesh_state     = render_asset_state::ready;
-        text_object.texture.handle = atlas_texture;
-        text_object.texture.state  = render_asset_state::ready;
-        text_object.color          = glm::vec4{1.0f, 1.0f, 1.0f, 1.0f};
-        text_object.local_to_world = glm::mat4{1.0f}; // mesh vertices already carry the desired screen position
-        scene.create_simple(text_object);
+        ui_renderer.initialize(engine, unifont_path);
     }
+
+    dom_tree        ui_tree;
+    handle_dom_node demo_panel;
+    {
+        // Root: no visible background, just an offset (top/left padding) so its content doesn't
+        // sit flush against the window edge — screen pixel coordinates, origin top-left, +X
+        // right, +Y down, matching pipeline_simple's screen_to_clip.
+        dom_style root_style;
+        root_style.padding_left = 20.0f;
+        root_style.padding_top  = 20.0f;
+        ui_tree.set_root(ui_tree.create_box(root_style));
+
+        dom_style panel_style;
+        panel_style.width_mode       = dom_size_mode::fixed;
+        panel_style.width            = 340.0f;
+        panel_style.padding_left     = 16.0f;
+        panel_style.padding_right    = 16.0f;
+        panel_style.padding_top      = 16.0f;
+        panel_style.padding_bottom   = 16.0f;
+        panel_style.background_color = {0.1f, 0.12f, 0.16f, 0.85f};
+        panel_style.wz_focusable     = true;
+        demo_panel                   = ui_tree.create_box(panel_style, ui_tree.root());
+
+        dom_text_style label_text_style;
+        label_text_style.glyph_height = 24.0f;
+        // Fixed panel width (340px, minus padding) is narrow enough that this sentence wraps
+        // across multiple lines — exercising word-wrap for real rather than just fitting on one.
+        ui_tree.create_text(U"RetroDrive UI Test — click or Tab+Enter this panel", label_text_style, {}, demo_panel);
+
+        if (dom_node* p_panel = ui_tree.get(demo_panel))
+            p_panel->on_click = [] { fmt::print("UI: panel clicked!\n"); };
+    }
+
+    dom_interaction_state ui_interaction;
 
     gameplay_state state;
     initialize_gameplay_state(state, engine);
@@ -409,6 +441,10 @@ void application::run() {
     float accumulator = 0.0f;
 
     while (!window.wz_should_close()) {
+        // Must run before poll_events() so callbacks firing during that poll populate this
+        // frame's press/release edges rather than being cleared again before anything reads them
+        // (see input_state::new_frame's own comment).
+        ui_input.new_frame();
         rendered_window::poll_events();
 
         const auto  now        = smoke_clock::now();
@@ -421,10 +457,21 @@ void application::run() {
             accumulator -= smoke_fixed_dt;
         }
 
+        // UI reacts every render frame (not throttled to the fixed gameplay tick rate above) —
+        // layout first (so hit-testing below sees this frame's computed_position/computed_size),
+        // then interaction.
+        const VkExtent2D window_extent = window.extent();
+        layout_tree(
+            ui_tree,
+            ui_tree.root(),
+            glm::vec2{static_cast<float>(window_extent.width), static_cast<float>(window_extent.height)},
+            ui_renderer.atlas());
+        ui_interaction.update(ui_tree, ui_tree.root(), ui_input, ui_actions);
+
         // Fraction of a gameplay tick still left in the accumulator — how far between the last
         // completed tick and the next one this render frame falls.
         const float alpha = accumulator / smoke_fixed_dt;
-        render_tick(state, scene, engine, window, alpha);
+        render_tick(state, scene, engine, window, alpha, ui_tree, ui_renderer);
     }
 
     engine.wait_idle();

@@ -195,7 +195,7 @@ public:
     // current window extent — not the 3D scene's world_to_clip. object.local_to_world therefore
     // places a simple object in that same pixel coordinate system, not the 3D world.
     auto draw(VkCommandBuffer command_buffer,
-              compact_pool<rendered_object_simple, handle_rendered_object_simple>::const_view objects,
+              object_pool<rendered_object_simple, handle_rendered_object_simple>::const_view objects,
               const glm::mat4& screen_to_clip) const -> void {
         if (objects.empty() || m_pipeline.wz_empty())
             return;
@@ -214,38 +214,53 @@ public:
             if (!object.texture.wz_ready() || !p_texture || p_texture->texture.wz_empty())
                 continue;
 
-            vkCmdBindDescriptorSets(
+            bind_and_draw(
                 command_buffer,
-                VK_PIPELINE_BIND_POINT_GRAPHICS,
-                m_pipeline_layout.get(),
+                p_texture->descriptor_set,
+                screen_to_clip * object.local_to_world,
+                object.color,
+                p_mesh->vertex_buffer.handle(),
                 0,
-                1,
-                &p_texture->descriptor_set,
+                p_mesh->vertex_count,
+                p_mesh->index_buffer.handle(),
                 0,
-                nullptr);
+                p_mesh->index_count);
+        }
+    }
 
-            const simple_push_constants push_constants{
-                .object_to_clip = screen_to_clip * object.local_to_world,
-                .color          = object.color,
-            };
-            vkCmdPushConstants(
+    // Draws UI/DOM content rebuilt fresh every frame (see dynamic_simple_draw's own comment) —
+    // vertex/index data lives in a shared frame_upload_ring buffer rather than per-object
+    // gpu_buffers, so each entry carries its own offset into that shared buffer instead of owning
+    // one outright. Colors are expected to be baked per-vertex already (the caller's tint, if any,
+    // is applied while building the vertex data) — this always pushes an identity push-constant
+    // color so the shader's texture*vertex_color*push_constant_color modulation doesn't re-tint on
+    // top of that.
+    auto draw_dynamic(VkCommandBuffer command_buffer, std::span<const dynamic_simple_draw> draws, const glm::mat4& screen_to_clip) const
+        -> void {
+        if (draws.empty() || m_pipeline.wz_empty())
+            return;
+
+        vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline.get());
+
+        for (const dynamic_simple_draw& draw_entry : draws) {
+            if (draw_entry.vertex_buffer == VK_NULL_HANDLE || draw_entry.vertex_count == 0)
+                continue;
+
+            const simple_gpu_texture* p_texture = m_textures.get(draw_entry.texture);
+            if (!p_texture || p_texture->texture.wz_empty())
+                continue;
+
+            bind_and_draw(
                 command_buffer,
-                m_pipeline_layout.get(),
-                VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-                0,
-                sizeof(push_constants),
-                &push_constants);
-
-            const VkBuffer     vertex_buffer = p_mesh->vertex_buffer.handle();
-            const VkDeviceSize vertex_offset{0};
-            vkCmdBindVertexBuffers(command_buffer, 0, 1, &vertex_buffer, &vertex_offset);
-
-            if (p_mesh->index_count != 0) {
-                vkCmdBindIndexBuffer(command_buffer, p_mesh->index_buffer.handle(), 0, VK_INDEX_TYPE_UINT32);
-                vkCmdDrawIndexed(command_buffer, p_mesh->index_count, 1, 0, 0, 0);
-            } else {
-                vkCmdDraw(command_buffer, p_mesh->vertex_count, 1, 0, 0);
-            }
+                p_texture->descriptor_set,
+                screen_to_clip,
+                glm::vec4{1.0f, 1.0f, 1.0f, 1.0f},
+                draw_entry.vertex_buffer,
+                draw_entry.vertex_offset,
+                draw_entry.vertex_count,
+                draw_entry.index_buffer,
+                draw_entry.index_offset,
+                draw_entry.index_count);
         }
     }
 
@@ -286,6 +301,52 @@ private:
         glm::mat4 object_to_clip{1.0f};
         glm::vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
     };
+
+    // Shared by draw() and draw_dynamic(): bind the object's texture descriptor set, push its
+    // transform/tint, bind its vertex/index data (wherever it lives — a standalone gpu_buffer for
+    // draw()'s pool-backed meshes, or an offset into a shared ring buffer for draw_dynamic()'s
+    // per-frame batches), and issue the draw call.
+    auto bind_and_draw(VkCommandBuffer command_buffer,
+                       VkDescriptorSet texture_descriptor_set,
+                       const glm::mat4& object_to_clip,
+                       const glm::vec4& color,
+                       VkBuffer vertex_buffer,
+                       VkDeviceSize vertex_offset,
+                       std::uint32_t vertex_count,
+                       VkBuffer index_buffer,
+                       VkDeviceSize index_offset,
+                       std::uint32_t index_count) const -> void {
+        vkCmdBindDescriptorSets(
+            command_buffer,
+            VK_PIPELINE_BIND_POINT_GRAPHICS,
+            m_pipeline_layout.get(),
+            0,
+            1,
+            &texture_descriptor_set,
+            0,
+            nullptr);
+
+        const simple_push_constants push_constants{
+            .object_to_clip = object_to_clip,
+            .color          = color,
+        };
+        vkCmdPushConstants(
+            command_buffer,
+            m_pipeline_layout.get(),
+            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+            0,
+            sizeof(push_constants),
+            &push_constants);
+
+        vkCmdBindVertexBuffers(command_buffer, 0, 1, &vertex_buffer, &vertex_offset);
+
+        if (index_count != 0) {
+            vkCmdBindIndexBuffer(command_buffer, index_buffer, index_offset, VK_INDEX_TYPE_UINT32);
+            vkCmdDrawIndexed(command_buffer, index_count, 1, 0, 0, 0);
+        } else {
+            vkCmdDraw(command_buffer, vertex_count, 1, 0, 0);
+        }
+    }
 
     auto create_pipeline(VkFormat color_format, VkFormat depth_format) -> void {
         const VkPipelineShaderStageCreateInfo vertex_stage{
@@ -418,8 +479,8 @@ private:
                          "vkCreateGraphicsPipelines");
     }
 
-    compact_pool<simple_gpu_mesh, handle_mesh_asset>          m_meshes;
-    compact_pool<simple_gpu_texture, handle_bindless_texture> m_textures;
+    object_pool<simple_gpu_mesh, handle_mesh_asset>          m_meshes;
+    object_pool<simple_gpu_texture, handle_bindless_texture> m_textures;
     VkShaderModule                                                   m_vertex_shader{VK_NULL_HANDLE};
     VkShaderModule                                                   m_fragment_shader{VK_NULL_HANDLE};
     vk_descriptor_set_layout                                         m_texture_set_layout;

@@ -67,20 +67,36 @@ public:
         return m_primary.get(handle);
     }
 
-    auto simple_objects() noexcept -> compact_pool<rendered_object_simple, handle_rendered_object_simple>::view {
+    auto simple_objects() noexcept -> object_pool<rendered_object_simple, handle_rendered_object_simple>::view {
         return m_simple.items();
     }
 
-    auto simple_objects() const noexcept -> compact_pool<rendered_object_simple, handle_rendered_object_simple>::const_view {
+    auto simple_objects() const noexcept -> object_pool<rendered_object_simple, handle_rendered_object_simple>::const_view {
         return m_simple.items();
     }
 
-    auto primary_objects() noexcept -> compact_pool<rendered_object_primary, handle_rendered_object_primary>::view {
+    auto primary_objects() noexcept -> object_pool<rendered_object_primary, handle_rendered_object_primary>::view {
         return m_primary.items();
     }
 
-    auto primary_objects() const noexcept -> compact_pool<rendered_object_primary, handle_rendered_object_primary>::const_view {
+    auto primary_objects() const noexcept -> object_pool<rendered_object_primary, handle_rendered_object_primary>::const_view {
         return m_primary.items();
+    }
+
+    // Dynamic draws (UI/DOM quads rebuilt every frame from a frame_upload_ring allocation, see
+    // dynamic_simple_draw's own comment) are queued fresh each frame — unlike simple/primary
+    // objects, they're never pool-backed and never carried over, so there's no destroy() to defer:
+    // the caller clears and re-queues the whole batch every frame.
+    auto queue_dynamic_simple_draw(dynamic_simple_draw draw) -> void {
+        m_v_dynamic_simple.push_back(draw);
+    }
+
+    auto dynamic_simple_draws() const noexcept -> std::span<const dynamic_simple_draw> {
+        return m_v_dynamic_simple;
+    }
+
+    auto clear_dynamic_simple_draws() noexcept -> void {
+        m_v_dynamic_simple.clear();
     }
 
     auto clear() noexcept -> void {
@@ -88,6 +104,7 @@ public:
         m_primary.clear();
         m_pending_simple_destroy.clear();
         m_pending_primary_destroy.clear();
+        m_v_dynamic_simple.clear();
         m_frame_counter = 0;
     }
 
@@ -107,7 +124,7 @@ private:
     // done also proves everything submitted before it is done too).
     template <typename TData, typename THandle>
     auto flush_pending(std::vector<pending_destroy<THandle>>& pending,
-                       compact_pool<TData, THandle>& pool,
+                       object_pool<TData, THandle>& pool,
                        std::uint32_t                 max_frames_in_flight) noexcept -> void {
         std::vector<pending_destroy<THandle>> still_pending;
         still_pending.reserve(pending.size());
@@ -120,17 +137,17 @@ private:
         pending = std::move(still_pending);
     }
 
-    compact_pool<rendered_object_simple, handle_rendered_object_simple>   m_simple;
-    compact_pool<rendered_object_primary, handle_rendered_object_primary> m_primary;
+    object_pool<rendered_object_simple, handle_rendered_object_simple>   m_simple;
+    object_pool<rendered_object_primary, handle_rendered_object_primary> m_primary;
     std::vector<pending_destroy<handle_rendered_object_simple>>          m_pending_simple_destroy;
     std::vector<pending_destroy<handle_rendered_object_primary>>         m_pending_primary_destroy;
+    std::vector<dynamic_simple_draw>                                    m_v_dynamic_simple;
     std::uint32_t                                                        m_frame_counter{0};
 };
 
 struct render_submit_desc {
-    render_scene*        p_scene{nullptr};
-    render_view*        p_view{nullptr};
-    frame_upload_ring*  p_frame_uploads{nullptr};
+    render_scene* p_scene{nullptr};
+    render_view*  p_view{nullptr};
 
     std::span<const external_render_target> color_targets;
     external_render_target                  depth_target;

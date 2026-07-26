@@ -1,0 +1,157 @@
+#pragma once
+
+#include "engine/graphics/cpu/text.hpp"
+#include "engine/graphics/render_scene.hpp"
+#include "engine/graphics/renderer.hpp"
+#include "engine/ui/dom_node.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <vector>
+
+#include <glm/ext/vector_float2.hpp>
+#include <glm/ext/vector_float4.hpp>
+
+// Turns a laid-out dom_tree into GPU draw data every frame: walks the tree emitting one quad per
+// visible background box (tinted, sampled from a 1x1 white pixel — the same trick the rest of the
+// engine already uses for solid-color fallbacks) and one quad per glyph (sampled from the unifont
+// atlas, using each wrapped line's already-computed start recorded by dom_layout so this never
+// re-runs word-wrap), batches each texture's quads into the frame's upload ring, and queues them
+// on render_scene as dynamic draws. Two batches per frame (backgrounds, glyphs), not one per node
+// — pipeline_simple::draw_dynamic binds one texture per draw call, and every background shares
+// the white pixel while every glyph shares the atlas.
+class dom_render {
+public:
+    auto initialize(renderer& engine, const std::filesystem::path& unifont_path) -> void {
+        m_atlas         = unifont_atlas::load(unifont_path);
+        // Nearest-neighbor: same reasoning as the old ui_text_crude call site this replaces — a
+        // monochrome bitmap font atlas has no business being blurred.
+        m_atlas_texture = engine.upload_simple_texture_blocking(m_atlas.width(), m_atlas.height(), m_atlas.pixels(), VK_FILTER_NEAREST);
+
+        constexpr std::array<std::byte, 4> k_white_pixel{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}};
+        m_white_texture = engine.upload_simple_texture_blocking(1, 1, k_white_pixel);
+    }
+
+    auto atlas() const noexcept -> const unifont_atlas& {
+        return m_atlas;
+    }
+
+    auto submit(const dom_tree& tree, handle_dom_node root, frame_upload_ring& ring, render_scene& scene) const -> void {
+        scene.clear_dynamic_simple_draws();
+
+        std::vector<rendered_object_simple_vertex> background_vertices;
+        std::vector<std::uint32_t>                 background_indices;
+        std::vector<rendered_object_simple_vertex> glyph_vertices;
+        std::vector<std::uint32_t>                 glyph_indices;
+
+        collect(tree, root, background_vertices, background_indices, glyph_vertices, glyph_indices);
+
+        queue_batch(scene, ring, background_vertices, background_indices, m_white_texture);
+        queue_batch(scene, ring, glyph_vertices, glyph_indices, m_atlas_texture);
+    }
+
+private:
+    auto collect(const dom_tree& tree,
+                handle_dom_node handle,
+                std::vector<rendered_object_simple_vertex>& background_vertices,
+                std::vector<std::uint32_t>& background_indices,
+                std::vector<rendered_object_simple_vertex>& glyph_vertices,
+                std::vector<std::uint32_t>& glyph_indices) const -> void {
+        const dom_node* p_node = tree.get(handle);
+        if (!p_node)
+            return;
+
+        if (p_node->kind == dom_node_kind::box && p_node->style.background_color.w > 0.0f) {
+            push_quad(
+                background_vertices,
+                background_indices,
+                p_node->computed_position,
+                p_node->computed_size,
+                p_node->style.background_color,
+                glm::vec2{0.0f, 0.0f},
+                glm::vec2{1.0f, 1.0f});
+        }
+
+        if (p_node->kind == dom_node_kind::text)
+            emit_text(*p_node, glyph_vertices, glyph_indices);
+
+        for (handle_dom_node child : p_node->v_children)
+            collect(tree, child, background_vertices, background_indices, glyph_vertices, glyph_indices);
+    }
+
+    auto emit_text(const dom_node& node, std::vector<rendered_object_simple_vertex>& vertices, std::vector<std::uint32_t>& indices) const
+        -> void {
+        const auto& line_starts = node.v_computed_line_starts;
+        for (std::size_t line_index = 0; line_index < line_starts.size(); ++line_index) {
+            const std::uint32_t begin = line_starts[line_index];
+            const std::uint32_t end =
+                line_index + 1 < line_starts.size() ? line_starts[line_index + 1] : static_cast<std::uint32_t>(node.text.size());
+
+            float       cursor_x = node.computed_position.x;
+            const float line_y   = node.computed_position.y + static_cast<float>(line_index) * node.text_style.glyph_height;
+
+            for (std::uint32_t i = begin; i < end; ++i) {
+                const unifont_atlas::glyph_info& info        = m_atlas.glyph(node.text[i]);
+                const float                      glyph_width = node.text_style.glyph_height * info.advance;
+
+                if (glyph_width > 0.0f) {
+                    push_quad(
+                        vertices,
+                        indices,
+                        glm::vec2{cursor_x, line_y},
+                        glm::vec2{glyph_width, node.text_style.glyph_height},
+                        node.text_style.color,
+                        info.uv_min,
+                        info.uv_max);
+                }
+                cursor_x += glyph_width;
+            }
+        }
+    }
+
+    static auto push_quad(std::vector<rendered_object_simple_vertex>& vertices,
+                          std::vector<std::uint32_t>& indices,
+                          glm::vec2 position,
+                          glm::vec2 size,
+                          glm::vec4 color,
+                          glm::vec2 uv_min,
+                          glm::vec2 uv_max) -> void {
+        const auto base = static_cast<std::uint32_t>(vertices.size());
+        vertices.push_back({.position = {position.x, position.y, 0.0f}, .color = color, .texcoord = {uv_min.x, uv_min.y}});
+        vertices.push_back({.position = {position.x + size.x, position.y, 0.0f}, .color = color, .texcoord = {uv_max.x, uv_min.y}});
+        vertices.push_back(
+            {.position = {position.x + size.x, position.y + size.y, 0.0f}, .color = color, .texcoord = {uv_max.x, uv_max.y}});
+        vertices.push_back({.position = {position.x, position.y + size.y, 0.0f}, .color = color, .texcoord = {uv_min.x, uv_max.y}});
+        indices.insert(indices.end(), {base + 0, base + 1, base + 2, base + 0, base + 2, base + 3});
+    }
+
+    static auto queue_batch(render_scene& scene,
+                            frame_upload_ring& ring,
+                            const std::vector<rendered_object_simple_vertex>& vertices,
+                            const std::vector<std::uint32_t>& indices,
+                            handle_bindless_texture texture) -> void {
+        if (vertices.empty())
+            return;
+
+        const frame_upload_allocation vertex_alloc = ring.push_span<rendered_object_simple_vertex>(vertices);
+        const frame_upload_allocation index_alloc  = ring.push_span<std::uint32_t>(indices);
+        if (!vertex_alloc || !index_alloc)
+            return; // ring exhausted this frame — drop this batch rather than draw garbage/stale data
+
+        scene.queue_dynamic_simple_draw({
+            .vertex_buffer = vertex_alloc.buffer,
+            .vertex_offset = vertex_alloc.offset,
+            .vertex_count  = static_cast<std::uint32_t>(vertices.size()),
+            .index_buffer  = index_alloc.buffer,
+            .index_offset  = index_alloc.offset,
+            .index_count   = static_cast<std::uint32_t>(indices.size()),
+            .texture       = texture,
+        });
+    }
+
+    unifont_atlas           m_atlas;
+    handle_bindless_texture m_atlas_texture;
+    handle_bindless_texture m_white_texture;
+};

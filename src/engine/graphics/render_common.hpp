@@ -49,6 +49,21 @@ struct bindless_texture_ref {
     }
 };
 
+// A screen-space quad batch built fresh each frame (e.g. by the UI/DOM renderer) and uploaded
+// through a frame_upload_ring rather than a one-off gpu_buffer — vertex_buffer/index_buffer are
+// the ring's single shared VkBuffer, offset by wherever this batch's allocation landed this
+// frame. Kept separate from rendered_object_simple (which is pool-backed and persists across
+// frames) since dynamic draws are re-queued from scratch every frame and never outlive it.
+struct dynamic_simple_draw {
+    VkBuffer                vertex_buffer{VK_NULL_HANDLE};
+    VkDeviceSize            vertex_offset{0};
+    std::uint32_t           vertex_count{0};
+    VkBuffer                index_buffer{VK_NULL_HANDLE}; // VK_NULL_HANDLE if unindexed
+    VkDeviceSize            index_offset{0};
+    std::uint32_t           index_count{0};
+    handle_bindless_texture texture;
+};
+
 struct frame_upload_allocation {
     VkBuffer     buffer{VK_NULL_HANDLE};
     VkDeviceSize offset{0};

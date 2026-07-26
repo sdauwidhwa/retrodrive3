@@ -168,11 +168,28 @@ public:
         return m_primary_pipeline.upload_material_blocking(base_color, normal, metallic_roughness, factors, m_upload_queue);
     }
 
+    // Resets the per-frame dynamic-upload ring and returns it so the caller can write this
+    // frame's dynamic content (e.g. UI/DOM quads) into it *before* calling render_submit() —
+    // render_submit() itself no longer resets the ring, since anything written into it has to
+    // land before record_commands() runs. Must be called at most once per frame, before
+    // render_submit(); a debug build catches a missed call rather than silently recording whatever
+    // was left over from last frame.
+    auto begin_frame_uploads() noexcept -> frame_upload_ring& {
+#ifndef NDEBUG
+        m_wz_frame_uploads_begun = true;
+#endif
+        return m_frame_uploads.begin_frame();
+    }
+
     auto render_submit(const render_submit_desc& submit) -> void {
         if (!submit.p_scene)
             return;
 
-        m_frame_uploads.begin_frame();
+#ifndef NDEBUG
+        if (!m_wz_frame_uploads_begun)
+            throw engine_exception(engine_error_code::vulkan_call_failed, "renderer::render_submit called without begin_frame_uploads first");
+        m_wz_frame_uploads_begun = false;
+#endif
         draw_frame(*submit.p_scene, submit.world_to_clip, submit.camera_world_position, submit.lighting);
     }
 
@@ -206,6 +223,9 @@ private:
     gpu_queue           m_upload_queue;
     frame_upload_buffer m_frame_uploads;
     std::filesystem::path m_shader_directory;
+#ifndef NDEBUG
+    bool m_wz_frame_uploads_begun{false};
+#endif
 
     auto window() noexcept -> rendered_window& {
         return *m_p_window;
@@ -274,7 +294,8 @@ private:
             lighting,
             *m_v_deferred_view[frame_in_flight_index],
             target_image);
-        const bool wz_swapchain_pass_needed = !scene.simple_objects().empty() || !wz_primary_rendered;
+        const bool wz_swapchain_pass_needed =
+            !scene.simple_objects().empty() || !scene.dynamic_simple_draws().empty() || !wz_primary_rendered;
 
         const VkImageSubresourceRange color_subresource_range{
             .aspectMask = image_metadata.aspect_mask,
@@ -404,6 +425,7 @@ private:
                 -1.0f,
                 1.0f);
             m_simple_pipeline.draw(command_buffer, scene.simple_objects(), screen_to_clip);
+            m_simple_pipeline.draw_dynamic(command_buffer, scene.dynamic_simple_draws(), screen_to_clip);
             vkCmdEndRendering(command_buffer);
         }
 

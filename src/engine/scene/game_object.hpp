@@ -50,7 +50,7 @@ enum class transform_change_kind : std::uint8_t {
 
 // Parent/child transform tree. Objects are referenced by handle_game_object (index +
 // generation), never by pointer, so a future networking layer can name "which object" without
-// touching memory addresses — the same compact_handle/compact_pool idiom already used throughout
+// touching memory addresses — the same compact_handle/object_pool idiom already used throughout
 // engine/graphics for meshes, materials, and render objects.
 class game_object_registry {
 public:
@@ -96,7 +96,7 @@ public:
         if (!m_objects.wz_alive(handle))
             return;
 
-        // compact_pool now owns each object as its own heap allocation, so destroying one handle
+        // object_pool now owns each object as its own heap allocation, so destroying one handle
         // never relocates another live game_object elsewhere in the pool — a game_object* stays
         // valid across any number of other destroy() calls. Subtree collection still happens
         // read-only before any mutation purely because collect_subtree walks live children lists
@@ -121,7 +121,7 @@ public:
 
     // Re-parents child under new_parent (or to root, if new_parent is invalid — this is how
     // "unparent" is expressed; there's no separate method for it). Silently no-ops on a dead
-    // child/new_parent or a re-parent that would create a cycle, matching compact_pool's existing
+    // child/new_parent or a re-parent that would create a cycle, matching object_pool's existing
     // convention of silently no-op'ing on a dead handle rather than throwing.
     auto set_parent(handle_game_object child, handle_game_object new_parent) noexcept -> void {
         if (!m_objects.wz_alive(child))
@@ -289,6 +289,6 @@ private:
         return false;
     }
 
-    compact_pool<game_object, handle_game_object> m_objects;
+    object_pool<game_object, handle_game_object> m_objects;
     std::vector<handle_game_object>                      m_roots;
 };

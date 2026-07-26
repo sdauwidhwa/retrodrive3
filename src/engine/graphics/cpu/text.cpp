@@ -1,8 +1,6 @@
 #include "engine/graphics/cpu/text.hpp"
 #include "engine/graphics/cpu/image.hpp"
 
-#include <cmath>
-
 namespace {
 constexpr char32_t k_replacement_character{0xFFFD};
 
@@ -80,49 +78,4 @@ auto unifont_atlas::glyph(char32_t codepoint) const noexcept -> const glyph_info
     if (static_cast<std::size_t>(codepoint) >= m_glyphs.size())
         return m_glyphs[k_replacement_character];
     return m_glyphs[codepoint];
-}
-
-auto ui_text_crude::load(const std::filesystem::path& atlas_path) -> ui_text_crude {
-    ui_text_crude ui;
-    ui.m_atlas = unifont_atlas::load(atlas_path);
-    return ui;
-}
-
-auto ui_text_crude::build_mesh(std::u32string_view text, glm::vec2 origin, float glyph_height, glm::vec4 color, bool pixel_snap) const
-    -> text_mesh_result {
-    text_mesh_result result;
-    result.vertices.reserve(text.size() * 4);
-    result.indices.reserve(text.size() * 6);
-
-    const float top    = pixel_snap ? std::round(origin.y) : origin.y;
-    const float bottom = pixel_snap ? std::round(origin.y + glyph_height) : origin.y + glyph_height;
-
-    float cursor_x = origin.x;
-    for (char32_t codepoint : text) {
-        const unifont_atlas::glyph_info& info        = m_atlas.glyph(codepoint);
-        const float                      glyph_width = glyph_height * info.advance;
-
-        if (glyph_width > 0.0f) {
-            const auto  base_index = static_cast<std::uint32_t>(result.vertices.size());
-            // Snapped independently per glyph rather than snapping the advance itself — see the
-            // pixel_snap comment in text.hpp for why (avoids drift over a long line while still
-            // landing every quad on the pixel grid).
-            const float left  = pixel_snap ? std::round(cursor_x) : cursor_x;
-            const float right = pixel_snap ? std::round(cursor_x + glyph_width) : cursor_x + glyph_width;
-
-            result.vertices.push_back({.position = {left, top, 0.0f}, .color = color, .texcoord = {info.uv_min.x, info.uv_min.y}});
-            result.vertices.push_back({.position = {right, top, 0.0f}, .color = color, .texcoord = {info.uv_max.x, info.uv_min.y}});
-            result.vertices.push_back({.position = {right, bottom, 0.0f}, .color = color, .texcoord = {info.uv_max.x, info.uv_max.y}});
-            result.vertices.push_back({.position = {left, bottom, 0.0f}, .color = color, .texcoord = {info.uv_min.x, info.uv_max.y}});
-
-            result.indices.insert(
-                result.indices.end(),
-                {base_index + 0, base_index + 1, base_index + 2, base_index + 0, base_index + 2, base_index + 3});
-        }
-
-        cursor_x += glyph_width;
-    }
-
-    result.total_width = cursor_x - origin.x;
-    return result;
 }

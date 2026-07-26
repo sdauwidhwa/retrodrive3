@@ -153,7 +153,7 @@ private:
         return m_lists.get(id);
     }
 
-    compact_pool<command_list, handle_command_list_storage> m_lists;
+    object_pool<command_list, handle_command_list_storage> m_lists;
 };
 
 inline auto handle_command_list::get() noexcept -> command_list* {

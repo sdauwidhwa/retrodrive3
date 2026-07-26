@@ -369,7 +369,7 @@ public:
         if (handle.index >= k_max_materials)
             throw engine_exception(engine_error_code::vulkan_call_failed, "pipeline_primary::upload_material_blocking (material slot overflow)");
 
-        // The material's sparse pool index is stable for its lifetime (compact_pool keeps
+        // The material's sparse pool index is stable for its lifetime (object_pool keeps
         // dense storage separate from sparse indices), so it doubles as the bindless material_id
         // written into the G-buffer and used to index the atlas below.
         const auto material_id = handle.index;
@@ -382,7 +382,7 @@ public:
 
     auto render_deferred(VkCommandBuffer command_buffer,
                          std::uint32_t frame_in_flight_index,
-                         compact_pool<rendered_object_primary, handle_rendered_object_primary>::const_view objects,
+                         object_pool<rendered_object_primary, handle_rendered_object_primary>::const_view objects,
                          const glm::mat4& world_to_clip,
                          const glm::vec3& camera_world_position,
                          const lighting_frame_data& lighting,
@@ -618,7 +618,7 @@ private:
     }
 
     auto draw_gbuffer(VkCommandBuffer command_buffer,
-                      compact_pool<rendered_object_primary, handle_rendered_object_primary>::const_view objects,
+                      object_pool<rendered_object_primary, handle_rendered_object_primary>::const_view objects,
                       const glm::mat4& world_to_clip,
                       gpu_render_view& view) -> void {
         const VkClearValue clear_ids{
@@ -1136,8 +1136,8 @@ private:
                          "vkCreateGraphicsPipelines");
     }
 
-    compact_pool<primary_gpu_mesh, handle_mesh_asset>                   m_meshes;
-    compact_pool<primary_pbr_material_gpu, handle_primary_pbr_material> m_materials;
+    object_pool<primary_gpu_mesh, handle_mesh_asset>                   m_meshes;
+    object_pool<primary_pbr_material_gpu, handle_primary_pbr_material> m_materials;
     VkShaderModule                                                    m_gbuffer_vertex_shader{VK_NULL_HANDLE};
     VkShaderModule                                                    m_gbuffer_fragment_shader{VK_NULL_HANDLE};
     VkShaderModule                                                    m_resolve_vertex_shader{VK_NULL_HANDLE};

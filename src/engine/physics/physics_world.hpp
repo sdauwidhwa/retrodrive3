@@ -25,7 +25,7 @@ inline auto make_static_plane_shape(glm::vec3 normal, float plane_constant) -> s
 }
 
 // Thin wrapper around a Bullet3 btDiscreteDynamicsWorld. Rigid bodies are referenced by
-// handle_rigid_body (index + generation), same compact_handle/compact_pool idiom as every other
+// handle_rigid_body (index + generation), same compact_handle/object_pool idiom as every other
 // handle in this engine, so game_object can hold one directly alongside render_primary/simple.
 class physics_world {
 public:
@@ -92,7 +92,7 @@ public:
     }
 
     // Returns a default (origin, identity) transform for a dead handle, matching this codebase's
-    // existing silent-no-op convention for dead handles elsewhere (compact_pool::get, etc.).
+    // existing silent-no-op convention for dead handles elsewhere (object_pool::get, etc.).
     auto get_transform(handle_rigid_body handle) const noexcept -> rigid_body_transform {
         const rigid_body_entry* entry = m_bodies.get(handle);
         if (!entry || !entry->body)
@@ -133,5 +133,5 @@ private:
     std::unique_ptr<btDbvtBroadphase>                    m_broadphase;
     std::unique_ptr<btSequentialImpulseConstraintSolver> m_solver;
     std::unique_ptr<btDiscreteDynamicsWorld>             m_world;
-    compact_pool<rigid_body_entry, handle_rigid_body>    m_bodies;
+    object_pool<rigid_body_entry, handle_rigid_body>     m_bodies;
 };
