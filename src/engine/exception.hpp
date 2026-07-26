@@ -7,7 +7,7 @@
 
 enum class engine_error_code {
 #define LINE(name, key) name,
-#include "exception_codes.inc"
+#include "exception.inc"
 #undef LINE
 };
 
@@ -16,7 +16,7 @@ inline auto engine_error_key(engine_error_code code) noexcept -> const char* {
 #define LINE(name, key)           \
     case engine_error_code::name: \
         return key;
-#include "exception_codes.inc"
+#include "exception.inc"
 #undef LINE
     }
 
