@@ -58,16 +58,54 @@ A single fixed 64×64×64 float density volume (`engine/world/world_chunk.hpp`) 
 2. `--load-game path` — its own explicit save directory, for "skip the menu, load this."
 3. `--create-saved-game path` — its own explicit save directory, for the one-shot "initialize a save and exit" utility invocation.
 
+## Multiplayer
+
+**Principle, not a protocol design.** `game_state` (`engine/gameplay/game_state.hpp`) already has zero dependency on rendering, windowing, or UI — this section formalizes that it must *also* stay free of any networking/transport types (sockets, peer identity, session state) as those get introduced, the same way it already has zero knowledge of paths/files (see "Game State and Saves" above). `gameplay_tick(state, scene, fixed_dt)` remains the single fixed-cadence simulation entry point; `render_tick` and everything under presentation stay strictly optional consumers of `state` after the fact.
+
+This is what makes a headless server tractable later: it constructs a `game_state` (plus a `render_scene`, which is GPU-free CPU pools, not a live renderer) and drives `gameplay_tick` on a fixed cadence with no window, no renderer, no DOM tree ever created. `--headless-server` stays a stub until that entry point is actually written — not designed here.
+
+Forward-looking, kept minimal for now: any future networked object needs an explicit **authority** — which peer's simulation is currently the source of truth for it — but that's data that lives alongside game state (e.g. per-`game_object` or per-subsystem), never a field baked into `game_state`'s own types. Wire protocol, snapshot/delta serialization, and prediction/reconciliation are all explicitly deferred — not designed here.
 
 ## Gameplay World
+
+### Terrain
 
 The game world is represented with grid density field.  
 The game world is partitioned as constant sized chunks along axis.  
 The game generate chunks in multiple steps, from lower to higher resolutions. For faster generation and loading, the world might be generated or loaded not to the hightest detail level.  
 
-Gravity is not uniformly `-Y`. Gravity is a constant vector field correlated to terrain generation. Terrain change will affect it.  
+Mesh extraction uses Dual Contouring (Surface Nets as the simpler fallback if DC's QEF solving proves not worth its complexity) rather than Marching Cubes — preserves sharp edges/corners, which matters once player-built structures and carved tunnels sit inside terrain. Requires a normal/gradient estimate per density sample (finite-difference on the density field, not stored Hermite data — avoids doubling per-voxel storage) to place each cell's vertex.
+
+Each chunk stores a small mip-chain of density grids (e.g. 64³ down to 8³) rather than a single resolution — the "generate/load to not-highest-detail" behavior above becomes "pick which mip a chunk currently has resident," and Dual Contouring runs independently per mip to produce that LOD's mesh. Known open problem, not solved here: seams where adjacent chunks resident at different mips meet (the standard voxel-LOD "crack" problem) — revisit with transition cells/skirts when it's actually visible, not before.
+
+Persistence: any chunk ever generated or loaded is written to disk in full (matching day-1's `chunk_0_0_0.bin` behavior), not just terraformed ones. Simpler than tracking edited-vs-pristine and regenerating pristine chunks from seed on demand; revisit only if save-file size actually becomes a problem.
+
+Procedural generation is a seeded, multi-octave 3D noise field (domain-warped), evaluated directly as density at each sample — not a heightmap. A heightmap can't represent overhangs, caves, or the loop-shaped structures the Ships section below needs to embed into terrain; a true 3D scalar field can.
+
+### Gravity and Temperature
+
+Gravity direction at a point is the negative of the density field's gradient there (points from empty space toward mass) — computed from the same field Terrain samples above, not a separate simulation. Like temperature below, gravity is resolved on a lower-resolution, lower-frequency-updated grid derived from density, not recomputed at full resolution on every terraforming edit.  
 Temperature is a state that could be changed. For compute efficiency temperature is updated at lower frequency and is of lower resolution.  
 Terminal ambient temperature is relative to average local density minus larger area's average local density. Which means high peaks should have lower terminal ambient temperature. There is an imaginary heat source/sink that pulls current temperature towards terminal ambient temperature.  
+
+### Characters
+
+Kinematic controller, not a Bullet3 rigid body: each tick does its own sweep/shape-cast against nearby collision shapes (terrain mesh, ship structures, other characters) via `physics_world`, rather than being driven by Bullet3's force integrator. Chosen for precise, responsive movement feel over physical realism.
+
+Per tick, the character's local "up" is slerped (not snapped) toward `-normalize(gravity)` sampled at its position, so crossing a gravity-field boundary doesn't visibly snap the character's orientation. Movement input is expressed in the tangent-plane basis derived from that local up plus camera yaw, not world XZ.
+
+A character is a `game_object` like any other, so standing on a moving ship and being parented to that ship's `game_object` for free-riding transform composition is a natural fit — how gravity should behave for a character *aboard* a ship (planetary field vs. the ship's own artificial-gravity convention, if any) is an open follow-on question this doc doesn't resolve.
+
+### Ships
+
+A ship/station's **structural connectivity** is a general graph (parts as nodes, joints as edges) that explicitly allows cycles — e.g. a ring station where segment N connects back to segment 0. This cannot be `game_object_registry`'s transform tree directly: that tree is single-parent and its `set_parent()` actively rejects cycles (by design, for unrelated reasons — see `engine/scene/game_object.hpp`). The two stay separate:
+
+- Each part is still one `game_object` (transform/render) + one rigid body (physics), the existing per-object pattern.
+- A new `ship_structure` graph tracks the real (possibly cyclic) connectivity, independent of any tree.
+- For transform propagation only, one part is picked as the ship's root and the rest are attached to `game_object_registry` via a spanning tree derived from `ship_structure` (BFS/DFS from root) — satisfies the tree's single-parent constraint without pretending the ship itself is tree-shaped.
+- Physically, each edge in `ship_structure` becomes a Bullet3 constraint between the two parts' rigid bodies (fixed/weld by default; hinge/slider for parts designed to move, e.g. turrets or doors) — constraints support arbitrary graphs including loops, unlike a single compound shape. Accepted tradeoff: many small linked rigid bodies cost more than one compound shape; not worth optimizing before it's measured to matter.
+- Attachment is freeform, not grid-snapped: each part type defines its own socket positions/orientations in local space; two parts connect when compatible sockets align within tolerance.
+- Disconnection (e.g. destroying a part) only splits a ship into two when removing that edge actually disconnects the graph — not merely because it was "the parent" in the derived spanning tree. This is graph connectivity, checked against `ship_structure`, not against the transform tree.
 
 ## Rendering
 Use bindless texture. Sampler baked into SRV.
