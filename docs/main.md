@@ -10,6 +10,55 @@ Game targeting Linux and Windows, built natively on each system.
 - web assembly engine
 - web assembly peripheral for player building
 
+## Process arguments
+### Global
+--path-assets     path  
+--path-shaders    path  
+--path-logs       path  
+--path-config     path  
+--path-saved-game path — a folder that can hold *multiple* saved games (each its own subdirectory), not a save itself. There's no save-management UI yet to list/pick among them; see "Game State and Saves" below.
+
+### Launch game and enter main menu
+No arg needed  
+
+### Launch game and load save
+--load-game path — an explicit save directory, independent of --path-saved-game.
+
+### Create (initialize) saved game
+--create-saved-game path — an explicit save directory, independent of --path-saved-game and --load-game. Writes a fresh day-1 world chunk and exits; does not start playing.  
+Options to be designed  
+
+### Launch game and join server
+--multiplayer-join ip:port  
+
+### Launch headless server
+--headless-server port save_game_path  
+
+
+
+## Application flow
+### Menu
+`app_mode::main_menu` — a real DOM tree (New Game / Load Game / Multiplayer / Quit), laid out and interacted with every render frame like any other DOM content, but with no gameplay tick running underneath it. New Game and Load Game both act on a single default save slot under `--path-saved-game` (there's no save-slot naming/browsing UI yet — building one needs a text-input DOM widget that doesn't exist), differing only in whether `create_saved_game` runs first. Clicking either transitions into `in_game` in-process (no restart): a `game_state` is constructed and populated, then the loop switches which `dom_tree` and code path it runs, resetting the fixed-timestep accumulator so the transition itself doesn't cause a burst of catch-up ticks. Multiplayer logs "not implemented yet" and stays on the menu. Quit calls `rendered_window::request_close()`.
+
+### In game
+`app_mode::in_game` — the fixed-timestep loop (`gameplay_tick`/`render_tick`, see `engine/gameplay/game_state.hpp`) reached either by choosing New Game/Load Game from the menu, or directly via `--load-game`. Simulation itself is unchanged: the cylinder-rain stress test still runs, now alongside an explicit `game_state` that also holds the day-1 `world_chunk`.
+
+### Headless
+Not implemented yet. `--multiplayer-join`/`--headless-server` are recognized by the CLI parser (so they don't error as unknown options) — both log "not implemented yet" and exit before any window/renderer is created. Real networking is future work.
+
+## Game State and Saves
+
+**On-disk save is not part of game state.** Loading authoritatively overwrites game state (never merges into it) when loading a world partition/chunk — there is no persistent "save file" object mirrored live in memory. Disk is a one-shot I/O format: read once into the authoritative in-memory `game_state`, or written out from it on demand. See `engine/gameplay/game_state.hpp`'s `create_new_game`/`load_game` — the only place `game_state` is ever touched by a path at all.
+
+### world_chunk (day 1)
+A single fixed 64×64×64 float density volume (`engine/world/world_chunk.hpp`) — no multi-chunk streaming, no mesh extraction/rendering of it, no world-gen algorithm yet. A freshly created save fills it with a deterministic off-center sphere (see `world_chunk::fill_default`). Saved/loaded as a small versioned binary format (`engine/world/world_chunk_io.hpp`) at `save_dir/world/chunk_0_0_0.bin` — the coordinate-addressed filename previews a future multi-chunk layout without implementing one. Native-endianness raw float dump — fine for Linux/Windows x86_64, both little-endian.
+
+### Three distinct "path" concepts (easy to conflate)
+1. `--path-saved-game` — the folder holding multiple saves; only used as the implicit default location for the menu's New Game/Load Game buttons.
+2. `--load-game path` — its own explicit save directory, for "skip the menu, load this."
+3. `--create-saved-game path` — its own explicit save directory, for the one-shot "initialize a save and exit" utility invocation.
+
+
 ## Gameplay World
 
 The game world is represented with grid density field.  

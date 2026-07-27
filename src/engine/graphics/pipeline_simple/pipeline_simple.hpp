@@ -415,15 +415,26 @@ private:
             .sType                = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
             .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
         };
-        // pipeline_simple is now the screen-space UI pipeline (see draw()'s screen_to_clip
-        // parameter) rather than a 3D world-space one — depth testing against the 3D scene's
-        // depth buffer would make UI content incorrectly occludable by whatever 3D geometry
-        // happens to be in front of it at that screen position. UI layering is by draw order.
+        // pipeline_simple is the screen-space UI pipeline (see draw()'s screen_to_clip parameter),
+        // not a 3D world-space one, and this depth buffer (renderer.hpp's m_v_depth_image) is its
+        // own dedicated per-frame-in-flight target, entirely separate from the 3D scene's — so
+        // enabling depth test/write here can't make UI content occludable by 3D geometry. It's on
+        // specifically so dom_render's per-node Z (see dom_node::computed_depth, written into each
+        // vertex by dom_render's push_quad) resolves overlapping UI nodes correctly regardless of
+        // which of the two batches (background, glyph) or which draw call within a batch happens
+        // to submit them first — the GPU decides nearest-wins per pixel instead of this needing to
+        // hand-sort every quad by depth before drawing. LESS matches screen_to_clip's mapping
+        // (renderer.hpp): a larger vertex Z (deeper in the dom_tree, or a larger
+        // style.depth_offset) lands at a *smaller* NDC depth, i.e. nearer, so it's what should win.
+        // Known v1 limitation: depth write is on even for translucent backgrounds (alpha < 1, see
+        // the blend state below), so a translucent node drawn in the earlier background batch can
+        // occlude content that should still show faintly through it, rather than blending — an
+        // accepted tradeoff for not having to sort every quad by depth on the CPU every frame.
         const VkPipelineDepthStencilStateCreateInfo depth_stencil{
             .sType            = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
-            .depthTestEnable  = VK_FALSE,
-            .depthWriteEnable = VK_FALSE,
-            .depthCompareOp   = VK_COMPARE_OP_ALWAYS,
+            .depthTestEnable  = VK_TRUE,
+            .depthWriteEnable = VK_TRUE,
+            .depthCompareOp   = VK_COMPARE_OP_LESS,
         };
         // Standard non-premultiplied alpha blending. A no-op for fully-opaque objects (alpha=1
         // makes dstFactor=1-1=0, so output==src exactly, same as no blending), so this doesn't

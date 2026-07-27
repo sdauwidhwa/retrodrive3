@@ -264,6 +264,13 @@ public:
         return glfwWindowShouldClose(m_p_window);
     }
 
+    // Lets application code (e.g. a menu's Quit button) end the main loop the same way an OS-level
+    // close request already does, through wz_should_close() above, rather than needing a second,
+    // parallel "quit requested" flag every call site has to remember to check.
+    auto request_close() noexcept -> void {
+        glfwSetWindowShouldClose(m_p_window, GLFW_TRUE);
+    }
+
     auto consume_framebuffer_resized() noexcept -> bool {
         return std::exchange(m_wz_framebuffer_resized, false);
     }

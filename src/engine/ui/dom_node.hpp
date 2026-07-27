@@ -61,6 +61,14 @@ struct dom_style {
     glm::vec4 background_color{0.0f, 0.0f, 0.0f, 0.0f}; // alpha 0 => no quad emitted by dom_render
 
     bool wz_focusable{false};                           // participates in Tab/Shift+Tab navigation (see dom_interaction.hpp)
+
+    // Fine-grained nudge on top of this node's tree-depth-derived stacking order (see
+    // dom_node::computed_depth) — positive pulls a node in front of where its tree position alone
+    // would place it, negative pushes it behind, without restructuring the tree. The one thing
+    // this is for: a popover/dropdown (see dom_interaction.hpp's capture scope) typically sits at
+    // a shallow tree depth but needs to render in front of unrelated, deeper content elsewhere in
+    // the tree — an offset lets it claim that without becoming the deepest-nested node in the tree.
+    float depth_offset{0.0f};
 };
 
 struct dom_text_style {
@@ -81,6 +89,13 @@ struct dom_node {
     // file's own comment); read by dom_render/dom_hit_test.
     glm::vec2                  computed_position{0.0f}; // top-left, in the same screen-pixel space as pipeline_simple
     glm::vec2                  computed_size{0.0f};
+    // Stacking order, not a screen-space coordinate: each tree level adds 1.0 on top of its
+    // parent's own computed_depth, plus this node's own style.depth_offset — read by dom_render as
+    // the quad's vertex Z so overlapping nodes are resolved by the GPU depth test rather than by
+    // draw order (see dom_render.hpp's push_quad). A node's own depth is always greater than its
+    // parent's, so e.g. a text node automatically renders in front of the box it's nested in
+    // without needing its own explicit offset.
+    float                       computed_depth{0.0f};
     // Text nodes only: codepoint index into `text` where each wrapped line begins (line i spans
     // [v_computed_line_starts[i], v_computed_line_starts[i+1]) for i+1 < count, else to text's
     // end) — lets dom_render re-walk glyphs per line without re-running word-wrap.

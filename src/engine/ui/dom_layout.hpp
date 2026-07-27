@@ -25,13 +25,17 @@ struct child_metrics {
 // node's top-left in the same screen-pixel space pipeline_simple already draws in;
 // `resolved_width` is what the parent already decided this node's outer width is (via width_mode
 // for a column parent, or flex distribution for a row parent — see layout_tree's own comment).
-inline auto layout_node(dom_tree& tree, handle_dom_node handle, glm::vec2 origin, float resolved_width, const unifont_atlas& atlas) -> float {
+// `depth` is the parent's own computed_depth plus 1.0 (see dom_node::computed_depth) — every
+// level of nesting adds 1.0 before this node's own style.depth_offset is applied on top.
+inline auto layout_node(dom_tree& tree, handle_dom_node handle, glm::vec2 origin, float resolved_width, float depth, const unifont_atlas& atlas)
+    -> float {
     dom_node* p_node = tree.get(handle);
     if (!p_node)
         return 0.0f;
 
     p_node->computed_position = origin;
     p_node->computed_size.x   = resolved_width;
+    p_node->computed_depth    = depth + p_node->style.depth_offset;
 
     if (p_node->kind == dom_node_kind::text) {
         const std::vector<wrapped_line> lines = wrap_text(p_node->text, resolved_width, atlas, p_node->text_style.glyph_height);
@@ -100,8 +104,9 @@ inline auto layout_node(dom_tree& tree, handle_dom_node handle, glm::vec2 origin
         float cursor_x{content_origin.x};
         float max_height{0.0f};
         for (auto& child : children) {
-            child.resolved_height  = layout_node(tree, child.handle, glm::vec2{cursor_x, content_origin.y}, child.resolved_width, atlas);
-            max_height             = std::max(max_height, child.resolved_height);
+            child.resolved_height =
+                layout_node(tree, child.handle, glm::vec2{cursor_x, content_origin.y}, child.resolved_width, depth + 1.0f, atlas);
+            max_height = std::max(max_height, child.resolved_height);
             cursor_x              += child.resolved_width + style.gap;
         }
 
@@ -118,9 +123,10 @@ inline auto layout_node(dom_tree& tree, handle_dom_node handle, glm::vec2 origin
     float total_height{0.0f};
     for (std::size_t i = 0; i < children.size(); ++i) {
         child_metrics& child   = children[i];
-        child.resolved_width   = child.p_node->style.width_mode == dom_size_mode::fixed ? child.p_node->style.width : content_width;
-        child.resolved_height  = layout_node(tree, child.handle, glm::vec2{content_origin.x, cursor_y}, child.resolved_width, atlas);
-        cursor_y              += child.resolved_height + style.gap;
+        child.resolved_width = child.p_node->style.width_mode == dom_size_mode::fixed ? child.p_node->style.width : content_width;
+        child.resolved_height =
+            layout_node(tree, child.handle, glm::vec2{content_origin.x, cursor_y}, child.resolved_width, depth + 1.0f, atlas);
+        cursor_y += child.resolved_height + style.gap;
         total_height          += child.resolved_height + (i + 1 < children.size() ? style.gap : 0.0f);
     }
 
@@ -144,5 +150,5 @@ inline auto layout_tree(dom_tree& tree, handle_dom_node root, glm::vec2 availabl
         return;
 
     const float resolved_width = p_root->style.width_mode == dom_size_mode::fixed ? p_root->style.width : available_size.x;
-    dom_layout_detail::layout_node(tree, root, glm::vec2{0.0f, 0.0f}, resolved_width, atlas);
+    dom_layout_detail::layout_node(tree, root, glm::vec2{0.0f, 0.0f}, resolved_width, 0.0f, atlas);
 }

@@ -49,7 +49,7 @@ inline auto level_name(log_level level) noexcept -> const char* {
 // never become a new failure.
 template <typename... Args>
 auto log_line(log_level level, fmt::format_string<Args...> format, Args&&... args) noexcept -> void {
-    std::array<char, 512> buffer{};
+    std::array<char, 8192> buffer{};
     std::size_t           written = 0;
 
     try {

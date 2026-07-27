@@ -88,9 +88,22 @@ public:
         m_gpu_zones.initialize(context.physical_device(), context.queue_family(), m_max_frames_in_flight);
 
         {
-            // Reserve the per-frame blocking upload ring used by render_submit().
+            // One dynamic-upload ring per frame-in-flight slot, not a single shared instance —
+            // same reasoning as m_v_depth_image/m_v_deferred_view below: this buffer is written by
+            // the CPU (UI/DOM quads, see dom_render.hpp) and then read directly by the GPU
+            // (pipeline_simple::draw_dynamic binds its offsets with no copy) within a single
+            // frame's rendering. A single shared ring, reset to offset 0 on every begin_frame_uploads()
+            // call regardless of which frame-in-flight slot is active, would let frame N+1's CPU
+            // writes overwrite the same buffer memory frame N's GPU work may still be reading —
+            // exactly the hazard every other per-frame resource here is deliberately duplicated to
+            // avoid. frame_upload_buffer deletes both its copy and move constructors, so this needs
+            // unique_ptr rather than a plain vector<frame_upload_buffer>, same as m_v_deferred_view.
             constexpr VkDeviceSize frame_upload_capacity{4u * 1024u * 1024u};
-            m_frame_uploads.create(frame_upload_capacity);
+            m_v_frame_uploads.reserve(m_max_frames_in_flight);
+            for (std::uint32_t i = 0; i < m_max_frames_in_flight; ++i) {
+                auto& uploads = m_v_frame_uploads.emplace_back(std::make_unique<frame_upload_buffer>());
+                uploads->create(frame_upload_capacity);
+            }
         }
 
         create_swapchain();
@@ -178,17 +191,20 @@ public:
         return m_primary_pipeline.upload_material_blocking(base_color, normal, metallic_roughness, factors, m_upload_queue);
     }
 
-    // Resets the per-frame dynamic-upload ring and returns it so the caller can write this
-    // frame's dynamic content (e.g. UI/DOM quads) into it *before* calling render_submit() —
-    // render_submit() itself no longer resets the ring, since anything written into it has to
-    // land before record_commands() runs. Must be called at most once per frame, before
-    // render_submit(); a debug build catches a missed call rather than silently recording whatever
-    // was left over from last frame.
+    // Resets this frame-in-flight slot's dynamic-upload ring and returns it so the caller can
+    // write this frame's dynamic content (e.g. UI/DOM quads) into it *before* calling
+    // render_submit() — render_submit() itself no longer resets the ring, since anything written
+    // into it has to land before record_commands() runs. Indexed by m_current_frame_in_flight,
+    // which draw_frame() only advances at the very end of its call, so this always resets the
+    // same slot record_commands()/draw_frame() are about to use this frame, not a slot whose
+    // previous submission might still be executing on the GPU. Must be called at most once per
+    // frame, before render_submit(); a debug build catches a missed call rather than silently
+    // recording whatever was left over from last frame.
     auto begin_frame_uploads() noexcept -> frame_upload_ring& {
 #ifndef NDEBUG
         m_wz_frame_uploads_begun = true;
 #endif
-        return m_frame_uploads.begin_frame();
+        return m_v_frame_uploads[m_current_frame_in_flight]->begin_frame();
     }
 
     auto render_submit(const render_submit_desc& submit) -> void {
@@ -231,7 +247,9 @@ private:
 
     gpu_queue             m_render_queue;
     gpu_queue             m_upload_queue;
-    frame_upload_buffer   m_frame_uploads;
+    // Per-frame-in-flight slot, size m_max_frames_in_flight — see the comment where this is
+    // populated in initialize() for why a single shared instance isn't safe here.
+    std::vector<std::unique_ptr<frame_upload_buffer>> m_v_frame_uploads;
     gpu_zone_recorder     m_gpu_zones;
     std::filesystem::path m_shader_directory;
 #ifndef NDEBUG
@@ -395,8 +413,12 @@ private:
                 .storeOp     = VK_ATTACHMENT_STORE_OP_STORE,
                 .clearValue  = clear_color,
             };
+            // 1.0f is the farthest value screen_to_clip's Z range below can produce (see its own
+            // comment) — clearing to it means any real UI quad's depth, always < 1.0f as long as
+            // its dom_tree depth/offset stays within that range, passes the VK_COMPARE_OP_LESS
+            // test pipeline_simple now uses on its first write.
             const VkClearValue clear_depth{
-                .depthStencil = {.depth = 0.0f, .stencil = 0},
+                .depthStencil = {.depth = 1.0f, .stencil = 0},
             };
             const VkRenderingAttachmentInfo depth_attachment{
                 .sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
@@ -438,13 +460,25 @@ private:
             // of the 3D camera's world_to_clip. Matches this renderer's negative-viewport-height
             // convention (see the VkViewport above) — swapping the bottom/top arguments here is
             // what makes pixel y=0 land at the top of the screen rather than the bottom.
-            const glm::mat4 screen_to_clip = glm::ortho(
+            //
+            // Z range: verified against GLM's actual orthoRH_ZO source (glm::ortho resolves to it
+            // here — GLM_FORCE_DEPTH_ZERO_TO_ONE is defined, GLM_FORCE_LEFT_HANDED isn't), which
+            // maps vertex Z == k_ui_depth_near to NDC depth 1.0 (farthest) and vertex Z ==
+            // k_ui_depth_far to NDC depth 0.0 (nearest) — i.e. within this range, a *larger*
+            // vertex Z lands *nearer*. dom_render writes each quad's vertex Z from the node's
+            // dom_node::computed_depth (tree depth + style.depth_offset, uncapped), so this range
+            // just needs enough headroom that no realistic UI tree/offset combination overflows
+            // it and gets near/far-clipped away entirely; 1024 is far beyond this engine's
+            // expected UI nesting depth.
+            constexpr float k_ui_depth_near = -1024.0f;
+            constexpr float k_ui_depth_far  = 1024.0f;
+            const glm::mat4 screen_to_clip  = glm::ortho(
                 0.0f,
                 static_cast<float>(image_metadata.extent.width),
                 static_cast<float>(image_metadata.extent.height),
                 0.0f,
-                -1.0f,
-                1.0f);
+                k_ui_depth_near,
+                k_ui_depth_far);
             m_simple_pipeline.draw(command_buffer, scene.simple_objects(), screen_to_clip);
             m_simple_pipeline.draw_dynamic(command_buffer, scene.dynamic_simple_draws(), screen_to_clip);
             vkCmdEndRendering(command_buffer);
@@ -628,7 +662,7 @@ private:
         m_command_lists.clear();
         m_render_queue = {};
         m_upload_queue = {};
-        m_frame_uploads.reset();
+        m_v_frame_uploads.clear();
         m_gpu_zones.shutdown(); // must destroy its query pools before context.reset_device() below
 
         m_shader_manager.reset();

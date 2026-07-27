@@ -69,6 +69,7 @@ private:
                 background_indices,
                 p_node->computed_position,
                 p_node->computed_size,
+                p_node->computed_depth,
                 p_node->style.background_color,
                 glm::vec2{0.0f, 0.0f},
                 glm::vec2{1.0f, 1.0f});
@@ -102,6 +103,7 @@ private:
                         indices,
                         glm::vec2{cursor_x, line_y},
                         glm::vec2{glyph_width, node.text_style.glyph_height},
+                        node.computed_depth,
                         node.text_style.color,
                         info.uv_min,
                         info.uv_max);
@@ -111,32 +113,39 @@ private:
         }
     }
 
+    // `depth` is the node's computed_depth (see dom_node.hpp) written straight into each vertex's
+    // Z — pipeline_simple's screen_to_clip projects it so a larger depth (deeper in the tree, or a
+    // larger style.depth_offset) lands nearer in NDC and wins the GPU depth test, letting
+    // overlapping nodes resolve correctly regardless of which of the two batches (background,
+    // glyph) or which draw call within a batch happens to submit them first — see
+    // renderer.hpp's screen_to_clip/depth-stencil-state comments for the exact mapping.
     static auto push_quad(std::vector<rendered_object_simple_vertex>& vertices,
                           std::vector<std::uint32_t>&                 indices,
                           glm::vec2                                   position,
                           glm::vec2                                   size,
+                          float                                       depth,
                           glm::vec4                                   color,
                           glm::vec2                                   uv_min,
                           glm::vec2                                   uv_max) -> void {
         const auto base = static_cast<std::uint32_t>(vertices.size());
         vertices.push_back({
-            .position = {position.x, position.y, 0.0f},
+            .position = {position.x, position.y, depth},
             .color    = color,
             .texcoord = {uv_min.x, uv_min.y}
         });
         vertices.push_back({
-            .position = {position.x + size.x, position.y, 0.0f},
+            .position = {position.x + size.x, position.y, depth},
             .color    = color,
             .texcoord = {uv_max.x, uv_min.y}
         });
         vertices.push_back(
             {
-                .position = {position.x + size.x, position.y + size.y, 0.0f},
+                .position = {position.x + size.x, position.y + size.y, depth},
                 .color    = color,
                 .texcoord = {uv_max.x, uv_max.y}
         });
         vertices.push_back({
-            .position = {position.x, position.y + size.y, 0.0f},
+            .position = {position.x, position.y + size.y, depth},
             .color    = color,
             .texcoord = {uv_min.x, uv_max.y}
         });
