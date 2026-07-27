@@ -1,0 +1,49 @@
+#include "engine/graphics/graphics_asset_manager.hpp"
+#include "engine/graphics/cpu/mesh.hpp"
+#include "engine/graphics/renderer.hpp"
+
+#include <array>
+#include <cstddef>
+#include <vector>
+
+namespace {
+
+// cpu_mesh stays pipeline-agnostic (generic channels only) — this is the glue that interleaves it
+// into the concrete vertex layout pipeline_primary's gbuffer pass reads.
+auto to_primary_vertices(const cpu_mesh& mesh) -> std::vector<primary_meshing_simple_vertex> {
+    const auto positions = mesh.vertices().positions();
+    const auto normals   = mesh.vertices().normals();
+    const auto texcoords = mesh.vertices().texcoords0();
+    const auto tangents  = mesh.vertices().tangents();
+
+    std::vector<primary_meshing_simple_vertex> result(mesh.vertices().vertex_count());
+    for (std::size_t i = 0; i < result.size(); ++i) {
+        result[i] = primary_meshing_simple_vertex{
+            .position = positions[i],
+            .normal   = normals[i],
+            .tangent  = tangents[i],
+            .texcoord = texcoords[i],
+            .color    = glm::vec4{1.0f, 1.0f, 1.0f, 1.0f},
+        };
+    }
+    return result;
+}
+
+} // namespace
+
+auto graphics_asset_manager::upload_mesh(const cpu_mesh& mesh) -> handle_mesh_asset {
+    const std::vector<primary_meshing_simple_vertex> vertices = to_primary_vertices(mesh);
+    return m_p_engine->upload_primary_mesh_blocking(vertices, mesh.indices().data());
+}
+
+auto graphics_asset_manager::upload_solid_material(glm::vec4 base_color, float metallic_factor, float roughness_factor)
+    -> handle_primary_pbr_material {
+    constexpr std::array<std::byte, 4> k_white_pixel{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}};
+    constexpr std::array<std::byte, 4> k_flat_normal_pixel{std::byte{128}, std::byte{128}, std::byte{255}, std::byte{255}};
+
+    return m_p_engine->upload_primary_material_blocking(
+        {.width = 1, .height = 1, .pixels = k_white_pixel},
+        {.width = 1, .height = 1, .pixels = k_flat_normal_pixel},
+        {.width = 1, .height = 1, .pixels = k_white_pixel},
+        {.base_color_factor = base_color, .metallic_factor = metallic_factor, .roughness_factor = roughness_factor});
+}

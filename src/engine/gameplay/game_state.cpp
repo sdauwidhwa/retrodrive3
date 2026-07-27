@@ -1,17 +1,17 @@
 #include "engine/gameplay/game_state.hpp"
 #include "engine/graphics/cpu/mesh.hpp"
+#include "engine/graphics/graphics_asset_manager.hpp"
 #include "engine/graphics/renderer.hpp"
 #include "engine/perf/zone_marker.hpp"
 #include "engine/ui/dom_node.hpp"
 #include "engine/ui/dom_render.hpp"
 #include "engine/world/world_chunk_io.hpp"
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
-#include <vector>
 
 #include <glm/ext/vector_float3.hpp>
+#include <glm/ext/vector_float4.hpp>
 #include <glm/gtc/quaternion.hpp>
 
 namespace {
@@ -39,27 +39,6 @@ constexpr std::size_t smoke_max_concurrent{150};
 constexpr float smoke_lifespan_min{3.0f};
 constexpr float smoke_lifespan_max{50.0f};
 
-// cpu_mesh stays pipeline-agnostic (generic channels only) — this is the stress-test-specific
-// glue that interleaves it into the concrete vertex layout pipeline_primary's gbuffer pass reads.
-auto to_primary_vertices(const cpu_mesh& mesh) -> std::vector<primary_meshing_simple_vertex> {
-    const auto positions = mesh.vertices().positions();
-    const auto normals   = mesh.vertices().normals();
-    const auto texcoords = mesh.vertices().texcoords0();
-    const auto tangents  = mesh.vertices().tangents();
-
-    std::vector<primary_meshing_simple_vertex> result(mesh.vertices().vertex_count());
-    for (std::size_t i = 0; i < result.size(); ++i) {
-        result[i] = primary_meshing_simple_vertex{
-            .position = positions[i],
-            .normal   = normals[i],
-            .tangent  = tangents[i],
-            .texcoord = texcoords[i],
-            .color    = glm::vec4{1.0f, 1.0f, 1.0f, 1.0f},
-        };
-    }
-    return result;
-}
-
 } // namespace
 
 auto initialize_game_state(game_state& state, renderer& engine) -> void {
@@ -72,30 +51,20 @@ auto initialize_game_state(game_state& state, renderer& engine) -> void {
     state.camera.near_z   = smoke_camera_near_z;
     state.camera.far_z    = smoke_camera_far_z;
 
-    {
-        const cpu_mesh cylinder_cpu_mesh = cpu_mesh::make_cylinder(
-            smoke_cylinder_radius,
-            smoke_cylinder_length,
-            smoke_cylinder_circular_subdivision,
-            smoke_cylinder_radial_subdivision);
-        const std::vector<primary_meshing_simple_vertex> vertices = to_primary_vertices(cylinder_cpu_mesh);
-        state.cylinder_mesh_handle                                = engine.upload_primary_mesh_blocking(vertices, cylinder_cpu_mesh.indices().data());
-    }
+    graphics_asset_manager assets(engine);
 
-    constexpr std::array<std::byte, 4> k_white_pixel{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}};
-    constexpr std::array<std::byte, 4> k_flat_normal_pixel{std::byte{128}, std::byte{128}, std::byte{255}, std::byte{255}};
-    // The 1x1 white metallic-roughness fallback reads as fully metallic (B=1) and fully rough
-    // (G=1); primary_pbr_material_factors' own default metallic_factor is also 1.0 (matching
-    // glTF's spec default, sensible when real per-material factors override it, as they do for
-    // the portable-generator asset). Left alone here, that makes a fully metallic surface with a
-    // single directional light and no ambient/IBL specular term — everywhere but the direct
-    // specular highlight renders pure black. Explicit dielectric factors give this purpose-built
-    // stress-test material a normal diffuse+ambient response instead.
-    state.cylinder_material = engine.upload_primary_material_blocking(
-        {.width = 1, .height = 1, .pixels = k_white_pixel},
-        {.width = 1, .height = 1, .pixels = k_flat_normal_pixel},
-        {.width = 1, .height = 1, .pixels = k_white_pixel},
-        {.metallic_factor = 0.0f, .roughness_factor = 0.6f});
+    state.cylinder_mesh_handle = assets.upload_mesh(cpu_mesh::make_cylinder(
+        smoke_cylinder_radius,
+        smoke_cylinder_length,
+        smoke_cylinder_circular_subdivision,
+        smoke_cylinder_radial_subdivision));
+
+    // Fully dielectric (metallic_factor=0), moderately rough — primary_pbr_material_factors'
+    // default metallic_factor is 1.0 (matching glTF's spec default), which would otherwise make
+    // this purpose-built stress-test material fully metallic; with a single directional light and
+    // no ambient/IBL specular term, that renders pure black everywhere but the direct specular
+    // highlight. Explicit factors give it a normal diffuse+ambient response instead.
+    state.cylinder_material = assets.upload_solid_material(glm::vec4{1.0f, 1.0f, 1.0f, 1.0f}, 0.0f, 0.6f);
 
     state.cylinder_shape = make_cylinder_shape(smoke_cylinder_radius, smoke_cylinder_length * 0.5f);
     state.ground_shape   = make_static_plane_shape(glm::vec3{0.0f, 1.0f, 0.0f}, 0.0f);
