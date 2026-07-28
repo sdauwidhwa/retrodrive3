@@ -12,6 +12,12 @@
 // itself has no notion of paths or files, only density.
 inline constexpr std::uint32_t k_world_chunk_size{64};
 
+// World units per voxel — chunk-local grid coordinates map to world space via this scale, with
+// the chunk's own origin at world-space origin. 1.0 (identity) for now: nothing yet needs a chunk
+// to occupy anything other than exactly k_world_chunk_size world units per axis. The one spot to
+// change if that scale is ever tuned, rather than an assumption baked into meshing code.
+inline constexpr float k_world_chunk_voxel_size{1.0f};
+
 constexpr auto world_chunk_index(std::uint32_t x, std::uint32_t y, std::uint32_t z) noexcept -> std::size_t {
     // X fastest-varying, then Y, then Z. Never observed outside world_chunk itself — everything,
     // including the raw on-disk dump in world_chunk_io.cpp, goes through this same convention, so

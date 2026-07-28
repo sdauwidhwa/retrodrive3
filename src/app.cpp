@@ -1,5 +1,6 @@
 #include "app.hpp"
 #include "engine/exception.hpp"
+#include "engine/gameplay/client_state.hpp"
 #include "engine/gameplay/game_state.hpp"
 #include "engine/graphics/renderer.hpp"
 #include "engine/input/input_state.hpp"
@@ -369,13 +370,16 @@ void application::run() {
     // clears hover/press/focus safely (see its own class comment), so no second instance is needed.
     dom_interaction_state ui_interaction;
 
-    app_mode                   mode_state = app_mode::main_menu;
-    std::optional<game_state> state;
+    app_mode                     mode_state = app_mode::main_menu;
+    std::optional<game_state>   state;
+    std::optional<client_state> client;
 
     if (mode == launch_mode::load_game) {
         state.emplace();
         initialize_game_state(*state, engine);
-        load_game(*options.load_game_path, *state);
+        load_game(*options.load_game_path, *state, engine, scene);
+        client.emplace();
+        initialize_client_state(*client, *state);
         mode_state = app_mode::in_game;
     }
 
@@ -416,9 +420,12 @@ void application::run() {
 
                     const std::filesystem::path save_path = resolve_save_slot_path(paths, k_default_save_slot);
                     if (wz_new_game)
-                        create_new_game(save_path, *state);
+                        create_new_game(save_path, *state, engine, scene);
                     else
-                        load_game(save_path, *state);
+                        load_game(save_path, *state, engine, scene);
+
+                    client.emplace();
+                    initialize_client_state(*client, *state);
 
                     mode_state = app_mode::in_game;
                     // initialize_game_state above uploads assets, which takes real wall-clock
@@ -432,6 +439,7 @@ void application::run() {
                     // path, which intentionally keeps the harder propagate-and-exit-1 behavior.
                     log_error("Failed to {} game: {}", wz_new_game ? "start new" : "load", error.what());
                     state.reset();
+                    client.reset();
                 }
             } else if (pending_menu_action == menu_action::multiplayer) {
                 log_info("Multiplayer is not implemented yet.");
@@ -445,10 +453,14 @@ void application::run() {
                 accumulator -= smoke_fixed_dt;
             }
 
+            // Camera navigation is presentation-local (client_state), updated once per rendered
+            // frame with real frame time — not per fixed gameplay tick, and never part of state.
+            update_client_camera(*client, *state, ui_input, frame_time);
+
             // Fraction of a gameplay tick still left in the accumulator — how far between the
             // last completed tick and the next one this render frame falls.
             const float alpha = accumulator / smoke_fixed_dt;
-            render_tick(*state, scene, engine, window, alpha, active_tree, ui_renderer);
+            render_tick(*state, *client, scene, engine, window, alpha, active_tree, ui_renderer);
         }
     }
 

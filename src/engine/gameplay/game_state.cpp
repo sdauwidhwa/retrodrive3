@@ -1,3 +1,4 @@
+#include "engine/gameplay/client_state.hpp"
 #include "engine/gameplay/game_state.hpp"
 #include "engine/graphics/cpu/mesh.hpp"
 #include "engine/graphics/graphics_asset_manager.hpp"
@@ -6,6 +7,7 @@
 #include "engine/ui/dom_node.hpp"
 #include "engine/ui/dom_render.hpp"
 #include "engine/world/world_chunk_io.hpp"
+#include "engine/world/world_chunk_mesh.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -15,13 +17,6 @@
 #include <glm/gtc/quaternion.hpp>
 
 namespace {
-
-constexpr float smoke_camera_fov_y{1.0471975512f};
-constexpr float smoke_camera_near_z{0.1f};
-constexpr float smoke_camera_far_z{100.0f};
-constexpr float smoke_camera_height{6.0f};
-constexpr float smoke_camera_distance{10.0f};
-constexpr float smoke_camera_target_height{0.5f};
 
 constexpr float smoke_gravity{-9.81f};
 
@@ -39,17 +34,39 @@ constexpr std::size_t smoke_max_concurrent{150};
 constexpr float smoke_lifespan_min{3.0f};
 constexpr float smoke_lifespan_max{50.0f};
 
+// Muted, rough, fully-dielectric green — visually distinct from the cylinder stress test's gray,
+// no textures (terrain has no meaningful UVs yet, see world_chunk_mesh.hpp).
+constexpr glm::vec4 terrain_base_color{0.45f, 0.55f, 0.35f, 1.0f};
+constexpr float     terrain_roughness{0.9f};
+
+// Extracts, uploads, and registers state.world's mesh — called once, right after load_world_chunk
+// populates state.world, from both create_new_game and load_game below (the same call site that
+// already owns "state.world just changed"). A no-op if the chunk has no surface at all.
+auto build_terrain(game_state& state, renderer& engine, render_scene& scene) -> void {
+    const cpu_mesh terrain_mesh = extract_surface_nets_mesh(state.world, k_world_chunk_voxel_size);
+    if (terrain_mesh.vertices().vertex_count() == 0)
+        return;
+
+    graphics_asset_manager assets(engine);
+    const handle_mesh_asset           mesh_handle     = assets.upload_mesh(terrain_mesh);
+    const handle_primary_pbr_material material_handle = assets.upload_solid_material(terrain_base_color, 0.0f, terrain_roughness);
+
+    rendered_object_primary object;
+    object.simple_mesh.mesh             = mesh_handle;
+    object.simple_mesh.mesh_state       = render_asset_state::ready;
+    object.simple_pbr.material.handle   = material_handle;
+    object.simple_pbr.material.state    = render_asset_state::ready;
+    const handle_rendered_object_primary render_handle = scene.create_primary(object);
+
+    state.terrain_object                     = state.object_registry.create();
+    state.object_registry.get(state.terrain_object)->render_primary = render_handle;
+}
+
 } // namespace
 
 auto initialize_game_state(game_state& state, renderer& engine) -> void {
     state.lifespan_dist     = std::uniform_real_distribution<float>{smoke_lifespan_min, smoke_lifespan_max};
     state.spawn_offset_dist = std::uniform_real_distribution<float>{-smoke_spawn_radius, smoke_spawn_radius};
-
-    state.camera.position = glm::vec3{0.0f, smoke_camera_height, smoke_camera_distance};
-    state.camera.target   = glm::vec3{0.0f, smoke_camera_target_height, 0.0f};
-    state.camera.fov_y    = smoke_camera_fov_y;
-    state.camera.near_z   = smoke_camera_near_z;
-    state.camera.far_z    = smoke_camera_far_z;
 
     graphics_asset_manager assets(engine);
 
@@ -132,13 +149,14 @@ auto gameplay_tick(game_state& state, render_scene& scene, float fixed_dt) -> vo
     }
 }
 
-auto render_tick(game_state&       state,
-                 render_scene&     scene,
-                 renderer&         engine,
-                 rendered_window&  window,
-                 float             alpha,
-                 const dom_tree&   ui_tree,
-                 const dom_render& ui_renderer) -> void {
+auto render_tick(game_state&         state,
+                 const client_state& client,
+                 render_scene&       scene,
+                 renderer&           engine,
+                 rendered_window&    window,
+                 float               alpha,
+                 const dom_tree&     ui_tree,
+                 const dom_render&   ui_renderer) -> void {
     perf_zone_cpu zone("render_tick");
 
     state.object_registry.sync_render_transforms(scene, alpha);
@@ -153,22 +171,26 @@ auto render_tick(game_state&       state,
     const VkExtent2D extent = window.extent();
     const float      aspect = extent.height == 0 ? 1.0f : static_cast<float>(extent.width) / static_cast<float>(extent.height);
 
+    // Camera comes from client (the true, navigated viewpoint), never from state — see
+    // camera_policy in game_state.hpp.
     const render_submit_desc submit{
         .p_scene               = &scene,
         .lighting              = {.ambient_radiance            = {0.06f, 0.07f, 0.08f, 1.0f},
                                   .directional_light_direction = {-0.35f, -0.8f, -0.45f, 0.0f},
                                   .directional_light_radiance  = {1.15f, 1.08f, 0.96f, 0.0f}},
-        .world_to_clip         = state.camera.world_to_clip(aspect),
-        .camera_world_position = state.camera.position,
+        .world_to_clip         = client.camera.world_to_clip(aspect),
+        .camera_world_position = client.camera.position,
     };
     engine.render_submit(submit);
 }
 
-auto create_new_game(const std::filesystem::path& save_dir, game_state& state) -> void {
+auto create_new_game(const std::filesystem::path& save_dir, game_state& state, renderer& engine, render_scene& scene) -> void {
     create_saved_game(save_dir);
     load_world_chunk(save_dir, state.world);
+    build_terrain(state, engine, scene);
 }
 
-auto load_game(const std::filesystem::path& save_dir, game_state& state) -> void {
+auto load_game(const std::filesystem::path& save_dir, game_state& state, renderer& engine, render_scene& scene) -> void {
     load_world_chunk(save_dir, state.world);
+    build_terrain(state, engine, scene);
 }

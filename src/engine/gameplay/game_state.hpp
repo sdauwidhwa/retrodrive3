@@ -1,11 +1,11 @@
 #pragma once
 
-#include "engine/graphics/camera_info.hpp"
 #include "engine/graphics/render_scene.hpp"
 #include "engine/physics/physics_world.hpp"
 #include "engine/scene/game_object.hpp"
 #include "engine/world/world_chunk.hpp"
 
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <random>
@@ -20,10 +20,23 @@ class renderer;
 class rendered_window;
 class dom_tree;
 class dom_render;
+struct client_state;
 
 struct spawned_entry {
     handle_game_object object;
     float              expire_time;
+};
+
+// What camera behavior game_state currently allows — the policy half of the camera split (see
+// docs/main.md's "## Multiplayer" section for the general principle this follows): game_state
+// dictates what's allowed, client_state (engine/gameplay/client_state.hpp) holds the actual
+// navigated viewpoint. Only free_fly is functional today; fixed exists so future gameplay
+// (piloting a ship, a cutscene) has a real lever to take navigation away from the client without
+// game_state needing to know anything about how navigation itself works.
+enum class camera_mode : std::uint8_t { fixed, free_fly };
+
+struct camera_policy {
+    camera_mode mode{camera_mode::free_fly};
 };
 
 // Everything a gameplay_tick reads/mutates: game_object_registry, physics, the cylinder-rain
@@ -46,13 +59,17 @@ struct game_state {
     game_object_registry object_registry;
     physics_world        physics;
     world_chunk          world;
-    // The single viewing camera for this game state — see camera_info.hpp for why it's decoupled
-    // from both render_view and render_scene. Real position/lens values are set by
-    // initialize_game_state, same reasoning as lifespan_dist/spawn_offset_dist below.
-    camera_info camera;
+    // What camera behavior is currently allowed — not a viewpoint itself, see camera_policy above.
+    // The actual navigated camera lives in client_state, never here.
+    camera_policy camera;
 
     handle_mesh_asset           cylinder_mesh_handle;
     handle_primary_pbr_material cylinder_material;
+
+    // Set once by build_terrain (game_state.cpp), the first time state.world is meshed. Not read
+    // anywhere yet, but without keeping it the render object would be immediately unreachable —
+    // a future terraforming edit will need this handle to re-mesh and replace it in place.
+    handle_game_object terrain_object;
 
     std::vector<spawned_entry> spawned;
     std::mt19937               rng{std::random_device{}()};
@@ -82,18 +99,24 @@ auto gameplay_tick(game_state& state, render_scene& scene, float fixed_dt) -> vo
 // Runs once per rendered frame (variable rate) rather than once per gameplay tick (fixed rate):
 // blends each object's transform toward its current gameplay-tick pose at fraction `alpha` of the
 // tick still left in the caller's accumulator, submits the UI tree, then submits the 3D scene.
-auto render_tick(game_state&       state,
-                 render_scene&     scene,
-                 renderer&         engine,
-                 rendered_window&  window,
-                 float             alpha,
-                 const dom_tree&   ui_tree,
-                 const dom_render& ui_renderer) -> void;
+// Reads the camera to render from `client` (the true, navigated viewpoint), never from `state` —
+// see camera_policy above.
+auto render_tick(game_state&         state,
+                 const client_state& client,
+                 render_scene&       scene,
+                 renderer&           engine,
+                 rendered_window&    window,
+                 float               alpha,
+                 const dom_tree&     ui_tree,
+                 const dom_render&   ui_renderer) -> void;
 
 // "New Game" round-trips through disk even for the fresh case (create then immediately load),
 // rather than filling `state.world` directly in memory — this keeps exactly one code path
 // (load_world_chunk) responsible for ever populating `world`, matching the save-boundary rule.
-auto create_new_game(const std::filesystem::path& save_dir, game_state& state) -> void;
+// engine/scene are needed to mesh+upload+register state.world's terrain right after it's
+// populated (see build_terrain in game_state.cpp) — the same call site load_world_chunk already
+// owns, rather than a separate step callers could forget.
+auto create_new_game(const std::filesystem::path& save_dir, game_state& state, renderer& engine, render_scene& scene) -> void;
 
 // The one call site where loading overwrites `state.world` in place.
-auto load_game(const std::filesystem::path& save_dir, game_state& state) -> void;
+auto load_game(const std::filesystem::path& save_dir, game_state& state, renderer& engine, render_scene& scene) -> void;
