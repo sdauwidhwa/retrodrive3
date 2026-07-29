@@ -3,11 +3,13 @@
 
 #include <algorithm>
 
-auto initial_density(glm::vec3 world_position, std::uint32_t seed) noexcept -> float {
+auto initial_density(glm::vec3 world_position, std::uint32_t seed, int octaves) noexcept -> float {
     // Pure noise, no localized shape (e.g. the earlier fixed test sphere) — density is now real
     // terrain everywhere in space, not just near one fixed point, which is what actually makes
-    // tiling multiple chunks (game_state::terrain_slots) worth looking at.
-    return fractal_noise3(world_position, seed, 4, 0.15f, 6.0f);
+    // tiling multiple chunks (game_state::terrain_slots) worth looking at. Base frequency/amplitude
+    // are fixed regardless of `octaves` — see world_chunk_lod_octave_count's comment for why only
+    // the octave count is meant to vary per LOD.
+    return fractal_noise3(world_position, seed, octaves, 0.15f, 6.0f);
 }
 
 auto temperature(glm::vec3 world_position, std::uint32_t seed) noexcept -> float {

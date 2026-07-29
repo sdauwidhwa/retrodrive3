@@ -458,9 +458,16 @@ void application::run() {
             // Fraction of a gameplay tick still left in the accumulator — how far between the
             // last completed tick and the next one this render frame falls.
             const float alpha = accumulator / smoke_fixed_dt;
-            render_tick(*state, *client, scene, engine, window, alpha, active_tree, ui_renderer);
+            render_tick(*state, *client, scene, engine, background_thread_pool, window, alpha, active_tree, ui_renderer);
         }
     }
+
+    // Must happen before `state` (and its terrain_slots) is destroyed below/at function return —
+    // background_thread_pool outlives state as an application member, but tasks already submitted
+    // to it capture pointers into state's terrain_slots, so those need to actually finish first.
+    // See thread_pool's own lifetime-ordering comment; relying on ~thread_pool alone would run far
+    // too late (after application::shutdown(), well after `state` is gone).
+    background_thread_pool.shutdown();
 
     engine.wait_idle();
 

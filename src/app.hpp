@@ -1,5 +1,7 @@
 #pragma once
 
+#include "engine/core/thread_pool.hpp"
+
 #include <array>
 #include <filesystem>
 #include <optional>
@@ -108,4 +110,14 @@ private:
     path_config              paths;
     launch_options           options;
     std::vector<std::string> args;
+
+    // General-purpose background worker pool (see thread_pool's own class comment) — an
+    // application-wide resource rather than something owned per-game-session, since it has no
+    // opinion on what kind of work it runs; today's only consumer is terrain generation
+    // (world_chunk_stream, via game_state.hpp's render_tick), but nothing here is terrain-specific.
+    // Because this outlives any individual game_state (whose terrain_slots submit tasks that
+    // capture pointers into themselves), run() must call background_thread_pool.shutdown()
+    // explicitly before its local `state` gets destroyed — see thread_pool's own lifetime-ordering
+    // comment for why relying on this member's destructor alone would be too late.
+    thread_pool background_thread_pool;
 };

@@ -38,8 +38,10 @@ inline constexpr std::uint32_t k_world_chunk_grid_resolution{64};
 // at all — without this, that whole cell-width strip is skipped on every chunk, on every face
 // touching a neighbor (a real, visible gap, not just an unstitched seam). The halo sample at index
 // k_world_chunk_grid_resolution sits at world_origin + extent, i.e. exactly the neighboring
-// chunk's own origin — both chunks compute it from the identical world position (world_chunk::
-// generate/sample_world_gen_density), so the two sides agree on that shared boundary's data.
+// chunk's own origin — both chunks compute it from the identical world position via
+// world_chunk::generate (a pure function of world position, see world_gen.hpp's k_world_seed
+// comment), so the two sides agree on that shared boundary's data. Same reasoning is what lets
+// chunks at *different* LODs agree too — see generate()'s own comment.
 inline constexpr std::uint32_t k_world_chunk_sample_resolution{k_world_chunk_grid_resolution + 1};
 
 constexpr auto world_chunk_lod_extent(world_chunk_lod lod) noexcept -> float {
@@ -74,9 +76,9 @@ constexpr auto world_chunk_index(std::uint32_t x, std::uint32_t y, std::uint32_t
 struct world_chunk {
     world_chunk_lod                lod{world_chunk_lod::lod1};
     // This chunk's world-space corner — set by generate(). Lets multiple chunks tile: each sees
-    // true world positions in its own generate() call (see world_position/sample_world_gen_density
-    // below), so adjacent chunks' noise reads as one continuous field rather than the same pattern
-    // repeating in every chunk. Defaults to the origin, matching single-chunk (pre-tiling) callers.
+    // true world positions in its own generate() call (see world_position below), so adjacent
+    // chunks' noise reads as one continuous field rather than the same pattern repeating in every
+    // chunk. Defaults to the origin, matching single-chunk (pre-tiling) callers.
     glm::vec3                      world_origin{0.0f};
     // std::vector, not an inline std::array — k_world_chunk_sample_resolution^3 floats is ~1 MiB,
     // and world_chunk lives inside game_state, which is stack-held; an inline array that size
@@ -115,20 +117,15 @@ struct world_chunk {
         return material[world_chunk_index(x, y, z)];
     }
 
-    // Trilinearly samples world_gen_density at an arbitrary world position, not necessarily
-    // aligned to this chunk's own grid — how a finer level refines from a coarser one (see
-    // generate() below): the finer level's positions are all close together relative to this
-    // chunk's much larger voxel spacing, so this only ever samples a small corner of it. Defined
-    // in world_chunk.cpp (needs world_gen.hpp's noise-adjacent helpers).
-    auto sample_world_gen_density(glm::vec3 world_pos) const noexcept -> float;
-
     // Regenerates this chunk at `new_lod`, anchored at world-space `origin` (see world_origin
-    // above — defaults to the world origin for single-chunk callers). `p_coarser` must be resident
-    // at the next-coarser LOD (lod1's coarser is lod2, lod0's is lod1) *and the same origin* and is
-    // required for anything but lod2 (the coarsest, generated directly from the world-gen functions
-    // with no dependency) — passing the wrong LOD/origin, or null for lod0/lod1, is a programming
-    // error. See world_gen.hpp for the actual world-gen functions and world_chunk_stream.cpp
-    // (added alongside async streaming) for how the lod2->lod1->lod0 chain is actually driven end
-    // to end.
-    auto generate(world_chunk_lod new_lod, const world_chunk* p_coarser, std::uint32_t seed, glm::vec3 origin = glm::vec3{0.0f}) -> void;
+    // above — defaults to the world origin for single-chunk callers). Every LOD is generated
+    // directly and independently from the world-gen functions (see world_gen.hpp) — there's no
+    // coarser-level dependency: `new_lod` only changes how many fractal_noise3 octaves
+    // initial_density includes (world_chunk_lod_octave_count), not which seed or which formula.
+    // That's deliberate, not just simpler: since every LOD evaluates the same seeded field at the
+    // same world positions (just truncated to a different octave count), a coarser chunk and a
+    // finer chunk nested inside its footprint agree exactly at the frequencies they share, instead
+    // of the finer level being a resample-plus-independent-noise pass that only approximately
+    // matched its coarser base (this session's earlier scheme, which is what motivated this one).
+    auto generate(world_chunk_lod new_lod, std::uint32_t seed, glm::vec3 origin = glm::vec3{0.0f}) -> void;
 };

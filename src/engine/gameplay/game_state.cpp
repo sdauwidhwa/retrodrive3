@@ -1,6 +1,5 @@
 #include "engine/gameplay/client_state.hpp"
 #include "engine/gameplay/game_state.hpp"
-#include "engine/graphics/cpu/mesh.hpp"
 #include "engine/graphics/graphics_asset_manager.hpp"
 #include "engine/graphics/renderer.hpp"
 #include "engine/perf/zone_marker.hpp"
@@ -10,82 +9,71 @@
 
 #include <cmath>
 #include <cstdint>
+#include <optional>
 
 #include <glm/ext/vector_float3.hpp>
 #include <glm/ext/vector_float4.hpp>
 
 namespace {
 
-// Shrinks each debug box slightly relative to its slot's true extent, so adjacent tiles show a
-// visible gap instead of looking like one continuous solid surface — the whole point is to see
-// the grid's tiling/LOD structure at a glance, see terrain_slot's "TEMPORARILY UNWIRED" comment.
-constexpr float k_debug_box_inset{0.85f};
-
 auto terrain_slot_origin(world_chunk_coord coord, world_chunk_lod lod) noexcept -> glm::vec3 {
-    return glm::vec3{static_cast<float>(coord.x), 0.0f, static_cast<float>(coord.z)} * world_chunk_lod_extent(lod);
+    return glm::vec3{static_cast<float>(coord.x), static_cast<float>(coord.y), static_cast<float>(coord.z)} *
+           world_chunk_lod_extent(lod);
 }
 
-// Positions/scales `slot`'s box to its current (coord, lod) bounds and gives it a color-by-LOD
-// material. `lod` is fixed for a slot's whole lifetime (see terrain_slot's comment — it's just
-// "the Nth tile of level lod"), so the render_primary is only ever created once, the first time a
-// slot is used; every later call is just a transform update, no GPU work at all.
-auto update_terrain_debug_box(game_state& state, render_scene& scene, terrain_slot& slot, world_chunk_lod lod) -> void {
+// Which grid tile the camera currently stands in, at `lod`'s extent — the terrain grid is always
+// reassigned to center on this every frame (see render_tick), so the grid follows the camera in
+// all 3 axes rather than sitting fixed at the world origin or tiling only a horizontal plane.
+auto terrain_grid_center_coord(glm::vec3 camera_position, world_chunk_lod lod) noexcept -> world_chunk_coord {
+    const float extent = world_chunk_lod_extent(lod);
+    return {
+        .x = static_cast<std::int32_t>(std::floor(camera_position.x / extent)),
+        .y = static_cast<std::int32_t>(std::floor(camera_position.y / extent)),
+        .z = static_cast<std::int32_t>(std::floor(camera_position.z / extent)),
+    };
+}
+
+// Swaps `slot`'s render_primary for the mesh/material a stream just finished uploading. No
+// transform needed: extract_surface_nets_mesh's vertices are already absolute world positions
+// (baked in from the source chunk's world_origin), unlike the fixed-size debug boxes this replaced
+// — a terrain slot's game_object stays at the identity transform for its whole lifetime.
+auto apply_terrain_upload(game_state& state, render_scene& scene, terrain_slot& slot, const world_chunk_stream::completed_upload& upload)
+    -> void {
     game_object* p_object = state.object_registry.get(slot.object);
     if (!p_object) {
         slot.object = state.object_registry.create();
         p_object     = state.object_registry.get(slot.object);
     }
 
-    if (!p_object->render_primary) {
-        rendered_object_primary object;
-        object.simple_mesh.mesh           = state.terrain_debug_box_mesh;
-        object.simple_mesh.mesh_state     = render_asset_state::ready;
-        object.simple_pbr.material.handle = state.terrain_debug_box_materials[static_cast<std::size_t>(lod)];
-        object.simple_pbr.material.state  = render_asset_state::ready;
-        p_object->render_primary          = scene.create_primary(object);
-    }
+    if (p_object->render_primary)
+        scene.destroy(p_object->render_primary);
 
-    const float extent = world_chunk_lod_extent(lod);
-
-    // teleport, not continuous: a slot's coord can jump to a totally different tile from one frame
-    // to the next (the camera crossing a grid boundary) and should snap straight there —
-    // continuous would make sync_render_transforms visibly slide the box in from its previous,
-    // unrelated position.
-    state.object_registry.set_local_transform(
-        slot.object,
-        transform{
-            .translation = terrain_slot_origin(slot.coord, lod) + glm::vec3{extent * 0.5f},
-            .scale       = glm::vec3{extent * k_debug_box_inset},
-        },
-        transform_change_kind::teleport);
+    rendered_object_primary object;
+    object.simple_mesh.mesh           = upload.mesh;
+    object.simple_mesh.mesh_state     = render_asset_state::ready;
+    object.simple_pbr.material.handle = state.terrain_material;
+    object.simple_pbr.material.state  = render_asset_state::ready;
+    p_object->render_primary          = scene.create_primary(object);
 }
 
-// Which grid tile the camera currently stands in, at `lod`'s extent — the terrain grid is always
-// reassigned to center on this every frame (see render_tick), so the grid follows the camera
-// rather than sitting fixed at the world origin.
-auto terrain_grid_center_coord(glm::vec3 camera_position, world_chunk_lod lod) noexcept -> world_chunk_coord {
-    const float extent = world_chunk_lod_extent(lod);
-    return {
-        .x = static_cast<std::int32_t>(std::floor(camera_position.x / extent)),
-        .z = static_cast<std::int32_t>(std::floor(camera_position.z / extent)),
-    };
-}
+// poll() itself is now cheap (see world_chunk_stream's own comment — extraction moved off the main
+// thread; poll() only does the GPU upload, measured at under ~1ms). This cap now guards a much
+// smaller residual cost, but is kept for the same reason: pool workers finish chunks in bursts
+// (e.g. every tile right after a grid recenter), and even a cheap per-slot cost adds up across all
+// of k_terrain_grid_tile_count slots if every completed one gets applied the instant it's ready
+// rather than spread across a few frames.
+constexpr int k_max_terrain_uploads_per_frame{4};
 
 } // namespace
 
 auto initialize_game_state(game_state& state, renderer& engine) -> void {
-    // Uploads the shared debug-box mesh/materials (see game_state.hpp's terrain_debug_box_*
-    // comment) — terrain_slots' coordinates themselves are assigned fresh every frame by
-    // render_tick, centered on the camera, so there's no per-slot one-time setup needed here.
+    // Neutral white + fully dielectric/rough: the real per-material (or per-LOD debug) look comes
+    // from world_chunk_mesh.cpp's per-vertex color, which the shader multiplies into base_color —
+    // a tinted factor here would double-tint on top of that instead of just scaling
+    // roughness/metallic. See game_state.hpp's terrain_material comment for why this is uploaded
+    // exactly once here rather than per chunk.
     graphics_asset_manager assets(engine);
-    state.terrain_debug_box_mesh = assets.upload_mesh(cpu_mesh::make_box_frame(1.0f, 0.06f));
-
-    state.terrain_debug_box_materials[static_cast<std::size_t>(world_chunk_lod::lod0)] =
-        assets.upload_solid_material({0.2f, 0.9f, 0.2f, 1.0f}, 0.0f, 0.9f);
-    state.terrain_debug_box_materials[static_cast<std::size_t>(world_chunk_lod::lod1)] =
-        assets.upload_solid_material({0.9f, 0.9f, 0.2f, 1.0f}, 0.0f, 0.9f);
-    state.terrain_debug_box_materials[static_cast<std::size_t>(world_chunk_lod::lod2)] =
-        assets.upload_solid_material({0.9f, 0.2f, 0.2f, 1.0f}, 0.0f, 0.9f);
+    state.terrain_material = assets.upload_solid_material({1.0f, 1.0f, 1.0f, 1.0f}, 0.0f, 0.9f);
 }
 
 auto gameplay_tick(game_state& state, float) -> void {
@@ -104,25 +92,55 @@ auto render_tick(game_state&         state,
                  const client_state& client,
                  render_scene&       scene,
                  renderer&           engine,
+                 thread_pool&        pool,
                  rendered_window&    window,
                  float               alpha,
                  const dom_tree&     ui_tree,
                  const dom_render&   ui_renderer) -> void {
     perf_zone_cpu zone("render_tick");
 
+    // A debug-color toggle flip needs already-displayed slots recolored, not just whichever slot
+    // happens to regenerate next — see world_chunk_stream::recolor's own comment. recolor() itself
+    // is cheap now (it only submits a background re-extraction, see its own comment), so unlike
+    // poll()'s upload budget below, every slot gets a recolor() call the same frame the toggle
+    // flips — recolor()'s own dedup means later frames' calls are free once a slot's result is
+    // either in flight or already published, so it's safe to mark this "applied" right away rather
+    // than tracking whether every slot was actually reached.
+    const bool wz_color_mode_changed = client.wz_debug_color_by_lod != state.terrain_color_by_lod_applied;
+    state.terrain_color_by_lod_applied = client.wz_debug_color_by_lod;
+    int uploads_this_frame             = 0;
+
     // All 3 LOD levels render simultaneously, each independently recentered on the camera at its
     // own extent (see k_terrain_grid_radius's comment in game_state.hpp for why they nest rather
-    // than tile a shared area) — there's no single "current" level to pick anymore.
+    // than tile a shared volume) — there's no single "current" level to pick anymore. Full 3D grid
+    // (dx/dy/dz), not just a horizontal plane — see world_chunk_coord's own comment.
     for (std::size_t lod_index = 0; lod_index < k_terrain_lod_count; ++lod_index) {
         const auto             lod    = static_cast<world_chunk_lod>(lod_index);
         const world_chunk_coord center = terrain_grid_center_coord(client.camera.position, lod);
 
         std::size_t index = 0;
         for (std::int32_t dz = -k_terrain_grid_radius; dz <= k_terrain_grid_radius; ++dz) {
-            for (std::int32_t dx = -k_terrain_grid_radius; dx <= k_terrain_grid_radius; ++dx) {
-                terrain_slot& slot = state.terrain_slots[lod_index][index++];
-                slot.coord          = {.x = center.x + dx, .z = center.z + dz};
-                update_terrain_debug_box(state, scene, slot, lod);
+            for (std::int32_t dy = -k_terrain_grid_radius; dy <= k_terrain_grid_radius; ++dy) {
+                for (std::int32_t dx = -k_terrain_grid_radius; dx <= k_terrain_grid_radius; ++dx) {
+                    terrain_slot& slot = state.terrain_slots[lod_index][index++];
+                    slot.coord          = {.x = center.x + dx, .y = center.y + dy, .z = center.z + dz};
+                    // Always requested, regardless of this frame's upload budget — request() itself
+                    // is cheap (a no-op once a slot already targets this coord/lod) and generation
+                    // needs to be kept moving on the pool even while the main thread is throttling
+                    // how fast it *consumes* finished results.
+                    slot.stream.request(pool, lod, terrain_slot_origin(slot.coord, lod), client.wz_debug_color_by_lod);
+
+                    if (wz_color_mode_changed)
+                        slot.stream.recolor(pool, client.wz_debug_color_by_lod);
+
+                    if (uploads_this_frame >= k_max_terrain_uploads_per_frame)
+                        continue; // budget spent — this slot's poll() waits for a later frame
+
+                    if (std::optional<world_chunk_stream::completed_upload> upload = slot.stream.poll(engine)) {
+                        apply_terrain_upload(state, scene, slot, *upload);
+                        ++uploads_this_frame;
+                    }
+                }
             }
         }
     }

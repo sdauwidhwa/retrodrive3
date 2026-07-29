@@ -19,11 +19,11 @@
 // world_gen_density on load (world_chunk::at()), so storing it separately would just be a second
 // copy that could drift out of sync.
 
-// Creates a brand-new saved-game directory: a freshly generated world_chunk (see world_gen.hpp;
-// generated at lod2 first, then lod1 from it, matching the coarse-to-fine chain world_chunk::
-// generate documents) written out via save_world_chunk at lod1 — today's default single-chunk
-// scale. Always overwrites whatever chunk file already exists at save_dir — there's no save-slot
-// picker yet, so "create a new saved game here" means "start over," not "refuse if present."
+// Creates a brand-new saved-game directory: a freshly generated world_chunk (see world_gen.hpp —
+// generated directly at lod1, no coarser dependency, see world_chunk::generate's own comment)
+// written out via save_world_chunk — today's default single-chunk scale. Always overwrites
+// whatever chunk file already exists at save_dir — there's no save-slot picker yet, so "create a
+// new saved game here" means "start over," not "refuse if present."
 auto create_saved_game(const std::filesystem::path& save_dir) -> void;
 
 // The one call site where loading overwrites in-memory state in place — out_chunk is never a

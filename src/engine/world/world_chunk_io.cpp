@@ -1,5 +1,6 @@
 #include "engine/world/world_chunk_io.hpp"
 #include "engine/exception.hpp"
+#include "engine/world/world_gen.hpp"
 
 #include <array>
 #include <cstdint>
@@ -91,11 +92,7 @@ auto load_world_chunk(const std::filesystem::path& save_dir, world_chunk& out_ch
 }
 
 auto create_saved_game(const std::filesystem::path& save_dir) -> void {
-    world_chunk lod2_chunk;
-    lod2_chunk.generate(world_chunk_lod::lod2, nullptr, 1);
-
-    world_chunk lod1_chunk;
-    lod1_chunk.generate(world_chunk_lod::lod1, &lod2_chunk, 2);
-
-    save_world_chunk(save_dir, lod1_chunk);
+    world_chunk chunk;
+    chunk.generate(world_chunk_lod::lod1, k_world_seed);
+    save_world_chunk(save_dir, chunk);
 }

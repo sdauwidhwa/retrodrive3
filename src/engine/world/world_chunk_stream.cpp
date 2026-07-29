@@ -1,24 +1,20 @@
 #include "engine/world/world_chunk_stream.hpp"
+#include "engine/core/thread_pool.hpp"
 #include "engine/graphics/graphics_asset_manager.hpp"
+#include "engine/perf/zone_marker.hpp"
 #include "engine/world/world_chunk_mesh.hpp"
+#include "engine/world/world_gen.hpp"
 
-world_chunk_stream::world_chunk_stream()
-    : m_worker([this](std::stop_token stop_token) { worker_loop(stop_token); }) {}
-
-world_chunk_stream::~world_chunk_stream() {
-    m_worker.request_stop();
-    m_cv.notify_all();
-    // ~std::jthread joins automatically once worker_loop observes the stop request.
-}
-
-auto world_chunk_stream::request(world_chunk_lod lod, glm::vec3 world_origin) -> async_upload_ticket {
+auto world_chunk_stream::request(thread_pool& pool, world_chunk_lod lod, glm::vec3 world_origin, bool color_by_lod) -> async_upload_ticket {
     std::lock_guard lock(m_mutex);
     const target     requested{.lod = lod, .world_origin = world_origin};
     if (m_desired != requested) {
-        m_desired       = requested;
-        m_latest_ticket = m_next_ticket++;
-        m_latest_state  = render_asset_state::queued;
-        m_cv.notify_one();
+        m_desired                = requested;
+        m_requested_color_by_lod = color_by_lod;
+        m_latest_ticket          = m_next_ticket++;
+        m_latest_state           = render_asset_state::queued;
+        const std::uint64_t ticket = m_latest_ticket;
+        pool.submit([this, requested, ticket, color_by_lod] { generate_task(requested, ticket, color_by_lod); });
     }
     return async_upload_ticket{m_latest_ticket};
 }
@@ -30,90 +26,103 @@ auto world_chunk_stream::ticket_state(async_upload_ticket ticket) const noexcept
     return m_latest_state;
 }
 
-auto world_chunk_stream::worker_loop(std::stop_token stop_token) -> void {
-    while (true) {
-        target target_value{};
-        {
-            std::unique_lock lock(m_mutex);
-            const bool wz_woke_for_work =
-                m_cv.wait(lock, stop_token, [this] { return m_desired.has_value() && m_desired != m_last_started; });
-            if (!wz_woke_for_work)
-                return; // stop requested (and no distinct new work waiting)
-            target_value   = *m_desired;
-            m_last_started = target_value;
-        }
+auto world_chunk_stream::generate_task(target requested, std::uint64_t ticket, bool color_by_lod) -> void {
+    // Every LOD is generated directly, in one call, with no coarser-level dependency — see
+    // world_chunk::generate's own comment for why that's not just simpler but what actually makes
+    // different LODs agree at their shared boundaries.
+    world_chunk result;
+    {
+        perf_zone_cpu zone("world_chunk::generate");
+        result.generate(requested.lod, k_world_seed, requested.world_origin);
+    }
 
-        // Coarse-to-fine chain: lod2 is always generated first (cheapest, no dependency), lod1
-        // samples it plus one more noise octave, lod0 samples lod1 the same way — see
-        // world_chunk::generate's own comment. Intermediate coarser levels are local temporaries;
-        // nothing caches them between requests (generating one level is cheap enough that the
-        // lifetime bookkeeping a cache would need isn't worth it yet). All 3 share the same
-        // world_origin — only the sampling resolution changes along the chain.
-        world_chunk lod2_chunk;
-        lod2_chunk.generate(world_chunk_lod::lod2, nullptr, 1, target_value.world_origin);
+    // Extraction happens here too, off the main thread — see this class's own header comment for
+    // why (measured as the dominant cost, not the GPU upload poll() still does).
+    cpu_mesh mesh;
+    {
+        perf_zone_cpu zone("extract_surface_nets_mesh");
+        mesh = extract_surface_nets_mesh(result, color_by_lod);
+    }
 
-        world_chunk result;
-        if (target_value.lod == world_chunk_lod::lod2) {
-            result = std::move(lod2_chunk);
-        } else {
-            world_chunk lod1_chunk;
-            lod1_chunk.generate(world_chunk_lod::lod1, &lod2_chunk, 2, target_value.world_origin);
-            if (target_value.lod == world_chunk_lod::lod1)
-                result = std::move(lod1_chunk);
-            else
-                result.generate(world_chunk_lod::lod0, &lod1_chunk, 3, target_value.world_origin);
-        }
-
-        {
-            std::lock_guard lock(m_mutex);
-            // A newer request may have superseded target_value while this was generating — drop
-            // this result in that case, the next loop iteration picks up the new target instead.
-            if (m_desired == target_value) {
-                m_completed_chunk  = std::move(result);
-                m_completed_ticket = m_latest_ticket;
-            }
-        }
+    std::lock_guard lock(m_mutex);
+    // A newer request() may have overwritten m_desired while this was running — drop this result
+    // in that case, whichever task is working on the current target will publish instead.
+    if (m_desired == requested) {
+        m_last_chunk       = std::move(result);
+        m_completed_mesh   = std::move(mesh);
+        m_completed_lod    = requested.lod;
+        m_completed_ticket = ticket;
     }
 }
 
-auto world_chunk_stream::poll(renderer& engine, bool color_by_lod) -> std::optional<completed_upload> {
-    std::optional<world_chunk> finished_chunk;
-    std::uint64_t              finished_ticket = 0;
+auto world_chunk_stream::recolor(thread_pool& pool, bool color_by_lod) -> void {
+    std::lock_guard lock(m_mutex);
+    if (!m_last_chunk || !m_desired || m_requested_color_by_lod == color_by_lod)
+        return; // nothing to recolor, or this coloring is already in flight/published
+    m_requested_color_by_lod = color_by_lod;
+    const target         expected = *m_desired;
+    const std::uint64_t   ticket   = m_latest_ticket;
+    pool.submit([this, expected, ticket, color_by_lod] { recolor_task(expected, ticket, color_by_lod); });
+}
+
+auto world_chunk_stream::recolor_task(target expected, std::uint64_t ticket, bool color_by_lod) -> void {
+    std::optional<world_chunk> chunk_copy;
     {
         std::lock_guard lock(m_mutex);
-        if (!m_completed_chunk)
+        if (m_desired != expected || !m_last_chunk)
+            return; // superseded by a newer request(), or nothing left to recolor
+        chunk_copy = m_last_chunk; // world_chunk is copyable (plain data), unlike world_chunk_stream itself
+    }
+
+    cpu_mesh mesh;
+    {
+        perf_zone_cpu zone("extract_surface_nets_mesh");
+        mesh = extract_surface_nets_mesh(*chunk_copy, color_by_lod);
+    }
+
+    std::lock_guard lock(m_mutex);
+    if (m_desired == expected) {
+        m_completed_mesh   = std::move(mesh);
+        m_completed_lod    = chunk_copy->lod;
+        m_completed_ticket = ticket;
+    }
+}
+
+auto world_chunk_stream::poll(renderer& engine) -> std::optional<completed_upload> {
+    std::optional<cpu_mesh> finished_mesh;
+    std::uint64_t            finished_ticket = 0;
+    world_chunk_lod           finished_lod{};
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_completed_mesh)
             return std::nullopt;
-        finished_chunk  = std::move(m_completed_chunk);
+        finished_mesh   = std::move(m_completed_mesh);
         finished_ticket = m_completed_ticket;
-        m_completed_chunk.reset();
+        finished_lod    = m_completed_lod;
+        m_completed_mesh.reset();
         if (finished_ticket == m_latest_ticket)
             m_latest_state = render_asset_state::uploading;
     }
     if (finished_ticket != m_latest_ticket)
         return std::nullopt; // superseded again since the worker published it — drop it
 
-    const world_chunk_lod finished_lod = finished_chunk->lod;
-    const cpu_mesh         terrain_mesh = extract_surface_nets_mesh(*finished_chunk, color_by_lod);
-
-    {
-        std::lock_guard lock(m_mutex);
-        m_last_chunk = std::move(finished_chunk);
-    }
-
-    if (terrain_mesh.vertices().vertex_count() == 0) {
+    if (finished_mesh->vertices().vertex_count() == 0) {
         std::lock_guard lock(m_mutex);
         if (finished_ticket == m_latest_ticket)
             m_latest_state = render_asset_state::ready; // ready, just nothing to show — a valid outcome for an all-air/all-solid chunk
         return std::nullopt;
     }
 
-    // Neutral white + fully dielectric/rough: the real per-material (or per-LOD debug) look comes
-    // from world_chunk_mesh.cpp's per-vertex color, which the shader multiplies into base_color —
-    // a tinted factor here would double-tint on top of that instead of just scaling
-    // roughness/metallic.
-    graphics_asset_manager      assets(engine);
-    const handle_mesh_asset           mesh_handle     = assets.upload_mesh(terrain_mesh);
-    const handle_primary_pbr_material material_handle = assets.upload_solid_material({1.0f, 1.0f, 1.0f, 1.0f}, 0.0f, 0.9f);
+    // No material upload here — see completed_upload's own comment for why that's the caller's
+    // job, once, rather than this class re-uploading an identical one per chunk. This is now the
+    // only GPU-touching (and therefore main-thread-only) work poll() does — extraction already
+    // happened on a pool worker.
+    handle_mesh_asset mesh_handle;
+    {
+        perf_zone_cpu           zone("upload_terrain_mesh");
+        graphics_asset_manager assets(engine);
+        mesh_handle = assets.upload_mesh(*finished_mesh);
+    }
 
     {
         std::lock_guard lock(m_mutex);
@@ -121,26 +130,5 @@ auto world_chunk_stream::poll(renderer& engine, bool color_by_lod) -> std::optio
             m_latest_state = render_asset_state::ready;
     }
 
-    return completed_upload{.mesh = mesh_handle, .material = material_handle, .lod = finished_lod};
-}
-
-auto world_chunk_stream::recolor(renderer& engine, bool color_by_lod) -> std::optional<completed_upload> {
-    std::optional<world_chunk> chunk_copy;
-    {
-        std::lock_guard lock(m_mutex);
-        if (!m_last_chunk)
-            return std::nullopt;
-        chunk_copy = m_last_chunk; // world_chunk is copyable (plain data), unlike world_chunk_stream itself
-    }
-
-    const world_chunk_lod chunk_lod    = chunk_copy->lod;
-    const cpu_mesh          terrain_mesh = extract_surface_nets_mesh(*chunk_copy, color_by_lod);
-    if (terrain_mesh.vertices().vertex_count() == 0)
-        return std::nullopt;
-
-    graphics_asset_manager      assets(engine);
-    const handle_mesh_asset           mesh_handle     = assets.upload_mesh(terrain_mesh);
-    const handle_primary_pbr_material material_handle = assets.upload_solid_material({1.0f, 1.0f, 1.0f, 1.0f}, 0.0f, 0.9f);
-
-    return completed_upload{.mesh = mesh_handle, .material = material_handle, .lod = chunk_lod};
+    return completed_upload{.mesh = mesh_handle, .lod = finished_lod};
 }
