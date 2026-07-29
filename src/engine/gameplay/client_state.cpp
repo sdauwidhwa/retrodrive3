@@ -33,10 +33,13 @@ auto forward_from_yaw_pitch(float yaw, float pitch) noexcept -> glm::vec3 {
 } // namespace
 
 auto initialize_client_state(client_state& client, const game_state& state) -> void {
-    // Chunk-local grid coordinates map 1:1 to world units (k_world_chunk_voxel_size) with the
-    // chunk's own origin at the world origin — see world_chunk.hpp. Look at the chunk's geometric
-    // center from outside it, far enough back to see the whole thing at the default FOV.
-    const float chunk_extent = static_cast<float>(k_world_chunk_size) * k_world_chunk_voxel_size;
+    // The terrain grid (game_state::terrain_slots) dynamically recenters on wherever the camera
+    // is, every frame (see game_state.cpp's render_tick/terrain_grid_center_coord) — there's no
+    // fixed grid position to "frame" here the way there was before that existed, so this is just a
+    // reasonable, arbitrary starting viewpoint. All 3 LOD levels always render at once now (see
+    // k_terrain_grid_radius's comment), so unlike before there's no altitude band this needs to
+    // land in — any starting position works, this one's just framed to view the lod1 grid nicely.
+    const float chunk_extent = world_chunk_lod_extent(world_chunk_lod::lod1);
     const glm::vec3 chunk_center{chunk_extent * 0.5f, chunk_extent * 0.5f, chunk_extent * 0.5f};
 
     client.camera.position = chunk_center + glm::vec3{0.0f, 0.0f, chunk_extent * 1.6f};
@@ -53,6 +56,12 @@ auto initialize_client_state(client_state& client, const game_state& state) -> v
 }
 
 auto update_client_camera(client_state& client, const game_state& state, const input_state& input, float dt) -> void {
+    // Independent of the free_fly gate below — a debug visualization preference, not navigation,
+    // so it should still work even if a future camera_mode::fixed locks movement out (a cutscene,
+    // piloting a ship, ...).
+    if (input.wz_key_pressed(GLFW_KEY_L))
+        client.wz_debug_color_by_lod = !client.wz_debug_color_by_lod;
+
     const glm::vec2 mouse_position = input.mouse_position();
     const glm::vec2 mouse_delta    = mouse_position - client.previous_mouse_position;
     client.previous_mouse_position = mouse_position;

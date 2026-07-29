@@ -600,6 +600,11 @@ public:
     // color/joint/weight) with per-face or per-seam-column vertices duplicated rather than
     // shared, so every vertex gets its own correct normal/UV/tangent — implemented in mesh.cpp.
     static auto make_cube(float size_x, float size_y, float size_z, std::uint32_t face_subdivision) -> cpu_mesh;
+    // A hollow wireframe-style cage: just the cube's 12 edges, each a thin solid bar of the given
+    // thickness (same units as size) — unlike make_cube, this leaves the faces open so the inside
+    // (and whatever's nested inside it) stays visible from outside. Still ordinary triangles under
+    // pipeline_primary, not a line-list draw — see mesh.cpp for why that's the deliberate choice.
+    static auto make_box_frame(float size, float bar_thickness) -> cpu_mesh;
     static auto make_cylinder(float radius, float length, std::uint32_t circular_subdivision, std::uint32_t radial_subdivision)
         -> cpu_mesh;
     static auto make_sphere_latlong(float radius, std::uint32_t subdivision) -> cpu_mesh;

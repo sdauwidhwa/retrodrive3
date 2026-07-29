@@ -93,9 +93,7 @@ auto resolve_launch_mode(const launch_options& options) -> launch_mode {
 enum class menu_action : std::uint8_t { none, new_game, load_game, multiplayer };
 
 // Menu-mode's counterpart to render_tick: submits the UI tree and an otherwise-empty render_scene
-// (no 3D camera math — there's nothing to project in 3D while on the menu). This is the same
-// no-primary/no-simple-objects path today's smoke test already exercises for its first frames,
-// before any cylinder has spawned.
+// (no 3D camera math — there's nothing to project in 3D while on the menu).
 auto render_menu_frame(renderer& engine, render_scene& scene, const dom_tree& ui_tree, const dom_render& ui_renderer) -> void {
     ui_renderer.submit(ui_tree, ui_tree.root(), engine.begin_frame_uploads(), scene);
     const render_submit_desc submit{.p_scene = &scene};
@@ -377,7 +375,7 @@ void application::run() {
     if (mode == launch_mode::load_game) {
         state.emplace();
         initialize_game_state(*state, engine);
-        load_game(*options.load_game_path, *state, engine, scene);
+        load_game(*options.load_game_path, *state);
         client.emplace();
         initialize_client_state(*client, *state);
         mode_state = app_mode::in_game;
@@ -420,9 +418,9 @@ void application::run() {
 
                     const std::filesystem::path save_path = resolve_save_slot_path(paths, k_default_save_slot);
                     if (wz_new_game)
-                        create_new_game(save_path, *state, engine, scene);
+                        create_new_game(save_path, *state);
                     else
-                        load_game(save_path, *state, engine, scene);
+                        load_game(save_path, *state);
 
                     client.emplace();
                     initialize_client_state(*client, *state);
@@ -449,7 +447,7 @@ void application::run() {
             render_menu_frame(engine, scene, active_tree, ui_renderer);
         } else {
             while (accumulator >= smoke_fixed_dt) {
-                gameplay_tick(*state, scene, smoke_fixed_dt);
+                gameplay_tick(*state, smoke_fixed_dt);
                 accumulator -= smoke_fixed_dt;
             }
 

@@ -15,11 +15,61 @@
 
 namespace {
 
-// One less than the sample grid per axis — a cell is defined by 8 samples at (x,y,z)..(x+1,y+1,z+1).
-constexpr std::uint32_t k_cells_per_axis{k_world_chunk_size - 1};
+// Equal to the *tiling* resolution now that storage carries a 1-sample halo beyond it
+// (k_world_chunk_sample_resolution = k_world_chunk_grid_resolution + 1) — a cell is defined by 8
+// samples at (x,y,z)..(x+1,y+1,z+1), and with the halo sample present, the fencepost math works
+// out to exactly k_world_chunk_grid_resolution cells (was resolution-1 before the halo existed,
+// when the last cell-width strip at every chunk boundary had no far corner to mesh with at all).
+constexpr std::uint32_t k_cells_per_axis{k_world_chunk_grid_resolution};
 
 auto is_solid(float density) noexcept -> bool {
-    return density >= 0.0f;
+    return density >= k_world_chunk_isosurface_threshold;
+}
+
+auto material_color(terrain_material material) noexcept -> glm::vec4 {
+    switch (material) {
+    case terrain_material::dirt:
+        return {0.42f, 0.30f, 0.18f, 1.0f};
+    case terrain_material::stone:
+        return {0.50f, 0.50f, 0.52f, 1.0f};
+    case terrain_material::ice:
+        return {0.75f, 0.88f, 0.95f, 1.0f};
+    case terrain_material::none:
+        break;
+    }
+    return {1.0f, 1.0f, 1.0f, 1.0f};
+}
+
+// Debug visualization only (extract_surface_nets_mesh's color_by_lod) — clearly distinct, not
+// meant to look like real terrain: lod0 (finest) green, lod1 yellow, lod2 (coarsest) red.
+auto lod_debug_color(world_chunk_lod lod) noexcept -> glm::vec4 {
+    switch (lod) {
+    case world_chunk_lod::lod0:
+        return {0.2f, 0.9f, 0.2f, 1.0f};
+    case world_chunk_lod::lod1:
+        return {0.9f, 0.9f, 0.2f, 1.0f};
+    case world_chunk_lod::lod2:
+        return {0.9f, 0.2f, 0.2f, 1.0f};
+    }
+    return {1.0f, 1.0f, 1.0f, 1.0f};
+}
+
+// Majority vote among a cell's *solid* corners only — material is categorical, unlike density, so
+// it's never interpolated. Ties favor the lower enum value (deterministic, not meaningful beyond
+// that); `none` never wins since a solid corner is never assigned it (world_chunk::generate).
+auto majority_material(const std::array<terrain_material, 8>& corner_material, const std::array<bool, 8>& corner_solid) noexcept
+    -> terrain_material {
+    std::array<int, 4> counts{}; // indexed by terrain_material's underlying value
+    for (std::size_t i = 0; i < 8; ++i) {
+        if (corner_solid[i])
+            ++counts[static_cast<std::size_t>(corner_material[i])];
+    }
+    std::size_t best = 1; // skip `none` (index 0) — never a legitimate winner
+    for (std::size_t i = 2; i < counts.size(); ++i) {
+        if (counts[i] > counts[best])
+            best = i;
+    }
+    return static_cast<terrain_material>(best);
 }
 
 auto cell_index(std::uint32_t cx, std::uint32_t cy, std::uint32_t cz) noexcept -> std::size_t {
@@ -27,20 +77,20 @@ auto cell_index(std::uint32_t cx, std::uint32_t cy, std::uint32_t cz) noexcept -
 }
 
 // Central-difference gradient at a grid sample, one-sided at chunk boundaries. Density increases
-// toward the interior (world_chunk::fill_default's convention: positive = solid), so the outward
-// surface normal is -normalize(gradient), computed by the caller.
+// toward the interior (world_gen.hpp's convention: positive contribution = more solid), so the
+// outward surface normal is -normalize(gradient), computed by the caller.
 auto density_gradient(const world_chunk& chunk, std::uint32_t x, std::uint32_t y, std::uint32_t z) noexcept -> glm::vec3 {
     const auto sample = [&chunk](std::uint32_t sx, std::uint32_t sy, std::uint32_t sz) { return chunk.at(sx, sy, sz); };
 
-    const float dx = (x == 0)                        ? sample(x + 1, y, z) - sample(x, y, z)
-                    : (x == k_world_chunk_size - 1)   ? sample(x, y, z) - sample(x - 1, y, z)
-                                                       : 0.5f * (sample(x + 1, y, z) - sample(x - 1, y, z));
-    const float dy = (y == 0)                        ? sample(x, y + 1, z) - sample(x, y, z)
-                    : (y == k_world_chunk_size - 1)   ? sample(x, y, z) - sample(x, y - 1, z)
-                                                       : 0.5f * (sample(x, y + 1, z) - sample(x, y - 1, z));
-    const float dz = (z == 0)                        ? sample(x, y, z + 1) - sample(x, y, z)
-                    : (z == k_world_chunk_size - 1)   ? sample(x, y, z) - sample(x, y, z - 1)
-                                                       : 0.5f * (sample(x, y, z + 1) - sample(x, y, z - 1));
+    const float dx = (x == 0)                               ? sample(x + 1, y, z) - sample(x, y, z)
+                    : (x == k_world_chunk_sample_resolution - 1) ? sample(x, y, z) - sample(x - 1, y, z)
+                                                              : 0.5f * (sample(x + 1, y, z) - sample(x - 1, y, z));
+    const float dy = (y == 0)                               ? sample(x, y + 1, z) - sample(x, y, z)
+                    : (y == k_world_chunk_sample_resolution - 1) ? sample(x, y, z) - sample(x, y - 1, z)
+                                                              : 0.5f * (sample(x, y + 1, z) - sample(x, y - 1, z));
+    const float dz = (z == 0)                               ? sample(x, y, z + 1) - sample(x, y, z)
+                    : (z == k_world_chunk_sample_resolution - 1) ? sample(x, y, z) - sample(x, y, z - 1)
+                                                              : 0.5f * (sample(x, y, z + 1) - sample(x, y, z - 1));
     return {dx, dy, dz};
 }
 
@@ -53,9 +103,10 @@ auto arbitrary_tangent(const glm::vec3& normal) noexcept -> glm::vec4 {
 
 struct surface_nets_builder {
     const world_chunk&         chunk;
-    float                       voxel_size;
+    bool                        color_by_lod;
     std::vector<glm::vec3>     positions;
     std::vector<glm::vec3>     normals;
+    std::vector<glm::vec4>     colors;
     std::vector<std::uint32_t> indices;
     // Per-cell vertex index, or -1 where the cell has no surface crossing — sized once, filled by
     // build_vertices(), read by build_faces().
@@ -69,18 +120,22 @@ struct surface_nets_builder {
         for (std::uint32_t cz = 0; cz < k_cells_per_axis; ++cz) {
             for (std::uint32_t cy = 0; cy < k_cells_per_axis; ++cy) {
                 for (std::uint32_t cx = 0; cx < k_cells_per_axis; ++cx) {
-                    std::array<float, 8> corner_density{};
+                    std::array<float, 8>           corner_density{};
+                    std::array<terrain_material, 8> corner_material{};
+                    std::array<bool, 8>              corner_solid{};
                     for (std::uint32_t bit = 0; bit < 8; ++bit) {
                         const std::uint32_t dx = bit & 1u;
                         const std::uint32_t dy = (bit >> 1u) & 1u;
                         const std::uint32_t dz = (bit >> 2u) & 1u;
-                        corner_density[bit]    = chunk.at(cx + dx, cy + dy, cz + dz);
+                        corner_density[bit]     = chunk.at(cx + dx, cy + dy, cz + dz);
+                        corner_material[bit]    = chunk.material_at(cx + dx, cy + dy, cz + dz);
+                        corner_solid[bit]       = is_solid(corner_density[bit]);
                     }
 
                     bool wz_any_solid = false;
                     bool wz_any_air   = false;
-                    for (const float d : corner_density) {
-                        if (is_solid(d))
+                    for (const bool solid : corner_solid) {
+                        if (solid)
                             wz_any_solid = true;
                         else
                             wz_any_air = true;
@@ -102,18 +157,22 @@ struct surface_nets_builder {
 
                         const glm::vec3 offset_a{static_cast<float>(a & 1u), static_cast<float>((a >> 1u) & 1u), static_cast<float>((a >> 2u) & 1u)};
                         const glm::vec3 offset_b{static_cast<float>(b & 1u), static_cast<float>((b >> 1u) & 1u), static_cast<float>((b >> 2u) & 1u)};
-                        const float     t = da / (da - db);
+                        const float     t = (da - k_world_chunk_isosurface_threshold) / (da - db);
                         crossing_sum += offset_a + t * (offset_b - offset_a);
                         ++crossing_count;
                     }
 
                     const glm::vec3 local_position = crossing_sum / static_cast<float>(crossing_count);
                     const glm::vec3 cell_origin{static_cast<float>(cx), static_cast<float>(cy), static_cast<float>(cz)};
-                    const glm::vec3 world_position = (cell_origin + local_position) * voxel_size;
+                    // chunk.world_origin here is what actually spreads tiled chunks apart in the
+                    // render — without it every chunk's mesh comes out in chunk-local (0..extent)
+                    // coordinates regardless of which world region it was generated for, so all of
+                    // them render stacked on top of each other at the same spot instead of tiled.
+                    const glm::vec3 world_position = chunk.world_origin + (cell_origin + local_position) * chunk.voxel_size();
 
                     // Gradient sampled at the nearest grid corner to the computed vertex, not a
-                    // full trilinear resample — cheap and adequate for a smooth test sphere; the
-                    // one spot to revisit if faceting becomes visible on sharper terrain later.
+                    // full trilinear resample — cheap and adequate so far; the one spot to revisit
+                    // if faceting becomes visible on sharper terrain later.
                     const std::uint32_t gx = cx + (local_position.x >= 0.5f ? 1u : 0u);
                     const std::uint32_t gy = cy + (local_position.y >= 0.5f ? 1u : 0u);
                     const std::uint32_t gz = cz + (local_position.z >= 0.5f ? 1u : 0u);
@@ -123,6 +182,8 @@ struct surface_nets_builder {
                     cell_vertex[cell_index(cx, cy, cz)] = static_cast<std::int64_t>(positions.size());
                     positions.push_back(world_position);
                     normals.push_back(normal);
+                    colors.push_back(
+                        color_by_lod ? lod_debug_color(chunk.lod) : material_color(majority_material(corner_material, corner_solid)));
                 }
             }
         }
@@ -172,15 +233,18 @@ struct surface_nets_builder {
             return cell_vertex[cell_index(static_cast<std::uint32_t>(cx), static_cast<std::uint32_t>(cy), static_cast<std::uint32_t>(cz))];
         };
 
-        for (std::uint32_t z = 0; z < k_world_chunk_size; ++z) {
-            for (std::uint32_t y = 0; y < k_world_chunk_size; ++y) {
-                for (std::uint32_t x = 0; x < k_world_chunk_size; ++x) {
+        // Sample resolution, not tiling — this includes the halo row/column/layer, which is what
+        // lets the very last edge (k_world_chunk_grid_resolution-1 to k_world_chunk_grid_
+        // resolution) actually get processed instead of silently skipped.
+        for (std::uint32_t z = 0; z < k_world_chunk_sample_resolution; ++z) {
+            for (std::uint32_t y = 0; y < k_world_chunk_sample_resolution; ++y) {
+                for (std::uint32_t x = 0; x < k_world_chunk_sample_resolution; ++x) {
                     const std::int64_t sx = static_cast<std::int64_t>(x);
                     const std::int64_t sy = static_cast<std::int64_t>(y);
                     const std::int64_t sz = static_cast<std::int64_t>(z);
 
                     // X-axis edge (x,y,z)-(x+1,y,z): shared by the 4 cells around it in (y,z).
-                    if (x + 1 < k_world_chunk_size && is_solid(chunk.at(x, y, z)) != is_solid(chunk.at(x + 1, y, z))) {
+                    if (x + 1 < k_world_chunk_sample_resolution && is_solid(chunk.at(x, y, z)) != is_solid(chunk.at(x + 1, y, z))) {
                         emit_quad(
                             cell_vertex_at(sx, sy - 1, sz - 1),
                             cell_vertex_at(sx, sy, sz - 1),
@@ -188,7 +252,7 @@ struct surface_nets_builder {
                             cell_vertex_at(sx, sy - 1, sz));
                     }
                     // Y-axis edge (x,y,z)-(x,y+1,z): shared by the 4 cells around it in (x,z).
-                    if (y + 1 < k_world_chunk_size && is_solid(chunk.at(x, y, z)) != is_solid(chunk.at(x, y + 1, z))) {
+                    if (y + 1 < k_world_chunk_sample_resolution && is_solid(chunk.at(x, y, z)) != is_solid(chunk.at(x, y + 1, z))) {
                         emit_quad(
                             cell_vertex_at(sx - 1, sy, sz - 1),
                             cell_vertex_at(sx, sy, sz - 1),
@@ -196,7 +260,7 @@ struct surface_nets_builder {
                             cell_vertex_at(sx - 1, sy, sz));
                     }
                     // Z-axis edge (x,y,z)-(x,y,z+1): shared by the 4 cells around it in (x,y).
-                    if (z + 1 < k_world_chunk_size && is_solid(chunk.at(x, y, z)) != is_solid(chunk.at(x, y, z + 1))) {
+                    if (z + 1 < k_world_chunk_sample_resolution && is_solid(chunk.at(x, y, z)) != is_solid(chunk.at(x, y, z + 1))) {
                         emit_quad(
                             cell_vertex_at(sx - 1, sy - 1, sz),
                             cell_vertex_at(sx, sy - 1, sz),
@@ -211,8 +275,8 @@ struct surface_nets_builder {
 
 } // namespace
 
-auto extract_surface_nets_mesh(const world_chunk& chunk, float voxel_size) -> cpu_mesh {
-    surface_nets_builder builder{.chunk = chunk, .voxel_size = voxel_size};
+auto extract_surface_nets_mesh(const world_chunk& chunk, bool color_by_lod) -> cpu_mesh {
+    surface_nets_builder builder{.chunk = chunk, .color_by_lod = color_by_lod};
     builder.build_vertices();
     builder.build_faces();
 
@@ -225,11 +289,13 @@ auto extract_surface_nets_mesh(const world_chunk& chunk, float voxel_size) -> cp
     const auto out_normals   = mesh.vertices().enable_normals();
     const auto out_tangents  = mesh.vertices().enable_tangents();
     const auto out_texcoords = mesh.vertices().enable_texcoords0();
+    const auto out_colors    = mesh.vertices().enable_colors();
     for (std::size_t i = 0; i < builder.positions.size(); ++i) {
         out_positions[i] = builder.positions[i];
         out_normals[i]   = builder.normals[i];
         out_tangents[i]  = arbitrary_tangent(builder.normals[i]);
         out_texcoords[i] = glm::vec2{0.0f, 0.0f};
+        out_colors[i]    = builder.colors[i];
     }
 
     mesh.indices() = cpu_mesh_index(std::move(builder.indices));

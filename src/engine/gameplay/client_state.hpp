@@ -27,6 +27,12 @@ struct client_state {
     // input_state only exposes absolute mouse position, not a per-frame delta — this is last
     // frame's position so update_client_camera can compute one itself.
     glm::vec2 previous_mouse_position{0.0f};
+
+    // Debug visualization: tint terrain by which LOD it's currently showing instead of its real
+    // material color (see world_chunk_mesh.hpp's color_by_lod). Purely a client-local presentation
+    // preference — same reasoning as camera itself, this has no business living in game_state.
+    // Toggled by update_client_camera on an L keypress.
+    bool wz_debug_color_by_lod{false};
 };
 
 // Places the camera outside the day-1 world chunk looking at its center, and back-derives

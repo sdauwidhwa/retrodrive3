@@ -124,7 +124,8 @@ add_executable(client)
 target_sources_search(client "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
 target_include_directories(client PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
-target_link_libraries(client PRIVATE Vulkan::Vulkan glfw glm::glm fmt::fmt stb_headers cgltf_headers bullet3_headers BulletDynamics BulletCollision LinearMath)
+find_package(Threads REQUIRED)
+target_link_libraries(client PRIVATE Vulkan::Vulkan glfw glm::glm fmt::fmt stb_headers cgltf_headers bullet3_headers BulletDynamics BulletCollision LinearMath Threads::Threads)
 target_compile_definitions(client PRIVATE GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
 target_precompile_headers(client PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/pch.hpp")
 

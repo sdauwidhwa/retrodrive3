@@ -4,17 +4,23 @@
 
 #include <array>
 #include <cstddef>
+#include <span>
 #include <vector>
 
 namespace {
 
 // cpu_mesh stays pipeline-agnostic (generic channels only) — this is the glue that interleaves it
-// into the concrete vertex layout pipeline_primary's gbuffer pass reads.
+// into the concrete vertex layout pipeline_primary's gbuffer pass reads. Most generators (cube,
+// cylinder, sphere) never set a color channel at all, in which case every vertex tints white (a
+// no-op modulation) — terrain (world_chunk_mesh.cpp) is the first one that actually does.
 auto to_primary_vertices(const cpu_mesh& mesh) -> std::vector<primary_meshing_simple_vertex> {
     const auto positions = mesh.vertices().positions();
     const auto normals   = mesh.vertices().normals();
     const auto texcoords = mesh.vertices().texcoords0();
     const auto tangents  = mesh.vertices().tangents();
+
+    const bool                      wz_has_color = mesh.vertices().has_channel(cpu_mesh_vert::channel::color);
+    const std::span<const glm::vec4> colors      = wz_has_color ? mesh.vertices().colors() : std::span<const glm::vec4>{};
 
     std::vector<primary_meshing_simple_vertex> result(mesh.vertices().vertex_count());
     for (std::size_t i = 0; i < result.size(); ++i) {
@@ -23,7 +29,7 @@ auto to_primary_vertices(const cpu_mesh& mesh) -> std::vector<primary_meshing_si
             .normal   = normals[i],
             .tangent  = tangents[i],
             .texcoord = texcoords[i],
-            .color    = glm::vec4{1.0f, 1.0f, 1.0f, 1.0f},
+            .color    = wz_has_color ? colors[i] : glm::vec4{1.0f, 1.0f, 1.0f, 1.0f},
         };
     }
     return result;
