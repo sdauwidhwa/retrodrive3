@@ -129,6 +129,17 @@ target_link_libraries(client PRIVATE Vulkan::Vulkan glfw glm::glm fmt::fmt stb_h
 target_compile_definitions(client PRIVATE GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
 target_precompile_headers(client PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/pch.hpp")
 
+include(CTest)
+if(BUILD_TESTING)
+  add_executable(terrain_prerequisites_tests
+    tests/terrain_prerequisites_tests.cpp
+  )
+  target_include_directories(terrain_prerequisites_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(terrain_prerequisites_tests PRIVATE glm::glm bullet3_headers BulletDynamics BulletCollision LinearMath)
+  target_compile_definitions(terrain_prerequisites_tests PRIVATE GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
+  add_test(NAME terrain_prerequisites COMMAND terrain_prerequisites_tests)
+endif()
+
 
 
 find_path(DXC_INCLUDE_DIR

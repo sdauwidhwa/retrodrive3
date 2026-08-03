@@ -192,7 +192,7 @@ public:
 
     // screen_to_clip is an orthographic projection from screen pixel coordinates (origin
     // top-left, +X right, +Y down) straight to clip space, computed fresh each frame from the
-    // current window extent — not the 3D scene's world_to_clip. object.local_to_world therefore
+    // current window extent — not the 3D scene's render_to_clip. object.local_to_world therefore
     // places a simple object in that same pixel coordinate system, not the 3D world.
     auto draw(VkCommandBuffer                                                                command_buffer,
               object_pool<rendered_object_simple, handle_rendered_object_simple>::const_view objects,

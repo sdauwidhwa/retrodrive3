@@ -5,6 +5,7 @@
 #include "engine/graphics/render_common.hpp"
 
 #include <glm/ext/matrix_float4x4.hpp>
+#include <glm/ext/vector_double3.hpp>
 #include <glm/ext/vector_float3.hpp>
 
 #include <cstdint>
@@ -22,12 +23,10 @@ public:
         return m_primary.create(std::move(object));
     }
 
-    // Does not remove the pooled entry immediately — a resource a just-submitted frame's command
-    // buffer still references can't be safely freed the instant something decides to destroy it.
-    // The handle is tagged with the frame it was queued on and only actually removed by
-    // flush_pending_destructions() once enough frames have passed that every frame-in-flight slot
-    // is provably past it (see that method). Until then, get()/simple_objects() still report the
-    // object as present.
+    // Does not remove the pooled CPU record immediately. The handle is tagged with the frame it was
+    // queued on and removed by flush_pending_destructions() after this scene's existing N-frame
+    // retirement interval (see that method). Until then, get()/simple_objects() still report the
+    // object as present. GPU mesh buffers have a separate renderer-owned retirement lifecycle.
     auto destroy(handle_rendered_object_simple handle) noexcept -> void {
         m_pending_simple_destroy.push_back({.handle = handle, .queued_at_frame = m_frame_counter});
     }
@@ -41,10 +40,10 @@ public:
     // slots cycling, that alone doesn't prove every other slot is also done — see flush_pending()
     // below for exactly how old an entry needs to be before that's provable. This generalizes the
     // original single-frame-in-flight version (where "queued, then the next fence wait" was
-    // always old enough) to N frames in flight, not a full per-frame duplication of scene data —
-    // nothing here frees GPU-owned memory yet (mesh/material pools have no destroy path today),
-    // and per-object data reaches the GPU via push constants baked at record time, not a live
-    // buffer read that could race with this.
+    // always old enough) to N frames in flight, not a full per-frame duplication of scene data.
+    // This removes CPU render-object records only; GPU mesh retirement is tracked separately by
+    // renderer submission serials, and per-object data reaches the GPU through push constants
+    // baked at record time rather than a live buffer that could race with this pool.
     auto flush_pending_destructions(std::uint32_t max_frames_in_flight) noexcept -> void {
         flush_pending(m_pending_simple_destroy, m_simple, max_frames_in_flight);
         flush_pending(m_pending_primary_destroy, m_primary, max_frames_in_flight);
@@ -152,6 +151,10 @@ struct render_submit_desc {
     std::span<const external_render_target> color_targets;
     external_render_target                  depth_target;
     lighting_frame_data                     lighting;
-    glm::mat4                               world_to_clip{1.0f};
-    glm::vec3                               camera_world_position{0.0f};
+    // All primary 3D positions are relative to this high-precision origin. Screen-space simple/UI
+    // draws keep their pixel coordinate system. A render_scene is not itself rebased, so two views
+    // may submit the same scene with different origins.
+    glm::dvec3                              render_origin_world{0.0};
+    glm::mat4                               render_to_clip{1.0f};
+    glm::vec3                               camera_render_position{0.0f};
 };

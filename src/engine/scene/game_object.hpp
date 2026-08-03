@@ -10,19 +10,25 @@
 
 #include <glm/common.hpp>
 #include <glm/ext/matrix_float4x4.hpp>
+#include <glm/ext/vector_double3.hpp>
 #include <glm/gtc/quaternion.hpp>
 
 struct tag_game_object {};
 using handle_game_object = compact_handle<tag_game_object>;
 
 struct game_object {
+    // High-precision translation shared by an entire rooted transform tree. object_to_anchor and
+    // every local transform remain small float matrices relative to this anchor. The pair
+    // (world_anchor, object_to_anchor) is the authoritative world pose; neither member alone is.
+    glm::dvec3                      world_anchor{0.0};
+    glm::dvec3                      previous_world_anchor{0.0};
     transform                       local_transform;
     // Snapshotted once per gameplay tick, before that tick's physics/game logic mutates
     // local_transform — lets sync_render_transforms blend "where this was" toward "where this is
     // now" for whatever fraction of a tick the current render frame lands on. Never read by
     // gameplay logic itself, only by rendering.
     transform                       previous_local_transform;
-    glm::mat4                       world_transform{1.0f};
+    glm::mat4                       object_to_anchor{1.0f};
     handle_game_object              parent;
     std::vector<handle_game_object> children;
     handle_rendered_object_primary  render_primary;
@@ -54,8 +60,12 @@ enum class transform_change_kind : std::uint8_t {
 // engine/graphics for meshes, materials, and render objects.
 class game_object_registry {
 public:
-    auto create(transform local = {}, handle_game_object parent = {}) -> handle_game_object {
+    auto create(transform local = {}, handle_game_object parent = {}, glm::dvec3 world_anchor = glm::dvec3{0.0}) -> handle_game_object {
         game_object object;
+        if (const game_object* p_parent = m_objects.get(parent))
+            world_anchor = p_parent->world_anchor;
+        object.world_anchor             = world_anchor;
+        object.previous_world_anchor    = world_anchor;
         object.local_transform          = local;
         object.previous_local_transform = local; // so its first rendered frame doesn't lerp in from a default pose
         const handle_game_object handle = m_objects.create(std::move(object));
@@ -81,6 +91,20 @@ public:
         p_object->local_transform = local;
         if (kind == transform_change_kind::teleport)
             p_object->previous_local_transform = local;
+    }
+
+    // Root anchors are the high-precision part of a world pose. Children inherit their root's
+    // anchor during tick(); setting a child anchor directly would be overwritten and is therefore
+    // rejected. Teleports suppress interpolation across the large coordinate jump.
+    auto set_world_anchor(handle_game_object    handle,
+                          glm::dvec3            world_anchor,
+                          transform_change_kind kind = transform_change_kind::continuous) noexcept -> void {
+        game_object* p_object = m_objects.get(handle);
+        if (!p_object || p_object->parent)
+            return;
+        p_object->world_anchor = world_anchor;
+        if (kind == transform_change_kind::teleport)
+            p_object->previous_world_anchor = world_anchor;
     }
 
     // Destroys handle and its whole subtree. Any render objects the subtree carried are detached
@@ -151,69 +175,92 @@ public:
         return m_objects.get(handle);
     }
 
+    // Absolute double-precision position of the object's origin. This is the canonical helper for
+    // gameplay systems that need a world point; directly casting object_to_anchor's translation to
+    // a "world" position would silently discard the root anchor.
+    auto world_position(handle_game_object handle) const noexcept -> glm::dvec3 {
+        const game_object* p_object = m_objects.get(handle);
+        if (!p_object)
+            return {};
+        return p_object->world_anchor + glm::dvec3{glm::vec3{p_object->object_to_anchor[3]}};
+    }
+
     // Called once per gameplay tick, before that tick's physics/game logic mutates
     // local_transform — captures "where things were" so sync_render_transforms can later blend
     // toward "where things are now" at whatever fraction of a tick the render frame lands on.
     auto snapshot_previous_transforms() noexcept -> void {
-        for (game_object& object : m_objects.items())
+        for (game_object& object : m_objects.items()) {
+            object.previous_world_anchor    = object.world_anchor;
             object.previous_local_transform = object.local_transform;
+        }
     }
 
-    // Pre-order DFS from the roots: every parent's world_transform is finalized before its
+    // Pre-order DFS from the roots: every parent's object_to_anchor is finalized before its
     // children are visited. Always recomputes every object rather than dirty-flagging — expected
     // counts (ship parts) are tens to hundreds, not millions, so this isn't worth the complexity
     // yet. No dependency on rendering types; see sync_render_transforms for that half. This is the
-    // crisp, authoritative, non-interpolated pose — gameplay logic (physics queries, AI, etc.)
-    // should always read world_transform, never the interpolated pose sync_render_transforms
-    // computes below, which exists purely for presentation.
+    // crisp, authoritative, non-interpolated pose. Gameplay that needs an absolute point should
+    // use world_position(); gameplay that needs orientation/scale reads object_to_anchor together
+    // with world_anchor. The interpolated pose below exists purely for presentation.
     auto tick() noexcept -> void {
-        for (handle_game_object root : m_roots)
-            tick_recursive(root, glm::mat4{1.0f});
+        for (handle_game_object root : m_roots) {
+            if (const game_object* p_root = m_objects.get(root))
+                tick_recursive(root, glm::mat4{1.0f}, p_root->world_anchor);
+        }
     }
 
     // Separate from tick() specifically so transform propagation has no render_scene dependency.
     // Unlike tick(), this recomputes world position from an *interpolated* local_transform (blend
     // of previous_local_transform -> local_transform at fraction `alpha` of the current gameplay
-    // tick) rather than reading the authoritative world_transform directly — smooths motion for a
+    // tick) rather than reading the authoritative object_to_anchor directly — smooths motion for a
     // render rate that doesn't line up with the fixed gameplay tick rate, without ever feeding
     // interpolated data back into gameplay's own state. Recomposes the tree fresh each call rather
-    // than decomposing world_transform's mat4, which can hold shear (rotated parent + non-uniform
+    // than decomposing object_to_anchor's mat4, which can hold shear (rotated parent + non-uniform
     // scale) that a TRS lerp/slerp couldn't reconstruct correctly.
     auto sync_render_transforms(render_scene& scene, float alpha) const noexcept -> void {
-        for (handle_game_object root : m_roots)
-            sync_render_transforms_recursive(root, glm::mat4{1.0f}, alpha, scene);
+        for (handle_game_object root : m_roots) {
+            if (const game_object* p_root = m_objects.get(root)) {
+                const glm::dvec3 interpolated_anchor =
+                    glm::mix(p_root->previous_world_anchor, p_root->world_anchor, static_cast<double>(alpha));
+                sync_render_transforms_recursive(root, glm::mat4{1.0f}, interpolated_anchor, alpha, scene);
+            }
+        }
     }
 
     // Mirrors sync_render_transforms but runs the other direction and *before* tick(): physics is
     // the authoritative source for a physics-driven object's pose, so its transform flows into
     // local_transform (translation/rotation only — Bullet has no notion of scale, and hands back
     // a vector+quaternion directly with no matrix decomposition needed), then tick() composes
-    // that into world_transform exactly like any other object. Physics-driven objects are
-    // expected to be roots (no parent), so world_transform ends up equal to the physics pose.
+    // that into object_to_anchor exactly like any other object. Physics bodies are local to one
+    // simulation origin and therefore only drive roots; a body accidentally attached to a child
+    // is ignored instead of combining two unrelated coordinate frames.
     auto sync_physics_transforms(const physics_world& physics) noexcept -> void {
         for (game_object& object : m_objects.items()) {
-            if (!object.physics_body)
+            if (!object.physics_body || object.parent)
                 continue;
             const physics_world::rigid_body_transform pose = physics.get_transform(object.physics_body);
+            object.world_anchor                            = physics.world_origin();
             object.local_transform.translation             = pose.position;
             object.local_transform.rotation                = pose.rotation;
         }
     }
 
 private:
-    auto tick_recursive(handle_game_object handle, const glm::mat4& parent_world) noexcept -> void {
+    auto tick_recursive(handle_game_object handle, const glm::mat4& parent_to_anchor, const glm::dvec3& world_anchor) noexcept -> void {
         game_object* p_object = m_objects.get(handle);
         if (!p_object)
             return;
 
-        p_object->world_transform = parent_world * p_object->local_transform.matrix();
-        const glm::mat4 world     = p_object->world_transform;
+        p_object->world_anchor           = world_anchor;
+        p_object->object_to_anchor       = parent_to_anchor * p_object->local_transform.matrix();
+        const glm::mat4 object_to_anchor = p_object->object_to_anchor;
         for (handle_game_object child : p_object->children)
-            tick_recursive(child, world);
+            tick_recursive(child, object_to_anchor, world_anchor);
     }
 
     auto sync_render_transforms_recursive(handle_game_object handle,
-                                          const glm::mat4&   parent_world,
+                                          const glm::mat4&   parent_to_anchor,
+                                          const glm::dvec3&  world_anchor,
                                           float              alpha,
                                           render_scene&      scene) const noexcept -> void {
         const game_object* p_object = m_objects.get(handle);
@@ -225,15 +272,17 @@ private:
             .rotation    = glm::slerp(p_object->previous_local_transform.rotation, p_object->local_transform.rotation, alpha),
             .scale       = glm::mix(p_object->previous_local_transform.scale, p_object->local_transform.scale, alpha),
         };
-        const glm::mat4 world = parent_world * interpolated.matrix();
+        const glm::mat4 object_to_anchor = parent_to_anchor * interpolated.matrix();
 
-        if (rendered_object_primary* p_render = scene.get(p_object->render_primary))
-            p_render->local_to_world = world;
+        if (rendered_object_primary* p_render = scene.get(p_object->render_primary)) {
+            p_render->world_anchor    = world_anchor;
+            p_render->local_to_anchor = object_to_anchor;
+        }
         if (rendered_object_simple* p_render = scene.get(p_object->render_simple))
-            p_render->local_to_world = world;
+            p_render->local_to_world = object_to_anchor;
 
         for (handle_game_object child : p_object->children)
-            sync_render_transforms_recursive(child, world, alpha, scene);
+            sync_render_transforms_recursive(child, object_to_anchor, world_anchor, alpha, scene);
     }
 
     auto collect_subtree(handle_game_object               handle,

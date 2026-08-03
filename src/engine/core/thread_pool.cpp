@@ -16,9 +16,8 @@ thread_pool::~thread_pool() {
 }
 
 auto thread_pool::shutdown() -> void {
-    // Same two-step shutdown as world_chunk_stream's old dedicated-thread pattern (request_stop on
-    // every worker, then wake everyone) — each worker's own wait() call below observes its own
-    // jthread-assigned stop_token, so this correctly signals all of them, not just one.
+    // Request stop on every worker, then wake all waits. Each wait observes its worker's own
+    // jthread-assigned stop_token, so every worker receives the request rather than only one.
     for (std::jthread& worker : m_workers)
         worker.request_stop();
     m_cv.notify_all();
@@ -44,9 +43,8 @@ auto thread_pool::worker_loop(std::stop_token stop_token) -> void {
         {
             std::unique_lock lock(m_mutex);
             m_cv.wait(lock, stop_token, [this] { return !m_queue.empty(); });
-            // wait(lock, stoken, pred) does one final `return pred()` once stop is requested (see
-            // world_chunk_stream's own note on this exact behavior) — so without this explicit
-            // re-check, a worker would keep picking up and running queued tasks for as long as the
+            // wait(lock, stoken, pred) does one final `return pred()` once stop is requested. Without
+            // this explicit re-check, a worker would keep picking up queued tasks for as long as the
             // queue stays non-empty, fully draining a potentially large backlog before it actually
             // stops. shutdown() needs a bounded wait (whatever's *already executing* finishing,
             // which can't be preempted — not "however long the entire remaining queue takes"), so

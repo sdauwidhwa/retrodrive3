@@ -11,6 +11,7 @@
 #include "engine/graphics/render_common.hpp"
 #include "engine/graphics/render_view_gpu.hpp"
 #include "engine/graphics/shader_manager.hpp"
+#include "engine/graphics/spatial.hpp"
 #include "engine/graphics/vk_obj_raii.hpp"
 #include "engine/graphics/vk_util.hpp"
 #include "engine/perf/gpu_timestamps.hpp"
@@ -25,7 +26,9 @@
 #include <vector>
 #include <vulkan/vulkan.h>
 
+#include <glm/common.hpp>
 #include <glm/ext/matrix_float4x4.hpp>
+#include <glm/ext/vector_double3.hpp>
 #include <glm/ext/vector_float3.hpp>
 #include <glm/ext/vector_float4.hpp>
 #include <glm/matrix.hpp>
@@ -44,7 +47,10 @@ enum class primary_shading_kind : std::uint8_t {
 inline constexpr std::uint32_t k_primary_shading_type_id_none{0xFFFFu};
 
 struct rendered_object_primary {
-    glm::mat4                  local_to_world{1.0f};
+    // High-precision translation plus a small float transform. The final shader matrix is built
+    // per view after subtracting render_submit_desc::render_origin_world.
+    glm::dvec3                 world_anchor{0.0};
+    glm::mat4                  local_to_anchor{1.0f};
     primary_meshing_kind       meshing{primary_meshing_kind::simple};
     primary_shading_kind       shading{primary_shading_kind::simple_pbr};
     primary_meshing_simple     simple_mesh;
@@ -332,13 +338,36 @@ public:
     }
 
     auto upload_mesh_blocking(std::span<const primary_meshing_simple_vertex> vertices,
-                              std::span<const std::uint32_t>                 indices = {}) -> handle_mesh_asset {
-        if (vertices.empty())
-            throw engine_exception(engine_error_code::vulkan_call_failed, "pipeline_primary::upload_mesh_blocking");
+                              std::span<const std::uint32_t>                 indices               = {},
+                              std::span<const handle_primary_pbr_material>   material_dependencies = {}) -> handle_mesh_asset {
+        if (validate_primary_mesh_cpu(vertices, indices, material_dependencies) != primary_mesh_validation_error::none)
+            throw engine_exception(engine_error_code::vulkan_call_failed, "pipeline_primary::upload_mesh_blocking (invalid mesh)");
+        for (handle_primary_pbr_material dependency : material_dependencies) {
+            if (!m_materials.get(dependency))
+                throw engine_exception(engine_error_code::vulkan_call_failed, "pipeline_primary::upload_mesh_blocking (dead material dependency)");
+        }
 
         constexpr VkMemoryPropertyFlags memory_properties = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
 
         primary_gpu_mesh mesh;
+        mesh.material_dependencies.assign(material_dependencies.begin(), material_dependencies.end());
+        mesh.wz_uses_object_material = std::any_of(vertices.begin(), vertices.end(), [](const primary_meshing_simple_vertex& vertex) {
+            return vertex.material_slot == k_primary_material_from_object;
+        });
+        glm::dvec3 minimum{vertices.front().position};
+        glm::dvec3 maximum{vertices.front().position};
+        for (const primary_meshing_simple_vertex& vertex : vertices) {
+            minimum = glm::min(minimum, glm::dvec3{vertex.position});
+            maximum = glm::max(maximum, glm::dvec3{vertex.position});
+        }
+        const glm::dvec3 precise_center      = (minimum + maximum) * 0.5;
+        const glm::dvec3 precise_half_extent = (maximum - minimum) * 0.5;
+        mesh.local_bounds                    = {
+            .center      = glm::vec3{precise_center},
+            .half_extent = glm::vec3{precise_half_extent},
+        };
+        if (!mesh.local_bounds.wz_bounded())
+            throw engine_exception(engine_error_code::vulkan_call_failed, "pipeline_primary::upload_mesh_blocking (unrepresentable bounds)");
         mesh.vertex_buffer.create(vertices.size_bytes(), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, memory_properties);
         mesh.vertex_buffer.upload_blocking(std::as_bytes(vertices));
         mesh.vertex_count = static_cast<std::uint32_t>(vertices.size());
@@ -350,6 +379,28 @@ public:
         }
 
         return m_meshes.create(std::move(mesh));
+    }
+
+    // Invalidates a mesh for future command-buffer recording without freeing its buffers yet.
+    // The renderer owns the corresponding fence/submission bookkeeping and calls
+    // destroy_retired_mesh() only after it has proved every submission that could reference the
+    // buffers is complete. Keeping these two operations separate is what lets a streamed chunk
+    // disappear immediately without racing frames already executing on the GPU.
+    auto begin_mesh_retirement(handle_mesh_asset handle) noexcept -> bool {
+        primary_gpu_mesh* p_mesh = m_meshes.get(handle);
+        if (!p_mesh || p_mesh->wz_retiring)
+            return false;
+
+        p_mesh->wz_retiring = true;
+        return true;
+    }
+
+    auto destroy_retired_mesh(handle_mesh_asset handle) noexcept -> void {
+        const primary_gpu_mesh* p_mesh = m_meshes.get(handle);
+        if (!p_mesh || !p_mesh->wz_retiring)
+            return;
+
+        m_meshes.destroy(handle);
     }
 
     auto upload_material_blocking(texture_rgba8_desc           base_color,
@@ -370,8 +421,10 @@ public:
             upload_queue);
 
         const handle_primary_pbr_material handle = m_materials.create(std::move(material));
-        if (handle.index >= k_max_materials)
+        if (handle.index >= k_max_materials) {
+            m_materials.destroy(handle);
             throw engine_exception(engine_error_code::vulkan_call_failed, "pipeline_primary::upload_material_blocking (material slot overflow)");
+        }
 
         // The material's sparse pool index is stable for its lifetime (object_pool keeps
         // dense storage separate from sparse indices), so it doubles as the bindless material_id
@@ -388,16 +441,19 @@ public:
     auto render_deferred(VkCommandBuffer                                                                  command_buffer,
                          std::uint32_t                                                                    frame_in_flight_index,
                          object_pool<rendered_object_primary, handle_rendered_object_primary>::const_view objects,
-                         const glm::mat4&                                                                 world_to_clip,
-                         const glm::vec3&                                                                 camera_world_position,
+                         const glm::dvec3&                                                                render_origin,
+                         const glm::mat4&                                                                 render_to_clip,
+                         const glm::vec3&                                                                 camera_render_position,
                          const lighting_frame_data&                                                       lighting,
                          gpu_render_view&                                                                 view,
                          gpu_image&                                                                       output,
                          const gpu_zone_recorder&                                                         gpu_zones) -> bool {
-        const bool wz_has_renderable = !objects.empty() && !m_gbuffer_pipeline.wz_empty() && !m_resolve_pipeline.wz_empty() && [&] {
-            // Skip the deferred path entirely when every primary object is still missing data.
+        const view_frustum frustum           = view_frustum::from_render_to_clip(render_to_clip);
+        const bool         wz_has_renderable = !objects.empty() && !m_gbuffer_pipeline.wz_empty() && !m_resolve_pipeline.wz_empty() && [&] {
+            // Skip the deferred path entirely when every primary object is missing or outside
+            // this view. Culling stays per-view and never mutates rendered_object::wz_visible.
             for (const rendered_object_primary& object : objects) {
-                if (wz_object_ready(object))
+                if (wz_object_in_view(object, frustum, render_origin))
                     return true;
             }
             return false;
@@ -467,7 +523,7 @@ public:
                 VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT);
         }
         gpu_zones.write_begin(command_buffer, frame_in_flight_index, gpu_zone_id::gbuffer);
-        draw_gbuffer(command_buffer, objects, world_to_clip, view);
+        draw_gbuffer(command_buffer, objects, render_origin, render_to_clip, frustum, view);
         gpu_zones.write_end(command_buffer, frame_in_flight_index, gpu_zone_id::gbuffer);
         {
             // Move color G-buffer attachments into shader-read layout for the resolve pass.
@@ -522,7 +578,7 @@ public:
         }
         write_resolve_descriptors(view, frame_in_flight_index);
         gpu_zones.write_begin(command_buffer, frame_in_flight_index, gpu_zone_id::resolve);
-        resolve_lighting(command_buffer, frame_in_flight_index, world_to_clip, camera_world_position, lighting, view.extent(), output);
+        resolve_lighting(command_buffer, frame_in_flight_index, render_to_clip, camera_render_position, lighting, view.extent(), output);
         gpu_zones.write_end(command_buffer, frame_in_flight_index, gpu_zone_id::resolve);
         return true;
     }
@@ -559,13 +615,17 @@ public:
     }
 
 private:
-    static constexpr std::uint32_t k_max_materials{512};
+    static constexpr std::uint32_t k_max_materials{k_primary_material_slot_count};
 
     struct primary_gpu_mesh {
-        gpu_buffer    vertex_buffer;
-        gpu_buffer    index_buffer;
-        std::uint32_t vertex_count{0};
-        std::uint32_t index_count{0};
+        gpu_buffer                               vertex_buffer;
+        gpu_buffer                               index_buffer;
+        std::vector<handle_primary_pbr_material> material_dependencies;
+        axis_aligned_bounds                      local_bounds;
+        std::uint32_t                            vertex_count{0};
+        std::uint32_t                            index_count{0};
+        bool                                     wz_uses_object_material{false};
+        bool                                     wz_retiring{false};
     };
 
     struct primary_pbr_material_gpu {
@@ -576,14 +636,14 @@ private:
 
     struct gbuffer_push_constants {
         glm::mat4     object_to_clip{1.0f};
-        glm::mat4     object_to_world{1.0f};
+        glm::mat4     object_to_render{1.0f};
         std::uint32_t shading_type_id{0};
         std::uint32_t material_id{0};
     };
 
     struct resolve_push_constants {
         glm::mat4           inverse_view_projection{1.0f};
-        glm::vec4           camera_world_position{0.0f, 0.0f, 0.0f, 1.0f};
+        glm::vec4           camera_render_position{0.0f, 0.0f, 0.0f, 1.0f};
         lighting_frame_data lighting;
     };
 
@@ -592,12 +652,39 @@ private:
             return false;
         if (object.simple_mesh.mesh_state != render_asset_state::ready || !object.simple_mesh.mesh)
             return false;
+        const auto* p_mesh = m_meshes.get(object.simple_mesh.mesh);
+        if (!p_mesh || p_mesh->wz_retiring || p_mesh->vertex_buffer.wz_empty() || p_mesh->vertex_count == 0)
+            return false;
+        for (handle_primary_pbr_material dependency : p_mesh->material_dependencies) {
+            const primary_pbr_material_gpu* p_material = m_materials.get(dependency);
+            if (!p_material || p_material->base_color.wz_empty())
+                return false;
+        }
+        if (!p_mesh->wz_uses_object_material)
+            return true;
         if (!object.simple_pbr.material.wz_ready())
             return false;
+        const primary_pbr_material_gpu* p_material = m_materials.get(object.simple_pbr.material.handle);
+        return p_material && !p_material->base_color.wz_empty();
+    }
 
-        const auto* p_mesh     = m_meshes.get(object.simple_mesh.mesh);
-        const auto* p_material = m_materials.get(object.simple_pbr.material.handle);
-        return p_mesh && !p_mesh->vertex_buffer.wz_empty() && p_mesh->vertex_count != 0 && p_material && !p_material->base_color.wz_empty();
+    auto object_to_render(const rendered_object_primary& object, const glm::dvec3& render_origin) const noexcept -> glm::mat4 {
+        return world_anchor_to_render(object.world_anchor, object.local_to_anchor, render_origin);
+    }
+
+    auto wz_object_in_view(const rendered_object_primary& object,
+                           const view_frustum&            frustum,
+                           const glm::dvec3&              render_origin) const noexcept -> bool {
+        if (!wz_object_ready(object))
+            return false;
+        if (!wz_world_anchor_localizable(object.world_anchor, render_origin))
+            return false;
+        const primary_gpu_mesh* mesh      = m_meshes.get(object.simple_mesh.mesh);
+        const glm::mat4         transform = object_to_render(object, render_origin);
+        if (!mesh)
+            return false;
+        const axis_aligned_bounds render_bounds = transform_bounds(mesh->local_bounds, transform);
+        return render_bounds.wz_bounded() && frustum.intersects(render_bounds);
     }
 
     static auto transition_image(VkCommandBuffer      command_buffer,
@@ -637,7 +724,9 @@ private:
 
     auto draw_gbuffer(VkCommandBuffer                                                                  command_buffer,
                       object_pool<rendered_object_primary, handle_rendered_object_primary>::const_view objects,
-                      const glm::mat4&                                                                 world_to_clip,
+                      const glm::dvec3&                                                                render_origin,
+                      const glm::mat4&                                                                 render_to_clip,
+                      const view_frustum&                                                              frustum,
                       gpu_render_view&                                                                 view) -> void {
         const VkClearValue clear_ids{
             .color = {.uint32 = {k_primary_shading_type_id_none, k_primary_shading_type_id_none, 0, 0}},
@@ -725,17 +814,17 @@ private:
         vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_gbuffer_pipeline.get());
 
         for (const rendered_object_primary& object : objects) {
-            if (!wz_object_ready(object))
+            if (!wz_object_in_view(object, frustum, render_origin))
                 continue;
 
             const auto* p_mesh = m_meshes.get(object.simple_mesh.mesh);
 
-            const glm::mat4              object_to_world = object.local_to_world;
+            const glm::mat4              object_to_render_space = object_to_render(object, render_origin);
             const gbuffer_push_constants push_constants{
-                .object_to_clip  = world_to_clip * object_to_world,
-                .object_to_world = object_to_world,
-                .shading_type_id = static_cast<std::uint32_t>(object.shading),
-                .material_id     = object.simple_pbr.material.handle.index,
+                .object_to_clip   = render_to_clip * object_to_render_space,
+                .object_to_render = object_to_render_space,
+                .shading_type_id  = static_cast<std::uint32_t>(object.shading),
+                .material_id      = p_mesh->wz_uses_object_material ? object.simple_pbr.material.handle.index : 0u,
             };
             vkCmdPushConstants(
                 command_buffer,
@@ -761,8 +850,8 @@ private:
 
     auto resolve_lighting(VkCommandBuffer            command_buffer,
                           std::uint32_t              frame_in_flight_index,
-                          const glm::mat4&           world_to_clip,
-                          const glm::vec3&           camera_world_position,
+                          const glm::mat4&           render_to_clip,
+                          const glm::vec3&           camera_render_position,
                           const lighting_frame_data& lighting,
                           VkExtent2D                 extent,
                           gpu_image&                 output) -> void {
@@ -825,8 +914,8 @@ private:
             nullptr);
 
         const resolve_push_constants push_constants{
-            .inverse_view_projection = glm::inverse(world_to_clip),
-            .camera_world_position   = glm::vec4{camera_world_position, 1.0f},
+            .inverse_view_projection = glm::inverse(render_to_clip),
+            .camera_render_position  = glm::vec4{camera_render_position, 1.0f},
             .lighting                = lighting,
         };
         vkCmdPushConstants(
@@ -989,12 +1078,13 @@ private:
             .stride    = sizeof(primary_meshing_simple_vertex),
             .inputRate = VK_VERTEX_INPUT_RATE_VERTEX,
         };
-        const std::array<VkVertexInputAttributeDescription, 5> vertex_attributes{
-            VkVertexInputAttributeDescription{.location = 0, .binding = 0, .format = VK_FORMAT_R32G32B32_SFLOAT,    .offset = offsetof(primary_meshing_simple_vertex, position)},
-            VkVertexInputAttributeDescription{.location = 1, .binding = 0, .format = VK_FORMAT_R32G32B32_SFLOAT,    .offset = offsetof(primary_meshing_simple_vertex, normal)  },
-            VkVertexInputAttributeDescription{.location = 2, .binding = 0, .format = VK_FORMAT_R32G32B32A32_SFLOAT, .offset = offsetof(primary_meshing_simple_vertex, tangent) },
-            VkVertexInputAttributeDescription{.location = 3, .binding = 0, .format = VK_FORMAT_R32G32_SFLOAT,       .offset = offsetof(primary_meshing_simple_vertex, texcoord)},
-            VkVertexInputAttributeDescription{.location = 4, .binding = 0, .format = VK_FORMAT_R32G32B32A32_SFLOAT, .offset = offsetof(primary_meshing_simple_vertex, color)   },
+        const std::array<VkVertexInputAttributeDescription, 6> vertex_attributes{
+            VkVertexInputAttributeDescription{.location = 0, .binding = 0, .format = VK_FORMAT_R32G32B32_SFLOAT,    .offset = offsetof(primary_meshing_simple_vertex, position)     },
+            VkVertexInputAttributeDescription{.location = 1, .binding = 0, .format = VK_FORMAT_R32G32B32_SFLOAT,    .offset = offsetof(primary_meshing_simple_vertex, normal)       },
+            VkVertexInputAttributeDescription{.location = 2, .binding = 0, .format = VK_FORMAT_R32G32B32A32_SFLOAT, .offset = offsetof(primary_meshing_simple_vertex, tangent)      },
+            VkVertexInputAttributeDescription{.location = 3, .binding = 0, .format = VK_FORMAT_R32G32_SFLOAT,       .offset = offsetof(primary_meshing_simple_vertex, texcoord)     },
+            VkVertexInputAttributeDescription{.location = 4, .binding = 0, .format = VK_FORMAT_R8G8B8A8_UNORM,      .offset = offsetof(primary_meshing_simple_vertex, tint_rgba8)   },
+            VkVertexInputAttributeDescription{.location = 5, .binding = 0, .format = VK_FORMAT_R16_UINT,            .offset = offsetof(primary_meshing_simple_vertex, material_slot)},
         };
         const VkPipelineVertexInputStateCreateInfo vertex_input{
             .sType                           = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,

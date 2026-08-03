@@ -198,11 +198,11 @@ auto load_gltf_scene(const std::filesystem::path& manifest_path) -> cpu_gltf_sce
                     cgltf_accessor_read_float(tangents, vertex_index, &tangent.x, 4);
 
                 vertices[vertex_index] = {
-                    .position = position,
-                    .normal   = normal,
-                    .tangent  = tangent,
-                    .texcoord = texcoord,
-                    .color    = {1.0f, 1.0f, 1.0f, 1.0f},
+                    .position   = position,
+                    .normal     = normal,
+                    .tangent    = tangent,
+                    .texcoord   = texcoord,
+                    .tint_rgba8 = {255, 255, 255, 255},
                 };
             }
 

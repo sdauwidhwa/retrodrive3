@@ -39,3 +39,6 @@ Use designated initializer syntax on POD structs, mostly vulkan create info.
 
 ## Avoid method used only once
 When need to describe a block of code, use comment and braces.
+
+## Aggressive nesting
+When a type is mostly used as a member of another type, nest it.

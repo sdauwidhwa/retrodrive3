@@ -106,8 +106,8 @@ inline auto layout_node(dom_tree& tree, handle_dom_node handle, glm::vec2 origin
         for (auto& child : children) {
             child.resolved_height =
                 layout_node(tree, child.handle, glm::vec2{cursor_x, content_origin.y}, child.resolved_width, depth + 1.0f, atlas);
-            max_height = std::max(max_height, child.resolved_height);
-            cursor_x              += child.resolved_width + style.gap;
+            max_height  = std::max(max_height, child.resolved_height);
+            cursor_x   += child.resolved_width + style.gap;
         }
 
         const float own_height =
@@ -122,12 +122,12 @@ inline auto layout_node(dom_tree& tree, handle_dom_node handle, glm::vec2 origin
     float cursor_y{content_origin.y};
     float total_height{0.0f};
     for (std::size_t i = 0; i < children.size(); ++i) {
-        child_metrics& child   = children[i];
+        child_metrics& child = children[i];
         child.resolved_width = child.p_node->style.width_mode == dom_size_mode::fixed ? child.p_node->style.width : content_width;
         child.resolved_height =
             layout_node(tree, child.handle, glm::vec2{content_origin.x, cursor_y}, child.resolved_width, depth + 1.0f, atlas);
-        cursor_y += child.resolved_height + style.gap;
-        total_height          += child.resolved_height + (i + 1 < children.size() ? style.gap : 0.0f);
+        cursor_y     += child.resolved_height + style.gap;
+        total_height += child.resolved_height + (i + 1 < children.size() ? style.gap : 0.0f);
     }
 
     const float own_height =
@@ -143,7 +143,7 @@ inline auto layout_node(dom_tree& tree, handle_dom_node handle, glm::vec2 origin
 // window's current extent). Always a full top-down/bottom-up pass over every node, never
 // incremental — this engine's UI scale (a handful to a few dozen nodes) doesn't justify
 // dirty-flagging yet, the same reasoning game_object_registry::tick() gives for always
-// recomputing every object's world_transform from scratch rather than dirty-tracking.
+// recomputing every object's object_to_anchor transform from scratch rather than dirty-tracking.
 inline auto layout_tree(dom_tree& tree, handle_dom_node root, glm::vec2 available_size, const unifont_atlas& atlas) -> void {
     const dom_node* p_root = tree.get(root);
     if (!p_root)

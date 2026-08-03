@@ -1,9 +1,10 @@
 struct pixel_in {
     float4 position      : SV_Position;
-    float3 world_normal  : NORMAL0;
-    float4 world_tangent : TANGENT0;
+    float3 render_normal  : NORMAL0;
+    float4 render_tangent : TANGENT0;
     float2 texcoord      : TEXCOORD0;
     float4 color         : COLOR0;
+    nointerpolation uint material_slot : TEXCOORD1;
 };
 
 // This pass never samples a material texture: it only rasterizes the interpolated surface
@@ -21,7 +22,7 @@ struct pixel_out {
 
 struct push_constants {
     float4x4 object_to_clip;
-    float4x4 object_to_world;
+    float4x4 object_to_render;
     uint     shading_type_id;
     uint     material_id;
 };
@@ -29,14 +30,16 @@ struct push_constants {
 [[vk::push_constant]] push_constants pc;
 
 pixel_out main(pixel_in input) {
-    const float3 geometric_normal = normalize(input.world_normal);
+    static const uint k_material_from_object = 0xFFFFu;
+    const float3 geometric_normal = normalize(input.render_normal);
     // Re-orthogonalize per pixel: interpolation across the triangle can leave the tangent
     // slightly non-perpendicular to the (also interpolated) normal.
-    const float3 tangent = normalize(input.world_tangent.xyz - geometric_normal * dot(geometric_normal, input.world_tangent.xyz));
+    const float3 tangent = normalize(input.render_tangent.xyz - geometric_normal * dot(geometric_normal, input.render_tangent.xyz));
 
     pixel_out output;
-    output.ids      = uint2(pc.shading_type_id, pc.material_id);
-    output.normal   = float4(geometric_normal, input.world_tangent.w);
+    const uint material_id = input.material_slot == k_material_from_object ? pc.material_id : input.material_slot;
+    output.ids      = uint2(pc.shading_type_id, material_id);
+    output.normal   = float4(geometric_normal, input.render_tangent.w);
     output.tangent  = float4(tangent, 1.0);
     output.texcoord = input.texcoord;
     output.color    = input.color;

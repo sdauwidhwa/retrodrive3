@@ -31,10 +31,14 @@
 #include <cstdint>
 #include <filesystem>
 #include <fmt/format.h>
+#include <limits>
 #include <memory>
+#include <mutex>
+#include <queue>
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include <glm/ext/matrix_clip_space.hpp>
@@ -44,6 +48,15 @@
 
 
 
+
+struct primary_mesh_upload_result {
+    render_asset_state state{render_asset_state::missing};
+    handle_mesh_asset  mesh;
+
+    auto wz_ready() const noexcept -> bool {
+        return state == render_asset_state::ready && mesh.wz_valid();
+    }
+};
 
 class renderer {
 public:
@@ -146,6 +159,12 @@ public:
                 auto& frame_finished = m_v_frame_finished.emplace_back();
                 throw_if_vk_fail(vkCreateFence(device, &fence_info, nullptr, frame_finished.put(device)), "vkCreateFence");
             }
+            m_v_frame_submission_serial.assign(m_max_frames_in_flight, 0);
+        }
+
+        {
+            std::scoped_lock lock{m_primary_mesh_upload_mutex};
+            m_wz_accepting_primary_mesh_uploads = true;
         }
 
         fmt::print("RetroDrive Vulkan 1.4 renderer started on {}\n", device_context::instance().device_name());
@@ -161,6 +180,8 @@ public:
 
     auto wait_idle() -> void {
         device_context::instance().wait_idle();
+        drain_cancelled_primary_mesh_uploads();
+        mark_all_submissions_complete();
     }
 
     auto extent() const noexcept -> VkExtent2D {
@@ -180,8 +201,155 @@ public:
     }
 
     auto upload_primary_mesh_blocking(std::span<const primary_meshing_simple_vertex> vertices,
-                                      std::span<const std::uint32_t>                 indices = {}) -> handle_mesh_asset {
-        return m_primary_pipeline.upload_mesh_blocking(vertices, indices);
+                                      std::span<const std::uint32_t>                 indices               = {},
+                                      std::span<const handle_primary_pbr_material>   material_dependencies = {}) -> handle_mesh_asset {
+        return m_primary_pipeline.upload_mesh_blocking(vertices, indices, material_dependencies);
+    }
+
+    // Thread-safe producer API: takes ownership of CPU mesh arrays and uploads them on future
+    // render ticks in priority order. Larger priority values run first; equal priorities retain
+    // FIFO order. Vulkan work remains render-thread-only. An invalid ticket means the renderer is
+    // shutting down or admitting the arrays would exceed the configured CPU backlog limit.
+    auto queue_primary_mesh_upload(std::vector<primary_meshing_simple_vertex> vertices,
+                                   std::vector<std::uint32_t>                 indices               = {},
+                                   std::vector<handle_primary_pbr_material>   material_dependencies = {},
+                                   std::int32_t                               priority              = 0) -> async_upload_ticket {
+        if (validate_primary_mesh_cpu(vertices, indices, material_dependencies) != primary_mesh_validation_error::none)
+            throw engine_exception(engine_error_code::vulkan_call_failed, "renderer::queue_primary_mesh_upload");
+
+        const std::size_t vertex_bytes     = vertices.size() * sizeof(primary_meshing_simple_vertex);
+        const std::size_t index_bytes      = indices.size() * sizeof(std::uint32_t);
+        const std::size_t dependency_bytes = material_dependencies.size() * sizeof(handle_primary_pbr_material);
+        if (vertex_bytes > std::numeric_limits<std::size_t>::max() - index_bytes ||
+            vertex_bytes + index_bytes > std::numeric_limits<std::size_t>::max() - dependency_bytes)
+            throw engine_exception(engine_error_code::vulkan_call_failed, "renderer::queue_primary_mesh_upload");
+        const std::size_t upload_byte_size = vertex_bytes + index_bytes + dependency_bytes;
+
+        const std::size_t queued_vertex_bytes     = vertices.capacity() * sizeof(primary_meshing_simple_vertex);
+        const std::size_t queued_index_bytes      = indices.capacity() * sizeof(std::uint32_t);
+        const std::size_t queued_dependency_bytes = material_dependencies.capacity() * sizeof(handle_primary_pbr_material);
+        if (queued_vertex_bytes > std::numeric_limits<std::size_t>::max() - queued_index_bytes ||
+            queued_vertex_bytes + queued_index_bytes > std::numeric_limits<std::size_t>::max() - queued_dependency_bytes)
+            return {};
+        const std::size_t queued_byte_size = queued_vertex_bytes + queued_index_bytes + queued_dependency_bytes;
+
+        std::scoped_lock lock{m_primary_mesh_upload_mutex};
+        if (!m_wz_accepting_primary_mesh_uploads || queued_byte_size > m_primary_mesh_upload_backlog_limit ||
+            m_primary_mesh_queued_bytes > m_primary_mesh_upload_backlog_limit - queued_byte_size)
+            return {};
+
+        const async_upload_ticket ticket = next_primary_mesh_upload_ticket_locked();
+        const auto [record, wz_inserted] = m_primary_mesh_uploads.emplace(
+            ticket.value,
+            primary_mesh_upload_record{
+                .vertices              = std::move(vertices),
+                .indices               = std::move(indices),
+                .material_dependencies = std::move(material_dependencies),
+                .upload_byte_size      = upload_byte_size,
+                .queued_byte_size      = queued_byte_size,
+                .state                 = render_asset_state::queued,
+            });
+        if (!wz_inserted)
+            return {};
+        try {
+            m_primary_mesh_upload_queue.push({.priority = priority, .enqueue_order = ticket.value, .ticket = ticket});
+        } catch (...) {
+            m_primary_mesh_uploads.erase(record);
+            throw;
+        }
+        m_primary_mesh_queued_bytes += queued_byte_size;
+        return ticket;
+    }
+
+    // Compatibility overload for the original (vertices, indices, priority) call shape.
+    auto queue_primary_mesh_upload(std::vector<primary_meshing_simple_vertex> vertices,
+                                   std::vector<std::uint32_t>                 indices,
+                                   std::int32_t                               priority) -> async_upload_ticket {
+        return queue_primary_mesh_upload(std::move(vertices), std::move(indices), {}, priority);
+    }
+
+    // Polling does not transfer the resulting mesh. Once ready, take_primary_mesh_upload_result()
+    // removes the ticket record and transfers handle ownership to the caller, which must later
+    // pass the handle to destroy_primary_mesh(). An unknown/cancelled/taken ticket reports missing.
+    auto poll_primary_mesh_upload(async_upload_ticket ticket) const -> primary_mesh_upload_result {
+        std::scoped_lock lock{m_primary_mesh_upload_mutex};
+        const auto       found = m_primary_mesh_uploads.find(ticket.value);
+        if (!ticket || found == m_primary_mesh_uploads.end() || found->second.wz_cancel_requested)
+            return {};
+
+        return {.state = found->second.state, .mesh = found->second.mesh};
+    }
+
+    auto take_primary_mesh_upload_result(async_upload_ticket ticket) -> primary_mesh_upload_result {
+        std::scoped_lock lock{m_primary_mesh_upload_mutex};
+        const auto       found = m_primary_mesh_uploads.find(ticket.value);
+        if (!ticket || found == m_primary_mesh_uploads.end() || found->second.wz_cancel_requested)
+            return {};
+
+        const primary_mesh_upload_result result{.state = found->second.state, .mesh = found->second.mesh};
+        if (result.state == render_asset_state::ready || result.state == render_asset_state::failed)
+            m_primary_mesh_uploads.erase(found);
+        return result;
+    }
+
+    // Safe from worker threads. Queued arrays are released immediately; uploading/ready tickets
+    // are marked and their GPU handles are retired later by the render thread.
+    auto cancel_primary_mesh_upload(async_upload_ticket ticket) -> bool {
+        std::scoped_lock lock{m_primary_mesh_upload_mutex};
+        const auto       found = m_primary_mesh_uploads.find(ticket.value);
+        if (!ticket || found == m_primary_mesh_uploads.end() || found->second.wz_cancel_requested)
+            return false;
+
+        if (found->second.state == render_asset_state::queued) {
+            m_primary_mesh_queued_bytes -= found->second.queued_byte_size;
+            m_primary_mesh_uploads.erase(found);
+            ++m_primary_mesh_stale_queue_entries;
+            compact_primary_mesh_upload_queue_locked();
+        } else if (found->second.state == render_asset_state::failed) {
+            m_primary_mesh_uploads.erase(found);
+        } else {
+            found->second.wz_cancel_requested = true;
+        }
+        return true;
+    }
+
+    auto set_primary_mesh_upload_budget(std::size_t bytes_per_frame) -> void {
+        std::scoped_lock lock{m_primary_mesh_upload_mutex};
+        m_primary_mesh_upload_budget = bytes_per_frame;
+    }
+
+    auto primary_mesh_upload_budget() const -> std::size_t {
+        std::scoped_lock lock{m_primary_mesh_upload_mutex};
+        return m_primary_mesh_upload_budget;
+    }
+
+    auto set_primary_mesh_upload_backlog_limit(std::size_t bytes) -> void {
+        std::scoped_lock lock{m_primary_mesh_upload_mutex};
+        m_primary_mesh_upload_backlog_limit = bytes;
+    }
+
+    auto primary_mesh_upload_backlog_limit() const -> std::size_t {
+        std::scoped_lock lock{m_primary_mesh_upload_mutex};
+        return m_primary_mesh_upload_backlog_limit;
+    }
+
+    auto primary_mesh_queued_bytes() const -> std::size_t {
+        std::scoped_lock lock{m_primary_mesh_upload_mutex};
+        return m_primary_mesh_queued_bytes;
+    }
+
+    // Render-thread only. Stops future command buffers from recording this mesh immediately, then
+    // defers actual GPU buffer destruction until a waited frame fence proves its last possible use
+    // has completed. Worker threads cancel an upload ticket instead of calling this directly.
+    auto destroy_primary_mesh(handle_mesh_asset handle) -> bool {
+        // Allocate the retirement record before changing pipeline state: an allocation failure
+        // then leaves the still-valid mesh untouched rather than permanently non-drawable.
+        m_primary_mesh_retirements.push_back({.mesh = handle, .last_use_submission = m_last_submitted_serial});
+        if (!m_primary_pipeline.begin_mesh_retirement(handle)) {
+            m_primary_mesh_retirements.pop_back();
+            return false;
+        }
+        return true;
     }
 
     auto upload_primary_material_blocking(texture_rgba8_desc           base_color,
@@ -216,11 +384,56 @@ public:
             throw engine_exception(engine_error_code::vulkan_call_failed, "renderer::render_submit called without begin_frame_uploads first");
         m_wz_frame_uploads_begun = false;
 #endif
-        draw_frame(*submit.p_scene, submit.world_to_clip, submit.camera_world_position, submit.lighting);
+        draw_frame(
+            *submit.p_scene,
+            submit.render_origin_world,
+            submit.render_to_clip,
+            submit.camera_render_position,
+            submit.lighting);
     }
 
 private:
-    static constexpr VkFormat k_depth_format = VK_FORMAT_D32_SFLOAT;
+    static constexpr VkFormat    k_depth_format                       = VK_FORMAT_D32_SFLOAT;
+    static constexpr std::size_t k_default_primary_mesh_upload_budget = 8u * 1024u * 1024u;
+    static constexpr std::size_t k_default_primary_mesh_backlog_limit = 256u * 1024u * 1024u;
+
+    struct primary_mesh_upload_record {
+        std::vector<primary_meshing_simple_vertex> vertices;
+        std::vector<std::uint32_t>                 indices;
+        std::vector<handle_primary_pbr_material>   material_dependencies;
+        std::size_t                                upload_byte_size{0};
+        std::size_t                                queued_byte_size{0};
+        render_asset_state                         state{render_asset_state::missing};
+        handle_mesh_asset                          mesh;
+        bool                                       wz_cancel_requested{false};
+    };
+
+    struct primary_mesh_upload_work {
+        async_upload_ticket                        ticket;
+        std::vector<primary_meshing_simple_vertex> vertices;
+        std::vector<std::uint32_t>                 indices;
+        std::vector<handle_primary_pbr_material>   material_dependencies;
+        std::size_t                                upload_byte_size{0};
+    };
+
+    struct primary_mesh_upload_queue_entry {
+        std::int32_t        priority{0};
+        std::uint64_t       enqueue_order{0};
+        async_upload_ticket ticket;
+    };
+
+    struct primary_mesh_upload_queue_compare {
+        auto operator()(const primary_mesh_upload_queue_entry& lhs, const primary_mesh_upload_queue_entry& rhs) const noexcept -> bool {
+            if (lhs.priority != rhs.priority)
+                return lhs.priority < rhs.priority;
+            return lhs.enqueue_order > rhs.enqueue_order;
+        }
+    };
+
+    struct primary_mesh_retirement {
+        handle_mesh_asset mesh;
+        std::uint64_t     last_use_submission{0};
+    };
 
     rendered_window* m_p_window{nullptr};
 
@@ -242,16 +455,35 @@ private:
     std::vector<handle_command_list> m_v_command_lists;
     std::vector<vk_semaphore>        m_v_image_available;
     std::vector<vk_fence>            m_v_frame_finished;
+    // Submission serial last associated with each frame-in-flight fence. Zero means that slot's
+    // signaled-at-creation fence (or an already-consumed completion) has no outstanding work.
+    std::vector<std::uint64_t>       m_v_frame_submission_serial;
     std::uint32_t                    m_max_frames_in_flight{1};
     std::uint32_t                    m_current_frame_in_flight{0};
+    std::uint64_t                    m_last_submitted_serial{0};
+    std::uint64_t                    m_completed_submission_serial{0};
 
-    gpu_queue             m_render_queue;
-    gpu_queue             m_upload_queue;
+    mutable std::mutex m_primary_mesh_upload_mutex;
+    std::priority_queue<primary_mesh_upload_queue_entry,
+                        std::vector<primary_mesh_upload_queue_entry>,
+                        primary_mesh_upload_queue_compare>
+                                                                  m_primary_mesh_upload_queue;
+    std::unordered_map<std::uint64_t, primary_mesh_upload_record> m_primary_mesh_uploads;
+    std::vector<primary_mesh_retirement>                          m_primary_mesh_retirements;
+    std::uint64_t                                                 m_next_primary_mesh_upload_ticket{1};
+    std::size_t                                                   m_primary_mesh_upload_budget{k_default_primary_mesh_upload_budget};
+    std::size_t                                                   m_primary_mesh_upload_backlog_limit{k_default_primary_mesh_backlog_limit};
+    std::size_t                                                   m_primary_mesh_queued_bytes{0};
+    std::size_t                                                   m_primary_mesh_stale_queue_entries{0};
+    bool                                                          m_wz_accepting_primary_mesh_uploads{false};
+
+    gpu_queue                                         m_render_queue;
+    gpu_queue                                         m_upload_queue;
     // Per-frame-in-flight slot, size m_max_frames_in_flight — see the comment where this is
     // populated in initialize() for why a single shared instance isn't safe here.
     std::vector<std::unique_ptr<frame_upload_buffer>> m_v_frame_uploads;
-    gpu_zone_recorder     m_gpu_zones;
-    std::filesystem::path m_shader_directory;
+    gpu_zone_recorder                                 m_gpu_zones;
+    std::filesystem::path                             m_shader_directory;
 #ifndef NDEBUG
     bool m_wz_frame_uploads_begun{false};
 #endif
@@ -262,6 +494,160 @@ private:
 
     auto window() const noexcept -> const rendered_window& {
         return *m_p_window;
+    }
+
+    // Caller holds m_primary_mesh_upload_mutex.
+    auto next_primary_mesh_upload_ticket_locked() noexcept -> async_upload_ticket {
+        for (;;) {
+            const std::uint64_t value = m_next_primary_mesh_upload_ticket++;
+            if (m_next_primary_mesh_upload_ticket == 0)
+                m_next_primary_mesh_upload_ticket = 1;
+            if (value != 0 && !m_primary_mesh_uploads.contains(value))
+                return {.value = value};
+        }
+    }
+
+    // Canceled queued work leaves a tiny key in std::priority_queue, which has no arbitrary erase.
+    // Rebuild only when tombstones materially outnumber useful records so cancel-heavy terrain
+    // churn stays metadata-bounded without paying O(n) for every cancellation.
+    auto compact_primary_mesh_upload_queue_locked() -> void {
+        constexpr std::size_t slack{64};
+        if (m_primary_mesh_stale_queue_entries <= m_primary_mesh_uploads.size() + slack)
+            return;
+
+        auto                                  source = m_primary_mesh_upload_queue;
+        decltype(m_primary_mesh_upload_queue) compacted;
+        while (!source.empty()) {
+            const primary_mesh_upload_queue_entry entry = source.top();
+            source.pop();
+            const auto found = m_primary_mesh_uploads.find(entry.ticket.value);
+            if (found != m_primary_mesh_uploads.end() && found->second.state == render_asset_state::queued)
+                compacted.push(entry);
+        }
+        m_primary_mesh_upload_queue        = std::move(compacted);
+        m_primary_mesh_stale_queue_entries = 0;
+    }
+
+    // Render-thread only. A worker cancellation never calls into the pipeline; it merely marks a
+    // record, and this drain performs the actual serial-tracked retirement.
+    auto drain_cancelled_primary_mesh_uploads() -> void {
+        for (;;) {
+            async_upload_ticket ticket;
+            handle_mesh_asset   mesh;
+            {
+                std::scoped_lock lock{m_primary_mesh_upload_mutex};
+                const auto       found = std::find_if(m_primary_mesh_uploads.begin(), m_primary_mesh_uploads.end(), [](const auto& item) {
+                    return item.second.wz_cancel_requested && item.second.state == render_asset_state::ready;
+                });
+                if (found == m_primary_mesh_uploads.end())
+                    return;
+                ticket = {.value = found->first};
+                mesh   = found->second.mesh;
+            }
+
+            // Allocate/mark retirement before erasing the only record that owns this result. If
+            // allocation fails, the record remains hidden-but-live and a later frame can retry.
+            const bool       wz_retired = destroy_primary_mesh(mesh);
+            std::scoped_lock lock{m_primary_mesh_upload_mutex};
+            const auto       found = m_primary_mesh_uploads.find(ticket.value);
+            if (found != m_primary_mesh_uploads.end() && found->second.wz_cancel_requested && found->second.mesh == mesh &&
+                found->second.state == render_asset_state::ready && wz_retired)
+                m_primary_mesh_uploads.erase(found);
+            else if (!wz_retired)
+                return;
+        }
+    }
+
+    auto process_primary_mesh_uploads() -> void {
+        std::size_t upload_budget{0};
+        {
+            std::scoped_lock lock{m_primary_mesh_upload_mutex};
+            upload_budget = m_primary_mesh_upload_budget;
+        }
+        if (upload_budget == 0)
+            return;
+
+        std::size_t used_budget{0};
+        bool        wz_processed_any{false};
+        for (;;) {
+            primary_mesh_upload_work work;
+            {
+                std::scoped_lock lock{m_primary_mesh_upload_mutex};
+                while (!m_primary_mesh_upload_queue.empty()) {
+                    const primary_mesh_upload_queue_entry& entry = m_primary_mesh_upload_queue.top();
+                    const auto                             found = m_primary_mesh_uploads.find(entry.ticket.value);
+                    if (found != m_primary_mesh_uploads.end() && found->second.state == render_asset_state::queued)
+                        break;
+                    m_primary_mesh_upload_queue.pop();
+                    if (m_primary_mesh_stale_queue_entries != 0)
+                        --m_primary_mesh_stale_queue_entries;
+                }
+                if (m_primary_mesh_upload_queue.empty())
+                    break;
+
+                const primary_mesh_upload_queue_entry entry  = m_primary_mesh_upload_queue.top();
+                auto                                  found  = m_primary_mesh_uploads.find(entry.ticket.value);
+                primary_mesh_upload_record&           upload = found->second;
+                if (wz_processed_any && (used_budget >= upload_budget || upload.upload_byte_size > upload_budget - used_budget))
+                    break;
+
+                m_primary_mesh_upload_queue.pop();
+                upload.state                 = render_asset_state::uploading;
+                m_primary_mesh_queued_bytes -= upload.queued_byte_size;
+                work                         = {
+                    .ticket                = entry.ticket,
+                    .vertices              = std::move(upload.vertices),
+                    .indices               = std::move(upload.indices),
+                    .material_dependencies = std::move(upload.material_dependencies),
+                    .upload_byte_size      = upload.upload_byte_size,
+                };
+            }
+
+            handle_mesh_asset  mesh;
+            render_asset_state terminal_state{render_asset_state::failed};
+            try {
+                mesh           = m_primary_pipeline.upload_mesh_blocking(work.vertices, work.indices, work.material_dependencies);
+                terminal_state = render_asset_state::ready;
+            } catch (...) {
+                // Async callers cannot observe an exception thrown inside a later render tick;
+                // preserve it as a terminal state and let them regenerate or shed the chunk.
+            }
+
+            {
+                std::scoped_lock lock{m_primary_mesh_upload_mutex};
+                const auto       found = m_primary_mesh_uploads.find(work.ticket.value);
+                if (found != m_primary_mesh_uploads.end()) {
+                    found->second.mesh  = mesh;
+                    found->second.state = terminal_state;
+                    if (terminal_state == render_asset_state::failed && found->second.wz_cancel_requested)
+                        m_primary_mesh_uploads.erase(found);
+                }
+            }
+
+            if (work.upload_byte_size > std::numeric_limits<std::size_t>::max() - used_budget)
+                used_budget = std::numeric_limits<std::size_t>::max();
+            else
+                used_budget += work.upload_byte_size;
+            wz_processed_any = true;
+        }
+    }
+
+    auto flush_primary_mesh_retirements() noexcept -> void {
+        auto current = m_primary_mesh_retirements.begin();
+        while (current != m_primary_mesh_retirements.end()) {
+            if (current->last_use_submission <= m_completed_submission_serial) {
+                m_primary_pipeline.destroy_retired_mesh(current->mesh);
+                current = m_primary_mesh_retirements.erase(current);
+            } else {
+                ++current;
+            }
+        }
+    }
+
+    auto mark_all_submissions_complete() noexcept -> void {
+        m_completed_submission_serial = m_last_submitted_serial;
+        std::fill(m_v_frame_submission_serial.begin(), m_v_frame_submission_serial.end(), 0);
+        flush_primary_mesh_retirements();
     }
 
     auto create_swapchain() -> void {
@@ -300,8 +686,9 @@ private:
     auto record_commands(uint32_t                   image_index,
                          uint32_t                   frame_in_flight_index,
                          const render_scene&        scene,
-                         const glm::mat4&           world_to_clip,
-                         const glm::vec3&           camera_world_position,
+                         const glm::dvec3&          render_origin,
+                         const glm::mat4&           render_to_clip,
+                         const glm::vec3&           camera_render_position,
                          const lighting_frame_data& lighting) -> void {
         perf_zone_cpu cpu_zone("record_commands");
 
@@ -323,8 +710,9 @@ private:
             command_buffer,
             frame_in_flight_index,
             scene.primary_objects(),
-            world_to_clip,
-            camera_world_position,
+            render_origin,
+            render_to_clip,
+            camera_render_position,
             lighting,
             *m_v_deferred_view[frame_in_flight_index],
             target_image,
@@ -457,7 +845,7 @@ private:
 
             // Screen-space UI, not the 3D scene: orthographic projection straight from screen
             // pixel coordinates (origin top-left, +X right, +Y down) to clip space, independent
-            // of the 3D camera's world_to_clip. Matches this renderer's negative-viewport-height
+            // of the 3D camera's render_to_clip. Matches this renderer's negative-viewport-height
             // convention (see the VkViewport above) — swapping the bottom/top arguments here is
             // what makes pixel y=0 land at the top of the screen rather than the bottom.
             //
@@ -539,8 +927,9 @@ private:
     }
 
     auto draw_frame(render_scene&              scene,
-                    const glm::mat4&           world_to_clip,
-                    const glm::vec3&           camera_world_position,
+                    const glm::dvec3&          render_origin,
+                    const glm::mat4&           render_to_clip,
+                    const glm::vec3&           camera_render_position,
                     const lighting_frame_data& lighting) -> void {
         perf_zone_cpu cpu_zone("draw_frame");
 
@@ -551,6 +940,14 @@ private:
         const VkFence frame_finished = m_v_frame_finished[current].get();
         throw_if_vk_fail(vkWaitForFences(device, 1, &frame_finished, VK_TRUE, UINT64_MAX), "vkWaitForFences");
 
+        // Every graphics submission uses one queue, so completion of serial S also proves every
+        // earlier serial complete. Consume this slot's association now; it gets a new serial only
+        // if this draw_frame call reaches vkQueueSubmit below.
+        const std::uint64_t completed_serial = m_v_frame_submission_serial[current];
+        if (completed_serial != 0)
+            m_completed_submission_serial = std::max(m_completed_submission_serial, completed_serial);
+        m_v_frame_submission_serial[current] = 0;
+
         // Safe exactly here, and only here: the wait above just proved slot `current`'s last
         // submission — which wrote these same timestamps, m_max_frames_in_flight frames ago — is
         // complete, so reading them back now can't race the GPU still writing them.
@@ -560,6 +957,12 @@ private:
         // complete; render_scene::flush_pending_destructions() itself accounts for the fact that
         // proves only one of the m_max_frames_in_flight slots, not all of them (see its comment).
         scene.flush_pending_destructions(m_max_frames_in_flight);
+
+        drain_cancelled_primary_mesh_uploads();
+        flush_primary_mesh_retirements();
+        process_primary_mesh_uploads();
+        drain_cancelled_primary_mesh_uploads();
+        flush_primary_mesh_retirements();
 
         uint32_t          image_index{0};
         const VkSemaphore image_available = m_v_image_available[current].get();
@@ -575,7 +978,7 @@ private:
         throw_if_vk_fail(vkResetFences(device, 1, &frame_finished), "vkResetFences");
         const VkCommandBuffer command_buffer = m_v_command_lists[current]->get();
         throw_if_vk_fail(vkResetCommandBuffer(command_buffer, 0), "vkResetCommandBuffer");
-        record_commands(image_index, current, scene, world_to_clip, camera_world_position, lighting);
+        record_commands(image_index, current, scene, render_origin, render_to_clip, camera_render_position, lighting);
 
         // render_finished stays indexed by swapchain image (not frame-in-flight slot) — signaling
         // per presented image, rather than per frame-in-flight slot, is what avoids a semaphore
@@ -594,6 +997,7 @@ private:
             .pSignalSemaphores    = &render_finished,
         };
         throw_if_vk_fail(vkQueueSubmit(m_render_queue.handle, 1, &submit_info, frame_finished), "vkQueueSubmit");
+        m_v_frame_submission_serial[current] = ++m_last_submitted_serial;
 
         const VkSwapchainKHR   swapchain = window().swapchain();
         const VkPresentInfoKHR present_info{
@@ -629,6 +1033,8 @@ private:
             return;
 
         device_context::instance().wait_idle();
+        drain_cancelled_primary_mesh_uploads();
+        mark_all_submissions_complete();
         {
             // Pipelines depend on swapchain/deferred-view formats, so drop them before rebuilding image resources.
             m_simple_pipeline.reset_pipeline();
@@ -650,13 +1056,37 @@ private:
     }
 
     auto cleanup() noexcept -> void {
+        {
+            std::scoped_lock lock{m_primary_mesh_upload_mutex};
+            m_wz_accepting_primary_mesh_uploads = false;
+        }
+
         auto& context = device_context::instance();
         context.wait_idle_noexcept();
+
+        // Device idle is stronger than every per-frame fence. Retired resources can be released
+        // normally before the pipelines are reset; any untaken completed upload is then released
+        // by the pool reset immediately below.
+        mark_all_submissions_complete();
+
+        {
+            std::scoped_lock lock{m_primary_mesh_upload_mutex};
+            m_primary_mesh_upload_queue = {};
+            m_primary_mesh_uploads.clear();
+            m_primary_mesh_queued_bytes        = 0;
+            m_primary_mesh_stale_queue_entries = 0;
+            m_next_primary_mesh_upload_ticket  = 1;
+        }
 
         m_simple_pipeline.reset();
         m_primary_pipeline.reset();
 
+        m_primary_mesh_retirements.clear();
+        m_last_submitted_serial       = 0;
+        m_completed_submission_serial = 0;
+
         m_v_frame_finished.clear();
+        m_v_frame_submission_serial.clear();
         m_v_image_available.clear();
         m_v_command_lists.clear();
         m_command_lists.clear();

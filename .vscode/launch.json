@@ -2,7 +2,7 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "debug-client",
+            "name": "launch-client",
             "type": "lldb",
             "request": "launch",
             "program": "${workspaceFolder}/build/client",
@@ -11,7 +11,7 @@
                 "--path-shaders", "${workspaceFolder}/src/engine/graphics/shaders"
             ],
             "cwd": "${workspaceFolder}",
-            "preLaunchTask": "build-client-debug"
+            "preLaunchTask": "build-client"
         }
     ]
 }

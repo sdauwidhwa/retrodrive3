@@ -12,7 +12,6 @@
 #include "engine/ui/dom_layout.hpp"
 #include "engine/ui/dom_node.hpp"
 #include "engine/ui/dom_render.hpp"
-#include "engine/world/world_chunk_io.hpp"
 
 #include <algorithm>
 #include <array>
@@ -217,8 +216,10 @@ void application::run() {
 
     // These three never reach a window/renderer at all — resolved and exited right here.
     if (mode == launch_mode::create_saved_game) {
-        create_saved_game(*options.create_saved_game_path);
-        log_info("Created saved game at {}", options.create_saved_game_path->string());
+        // Stub: the terrain save/load system --create-saved-game used to drive has been removed.
+        // Kept as a resolvable launch mode/CLI flag so a future persistence system doesn't need
+        // this flow restructured to wire back in.
+        log_info("--create-saved-game is currently a no-op ({}) - exiting.", options.create_saved_game_path->string());
         return;
     }
     if (mode == launch_mode::multiplayer_join) {
@@ -462,11 +463,11 @@ void application::run() {
         }
     }
 
-    // Must happen before `state` (and its terrain_slots) is destroyed below/at function return —
-    // background_thread_pool outlives state as an application member, but tasks already submitted
-    // to it capture pointers into state's terrain_slots, so those need to actually finish first.
-    // See thread_pool's own lifetime-ordering comment; relying on ~thread_pool alone would run far
-    // too late (after application::shutdown(), well after `state` is gone).
+    // Must happen before `state` is destroyed below/at function return — background_thread_pool
+    // outlives state as an application member, so any task a future consumer submits that captures
+    // a pointer into `state` needs to actually finish first. See thread_pool's own lifetime-ordering
+    // comment; relying on ~thread_pool alone would run far too late (after application::shutdown(),
+    // well after `state` is gone).
     background_thread_pool.shutdown();
 
     engine.wait_idle();

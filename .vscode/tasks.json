@@ -2,14 +2,14 @@
     "version": "2.0.0",
     "tasks": [
         {
-            "label": "configure-client-debug",
+            "label": "configure-client",
             "type": "shell",
             "command": "cmake",
             "args": [
                 "-S", ".",
                 "-B", "build",
                 "-G", "Ninja",
-                "-DCMAKE_BUILD_TYPE=Debug",
+                "-DCMAKE_BUILD_TYPE=Release",
                 "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
                 "-DCMAKE_C_COMPILER=clang",
                 "-DCMAKE_CXX_COMPILER=clang++"
@@ -19,7 +19,7 @@
             }
         },
         {
-            "label": "build-client-debug",
+            "label": "build-client",
             "type": "shell",
             "command": "cmake",
             "args": [
@@ -35,7 +35,7 @@
                 "kind": "build",
                 "isDefault": true
             },
-            "dependsOn":["configure-client-debug"],
+            "dependsOn":["configure-client"],
             "problemMatcher": [
                 "$msCompile",
                 {

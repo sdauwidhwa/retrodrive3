@@ -1,10 +1,11 @@
 # Custom Dictionary Words
-gltf
-spir
-hlsl
-broadphase
 bindless
-swapchain
-multisample
+broadphase
 gamestate
+gltf
+hlsl
+multisample
+slerped
+spir
+swapchain
 terraforming

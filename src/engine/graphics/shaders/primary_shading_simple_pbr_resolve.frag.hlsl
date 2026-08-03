@@ -11,7 +11,7 @@ struct lighting_frame_data {
 
 struct push_constants {
     float4x4             inverse_view_projection;
-    float4               camera_world_position;
+    float4               camera_render_position;
     lighting_frame_data  lighting;
 };
 
@@ -85,11 +85,11 @@ float4 main(pixel_in input) : SV_Target {
 
     const float3 geometric_normal   = normalize(g_gbuffer_normal.Load(pixel_coord).xyz);
     const float  tangent_handedness = g_gbuffer_normal.Load(pixel_coord).w;
-    const float3 world_tangent      = normalize(g_gbuffer_tangent.Load(pixel_coord).xyz);
+    const float3 render_tangent     = normalize(g_gbuffer_tangent.Load(pixel_coord).xyz);
     const float2 texcoord           = g_gbuffer_texcoord.Load(pixel_coord);
     const float4 vertex_color       = g_gbuffer_color.Load(pixel_coord);
 
-    const float3 tangent   = normalize(world_tangent - geometric_normal * dot(geometric_normal, world_tangent));
+    const float3 tangent   = normalize(render_tangent - geometric_normal * dot(geometric_normal, render_tangent));
     const float3 bitangent = cross(geometric_normal, tangent) * tangent_handedness;
 
     const material_factors factors = g_material_factors[material_id];
@@ -106,13 +106,13 @@ float4 main(pixel_in input) : SV_Target {
     const float  roughness                 = clamp(factors.roughness_factor * metallic_roughness_sample.g, 0.045, 1.0);
     const float  metallic                  = saturate(factors.metallic_factor * metallic_roughness_sample.b);
 
-    // Reconstruct the world-space position of this pixel from depth using the same NDC mapping
+    // Reconstruct the render-relative position of this pixel from depth using the same NDC mapping
     // the fullscreen-triangle vertex shader used to build its clip-space position.
     const float2 ndc_xy           = input.texcoord * float2(2.0, -2.0) + float2(-1.0, 1.0);
-    const float4 world_position_h = mul(pc.inverse_view_projection, float4(ndc_xy, depth, 1.0));
-    const float3 world_position   = world_position_h.xyz / world_position_h.w;
+    const float4 render_position_h = mul(pc.inverse_view_projection, float4(ndc_xy, depth, 1.0));
+    const float3 render_position   = render_position_h.xyz / render_position_h.w;
 
-    const float3 view_direction  = normalize(pc.camera_world_position.xyz - world_position);
+    const float3 view_direction  = normalize(pc.camera_render_position.xyz - render_position);
     const float3 light_direction = normalize(-pc.lighting.directional_light_direction.xyz);
     const float3 half_vector     = normalize(view_direction + light_direction);
 
