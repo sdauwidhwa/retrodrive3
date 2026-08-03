@@ -218,7 +218,7 @@ auto test_localized_physics_and_gradient_gravity() -> void {
     physics.destroy(body_b);
 }
 
-auto terrain_quad(glm::dvec3 world_position) -> static_triangle_mesh_collision_desc {
+auto ground_quad(glm::dvec3 world_position) -> static_triangle_mesh_collision_desc {
     static const std::array vertices{
         glm::vec3{-10.0f, 0.0f, -10.0f},
         glm::vec3{10.0f,  0.0f, -10.0f},
@@ -233,13 +233,13 @@ auto terrain_quad(glm::dvec3 world_position) -> static_triangle_mesh_collision_d
     };
 }
 
-auto test_prepared_terrain_collider_contact_and_wake() -> void {
+auto test_prepared_static_mesh_collider_contact_and_wake() -> void {
     constexpr double magnitude = 1'000'000'000'000.0;
     physics_world    physics;
     CHECK(physics.initialize({0.0f, -10.0f, 0.0f}, glm::dvec3{magnitude}));
 
-    const static_triangle_mesh_collision_desc terrain  = terrain_quad(glm::dvec3{magnitude});
-    auto                                      prepared = physics_world::prepare_static_triangle_mesh_collision(terrain);
+    const static_triangle_mesh_collision_desc ground    = ground_quad(glm::dvec3{magnitude});
+    auto                                       prepared = physics_world::prepare_static_triangle_mesh_collision(ground);
     CHECK(prepared);
     const handle_static_triangle_mesh_collision collider = physics.create_static_triangle_mesh_collision(std::move(prepared));
     CHECK(collider);
@@ -258,8 +258,8 @@ auto test_prepared_terrain_collider_contact_and_wake() -> void {
 
     CHECK(physics.replace_static_triangle_mesh_collision(
         collider,
-        physics_world::prepare_static_triangle_mesh_collision(terrain)));
-    static_triangle_mesh_collision_desc invalid          = terrain;
+        physics_world::prepare_static_triangle_mesh_collision(ground)));
+    static_triangle_mesh_collision_desc invalid          = ground;
     auto                                invalid_vertices = std::array{
         glm::vec3{std::numeric_limits<float>::quiet_NaN(), 0.0f, -10.0f},
         glm::vec3{10.0f,                                   0.0f, -10.0f},
@@ -285,7 +285,7 @@ auto test_prepared_terrain_collider_contact_and_wake() -> void {
         wake_world.step(1.0f / 60.0f);
     CHECK(!wake_world.wz_active(sleeping_body));
     const handle_static_triangle_mesh_collision wake_collider =
-        wake_world.create_static_triangle_mesh_collision(terrain_quad({}));
+        wake_world.create_static_triangle_mesh_collision(ground_quad({}));
     CHECK(wake_collider);
     CHECK(wake_world.wz_active(sleeping_body));
     wake_world.destroy(wake_collider);
@@ -358,7 +358,7 @@ auto main() -> int {
     test_packed_primary_vertex_contract();
     test_large_world_camera();
     test_localized_physics_and_gradient_gravity();
-    test_prepared_terrain_collider_contact_and_wake();
+    test_prepared_static_mesh_collider_contact_and_wake();
     test_physics_input_guards();
     test_anchored_transform_tree();
     return EXIT_SUCCESS;

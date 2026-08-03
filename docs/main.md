@@ -83,23 +83,6 @@ transition. Multiplayer logs "not implemented yet" and stays on the menu. Quit c
 ### Headless
 Not implemented yet. `--multiplayer-join`/`--headless-server` are recognized by the CLI parser (so they don't error as unknown options) — both log "not implemented yet" and exit before any window/renderer is created. Real networking is future work.
 
-## Game State and Saves
-
-The intended game world will be partitioned and LOD-streamed in support of Astroneer-style
-terraforming, but no new terrain representation or persistence format has been selected yet. See
-`engine/gameplay/game_state.hpp`'s `create_new_game`/`load_game`: both are currently no-op stubs,
-kept as integration boundaries so a future save system can be introduced without restructuring
-the application flow.
-
-### Three distinct "path" concepts (easy to conflate)
-
-1. `--path-saved-game` — the future folder holding multiple saves; currently supplies the menu's
-   placeholder New Game/Load Game location.
-2. `--load-game path` — an explicit future save directory; currently skips the menu and enters the
-   game without reading it.
-3. `--create-saved-game path` — an explicit future save directory; currently logs a no-op and
-   exits.
-
 ## Multiplayer
 
 **Principle, not a protocol design.** `game_state` (`engine/gameplay/game_state.hpp`) owns simulated
@@ -116,59 +99,12 @@ Forward-looking, kept minimal for now: any future networked object needs an expl
 
 ## Gameplay World
 
-### Terrain
-
-Removed — the previous grid-density-field/chunked-LOD/Surface-Nets terrain system has been torn out,
-pending a fresh design. `engine/world/` no longer exists. Nothing currently defines terrain sample
-layout, chunk dimensions, edit encoding, extraction algorithm, seam policy, LOD policy, streaming
-state, or persistence. The following implemented contracts are prerequisites, not a terrain
-representation:
-
-- Absolute positions and root object anchors use double precision. Object/chunk-local transforms
-  and vertex positions remain small floats.
-- Each client owns a snapped presentation-only render origin. Camera and object positions are
-  converted to render-local floats only after subtracting that origin. A shared simulation never
-  takes its origin from a camera; Bullet owns a separate physics origin.
-- Primary meshes receive local axis-aligned bounds when uploaded. Bounds are transformed into the
-  current render space and culled against the view's six Vulkan/reverse-Z frustum planes. Bounds
-  describe visibility only and do not determine terrain residency.
-- CPU mesh arrays may be prepared off-thread, then moved into the renderer's thread-safe
-  priority/FIFO producer queue. Vulkan work remains on the render thread. A per-frame byte budget
-  limits upload work; one oversized request may exceed the budget so it cannot starve. A separate
-  configurable backlog limit (256 MiB by default) rejects new work with an invalid ticket before
-  queued CPU storage can grow without bound.
-- Upload tickets expose queued/uploading/ready/failed state and support cancellation. Replaced mesh
-  buffers stop being recorded immediately and are retired only after submission fences prove that
-  prior GPU use has completed.
-- The primary terrain-capable vertex layout packs tint as normalized RGBA8 and carries a 16-bit
-  renderer material slot. `0xffff` selects the object's fallback material. A triangle's three
-  categorical slots must agree, so extraction duplicates vertices at material boundaries.
-- A renderer material slot is transient runtime state, never a saved terrain material identity.
-  The terrain system must resolve persistent material IDs to resident renderer materials before
-  mesh upload and keep every referenced material resident for the mesh's lifetime. Merely having a
-  slot number in range is not proof that its descriptor is populated.
-
-#### Human validation gate for the first terrain producer
-
-The non-visual contracts have automated tests, but the first extracted terrain should not be
-accepted without a human runtime pass:
-
-1. Place the same deterministic chunk layout near world zero and near `1e12` units. Move slowly
-   across render-origin cell midpoints (with the default 1024-unit cells, around `n*1024 + 512`).
-   Geometry, lighting, and camera motion must not pop, swim, or jitter.
-2. Hold residency fixed and move chunks across all six camera planes. They should disappear only
-   after their bounds leave the view; culling must not unload, regenerate, or cancel them.
-3. Render adjacent triangles with different material slots, plus mirrored and non-uniformly scaled
-   test meshes. Material boundaries must remain categorical, and normal-map lighting must not flip
-   or skew.
-4. Rapidly replace and cancel chunk revisions while exceeding both the per-frame upload budget and
-   the backlog limit. Input must stay responsive; rejected work must return an invalid ticket; no
-   Vulkan validation error or stale mesh may appear.
-5. Let sleeping bodies rest on a chunk, then remove/replace its collider and rebase the physics
-   origin. Affected bodies must wake and resolve/fall while absolute positions remain continuous.
-6. Display numeric gravity samples or debug arrows and compare them with the published averaged
-   density gradient. With the linear adapter, doubling gradient magnitude at equal direction must
-   double acceleration, independent of rigid-body mass.
+Terrain itself (sample layout, chunking/streaming, extraction algorithm, LOD, persistence) is not
+designed or implemented — a prior grid-density-field/chunked-LOD/Surface-Nets attempt was torn out
+in full (`engine/world/` no longer exists). The rendering/physics infrastructure it would have
+depended on (large-world coordinates, frustum culling, streamed mesh upload, per-triangle
+categorical materials, position-dependent gravity) does exist — see Rendering and Physics below —
+and is general-purpose, not specific to terrain.
 
 ### Gravity and Temperature
 
@@ -176,18 +112,18 @@ Gravity is a positive response to the density gradient averaged across medium-sc
 density defined to increase toward mass, the default relationship is
 `gravity_acceleration = coefficient * averaged_density_gradient`, with a positive coefficient;
 another bounded response is acceptable only if greater gradient magnitude remains positively
-correlated with greater acceleration magnitude. The vector must not be negated or normalized.
+correlated with greater acceleration magnitude.
 
 The caller-supplied gravity sample is an acceleration vector in world-units per second squared, so
 its magnitude and sign pass through to physics rather than being reduced to a direction. The
 coefficient converts the chosen density units per world-unit into world-units per second squared.
 `physics_world` accepts a position-dependent sampler in absolute double-precision coordinates; it
-does not derive, average, or normalize density itself.
+does not derive, average, or normalize density itself — see `physics_world`'s gravity-field hook
+under Physics, which already implements the snapshot-publish contract this section describes.
 
 The eventual terrain-field system should compute the medium-space averaged gradient at lower
-resolution and lower frequency than visible terraforming. It should publish immutable field
-snapshots at a simulation boundary, then let every gravity query during a physics step read the
-same snapshot. Rebuilding or swapping a snapshot is the caller's job; no density field exists yet.
+resolution and lower frequency than visible terraforming, then publish it through that hook. No
+density field exists yet to do so.
 
 Temperature is mutable state. For compute efficiency, it is updated at lower frequency and lower
 resolution. Terminal ambient temperature is relative to average local density minus the larger
@@ -215,8 +151,7 @@ A ship/station's **structural connectivity** is a general graph (parts as nodes,
 
 ## Rendering
 
-The primary deferred pipeline uses bindless material texture arrays with a shared sampler. Renderer
-handles and descriptor-array indices are process-local residency state, not persistent asset IDs.
+The primary deferred pipeline uses bindless material texture arrays with a shared sampler. Renderer handles and descriptor-array indices are process-local residency state, not persistent asset IDs.
 
 ### Shader compilation
 Use HLSL, compile to SPIR-V in runtime. Ship the DXC library with the application.
@@ -231,7 +166,8 @@ generation-checked handles. The scene stores high-precision object anchors but h
 each submission supplies its own `render_origin_world`, `render_to_clip`, and camera position in
 that render-local frame, so multiple views can render one scene from different nearby origins.
 
-### rendered_view
+
+### gpu_render_view
 
 A collection of intermediate resources required to avoid conflicts between concurrent rendering.
 It does not own the final render target, allowing scenes to be stacked, such as an inventory item
@@ -242,14 +178,25 @@ on one another.
 
 Deferred rendering split into meshing, shading, and lighting. The G-buffer stores the shading kind
 and material slot plus interpolated surface attributes. Mesh-local AABBs are transformed and
-frustum-culled per view before drawing. Streamed mesh upload and fence-safe retirement follow the
-contracts listed under Terrain.
+frustum-culled per view before drawing.
+
+Mesh upload can also go through a thread-safe producer queue (`renderer::queue_primary_mesh_upload`)
+instead of the blocking call: CPU mesh arrays are prepared off-thread and uploaded on a later render
+tick in priority order (larger priority first, FIFO among equal priorities). Vulkan work stays
+render-thread-only. A per-frame byte budget limits upload work per tick (one oversized request may
+still exceed it, so it can't starve); a separate configurable backlog limit (256 MiB by default)
+rejects new work with an invalid ticket before queued CPU storage can grow unbounded. Tickets expose
+queued/uploading/ready/failed state and support cancellation; a replaced mesh's buffers stop being
+recorded immediately and are only actually freed once submission fences prove prior GPU use has
+completed.
 
 #### mesh_simple
 
 Positions, normals, tangents, and texture coordinates remain float. Vertex tint is packed RGBA8;
 the categorical 16-bit material slot is flat across a triangle, with `0xffff` selecting the
-rendered object's fallback material.
+rendered object's fallback material. A renderer material slot is transient runtime state (bindless
+atlas residency), never a persistent asset identity — any system with its own material IDs (saved
+or otherwise) must resolve them to a currently-resident slot before mesh upload.
 
 #### shading_simple_pbr
 

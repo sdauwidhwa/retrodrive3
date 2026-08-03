@@ -131,13 +131,13 @@ target_precompile_headers(client PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/pch.hp
 
 include(CTest)
 if(BUILD_TESTING)
-  add_executable(terrain_prerequisites_tests
-    tests/terrain_prerequisites_tests.cpp
+  add_executable(large_world_tests
+    tests/large_world_tests.cpp
   )
-  target_include_directories(terrain_prerequisites_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-  target_link_libraries(terrain_prerequisites_tests PRIVATE glm::glm bullet3_headers BulletDynamics BulletCollision LinearMath)
-  target_compile_definitions(terrain_prerequisites_tests PRIVATE GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
-  add_test(NAME terrain_prerequisites COMMAND terrain_prerequisites_tests)
+  target_include_directories(large_world_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(large_world_tests PRIVATE glm::glm bullet3_headers BulletDynamics BulletCollision LinearMath)
+  target_compile_definitions(large_world_tests PRIVATE GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
+  add_test(NAME large_world COMMAND large_world_tests)
 endif()
 
 
