@@ -37,13 +37,21 @@ struct material_factors {
 
 // Set 1: bindless material atlas. material_id (from the G-buffer ids channel) indexes straight
 // into these arrays — the base color / normal / metallic-roughness textures are fetched here,
-// once per visible pixel, instead of during the (possibly overdrawn) G-buffer pass.
+// once per visible pixel, instead of during the (possibly overdrawn) G-buffer pass. Each texture
+// array has its own same-indexed sampler array (rather than everyone sharing one fixed sampler) so
+// every material's own gpu_texture sampler (mip/anisotropy tuned to that texture) reaches the
+// shader. Ideally each pair would be one combined-image-sampler descriptor per array element via
+// vk::combinedImageSampler, but DXC cannot compile that attribute against a resource array
+// (confirmed compiler limitation: https://github.com/microsoft/DirectXShaderCompiler/issues/4988)
+// — so texture and sampler stay two same-indexed bindings instead of one combined descriptor.
 static const uint k_max_materials = 512;
 [[vk::binding(0, 1)]] Texture2D<float4> g_material_base_color[k_max_materials];
-[[vk::binding(1, 1)]] Texture2D<float4> g_material_normal[k_max_materials];
-[[vk::binding(2, 1)]] Texture2D<float4> g_material_metallic_roughness[k_max_materials];
-[[vk::binding(3, 1)]] SamplerState                       g_material_sampler;
-[[vk::binding(4, 1)]] StructuredBuffer<material_factors> g_material_factors;
+[[vk::binding(1, 1)]] SamplerState      g_material_base_color_sampler[k_max_materials];
+[[vk::binding(2, 1)]] Texture2D<float4> g_material_normal[k_max_materials];
+[[vk::binding(3, 1)]] SamplerState      g_material_normal_sampler[k_max_materials];
+[[vk::binding(4, 1)]] Texture2D<float4> g_material_metallic_roughness[k_max_materials];
+[[vk::binding(5, 1)]] SamplerState      g_material_metallic_roughness_sampler[k_max_materials];
+[[vk::binding(6, 1)]] StructuredBuffer<material_factors> g_material_factors;
 
 [[vk::push_constant]] push_constants pc;
 
@@ -95,14 +103,14 @@ float4 main(pixel_in input) : SV_Target {
     const material_factors factors = g_material_factors[material_id];
     const uint              tex    = NonUniformResourceIndex(material_id);
 
-    const float4 base_color = g_material_base_color[tex].Sample(g_material_sampler, texcoord) * vertex_color * factors.base_color_factor;
+    const float4 base_color = g_material_base_color[tex].Sample(g_material_base_color_sampler[tex], texcoord) * vertex_color * factors.base_color_factor;
 
-    const float3 tangent_space_normal = g_material_normal[tex].Sample(g_material_sampler, texcoord).xyz * 2.0 - 1.0;
+    const float3 tangent_space_normal = g_material_normal[tex].Sample(g_material_normal_sampler[tex], texcoord).xyz * 2.0 - 1.0;
     const float3 scaled_normal        = normalize(float3(tangent_space_normal.xy * factors.normal_scale, tangent_space_normal.z));
     const float3 normal = normalize(scaled_normal.x * tangent + scaled_normal.y * bitangent + scaled_normal.z * geometric_normal);
 
     // glTF metallicRoughnessTexture packs roughness in G and metalness in B.
-    const float4 metallic_roughness_sample = g_material_metallic_roughness[tex].Sample(g_material_sampler, texcoord);
+    const float4 metallic_roughness_sample = g_material_metallic_roughness[tex].Sample(g_material_metallic_roughness_sampler[tex], texcoord);
     const float  roughness                 = clamp(factors.roughness_factor * metallic_roughness_sample.g, 0.045, 1.0);
     const float  metallic                  = saturate(factors.metallic_factor * metallic_roughness_sample.b);
 

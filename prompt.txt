@@ -1,0 +1,4 @@
+Now let's plan for the terrain generation and try to achieve a sound plan that supports 2-staged generation. Distance terrain generated fill a low resolution data structure. And later when game requires higher resolution data, gameplay canonical terrain is generated. Or in other words, in addition to generating sparse LOD from precise LOD, the terrain system need also be able to guess and make a sparse one without investing compute into the precise one.
+
+The game narrative world is bizarre and quite different from spherical planets. The world is like a sponge or web cluster and in large scale is uniform. There are 3 root biomes, void, cylinder and conjunction. Cylinders are the edges that connects the junctions. (A trolling interpretation of Ferdinand Magellan circling the world so we can anger both flat earth believers and non believers.) Cylinders have a typical in-game diameter of 30km.
+

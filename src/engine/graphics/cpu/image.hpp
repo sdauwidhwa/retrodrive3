@@ -21,6 +21,14 @@ public:
 
     auto save(const std::filesystem::path& path, file_format format = file_format::from_extension, int jpg_quality = 90) const -> void;
 
+    // Full box-filter mip chain, base level first (a copy of *this) down to 1x1 — every output
+    // pixel is the average of the 2x2 (or 2x1/1x2 at an odd edge) source block beneath it, unlike
+    // GPU-blit-based downsampling this never needs a live device/queue, so it's usable for any
+    // offline/CPU-side asset prep (e.g. deriving a correct per-level normal map from an
+    // already-downsampled albedo level, rather than downsampling a full-resolution normal map and
+    // needing to renormalize afterward). max_levels caps the chain length (0 = full chain to 1x1).
+    auto generate_mip_chain(int max_levels = 0) const -> std::vector<cpu_image>;
+
     auto width() const noexcept -> int {
         return m_width;
     }

@@ -127,3 +127,49 @@ auto cpu_image::save(const std::filesystem::path& path, file_format format, int 
     if (result == 0)
         throw engine_exception(engine_error_code::image_write_failed, path.string());
 }
+
+auto cpu_image::generate_mip_chain(int max_levels) const -> std::vector<cpu_image> {
+    std::vector<cpu_image> chain;
+    if (wz_empty())
+        return chain;
+
+    chain.push_back(*this);
+    while ((max_levels <= 0 || static_cast<int>(chain.size()) < max_levels) &&
+           (chain.back().m_width > 1 || chain.back().m_height > 1)) {
+        const cpu_image& source       = chain.back();
+        const int          source_width  = source.m_width;
+        const int          source_height = source.m_height;
+        const int          depth          = source.m_depth;
+        const int          next_width    = std::max(1, source_width / 2);
+        const int          next_height   = std::max(1, source_height / 2);
+
+        const std::span<const std::uint8_t> source_pixels = source.pixels();
+        const auto source_at = [&](int x, int y, int channel) noexcept -> int {
+            const std::size_t index = (static_cast<std::size_t>(y) * static_cast<std::size_t>(source_width) + static_cast<std::size_t>(x)) *
+                                           static_cast<std::size_t>(depth) +
+                                       static_cast<std::size_t>(channel);
+            return source_pixels[index];
+        };
+
+        std::vector<std::uint8_t> pixels(checked_byte_count(next_width, next_height, depth));
+        for (int y = 0; y < next_height; ++y) {
+            const int source_y0 = std::min(y * 2, source_height - 1);
+            const int source_y1 = std::min(y * 2 + 1, source_height - 1);
+            for (int x = 0; x < next_width; ++x) {
+                const int source_x0 = std::min(x * 2, source_width - 1);
+                const int source_x1 = std::min(x * 2 + 1, source_width - 1);
+
+                const std::size_t destination_index = (static_cast<std::size_t>(y) * static_cast<std::size_t>(next_width) +
+                                                        static_cast<std::size_t>(x)) *
+                                                       static_cast<std::size_t>(depth);
+                for (int channel = 0; channel < depth; ++channel) {
+                    const int sum = source_at(source_x0, source_y0, channel) + source_at(source_x1, source_y0, channel) +
+                                    source_at(source_x0, source_y1, channel) + source_at(source_x1, source_y1, channel);
+                    pixels[destination_index + static_cast<std::size_t>(channel)] = static_cast<std::uint8_t>((sum + 2) / 4);
+                }
+            }
+        }
+        chain.emplace_back(next_width, next_height, depth, std::move(pixels));
+    }
+    return chain;
+}

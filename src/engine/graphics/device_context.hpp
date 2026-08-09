@@ -156,6 +156,9 @@ public:
                     // The renderer records with VK_KHR_dynamic_rendering style entry points and
                     // indexes bindless material texture arrays by a per-pixel material id fetched
                     // from the G-buffer, which needs non-uniform descriptor indexing support.
+                    // samplerAnisotropy backs every gpu_texture's mip chain + anisotropic sampler
+                    // (see gpu_texture.hpp) — near-universal on real GPUs, safe to require outright
+                    // rather than silently falling back to aliasing-prone isotropic filtering.
                     VkPhysicalDeviceVulkan13Features features_13{
                         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
                     };
@@ -173,6 +176,8 @@ public:
                     if (features_12.shaderSampledImageArrayNonUniformIndexing != VK_TRUE ||
                         features_12.descriptorBindingPartiallyBound != VK_TRUE ||
                         features_12.descriptorBindingSampledImageUpdateAfterBind != VK_TRUE)
+                        continue;
+                    if (features.features.samplerAnisotropy != VK_TRUE)
                         continue;
                 }
 
@@ -216,6 +221,11 @@ public:
             };
             features_13.pNext = &features_12;
 
+            // Base Vulkan 1.0 features (distinct from the pNext extension-feature chain above) —
+            // samplerAnisotropy backs gpu_texture's mipmapped/anisotropic sampler, already
+            // confirmed supported during physical device selection above.
+            const VkPhysicalDeviceFeatures enabled_features{.samplerAnisotropy = VK_TRUE};
+
             const std::array<const char*, 1> v_extensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
             const VkDeviceCreateInfo         create_info{
                 .sType                   = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
@@ -224,6 +234,7 @@ public:
                 .pQueueCreateInfos       = &queue_info,
                 .enabledExtensionCount   = static_cast<uint32_t>(v_extensions.size()),
                 .ppEnabledExtensionNames = v_extensions.data(),
+                .pEnabledFeatures        = &enabled_features,
             };
             check(vkCreateDevice(m_physical_device, &create_info, nullptr, &m_device), "vkCreateDevice");
         }

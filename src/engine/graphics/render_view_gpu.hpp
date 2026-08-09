@@ -13,7 +13,17 @@ struct render_view_formats {
     VkFormat gbuffer_ids{VK_FORMAT_R16G16_UINT};
     VkFormat gbuffer_normal{VK_FORMAT_R16G16B16A16_SFLOAT};
     VkFormat gbuffer_tangent{VK_FORMAT_R16G16B16A16_SFLOAT};
-    VkFormat gbuffer_texcoord{VK_FORMAT_R16G16_SFLOAT};
+    // Full float, not half: texcoord is derived from absolute world position (see
+    // terrain_mesher.cpp's texcoord_of), so its magnitude scales with how far a surface is from
+    // world origin — a large voxel terrain face can need texcoord values in the hundreds. Half-
+    // float precision degrades to a step size of ~0.34 at a magnitude of ~350 (11-bit mantissa),
+    // which is coarser than the sub-pixel texcoord change the resolve pass needs to sample
+    // correctly — every pixel within a ~0.34-wide range collapses to the same stored value, then
+    // jumps discretely to the next one, which is exactly a banded/striped sampling artifact. A 1x1
+    // placeholder texture never showed this (any texcoord samples the same single texel), which is
+    // why it was invisible until a real, non-trivial texture was sampled through this G-buffer
+    // round-trip for the first time.
+    VkFormat gbuffer_texcoord{VK_FORMAT_R32G32_SFLOAT};
     VkFormat gbuffer_color{VK_FORMAT_R8G8B8A8_UNORM};
     VkFormat gbuffer_depth{VK_FORMAT_D32_SFLOAT};
     VkFormat post_process_temporary{VK_FORMAT_R16G16B16A16_SFLOAT};

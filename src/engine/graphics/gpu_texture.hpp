@@ -6,13 +6,16 @@
 #include "engine/graphics/gpu_buffer.hpp"
 #include "engine/graphics/gpu_image.hpp"
 #include "engine/graphics/gpu_queue.hpp"
+#include "engine/graphics/render_common.hpp"
 #include "engine/graphics/vk_obj_raii.hpp"
 #include "engine/graphics/vk_util.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <span>
 #include <utility>
+#include <vector>
 #include <vulkan/vulkan.h>
 
 class gpu_texture {
@@ -38,31 +41,53 @@ public:
         return *this;
     }
 
-    // filter picks both the sampler's mag/min filter and its (currently moot, since mipLevels is
-    // always 1 here) mipmap mode, baked into this texture's own sampler at creation time — every
-    // gpu_texture owns its sampler outright, never a shared/pooled one, so different textures are
-    // free to pick different filtering (e.g. VK_FILTER_NEAREST for a crisp, unfiltered bitmap
-    // atlas) without affecting each other.
+    // filter picks both the sampler's mag/min filter and its mipmap mode, baked into this texture's
+    // own sampler at creation time — every gpu_texture owns its sampler outright, never a
+    // shared/pooled one, so different textures are free to pick different filtering (e.g.
+    // VK_FILTER_NEAREST for a crisp, unfiltered bitmap atlas) without affecting each other.
+    //
+    // mip_levels is the full chain, base level (mip 0) first, already generated and sized by the
+    // caller (see cpu_image::generate_mip_chain) — this function only uploads what it's given, it
+    // never generates smaller levels itself. Mip generation lives on the CPU side deliberately: a
+    // naive GPU-blit chain can't be trusted for content where averaging four texels and forgetting
+    // to renormalize is wrong (a normal map's texels are unit vectors) — generating each level from
+    // an already-correctly-downsampled source instead (e.g. a fresh Sobel pass per albedo mip
+    // rather than blitting one high-res normal map down) is correct by construction. A
+    // single-element span is exactly the old single-mip behavior (every flat-color placeholder
+    // material's 1x1 fallback textures still pass one).
     auto create_2d_rgba8_blocking(
-        std::uint32_t              width,
-        std::uint32_t              height,
-        std::span<const std::byte> pixels,
-        gpu_queue                  upload_queue,
-        VkFilter                   filter = VK_FILTER_LINEAR)
+        std::span<const texture_rgba8_desc> mip_levels,
+        gpu_queue                            upload_queue,
+        VkFilter                              filter = VK_FILTER_LINEAR)
         -> void {
-        if (width == 0 || height == 0 || pixels.size_bytes() != static_cast<std::size_t>(width) * height * 4)
+        if (mip_levels.empty() || mip_levels.front().width == 0 || mip_levels.front().height == 0)
             throw engine_exception(engine_error_code::vulkan_call_failed, "gpu_texture::create_2d_rgba8_blocking");
         if (!upload_queue.wz_valid())
             throw engine_exception(engine_error_code::vulkan_call_failed, "gpu_texture::create_2d_rgba8_blocking");
+        for (const texture_rgba8_desc& level : mip_levels) {
+            if (level.width == 0 || level.height == 0 || level.pixels.size_bytes() != static_cast<std::size_t>(level.width) * level.height * 4)
+                throw engine_exception(engine_error_code::vulkan_call_failed, "gpu_texture::create_2d_rgba8_blocking");
+        }
 
         reset();
 
+        const std::uint32_t width       = mip_levels.front().width;
+        const std::uint32_t height      = mip_levels.front().height;
+        const std::uint32_t mip_count  = static_cast<std::uint32_t>(mip_levels.size());
+
+        // One staging buffer holding every level back-to-back, uploaded in a single multi-region
+        // copy below rather than one command per level.
+        std::vector<VkDeviceSize> level_offsets(mip_levels.size());
+        VkDeviceSize                 total_bytes = 0;
+        for (std::size_t i = 0; i < mip_levels.size(); ++i) {
+            level_offsets[i] = total_bytes;
+            total_bytes += static_cast<VkDeviceSize>(mip_levels[i].pixels.size_bytes());
+        }
+
         gpu_buffer staging;
-        staging.create(
-            pixels.size_bytes(),
-            VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-        staging.upload_blocking(pixels);
+        staging.create(total_bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        for (std::size_t i = 0; i < mip_levels.size(); ++i)
+            staging.upload_blocking(mip_levels[i].pixels, level_offsets[i]);
 
         const VkDevice          device = device_context::instance().device();
         const VkImageCreateInfo image_info{
@@ -70,7 +95,7 @@ public:
             .imageType     = VK_IMAGE_TYPE_2D,
             .format        = k_format,
             .extent        = {.width = width, .height = height, .depth = 1},
-            .mipLevels     = 1,
+            .mipLevels     = mip_count,
             .arrayLayers   = 1,
             .samples       = VK_SAMPLE_COUNT_1_BIT,
             .tiling        = VK_IMAGE_TILING_OPTIMAL,
@@ -97,9 +122,9 @@ public:
         throw_if_vk_fail(vkAllocateMemory(device, &allocate_info, nullptr, &memory), "vkAllocateMemory");
         throw_if_vk_fail(vkBindImageMemory(device, image, memory, 0), "vkBindImageMemory");
 
-        const VkImageSubresourceRange subresource_range{
+        const VkImageSubresourceRange full_range{
             .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-            .levelCount = 1,
+            .levelCount = mip_count,
             .layerCount = 1,
         };
         const VkImageViewCreateInfo view_info{
@@ -107,7 +132,7 @@ public:
             .image            = image,
             .viewType         = VK_IMAGE_VIEW_TYPE_2D,
             .format           = k_format,
-            .subresourceRange = subresource_range,
+            .subresourceRange = full_range,
         };
 
         VkImageView view{VK_NULL_HANDLE};
@@ -118,14 +143,16 @@ public:
             .extent       = {.width = width, .height = height},
             .usage        = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
             .aspect_mask  = VK_IMAGE_ASPECT_COLOR_BIT,
-            .mip_levels   = 1,
+            .mip_levels   = mip_count,
             .array_layers = 1,
             .layout       = VK_IMAGE_LAYOUT_UNDEFINED,
         };
         m_image = gpu_image::owned(image, view, memory, metadata);
 
         {
-            // Copy the staging pixels and leave the image shader-readable for texture sampling.
+            // Copy every already-generated level from the staging buffer in one multi-region copy,
+            // then leave the whole chain shader-readable — no blitting, the caller supplied every
+            // level's pixels already (see the function comment above for why).
             command_list list;
             list.create(upload_queue.family, VK_COMMAND_POOL_CREATE_TRANSIENT_BIT);
 
@@ -144,25 +171,26 @@ public:
                 .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                 .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                 .image               = m_image.handle(),
-                .subresourceRange    = subresource_range,
+                .subresourceRange    = full_range,
             };
             vkCmdPipelineBarrier(
-                command_buffer,
-                VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-                VK_PIPELINE_STAGE_TRANSFER_BIT,
-                0,
-                0,
-                nullptr,
-                0,
-                nullptr,
-                1,
-                &to_transfer);
+                command_buffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &to_transfer);
 
-            const VkBufferImageCopy copy_region{
-                .imageSubresource = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .layerCount = 1},
-                .imageExtent      = {.width = width, .height = height, .depth = 1},
-            };
-            vkCmdCopyBufferToImage(command_buffer, staging.handle(), m_image.handle(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy_region);
+            std::vector<VkBufferImageCopy> copy_regions(mip_levels.size());
+            for (std::uint32_t mip = 0; mip < mip_count; ++mip) {
+                copy_regions[mip] = VkBufferImageCopy{
+                    .bufferOffset      = level_offsets[mip],
+                    .imageSubresource = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = mip, .layerCount = 1},
+                    .imageExtent      = {.width = mip_levels[mip].width, .height = mip_levels[mip].height, .depth = 1},
+                };
+            }
+            vkCmdCopyBufferToImage(
+                command_buffer,
+                staging.handle(),
+                m_image.handle(),
+                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                static_cast<std::uint32_t>(copy_regions.size()),
+                copy_regions.data());
 
             const VkImageMemoryBarrier to_shader{
                 .sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
@@ -173,7 +201,7 @@ public:
                 .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                 .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                 .image               = m_image.handle(),
-                .subresourceRange    = subresource_range,
+                .subresourceRange    = full_range,
             };
             vkCmdPipelineBarrier(
                 command_buffer,
@@ -200,9 +228,15 @@ public:
             m_image.set_layout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         }
         {
-            // Create the sampler paired with this 2D RGBA texture.
+            // Create the sampler paired with this 2D RGBA texture. Anisotropic filtering is what
+            // actually fixes grazing-angle minification (a large flat face viewed edge-on, common
+            // on a curved macro-scale terrain surface) — mipmapping alone only picks a coarser
+            // *isotropic* level, which still blurs/aliases when the sampled footprint is a long
+            // thin ellipse rather than a square.
             const VkSamplerMipmapMode mipmap_mode =
                 filter == VK_FILTER_NEAREST ? VK_SAMPLER_MIPMAP_MODE_NEAREST : VK_SAMPLER_MIPMAP_MODE_LINEAR;
+            VkPhysicalDeviceProperties device_properties{};
+            vkGetPhysicalDeviceProperties(device_context::instance().physical_device(), &device_properties);
             const VkSamplerCreateInfo sampler_info{
                 .sType                   = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
                 .magFilter               = filter,
@@ -211,7 +245,9 @@ public:
                 .addressModeU            = VK_SAMPLER_ADDRESS_MODE_REPEAT,
                 .addressModeV            = VK_SAMPLER_ADDRESS_MODE_REPEAT,
                 .addressModeW            = VK_SAMPLER_ADDRESS_MODE_REPEAT,
-                .maxAnisotropy           = 1.0f,
+                .anisotropyEnable        = VK_TRUE,
+                .maxAnisotropy           = std::min(16.0f, device_properties.limits.maxSamplerAnisotropy),
+                .maxLod                  = static_cast<float>(mip_count),
                 .borderColor             = VK_BORDER_COLOR_INT_OPAQUE_BLACK,
                 .unnormalizedCoordinates = VK_FALSE,
             };

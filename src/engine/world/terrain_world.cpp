@@ -1,0 +1,793 @@
+#include "engine/world/terrain_world.hpp"
+#include "engine/core/thread_pool.hpp"
+#include "engine/graphics/renderer.hpp"
+#include "engine/perf/zone_marker.hpp"
+#include "engine/world/terrain_coord.hpp"
+#include "engine/world/terrain_persistence.hpp"
+#include "engine/world/terrain_topology.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <optional>
+#include <utility>
+
+#include "utils/integer_arithmetic.hpp"
+
+#include <glm/common.hpp>
+
+namespace {
+
+// Trilinear sample of a parent chunk's already-resolved depth field at an arbitrary child-level
+// world position — the "take advantage of the approximation" half of the generation cascade (see
+// terrain_world::submit_generation_job). Clamped at the parent chunk's own cell-index bounds
+// rather than reaching into a neighboring parent chunk: correct interpolation everywhere strictly
+// inside the covering parent chunk, and a bounded, still-continuous (not stepped) approximation
+// only within half a parent cell of that chunk's own boundary — accepted so generating a child
+// chunk only ever depends on its single covering parent chunk, not a whole neighboring-parent-
+// chunk halo on top of the mesh halo terrain_world already builds for a different purpose.
+auto sample_parent_depth_field_trilinear(const terrain_depth_field& parent_field, const terrain_layout_params& layout,
+                                         glm::i64vec3 parent_chunk_coord, terrain_lod parent_level, glm::dvec3 world_position) noexcept
+    -> terrain_topology::topology_depth {
+    const std::int32_t n                 = layout.cells_per_chunk_axis;
+    const double         parent_cell_size = layout.cell_size(parent_level);
+    const glm::dvec3      parent_chunk_origin = terrain_coord::chunk_world_origin(parent_chunk_coord, parent_cell_size, n);
+
+    // Continuous parent-local cell-index coordinate — cell centers sit at integer + 0.5.
+    const glm::dvec3 local = (world_position - parent_chunk_origin) / parent_cell_size - glm::dvec3{0.5};
+
+    const auto floor_clamped = [n](double v) noexcept -> std::int32_t {
+        return std::clamp(static_cast<std::int32_t>(std::floor(v)), 0, n - 1);
+    };
+    const std::int32_t x0 = floor_clamped(local.x), y0 = floor_clamped(local.y), z0 = floor_clamped(local.z);
+    const std::int32_t x1 = std::min(x0 + 1, n - 1), y1 = std::min(y0 + 1, n - 1), z1 = std::min(z0 + 1, n - 1);
+    const double         tx = std::clamp(local.x - static_cast<double>(x0), 0.0, 1.0);
+    const double         ty = std::clamp(local.y - static_cast<double>(y0), 0.0, 1.0);
+    const double         tz = std::clamp(local.z - static_cast<double>(z0), 0.0, 1.0);
+
+    const auto at = [&](std::int32_t x, std::int32_t y, std::int32_t z) noexcept -> const terrain_topology::topology_depth_field_entry& {
+        return parent_field.cells[terrain_chunk_grid::flat_index(x, y, z, n)];
+    };
+    // hub_center: pick whichever endpoint's own depth is larger rather than interpolating the
+    // *point* (blending two different junctions' positions is meaningless) — matches "biggest
+    // depth wins" everywhere else in this system. Interpolation stays in float (matching the
+    // compact entry's own precision); only the final result is promoted to double for
+    // refine_topology_depth, which is the one place that still needs it.
+    const auto lerp_entry = [](const terrain_topology::topology_depth_field_entry& a, const terrain_topology::topology_depth_field_entry& b,
+                               float t) noexcept {
+        terrain_topology::topology_depth_field_entry result;
+        result.hub_depth      = glm::mix(a.hub_depth, b.hub_depth, t);
+        result.cylinder_depth = glm::mix(a.cylinder_depth, b.cylinder_depth, t);
+        result.hub_center      = a.hub_depth >= b.hub_depth ? a.hub_center : b.hub_center;
+        return result;
+    };
+
+    const float ftx = static_cast<float>(tx), fty = static_cast<float>(ty), ftz = static_cast<float>(tz);
+    const terrain_topology::topology_depth_field_entry c00 = lerp_entry(at(x0, y0, z0), at(x1, y0, z0), ftx);
+    const terrain_topology::topology_depth_field_entry c10 = lerp_entry(at(x0, y1, z0), at(x1, y1, z0), ftx);
+    const terrain_topology::topology_depth_field_entry c01 = lerp_entry(at(x0, y0, z1), at(x1, y0, z1), ftx);
+    const terrain_topology::topology_depth_field_entry c11 = lerp_entry(at(x0, y1, z1), at(x1, y1, z1), ftx);
+    const terrain_topology::topology_depth_field_entry c0  = lerp_entry(c00, c10, fty);
+    const terrain_topology::topology_depth_field_entry c1  = lerp_entry(c01, c11, fty);
+    const terrain_topology::topology_depth_field_entry c   = lerp_entry(c0, c1, ftz);
+
+    // cylinder_axis_point is left default: refine_topology_depth never reads it (cylinder
+    // refinement noise samples world_position directly), and it's not stored in the compact field
+    // entry — see topology_depth_field_entry's own comment.
+    terrain_topology::topology_depth result;
+    result.hub_depth      = static_cast<double>(c.hub_depth);
+    result.cylinder_depth = static_cast<double>(c.cylinder_depth);
+    result.hub_center      = glm::dvec3{c.hub_center};
+    return result;
+}
+
+} // namespace
+
+terrain_world::terrain_world(terrain_layout_params                          layout,
+                             terrain_generation::terrain_generation_params generation,
+                             terrain_streaming_params                       streaming)
+    : m_layout(layout)
+    , m_generation(std::move(generation))
+    , m_streaming(streaming) {}
+
+auto terrain_world::find_chunk(terrain_chunk_coord coord) const noexcept -> const terrain_chunk* {
+    const auto found = m_index.find(coord);
+    if (found == m_index.end())
+        return nullptr;
+    return m_chunks.get(found->second);
+}
+
+auto terrain_world::find_or_create_chunk(terrain_chunk_coord coord) -> terrain_chunk& {
+    const auto found = m_index.find(coord);
+    if (found != m_index.end())
+        return *m_chunks.get(found->second);
+
+    terrain_chunk chunk;
+    chunk.coord = coord;
+    // The coarsest level is the durable edit-log owner (see record_edit) — the first time this
+    // session sees one of its chunks, load whatever was persisted for it before, so streaming into
+    // a previously-edited region picks up those edits even though this specific terrain_chunk
+    // object was never resident before now. Best-effort (never throws): an empty result covers
+    // both "never edited" and "corrupt file", identically safe to proceed with.
+    if (coord.lod == m_layout.coarsest_level() && !m_save_dir.empty())
+        chunk.edit_log = terrain_persistence::load_terrain_edit_log(m_save_dir, coord.coord);
+
+    const handle_terrain_chunk handle = m_chunks.create(std::move(chunk));
+    m_index.emplace(coord, handle);
+    return *m_chunks.get(handle);
+}
+
+auto terrain_world::bind_save_directory(std::filesystem::path terrain_dir) noexcept -> void {
+    m_save_dir = std::move(terrain_dir);
+}
+
+auto terrain_world::reseed(std::uint64_t seed, terrain_layout_params layout) -> void {
+    m_layout     = layout;
+    m_generation = terrain_generation::terrain_generation_params::from_seed(seed);
+    // Nothing resident is meaningful under a different seed/layout — chunk coordinates, cell
+    // sizes, and the procedural content they'd regenerate to all potentially change at once.
+    m_chunks.clear();
+    m_index.clear();
+    m_stage_a_completions.clear();
+    m_stage_b_completions.clear();
+    m_pending_collider_installs.clear();
+    m_next_edit_sequence = 1;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Editing (unchanged from phase 2)
+// ---------------------------------------------------------------------------------------------
+
+auto terrain_world::set_cell(glm::dvec3 world_position, terrain_material material) -> void {
+    const double half = m_layout.leaf_cell_size * 0.5;
+    record_edit({
+        .shape        = terrain_edit_shape::single_cell,
+        .world_center = world_position,
+        .half_extent  = glm::dvec3{half},
+        .material     = material,
+    });
+}
+
+auto terrain_world::set_cells_sphere(glm::dvec3 center, double radius, terrain_material material) -> void {
+    record_edit({
+        .shape        = terrain_edit_shape::sphere,
+        .world_center = center,
+        .half_extent  = glm::dvec3{radius},
+        .material     = material,
+    });
+}
+
+auto terrain_world::set_cells_box(glm::dvec3 center, glm::dvec3 half_extent, terrain_material material) -> void {
+    record_edit({
+        .shape        = terrain_edit_shape::box,
+        .world_center = center,
+        .half_extent  = half_extent,
+        .material     = material,
+    });
+}
+
+auto terrain_world::update_durable_override(terrain_chunk& durable_chunk, const terrain_edit_record& record) -> void {
+    const std::int32_t n                = m_layout.cells_per_chunk_axis;
+    const double         durable_cell_size = m_layout.cell_size(m_layout.coarsest_level());
+    const glm::dvec3      chunk_origin      = terrain_coord::chunk_world_origin(durable_chunk.coord.coord, durable_cell_size, n);
+
+    for (std::int32_t z = 0; z < n; ++z) {
+        for (std::int32_t y = 0; y < n; ++y) {
+            for (std::int32_t x = 0; x < n; ++x) {
+                const glm::dvec3 cell_center = chunk_origin + glm::dvec3{
+                                                                   (static_cast<double>(x) + 0.5) * durable_cell_size,
+                                                                   (static_cast<double>(y) + 0.5) * durable_cell_size,
+                                                                   (static_cast<double>(z) + 0.5) * durable_cell_size,
+                                                               };
+                if (wz_edit_record_contains(record, cell_center)) {
+                    const auto flat_index                          = static_cast<std::int64_t>(terrain_chunk_grid::flat_index(x, y, z, n));
+                    durable_chunk.durable_override[flat_index] = record.material;
+                }
+            }
+        }
+    }
+}
+
+auto terrain_world::wz_chunk_bounds_overlap(terrain_chunk_coord coord, glm::dvec3 bounds_min, glm::dvec3 bounds_max) const noexcept -> bool {
+    const double     cell_size = m_layout.cell_size(coord.lod);
+    const glm::dvec3 chunk_min = terrain_coord::chunk_world_origin(coord.coord, cell_size, m_layout.cells_per_chunk_axis);
+    const glm::dvec3 chunk_max = chunk_min + glm::dvec3{cell_size * static_cast<double>(m_layout.cells_per_chunk_axis)};
+    return chunk_min.x <= bounds_max.x && chunk_max.x >= bounds_min.x && chunk_min.y <= bounds_max.y && chunk_max.y >= bounds_min.y &&
+           chunk_min.z <= bounds_max.z && chunk_max.z >= bounds_min.z;
+}
+
+auto terrain_world::record_edit(terrain_edit_record record) -> void {
+    record.sequence = m_next_edit_sequence++;
+
+    const auto [bounds_min, bounds_max] = edit_record_world_bounds(record);
+    const terrain_lod   durable_level      = m_layout.coarsest_level();
+    const double         durable_cell_size = m_layout.cell_size(durable_level);
+    const glm::i64vec3   durable_chunk_min = terrain_coord::chunk_coord_of_cell_index(
+        terrain_coord::world_to_cell_index(bounds_min, durable_cell_size), m_layout.cells_per_chunk_axis);
+    const glm::i64vec3 durable_chunk_max = terrain_coord::chunk_coord_of_cell_index(
+        terrain_coord::world_to_cell_index(bounds_max, durable_cell_size), m_layout.cells_per_chunk_axis);
+
+    // Append to every coarsest-level chunk's durable log whose footprint overlaps the edit — almost
+    // always exactly one, more only for an edit that straddles a coarsest-level chunk boundary.
+    // Auto-creates a still-cells_pending chunk purely to hold the log if it doesn't exist yet
+    // (persistence and streaming both replay this log the moment that chunk generates).
+    for (std::int64_t cz = durable_chunk_min.z; cz <= durable_chunk_max.z; ++cz) {
+        for (std::int64_t cy = durable_chunk_min.y; cy <= durable_chunk_max.y; ++cy) {
+            for (std::int64_t cx = durable_chunk_min.x; cx <= durable_chunk_max.x; ++cx) {
+                terrain_chunk& durable_chunk = find_or_create_chunk({.coord = {cx, cy, cz}, .lod = durable_level});
+                durable_chunk.edit_log.push_back(record);
+                update_durable_override(durable_chunk, record);
+                if (!m_save_dir.empty())
+                    terrain_persistence::append_terrain_edit_record(m_save_dir, durable_chunk.coord.coord, record);
+            }
+        }
+    }
+
+    // Reapply directly to any currently-resident chunk (any level, including the coarsest-level
+    // chunks just touched above) whose own bounds overlap — this is what makes the edit visible
+    // immediately without waiting for a regeneration pass.
+    for (terrain_chunk& chunk : m_chunks.items()) {
+        if (chunk.stage == terrain_chunk_stage::cells_pending || chunk.stage == terrain_chunk_stage::cells_generating)
+            continue;
+        if (!wz_chunk_bounds_overlap(chunk.coord, bounds_min, bounds_max))
+            continue;
+        const std::array<terrain_edit_record, 1> single_record{record};
+        apply_edit_log(single_record, chunk.grid, m_layout, chunk.coord);
+        ++chunk.cell_generation;
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Streaming
+// ---------------------------------------------------------------------------------------------
+
+auto terrain_world::compute_desired_set(glm::i64vec3 focus_chunk_coord, std::int32_t radius_chunks) const -> std::vector<glm::i64vec3> {
+    std::vector<std::pair<std::uint64_t, glm::i64vec3>> candidates;
+    const std::uint64_t                                     radius_sq = static_cast<std::uint64_t>(radius_chunks) * static_cast<std::uint64_t>(radius_chunks);
+    for (std::int64_t dz = -radius_chunks; dz <= radius_chunks; ++dz) {
+        for (std::int64_t dy = -radius_chunks; dy <= radius_chunks; ++dy) {
+            for (std::int64_t dx = -radius_chunks; dx <= radius_chunks; ++dx) {
+                const std::uint64_t distance_sq = integer_arithmetic::squared_length_saturated(dx, dy, dz);
+                if (distance_sq <= radius_sq)
+                    candidates.emplace_back(distance_sq, focus_chunk_coord + glm::i64vec3{dx, dy, dz});
+            }
+        }
+    }
+
+    // Nearest-first: submit_if_needed's/pump_ready_chunks's per-tick job budget must spend its
+    // limited slots on the closest still-pending chunks. Without this, a raster scan order (fixed
+    // dz-then-dy-then-dx) can leave the chunks right around the focus point queued behind thousands
+    // of far-corner-of-the-sphere ones purely by iteration order — invisible at a small radius (a
+    // few hundred chunks resolve in well under a second regardless of order) but a real multi-ten-
+    // second stall in time-to-first-visible-frame once a level's own radius covers many thousands.
+    std::sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) noexcept { return a.first < b.first; });
+
+    std::vector<glm::i64vec3> result;
+    result.reserve(candidates.size());
+    for (const auto& [distance_sq, coord] : candidates)
+        result.push_back(coord);
+    return result;
+}
+
+auto terrain_world::ancestor_chunk_coord(glm::i64vec3 chunk_coord, terrain_lod from_level, terrain_lod to_level) const noexcept
+    -> glm::i64vec3 {
+    glm::i64vec3 result = chunk_coord;
+    for (terrain_lod level = from_level; level < to_level; ++level)
+        result = terrain_coord::parent_chunk_coord(result, m_layout.level_ratio);
+    return result;
+}
+
+auto terrain_world::bump_covering_parent_generation(glm::i64vec3 child_chunk_coord, terrain_lod child_level) -> void {
+    if (child_level >= m_layout.coarsest_level())
+        return; // no coarser level exists
+    const glm::i64vec3 parent_coord = terrain_coord::parent_chunk_coord(child_chunk_coord, m_layout.level_ratio);
+    const auto           found        = m_index.find({.coord = parent_coord, .lod = child_level + 1});
+    if (found == m_index.end())
+        return;
+    if (terrain_chunk* parent_chunk = m_chunks.get(found->second))
+        ++parent_chunk->cell_generation;
+}
+
+auto terrain_world::submit_generation_job(terrain_chunk_coord coord, thread_pool& pool) -> void {
+    terrain_chunk& chunk = find_or_create_chunk(coord);
+    chunk.stage           = terrain_chunk_stage::cells_generating;
+
+    // The relevant durable edits, captured by value now (main thread) — any level below the
+    // coarsest consults its ancestor coarsest-level chunk's log (its own edit_log/durable_override
+    // stay empty by design); the coarsest level consults its own. Either way this is a synchronous
+    // read of already-committed state, so it needs no synchronization with a job that hasn't been
+    // submitted yet.
+    std::vector<terrain_edit_record> edit_log_copy;
+    if (coord.lod == m_layout.coarsest_level()) {
+        edit_log_copy = chunk.edit_log;
+    } else {
+        const glm::i64vec3 durable_coord = ancestor_chunk_coord(coord.coord, coord.lod, m_layout.coarsest_level());
+        if (const terrain_chunk* durable_chunk = find_chunk({.coord = durable_coord, .lod = m_layout.coarsest_level()}))
+            edit_log_copy = durable_chunk->edit_log;
+    }
+
+    // The single covering parent chunk's already-resolved depth field, copied by value now (main
+    // thread, synchronous read of already-committed state) — the caller (update_streaming's
+    // submit_if_needed) only reaches this once that parent chunk is cells_ready, so this is never
+    // empty for a non-coarsest level in practice; the coarsest level needs no parent at all.
+    const bool           wz_root = coord.lod == m_layout.coarsest_level();
+    glm::i64vec3          parent_coord{};
+    terrain_depth_field parent_depth_field;
+    if (!wz_root) {
+        parent_coord = terrain_coord::parent_chunk_coord(coord.coord, m_layout.level_ratio);
+        if (const terrain_chunk* parent = find_chunk({.coord = parent_coord, .lod = coord.lod + 1}))
+            parent_depth_field = parent->depth_field;
+    }
+
+    terrain_layout_params                          layout     = m_layout;
+    terrain_generation::terrain_generation_params generation = m_generation;
+    std::mutex*                                    mutex       = &m_completion_mutex;
+    std::deque<stage_a_result>*                    completions = &m_stage_a_completions;
+
+    // Raw pointers into *this are safe here only because application::run() calls
+    // background_thread_pool.shutdown() (which blocks until every in-flight job finishes) before
+    // game_state — and therefore this terrain_world — is destroyed; see app.hpp's own comment on
+    // background_thread_pool for exactly this hazard.
+    pool.submit([layout, generation = std::move(generation), coord, edit_log = std::move(edit_log_copy), wz_root, parent_coord,
+                 parent_depth_field = std::move(parent_depth_field), mutex, completions]() {
+        perf_zone_cpu zone("terrain_generate_chunk");
+
+        const std::int32_t n         = layout.cells_per_chunk_axis;
+        const double         cell_size = layout.cell_size(coord.lod);
+        const glm::dvec3      chunk_origin = terrain_coord::chunk_world_origin(coord.coord, cell_size, n);
+        const bool             wz_leaf       = coord.lod == layout.finest_level();
+        const int                pyramid_index = terrain_topology::pyramid_level_index_for_terrain_level(layout.level_count, coord.lod);
+
+        // Only the coarsest (root) level ever needs a fresh junction-lattice/cylinder-edge query —
+        // every other level derives its depth from its parent's already-resolved field plus exactly
+        // one refine_topology_depth step, never re-touching a coarser noise term or re-searching
+        // the lattice at all. Resolved once per chunk, not once per cell, for the same reason as
+        // before: a root chunk (at most ~131km across) is minuscule next to a ~262km junction
+        // lattice cell, so every cell in it shares the same nearby-junction/cylinder-edge set.
+        std::optional<terrain_topology::topology_context> root_context;
+        if (wz_root) {
+            perf_zone_cpu resolve_zone("terrain_resolve_topology_context");
+            const glm::dvec3 chunk_center = chunk_origin + glm::dvec3{0.5 * static_cast<double>(n) * cell_size};
+            root_context                    = terrain_topology::resolve_topology_context(generation.topology, chunk_center);
+        }
+
+        terrain_chunk_grid grid;
+        grid.cells.assign(static_cast<std::size_t>(n) * static_cast<std::size_t>(n) * static_cast<std::size_t>(n), terrain_material::air);
+        terrain_depth_field depth_field;
+        if (!wz_leaf)
+            depth_field.cells.assign(grid.cells.size(), terrain_topology::topology_depth_field_entry{});
+
+        for (std::int32_t z = 0; z < n; ++z) {
+            for (std::int32_t y = 0; y < n; ++y) {
+                for (std::int32_t x = 0; x < n; ++x) {
+                    const glm::dvec3 cell_center = chunk_origin + glm::dvec3{
+                                                                       (static_cast<double>(x) + 0.5) * cell_size,
+                                                                       (static_cast<double>(y) + 0.5) * cell_size,
+                                                                       (static_cast<double>(z) + 0.5) * cell_size,
+                                                                   };
+                    const terrain_topology::topology_depth parent_or_raw =
+                        wz_root ? terrain_topology::sample_raw_topology_depth(*root_context, generation.topology, cell_center)
+                                : sample_parent_depth_field_trilinear(parent_depth_field, layout, parent_coord, coord.lod + 1, cell_center);
+                    const terrain_topology::topology_depth resolved =
+                        terrain_topology::refine_topology_depth(generation.topology, pyramid_index, cell_center, parent_or_raw);
+                    if (!wz_leaf) {
+                        depth_field.cells[terrain_chunk_grid::flat_index(x, y, z, n)] = {
+                            .hub_depth      = static_cast<float>(resolved.hub_depth),
+                            .cylinder_depth = static_cast<float>(resolved.cylinder_depth),
+                            .hub_center      = glm::vec3{resolved.hub_center},
+                        };
+                    }
+
+                    const terrain_topology::topology_sample sample = terrain_topology::topology_sample_from_depth(resolved);
+                    grid.at(x, y, z, n)                               = wz_leaf ? terrain_generation::classify_detail_material(generation, sample, cell_center)
+                                                                                 : terrain_generation::classify_macro_material(sample);
+                }
+            }
+        }
+        apply_edit_log(edit_log, grid, layout, coord);
+
+        std::scoped_lock lock{*mutex};
+        completions->push_back({.coord = coord, .grid = std::move(grid), .depth_field = std::move(depth_field)});
+    });
+}
+
+// Only a child that currently has a *live render_object* actually covers the parent's cell —
+// checking "cells_ready" instead (as an earlier version of this did) masks the parent the instant
+// the child's cells are generated, well before the child itself clears its own meshing
+// (previously: wz_all_neighbors_ready) — worse, a child generated purely as another chunk's
+// padding halo (see terrain_streaming_params::radius_chunks_per_level's +1 ring) never gets meshed
+// at all, so keying off "cells_ready" could mask the parent there *permanently*, a real hole with
+// nothing to ever fill it back in. Keying off render_object instead means the parent only ever
+// hides a region once something is actually visible there.
+auto terrain_world::collect_resident_child_chunks(glm::i64vec3 parent_chunk_coord, terrain_lod parent_level) const -> std::vector<glm::i64vec3> {
+    std::vector<glm::i64vec3> result;
+    if (parent_level <= m_layout.finest_level())
+        return result; // the leaf has no finer children
+
+    const terrain_lod child_level = parent_level - 1;
+    for (const terrain_chunk& chunk : m_chunks.items()) {
+        if (chunk.coord.lod != child_level)
+            continue;
+        if (!chunk.render_object)
+            continue;
+        if (terrain_coord::parent_chunk_coord(chunk.coord.coord, m_layout.level_ratio) == parent_chunk_coord)
+            result.push_back(chunk.coord.coord);
+    }
+    return result;
+}
+
+// Notifies every same-level face neighbor of coord that coord's own cells just became ready — each
+// resident neighbor's cell_generation is bumped so, if it's already meshed, pump_ready_chunks
+// remeshes it and build_halo below picks up coord's real data instead of whatever it was using
+// before (nothing, if it meshed before coord existed at all — see build_halo's own comment on why
+// that's a capped face, not a hole).
+auto terrain_world::bump_same_level_neighbor_generation(terrain_chunk_coord coord) -> void {
+    for (int face_index = 0; face_index < 6; ++face_index) {
+        const glm::i64vec3        offset         = terrain_face_neighbor_offset(face_index);
+        const terrain_chunk_coord neighbor_coord{.coord = coord.coord + offset, .lod = coord.lod};
+        const auto                  found           = m_index.find(neighbor_coord);
+        if (found == m_index.end())
+            continue;
+        if (terrain_chunk* neighbor = m_chunks.get(found->second))
+            ++neighbor->cell_generation;
+    }
+}
+
+// A chunk meshes as soon as its own cells are ready, using whatever real same-level neighbor data
+// already exists — no longer gated on every neighbor being ready first (see git history for that
+// approach, removed here). A face whose neighbor isn't resident yet is simply left nullopt below;
+// mesh_terrain_chunk's own neighbor_material treats a missing halo entry as solid, i.e. this chunk
+// caps that face shut rather than opening it — always generating an enclosed volume rather than
+// ever guessing a face open. That's the deliberate trade this makes: a temporary, self-correcting
+// extra wall where a tunnel actually continues (invisible from outside, and fixed the moment the
+// real neighbor arrives and bump_same_level_neighbor_generation triggers a remesh) is far less
+// bad than a hole into the void, which was the actual reported bug with the old "wait for every
+// neighbor" gate — a chunk stuck waiting on a neighbor that itself never became eligible to mesh
+// (e.g. a neighbor generated only to serve as someone else's padding halo, never meshed itself)
+// could leave its covering parent masked out with nothing ever rendered in its place.
+auto terrain_world::build_halo(terrain_chunk_coord coord) const -> terrain_chunk_halo {
+    terrain_chunk_halo  halo;
+    const std::int32_t   n = m_layout.cells_per_chunk_axis;
+
+    for (int face_index = 0; face_index < 6; ++face_index) {
+        const glm::i64vec3        offset         = terrain_face_neighbor_offset(face_index);
+        const terrain_chunk_coord neighbor_coord{.coord = coord.coord + offset, .lod = coord.lod};
+        const std::array<int, 2>  axes           = terrain_face_varying_axes(face_index);
+        const bool                 positive_face   = (face_index % 2) == 0;
+        const std::int32_t          boundary_index = positive_face ? 0 : n - 1;
+        const int                    normal_axis     = face_index / 2;
+
+        const terrain_chunk* neighbor = find_chunk(neighbor_coord);
+        if (!neighbor || neighbor->stage == terrain_chunk_stage::cells_pending || neighbor->stage == terrain_chunk_stage::cells_generating)
+            continue; // leave nullopt -- mesh_terrain_chunk's own "solid" default applies
+
+        std::vector<terrain_material> layer(static_cast<std::size_t>(n) * static_cast<std::size_t>(n));
+        for (std::int32_t b = 0; b < n; ++b) {
+            for (std::int32_t a = 0; a < n; ++a) {
+                std::array<std::int32_t, 3> local{};
+                local[static_cast<std::size_t>(axes[0])]     = a;
+                local[static_cast<std::size_t>(axes[1])]     = b;
+                local[static_cast<std::size_t>(normal_axis)] = boundary_index;
+                layer[terrain_halo_local_index(a, b, n)]       = neighbor->grid.at(local[0], local[1], local[2], n);
+            }
+        }
+        halo.faces[static_cast<std::size_t>(face_index)] = std::move(layer);
+    }
+    return halo;
+}
+
+auto terrain_world::submit_mesh_job(terrain_chunk& chunk, thread_pool& pool, const terrain_material_bindings& bindings) -> void {
+    const std::uint64_t source_generation = chunk.cell_generation;
+    terrain_chunk_grid    grid_copy         = chunk.grid; // a worker must never touch the live grid directly
+
+    if (chunk.coord.lod > m_layout.finest_level()) {
+        const std::vector<glm::i64vec3> children = collect_resident_child_chunks(chunk.coord.coord, chunk.coord.lod);
+        mask_parent_grid_for_resident_children(grid_copy, m_layout, chunk.coord.coord, children);
+    }
+    const terrain_chunk_halo halo = build_halo(chunk.coord);
+
+    const terrain_layout_params layout       = m_layout;
+    const terrain_chunk_coord    coord         = chunk.coord;
+    const glm::dvec3               chunk_origin = terrain_coord::chunk_world_origin(coord.coord, layout.cell_size(coord.lod), layout.cells_per_chunk_axis);
+    std::mutex*                     mutex         = &m_completion_mutex;
+    std::deque<stage_b_result>*     completions   = &m_stage_b_completions;
+    const bool                       wz_build_collision = coord.lod == layout.finest_level(); // only the leaf is collidable
+
+    chunk.stage = terrain_chunk_stage::mesh_generating;
+
+    pool.submit([layout, coord, chunk_origin, halo, bindings, grid = std::move(grid_copy), source_generation, mutex, completions,
+                 wz_build_collision]() {
+        perf_zone_cpu zone("terrain_mesh_chunk");
+
+        terrain_mesh_build_result mesh = mesh_terrain_chunk(grid, layout, coord.lod, chunk_origin, halo, bindings);
+
+        // Shares the grid/halo the render mesh just used — one worker pass builds both, rather
+        // than a separate job re-deriving the same face list. Empty geometry (chunk is all air)
+        // leaves collider as its default-constructed, empty state (operator bool false).
+        prepared_static_triangle_mesh_collision collider;
+        if (wz_build_collision) {
+            const terrain_collision_geometry geometry = build_terrain_collision_geometry(grid, layout, coord.lod, halo);
+            if (!geometry.vertices.empty()) {
+                const static_triangle_mesh_collision_desc desc{
+                    .vertices       = geometry.vertices,
+                    .indices        = geometry.indices,
+                    .world_position = chunk_origin,
+                };
+                collider = physics_world::prepare_static_triangle_mesh_collision(desc);
+            }
+        }
+
+        std::scoped_lock lock{*mutex};
+        completions->push_back({
+            .coord                   = coord,
+            .mesh                    = std::move(mesh),
+            .collider                = std::move(collider),
+            .source_cell_generation = source_generation,
+        });
+    });
+}
+
+auto terrain_world::destroy_chunk_render_state(terrain_chunk& chunk, renderer& engine, render_scene& scene) -> void {
+    if (!chunk.render_object)
+        return;
+    if (const rendered_object_primary* old_object = scene.get(chunk.render_object))
+        engine.destroy_primary_mesh(old_object->simple_mesh.mesh);
+    scene.destroy(chunk.render_object);
+    chunk.render_object = {};
+}
+
+auto terrain_world::update_streaming(glm::dvec3 focus, thread_pool& pool) -> void {
+    // Drain Stage A: adopt each finished grid, bumping cell_generation so pump_ready_chunks knows
+    // a (re)mesh is owed. A child chunk becoming ready also invalidates its covering parent
+    // chunk's mesh (mask_parent_grid_for_resident_children must now exclude this region).
+    {
+        std::deque<stage_a_result> drained;
+        {
+            std::scoped_lock lock{m_completion_mutex};
+            drained.swap(m_stage_a_completions);
+        }
+        for (stage_a_result& result : drained) {
+            const auto found = m_index.find(result.coord);
+            if (found == m_index.end())
+                continue;
+            terrain_chunk* chunk = m_chunks.get(found->second);
+            if (!chunk || chunk->stage != terrain_chunk_stage::cells_generating)
+                continue;
+            chunk->grid        = std::move(result.grid);
+            chunk->depth_field = std::move(result.depth_field);
+            chunk->stage        = terrain_chunk_stage::cells_ready;
+            ++chunk->cell_generation;
+            bump_covering_parent_generation(result.coord.coord, result.coord.lod);
+            // This chunk's own data just became real for the first time — any same-level neighbor
+            // that already meshed before now (with this face capped, since this chunk didn't exist
+            // yet) gets a chance to remesh and pick up the real boundary. See build_halo/
+            // bump_same_level_neighbor_generation's own comments.
+            bump_same_level_neighbor_generation(result.coord);
+        }
+    }
+
+    std::int32_t submitted_this_tick{0};
+    const auto    submit_if_needed = [&](terrain_chunk_coord coord) {
+        if (submitted_this_tick >= m_streaming.max_generation_jobs_per_tick)
+            return;
+        terrain_chunk& chunk = find_or_create_chunk(coord);
+        chunk.wz_desired      = true;
+        if (chunk.stage != terrain_chunk_stage::cells_pending)
+            return;
+
+        // The real generation-order dependency: a level below the coarsest can't generate until
+        // its single covering parent chunk has an already-resolved depth field to refine (see
+        // submit_generation_job/sample_parent_depth_field_trilinear). Not yet ready simply means
+        // wait — retried automatically next tick, since the coarsest-first loop below always
+        // submits/advances the parent first.
+        if (coord.lod != m_layout.coarsest_level()) {
+            const glm::i64vec3    parent_coord = terrain_coord::parent_chunk_coord(coord.coord, m_layout.level_ratio);
+            const terrain_chunk* parent       = find_chunk({.coord = parent_coord, .lod = coord.lod + 1});
+            if (!parent || parent->stage == terrain_chunk_stage::cells_pending || parent->stage == terrain_chunk_stage::cells_generating)
+                return;
+        }
+
+        submit_generation_job(coord, pool);
+        ++submitted_this_tick;
+    };
+
+    // Coarsest-first: every level's desired set is computed and submitted before the next-finer
+    // level's, so a child chunk's covering parent is either already resident or already queued
+    // this same tick by the time the child's own submission is considered — combined with the
+    // parent-readiness check in submit_if_needed above, this is what makes generation a real
+    // top-down dependency instead of just a traversal-order convenience.
+    //
+    // Two sets per level, not one: render_desired (the configured, "what you actually see" radius)
+    // and generation_desired (render_desired + 1 chunk). Meshing no longer requires a same-level
+    // neighbor to exist at all (see build_halo) — a missing one is simply capped — but the extra
+    // ring still means the *outermost meshed* shell usually has real neighbor data to mesh against
+    // instead of a capped guess, without which every chunk at the configured radius's outer edge
+    // would need a same-level remesh (see bump_same_level_neighbor_generation) the instant its
+    // outward neighbor eventually streams in.
+    std::vector<std::vector<glm::i64vec3>> render_desired_per_level(static_cast<std::size_t>(m_layout.level_count));
+    std::vector<std::vector<glm::i64vec3>> generation_desired_per_level(static_cast<std::size_t>(m_layout.level_count));
+    for (terrain_lod level = m_layout.coarsest_level(); level >= m_layout.finest_level(); --level) {
+        const double      cell_size   = m_layout.cell_size(level);
+        const glm::i64vec3 focus_coord = terrain_coord::chunk_coord_of_cell_index(
+            terrain_coord::world_to_cell_index(focus, cell_size), m_layout.cells_per_chunk_axis);
+        const std::int32_t radius = m_streaming.radius_chunks_per_level[static_cast<std::size_t>(level)];
+
+        render_desired_per_level[static_cast<std::size_t>(level)]     = compute_desired_set(focus_coord, radius);
+        std::vector<glm::i64vec3>& generation_desired                   = generation_desired_per_level[static_cast<std::size_t>(level)];
+        generation_desired                                                = compute_desired_set(focus_coord, radius + 1);
+        for (const glm::i64vec3& coord : generation_desired)
+            submit_if_needed({.coord = coord, .lod = level});
+    }
+
+    // Anything resident below the coarsest level but outside its own freshly computed (padded)
+    // generation set is no longer wanted at all — mark only; pump_ready_chunks (which has
+    // renderer/render_scene) does the actual teardown, since update_streaming must stay
+    // headless-safe. The coarsest level is never marked undesired — see the class comment: cheap
+    // by construction, and the durable edit-log owner.
+    //
+    // wz_render_desired is checked separately, and uniformly across every level including the
+    // coarsest (pump_ready_chunks's mesh-eligibility gate, not an existence/eviction concern) —
+    // it's what keeps the padding ring generated-but-unmeshed rather than fully invisible-vs-visible
+    // the same way as everything else.
+    for (terrain_chunk& chunk : m_chunks.items()) {
+        const std::vector<glm::i64vec3>& render_desired = render_desired_per_level[static_cast<std::size_t>(chunk.coord.lod)];
+        chunk.wz_render_desired                            = std::find(render_desired.begin(), render_desired.end(), chunk.coord.coord) != render_desired.end();
+
+        if (chunk.coord.lod == m_layout.coarsest_level())
+            continue;
+        const std::vector<glm::i64vec3>& generation_desired = generation_desired_per_level[static_cast<std::size_t>(chunk.coord.lod)];
+        chunk.wz_desired = std::find(generation_desired.begin(), generation_desired.end(), chunk.coord.coord) != generation_desired.end();
+    }
+}
+
+auto terrain_world::pump_ready_chunks(glm::dvec3 focus, renderer& engine, render_scene& scene, thread_pool& pool, const terrain_material_bindings& bindings)
+    -> void {
+    (void)focus; // reserved for a future priority-by-distance choice among more candidates than the per-call budget allows
+
+    // Drain Stage B: upload + register/replace, then mark mesh_ready. If cell_generation moved
+    // again while this job was in flight, mesh_generation (left at the job's source generation)
+    // stays behind it, and the loop below naturally re-submits another mesh job next call.
+    {
+        std::deque<stage_b_result> drained;
+        {
+            std::scoped_lock lock{m_completion_mutex};
+            drained.swap(m_stage_b_completions);
+        }
+        for (stage_b_result& result : drained) {
+            const auto found = m_index.find(result.coord);
+            if (found == m_index.end())
+                continue;
+            terrain_chunk* chunk = m_chunks.get(found->second);
+            if (!chunk || chunk->stage != terrain_chunk_stage::mesh_generating)
+                continue;
+
+            const bool wz_had_render_object = static_cast<bool>(chunk->render_object);
+            destroy_chunk_render_state(*chunk, engine, scene);
+            if (!result.mesh.vertices.empty()) {
+                const handle_mesh_asset mesh_handle =
+                    engine.upload_primary_mesh_blocking(result.mesh.vertices, result.mesh.indices, result.mesh.material_dependencies);
+                const double     cell_size    = m_layout.cell_size(chunk->coord.lod);
+                const glm::dvec3 chunk_origin = terrain_coord::chunk_world_origin(chunk->coord.coord, cell_size, m_layout.cells_per_chunk_axis);
+
+                rendered_object_primary object;
+                object.world_anchor           = chunk_origin;
+                object.simple_mesh.mesh       = mesh_handle;
+                object.simple_mesh.mesh_state = render_asset_state::ready;
+                chunk->render_object           = scene.create_primary(object);
+            }
+            chunk->stage           = terrain_chunk_stage::mesh_ready;
+            chunk->mesh_generation = result.source_cell_generation;
+
+            // Only bump the covering parent when this chunk's render_object *presence* actually
+            // flipped (appeared or disappeared) — a plain remesh (e.g. one triggered by
+            // bump_same_level_neighbor_generation to pick up a newly-real neighbor face) that
+            // still ends up with vs. without a render_object exactly as before changes nothing the
+            // parent's mask cares about. Bumping unconditionally here would cascade a same-level
+            // neighbor remesh into a parent remesh into a grandparent remesh and so on, every
+            // single time, all the way up the level hierarchy — never converging to idle even once
+            // streaming itself has settled down.
+            if (static_cast<bool>(chunk->render_object) != wz_had_render_object)
+                bump_covering_parent_generation(result.coord.coord, result.coord.lod);
+
+            // Collider install/replace/destroy needs physics_world, only accessible from
+            // pump_ready_colliders (gameplay-tick-rate) — hand it off rather than dropping it here.
+            if (result.coord.lod == m_layout.finest_level())
+                m_pending_collider_installs.emplace_back(found->second, std::move(result.collider));
+        }
+    }
+
+    // Evict chunks below the coarsest level that update_streaming marked !wz_desired. Never
+    // applies to the coarsest level (wz_desired is meaningless for it — it persists for the whole
+    // session, see the class comment). Only the render half is torn down here —
+    // try_finalize_chunk_eviction only actually removes the chunk once pump_ready_colliders has
+    // torn down the collider half too (or the chunk never had one).
+    {
+        std::vector<handle_terrain_chunk> to_check;
+        for (const auto& [coord, handle] : m_index) {
+            if (coord.lod == m_layout.coarsest_level())
+                continue;
+            if (const terrain_chunk* chunk = m_chunks.get(handle); chunk && !chunk->wz_desired)
+                to_check.push_back(handle);
+        }
+        for (handle_terrain_chunk handle : to_check) {
+            if (terrain_chunk* chunk = m_chunks.get(handle)) {
+                const bool wz_had_render_object = static_cast<bool>(chunk->render_object);
+                destroy_chunk_render_state(*chunk, engine, scene);
+                // Only bump if this chunk actually had a live render_object to lose — same
+                // "only on an actual transition" reasoning as the Stage-B drain above (ahead of
+                // try_finalize_chunk_eviction's own bump, which waits on the collider half too).
+                if (wz_had_render_object)
+                    bump_covering_parent_generation(chunk->coord.coord, chunk->coord.lod);
+            }
+            try_finalize_chunk_eviction(handle);
+        }
+    }
+
+    std::int32_t submitted_this_tick{0};
+    for (terrain_chunk& chunk : m_chunks.items()) {
+        if (submitted_this_tick >= m_streaming.max_mesh_jobs_per_tick)
+            break;
+        // Uniform across every level, including the coarsest: a chunk in the padding-only ring
+        // (generated so its inward neighbor has real data, but outside the true render radius —
+        // see update_streaming) never meshes itself. Otherwise, a chunk meshes as soon as its own
+        // cells are ready — see build_halo's own comment for why this no longer waits on every
+        // same-level neighbor first.
+        if (!chunk.wz_render_desired)
+            continue;
+        if (chunk.stage != terrain_chunk_stage::cells_ready && !(chunk.stage == terrain_chunk_stage::mesh_ready && chunk.mesh_generation != chunk.cell_generation))
+            continue;
+        submit_mesh_job(chunk, pool, bindings);
+        ++submitted_this_tick;
+    }
+}
+
+auto terrain_world::try_finalize_chunk_eviction(handle_terrain_chunk handle) -> void {
+    terrain_chunk* chunk = m_chunks.get(handle);
+    if (!chunk || chunk->wz_desired || chunk->render_object || chunk->collider)
+        return;
+    bump_covering_parent_generation(chunk->coord.coord, chunk->coord.lod);
+    m_index.erase(chunk->coord);
+    m_chunks.destroy(handle);
+}
+
+auto terrain_world::pump_ready_colliders(physics_world& physics) -> void {
+    for (auto& [handle, prepared] : m_pending_collider_installs) {
+        terrain_chunk* chunk = m_chunks.get(handle);
+        if (!chunk)
+            continue; // evicted before this landed -- prepared's own destructor cleans it up, nothing leaks
+        if (!prepared) {
+            // The chunk went from having solid cells to none (e.g. dug away entirely) -- an empty
+            // prepared collider can't replace_static_triangle_mesh_collision (that call leaves
+            // the old collider intact on failure by design), so a genuinely empty result must be
+            // destroyed explicitly instead.
+            if (chunk->collider) {
+                physics.destroy(chunk->collider);
+                chunk->collider = {};
+            }
+            continue;
+        }
+        if (chunk->collider)
+            physics.replace_static_triangle_mesh_collision(chunk->collider, std::move(prepared));
+        else
+            chunk->collider = physics.create_static_triangle_mesh_collision(std::move(prepared));
+    }
+    m_pending_collider_installs.clear();
+
+    // Collider half of eviction for chunks pump_ready_chunks has already torn the render half down
+    // for (or is about to, on whichever side of this call happens to run first — see
+    // try_finalize_chunk_eviction for why the ordering between the two doesn't matter).
+    std::vector<handle_terrain_chunk> to_check;
+    for (const auto& [coord, handle] : m_index) {
+        if (coord.lod != m_layout.finest_level())
+            continue;
+        if (const terrain_chunk* chunk = m_chunks.get(handle); chunk && !chunk->wz_desired)
+            to_check.push_back(handle);
+    }
+    for (handle_terrain_chunk handle : to_check) {
+        if (terrain_chunk* chunk = m_chunks.get(handle); chunk && chunk->collider) {
+            physics.destroy(chunk->collider);
+            chunk->collider = {};
+        }
+        try_finalize_chunk_eviction(handle);
+    }
+}

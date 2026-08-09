@@ -352,11 +352,11 @@ public:
         return true;
     }
 
-    auto upload_primary_material_blocking(texture_rgba8_desc           base_color,
-                                          texture_rgba8_desc           normal,
-                                          texture_rgba8_desc           metallic_roughness,
-                                          primary_pbr_material_factors factors = {}) -> handle_primary_pbr_material {
-        return m_primary_pipeline.upload_material_blocking(base_color, normal, metallic_roughness, factors, m_upload_queue);
+    auto upload_primary_material_blocking(std::span<const texture_rgba8_desc> base_color_mips,
+                                          std::span<const texture_rgba8_desc> normal_mips,
+                                          std::span<const texture_rgba8_desc> metallic_roughness_mips,
+                                          primary_pbr_material_factors        factors = {}) -> handle_primary_pbr_material {
+        return m_primary_pipeline.upload_material_blocking(base_color_mips, normal_mips, metallic_roughness_mips, factors, m_upload_queue);
     }
 
     // Resets this frame-in-flight slot's dynamic-upload ring and returns it so the caller can

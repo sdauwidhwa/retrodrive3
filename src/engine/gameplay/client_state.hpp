@@ -22,7 +22,7 @@ struct client_state {
     // no camera, and two distant clients cannot drive one shared Bullet origin.
     floating_origin render_origin;
 
-    // Free-fly navigation basis, kept here rather than re-derived from camera.target every frame
+    // Spectator navigation basis, kept here rather than re-derived from camera.target every frame
     // (which would need an atan2/asin round-trip and can't disambiguate roll) — yaw/pitch are the
     // authoritative orientation, camera.target is recomputed from them each update.
     float camera_yaw{0.0f};
@@ -31,6 +31,11 @@ struct client_state {
     // input_state only exposes absolute mouse position, not a per-frame delta — this is last
     // frame's position so update_client_camera can compute one itself.
     glm::vec2 previous_mouse_position{0.0f};
+
+    // Spectator move speed, in world units/second — mouse-wheel adjustable (see
+    // update_client_camera) so flying across a scale that spans meters to kilometers doesn't force
+    // a single fixed speed to be either painfully slow or uncontrollably fast.
+    float spectator_move_speed{8.0f};
 };
 
 // Places the camera at a reasonable default starting viewpoint, and back-derives
@@ -41,7 +46,7 @@ auto initialize_client_state(client_state& client, const game_state& state) -> v
 
 // Called once per *rendered* frame (not per fixed gameplay tick — this is presentation-local, not
 // simulated), before render_tick. Mouse history and the presentation render origin are maintained
-// in every camera mode; free-fly input is applied only when state.camera.mode == camera_mode::
-// free_fly. Right-mouse-button-held + mouse delta adjusts look direction; WASD/Space/Left Ctrl
-// move; Left Shift sprints.
+// in every camera mode; spectator input is applied only when state.camera.mode == camera_mode::
+// spectator. Right-mouse-button-held + mouse delta adjusts look direction; WASD/Space/Left Ctrl
+// move; Left Shift sprints; mouse wheel adjusts move speed.
 auto update_client_camera(client_state& client, const game_state& state, const input_state& input, float dt) -> void;

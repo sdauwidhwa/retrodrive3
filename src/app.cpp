@@ -13,6 +13,8 @@
 #include "engine/ui/dom_node.hpp"
 #include "engine/ui/dom_render.hpp"
 
+#include <GLFW/glfw3.h>
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -47,7 +49,7 @@ constexpr float smoke_max_frame_time{0.25f};
 // --path-saved-game is a folder that can hold multiple saves; there's no save-management UI yet
 // to list/pick among them, so the menu's New Game/Load Game buttons always resolve to this one
 // slot for now — a placeholder reserved for a future picker to replace, not a permanent design.
-constexpr std::string_view k_default_save_slot{"world"};
+constexpr std::string_view k_default_save_slot{"my_world"};
 
 auto resolve_save_slot_path(const path_config& paths, std::string_view slot_name) -> std::filesystem::path {
     return paths.saved_game.front() / slot_name;
@@ -216,10 +218,12 @@ void application::run() {
 
     // These three never reach a window/renderer at all — resolved and exited right here.
     if (mode == launch_mode::create_saved_game) {
-        // Stub: the terrain save/load system --create-saved-game used to drive has been removed.
-        // Kept as a resolvable launch mode/CLI flag so a future persistence system doesn't need
-        // this flow restructured to wire back in.
-        log_info("--create-saved-game is currently a no-op ({}) - exiting.", options.create_saved_game_path->string());
+        // create_new_game only touches the filesystem and terrain_world's own bookkeeping (no
+        // renderer/physics call in that path), so a bare, otherwise-unused game_state works fine
+        // here — no window/GPU needed just to write a save's metadata.
+        game_state state;
+        create_new_game(*options.create_saved_game_path, state);
+        log_info("Created saved game at {}", options.create_saved_game_path->string());
         return;
     }
     if (mode == launch_mode::multiplayer_join) {
@@ -275,6 +279,18 @@ void application::run() {
 
         ui_renderer.initialize(engine, unifont_path);
     }
+
+    // Resolved once, reused at every initialize_game_state call site below — mirrors the
+    // unifont_path search just above.
+    std::filesystem::path flat_textures_dir;
+    for (const auto& candidate : paths.assets) {
+        if (std::filesystem::exists(candidate / "flat-textures")) {
+            flat_textures_dir = candidate / "flat-textures";
+            break;
+        }
+    }
+    if (flat_textures_dir.empty())
+        throw std::runtime_error("failed to find assets/flat-textures");
 
     // In-game demo UI content: a small focusable/clickable panel with a wrapped text label —
     // unchanged from before this app gained a menu.
@@ -375,7 +391,7 @@ void application::run() {
 
     if (mode == launch_mode::load_game) {
         state.emplace();
-        initialize_game_state(*state, engine);
+        initialize_game_state(*state, engine, flat_textures_dir);
         load_game(*options.load_game_path, *state);
         client.emplace();
         initialize_client_state(*client, *state);
@@ -415,7 +431,7 @@ void application::run() {
                 const bool wz_new_game = pending_menu_action == menu_action::new_game;
                 try {
                     state.emplace();
-                    initialize_game_state(*state, engine);
+                    initialize_game_state(*state, engine, flat_textures_dir);
 
                     const std::filesystem::path save_path = resolve_save_slot_path(paths, k_default_save_slot);
                     if (wz_new_game)
@@ -448,13 +464,43 @@ void application::run() {
             render_menu_frame(engine, scene, active_tree, ui_renderer);
         } else {
             while (accumulator >= smoke_fixed_dt) {
-                gameplay_tick(*state, smoke_fixed_dt);
+                gameplay_tick(*state, smoke_fixed_dt, background_thread_pool, client->camera.position);
                 accumulator -= smoke_fixed_dt;
             }
 
             // Camera navigation is presentation-local (client_state), updated once per rendered
             // frame with real frame time — not per fixed gameplay tick, and never part of state.
             update_client_camera(*client, *state, ui_input, frame_time);
+
+            // Permanent debug binding (terrain phase 2): carves a 2 m sphere of air centered on
+            // the camera every time G is pressed — the exercise path for terraforming/edit-log
+            // reflection until real tool/interaction gameplay exists.
+            if (ui_input.wz_key_pressed(GLFW_KEY_G))
+                state->terrain.set_cells_sphere(client->camera.position, 2.0, terrain_material::air);
+
+            // Permanent debug binding (terrain phase 4): fires a small visible projectile forward
+            // from the camera on every T press — the exercise path for terrain collision (gravity
+            // stays zero, so an initial velocity is how it reaches anything at all) until real
+            // gameplay projectiles/tools exist. The shape must outlive every body created against
+            // it; `static` keeps it alive for the rest of the process after first use, which is
+            // fine here since it only backs this debug feature, never anything state/client own.
+            if (ui_input.wz_key_pressed(GLFW_KEY_T) && state->has_physics()) {
+                static const std::unique_ptr<btCollisionShape> debug_projectile_shape = make_cylinder_shape(0.25f, 0.25f);
+                const glm::vec3                                   forward =
+                    glm::normalize(glm::vec3{client->camera.target - client->camera.position});
+
+                const handle_game_object projectile = state->object_registry.create();
+                game_object*              p_projectile = state->object_registry.get(projectile);
+                p_projectile->physics_body               = state->request_physics().create_rigid_body_world(
+                    debug_projectile_shape.get(), 1.0f, client->camera.position, glm::quat{1.0f, 0.0f, 0.0f, 0.0f}, forward * 8.0f);
+
+                rendered_object_primary object;
+                object.simple_mesh.mesh           = state->debug_projectile_mesh;
+                object.simple_mesh.mesh_state     = render_asset_state::ready;
+                object.simple_pbr.material.handle = state->debug_projectile_material;
+                object.simple_pbr.material.state  = render_asset_state::ready;
+                p_projectile->render_primary       = scene.create_primary(object);
+            }
 
             // Fraction of a gameplay tick still left in the accumulator — how far between the
             // last completed tick and the next one this render frame falls.

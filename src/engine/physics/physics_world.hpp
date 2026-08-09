@@ -6,7 +6,6 @@
 
 #include <cmath>
 #include <cstdint>
-#include <functional>
 #include <limits>
 #include <memory>
 #include <span>
@@ -86,12 +85,11 @@ inline auto make_static_plane_shape(glm::vec3 normal, float plane_constant) -> s
 
 // Thin wrapper around a Bullet3 btDiscreteDynamicsWorld. Bullet coordinates are deliberately
 // local floats; m_world_origin supplies their absolute double-precision origin. All mutation is
-// synchronous and must happen on the physics thread, outside step()/gravity callbacks.
+// synchronous and must happen on the physics thread, outside step(). Applies zero gravity — there
+// is no uniform or position-dependent gravity API; see docs/main.md's "Gravity and Temperature"
+// for the deferred design this would eventually implement.
 class physics_world {
 public:
-    using gravity_field_sampler             = std::function<glm::dvec3(const glm::dvec3& world_position)>;
-    using filtered_density_gradient_sampler = gravity_field_sampler;
-
     struct rigid_body_transform {
         glm::vec3 position{0.0f};
         glm::quat rotation{1.0f, 0.0f, 0.0f, 0.0f};
@@ -112,16 +110,14 @@ public:
     physics_world(physics_world&&)                         = delete;
     auto operator=(physics_world&&) -> physics_world&      = delete;
 
-    // The first argument remains the old, local uniform-gravity API. world_origin is the absolute
-    // coordinate represented by Bullet's local origin and defaults to zero for old callers. False
-    // rejects invalid input without disturbing an already-initialized world.
-    auto initialize(glm::vec3 gravity, glm::dvec3 world_origin = glm::dvec3{0.0}) -> bool {
-        if (!wz_finite(gravity) || !wz_finite(world_origin))
+    // world_origin is the absolute coordinate represented by Bullet's local origin and defaults to
+    // zero. False rejects invalid input without disturbing an already-initialized world.
+    auto initialize(glm::dvec3 world_origin = glm::dvec3{0.0}) -> bool {
+        if (!wz_finite(world_origin))
             return false;
 
         reset();
         m_world_origin     = world_origin;
-        m_uniform_gravity  = glm::dvec3{gravity};
         m_collision_config = std::make_unique<btDefaultCollisionConfiguration>();
         m_dispatcher       = std::make_unique<btCollisionDispatcher>(m_collision_config.get());
         m_broadphase       = std::make_unique<btDbvtBroadphase>();
@@ -131,7 +127,7 @@ public:
             m_broadphase.get(),
             m_solver.get(),
             m_collision_config.get());
-        m_world->setGravity(to_bullet(m_uniform_gravity));
+        m_world->setGravity(btVector3{0.0f, 0.0f, 0.0f});
         return true;
     }
 
@@ -215,99 +211,26 @@ public:
         return true;
     }
 
-    // Installs a position-dependent acceleration field. The sampler receives absolute
-    // double-precision coordinates and returns acceleration, including its magnitude and sign;
-    // physics_world intentionally does not normalize, filter, or impose a radial model. A terrain
-    // system can therefore supply a medium-scale filtered density-gradient field directly.
-    auto set_gravity_field(gravity_field_sampler sampler) -> void {
-        if (!sampler) {
-            clear_gravity_field();
-            return;
-        }
-
-        // Sample and validate the candidate against every dynamic body before publishing it. If a
-        // callback throws or returns an invalid value, the previous field and every body remain
-        // untouched, which makes immutable-snapshot publication atomic from physics' perspective.
-        std::vector<gravity_update> updates = collect_gravity_updates(sampler, true);
-        m_gravity_field                     = std::move(sampler);
-        apply_gravity_updates(updates, true);
-    }
-
-    // Semantic adapter for the intended terrain-derived model. The supplied callback is expected
-    // to have already averaged density over the chosen medium spatial scale; this wrapper only
-    // guarantees that acceleration is the returned gradient times a strictly positive scalar, so
-    // it cannot silently reverse or normalize the relationship.
-    auto set_density_gradient_gravity_field(filtered_density_gradient_sampler filtered_gradient,
-                                            double                            positive_coupling) -> bool {
-        if (!filtered_gradient || !std::isfinite(positive_coupling) || positive_coupling <= 0.0 ||
-            !wz_bullet_representable(positive_coupling))
-            return false;
-
-        set_gravity_field(
-            [filtered_gradient = std::move(filtered_gradient), positive_coupling](const glm::dvec3& world_position) {
-                return filtered_gradient(world_position) * positive_coupling;
-            });
-        return true;
-    }
-
-    auto clear_gravity_field() -> void {
-        m_gravity_field = {};
-        if (m_world)
-            m_world->setGravity(to_bullet(m_uniform_gravity));
-        for (rigid_body_entry& entry : m_bodies.items()) {
-            if (!entry.body || entry.body->getInvMass() == btScalar{0.0})
-                continue;
-            const bool was_active = entry.body->isActive();
-            entry.body->setFlags(entry.body->getFlags() & ~BT_DISABLE_WORLD_GRAVITY);
-            if (set_body_gravity(*entry.body, m_uniform_gravity) && !was_active)
-                entry.body->activate(true);
-        }
-    }
-
-    auto set_uniform_gravity(const glm::dvec3& gravity) -> bool {
-        if (!wz_valid_gravity(gravity))
-            return false;
-        m_uniform_gravity = gravity;
-        if (m_world)
-            m_world->setGravity(to_bullet(gravity));
-        if (!m_gravity_field)
-            clear_gravity_field();
-        return true;
-    }
-
-    auto gravity_at_world_position(const glm::dvec3& world_position) const -> glm::dvec3 {
-        if (m_gravity_field)
-            return sample_gravity_field(m_gravity_field, world_position);
-        if (!wz_finite(world_position))
-            throw std::invalid_argument("gravity sample position is non-finite");
-        return m_uniform_gravity;
-    }
-
-    // Call immediately after publishing a new immutable field snapshot. Unlike passive per-step
-    // sampling, this explicit refresh wakes a sleeping body when its representable acceleration
-    // changed; already-active bodies keep their existing deactivation timer.
-    auto refresh_gravity_field() -> void {
-        update_gravity_field(true);
-    }
-
     // The caller (gameplay_tick's fixed-timestep accumulator, see app.cpp) passes one gameplay
     // tick. Supplying dt as Bullet's fixedTimeStep guarantees exactly one simulation step of that
     // size rather than accidentally falling back to Bullet's default 1/60 second step.
     auto step(float dt) -> void {
         if (!m_world || !std::isfinite(dt) || dt <= 0.0f)
             return;
-        // Spatial acceleration follows an active body's position every tick, but this passive
-        // update must not call activate(): doing so would continually reset Bullet's sleep timer
-        // in any non-uniform field. Snapshot publishers call refresh_gravity_field() explicitly to
-        // wake sleeping bodies whose acceleration actually changed.
-        update_gravity_field(false);
         m_world->stepSimulation(dt, 1, dt);
     }
 
     // shape is non-owning (see make_*_shape above) — must outlive every body created against it.
     // mass == 0 creates a static body (infinite mass, never moved by the simulation).
-    auto create_rigid_body(btCollisionShape* shape, float mass, const glm::vec3& position, const glm::quat& rotation) -> handle_rigid_body {
-        if (!m_world || !shape || !std::isfinite(mass) || mass < 0.0f || !wz_finite(position) || !wz_valid_rotation(rotation))
+    // linear_velocity seeds the body's initial velocity (e.g. a thrown/launched object) — plain
+    // kinematics, unrelated to the gravity API removed above.
+    auto create_rigid_body(btCollisionShape* shape,
+                           float             mass,
+                           const glm::vec3&  position,
+                           const glm::quat&  rotation,
+                           const glm::vec3&  linear_velocity = glm::vec3{0.0f}) -> handle_rigid_body {
+        if (!m_world || !shape || !std::isfinite(mass) || mass < 0.0f || !wz_finite(position) || !wz_valid_rotation(rotation) ||
+            !wz_finite(linear_velocity))
             return {};
         if (!wz_finite(local_to_world_unchecked(position)))
             return {};
@@ -328,17 +251,13 @@ public:
         auto                                           motion_state = std::make_unique<btDefaultMotionState>(start_transform);
         const btRigidBody::btRigidBodyConstructionInfo construction_info(mass, motion_state.get(), shape, local_inertia);
         auto                                           body = std::make_unique<btRigidBody>(construction_info);
+        body->setLinearVelocity(to_bullet(glm::dvec3{linear_velocity}));
 
         btVector3 aabb_min;
         btVector3 aabb_max;
         body->getAabb(aabb_min, aabb_max);
         if (!wz_finite(aabb_min) || !wz_finite(aabb_max))
             return {};
-
-        if (mass > 0.0f && m_gravity_field) {
-            body->setFlags(body->getFlags() | BT_DISABLE_WORLD_GRAVITY);
-            set_body_gravity(*body, gravity_at_world_position(local_to_world_unchecked(position)));
-        }
 
         const handle_rigid_body handle = m_bodies.create({.body = std::move(body), .motion_state = std::move(motion_state)});
         m_world->addRigidBody(m_bodies.get(handle)->body.get());
@@ -348,11 +267,12 @@ public:
     auto create_rigid_body_world(btCollisionShape* shape,
                                  float             mass,
                                  const glm::dvec3& world_position,
-                                 const glm::quat&  rotation) -> handle_rigid_body {
+                                 const glm::quat&  rotation,
+                                 const glm::vec3&  linear_velocity = glm::vec3{0.0f}) -> handle_rigid_body {
         glm::vec3 local_position;
         if (!try_world_to_local(world_position, local_position))
             return {};
-        return create_rigid_body(shape, mass, local_position, rotation);
+        return create_rigid_body(shape, mass, local_position, rotation, linear_velocity);
     }
 
     // Immediate, unlike render_scene::destroy() — Bullet's stepSimulation is synchronous CPU
@@ -547,21 +467,13 @@ public:
         m_broadphase.reset();
         m_dispatcher.reset();
         m_collision_config.reset();
-        m_gravity_field   = {};
-        m_uniform_gravity = glm::dvec3{0.0};
-        m_world_origin    = glm::dvec3{0.0};
+        m_world_origin = glm::dvec3{0.0};
     }
 
 private:
     struct rigid_body_entry {
         std::unique_ptr<btRigidBody>   body;
         std::unique_ptr<btMotionState> motion_state;
-    };
-
-    struct gravity_update {
-        btRigidBody* body{nullptr};
-        glm::dvec3   acceleration{0.0};
-        bool         was_active{false};
     };
 
     struct static_triangle_mesh_collision_resource {
@@ -623,10 +535,6 @@ private:
         return wz_bullet_representable(value.x) && wz_bullet_representable(value.y) && wz_bullet_representable(value.z);
     }
 
-    static auto wz_valid_gravity(const glm::dvec3& gravity) noexcept -> bool {
-        return wz_finite(gravity) && wz_bullet_representable(gravity);
-    }
-
     static auto wz_valid_rotation(const glm::quat& rotation) noexcept -> bool {
         if (!wz_finite(rotation))
             return false;
@@ -659,60 +567,6 @@ private:
 
     auto local_to_world_unchecked(const glm::vec3& local_position) const noexcept -> glm::dvec3 {
         return m_world_origin + glm::dvec3{local_position};
-    }
-
-    static auto set_body_gravity(btRigidBody& body, const glm::dvec3& acceleration) -> bool {
-        const btVector3 next    = to_bullet(acceleration);
-        const btVector3 current = body.getGravity();
-        const bool      changed = next.x() != current.x() || next.y() != current.y() || next.z() != current.z();
-        body.setGravity(next);
-        return changed;
-    }
-
-    static auto sample_gravity_field(const gravity_field_sampler& sampler, const glm::dvec3& world_position) -> glm::dvec3 {
-        if (!wz_finite(world_position))
-            throw std::invalid_argument("gravity sample position is non-finite");
-        const glm::dvec3 gravity = sampler(world_position);
-        if (!wz_valid_gravity(gravity))
-            throw std::domain_error("gravity field returned a non-finite or unrepresentable acceleration");
-        return gravity;
-    }
-
-    auto collect_gravity_updates(const gravity_field_sampler& sampler, bool include_sleeping_bodies) const
-        -> std::vector<gravity_update> {
-        std::vector<gravity_update> updates;
-        updates.reserve(m_bodies.size());
-        for (const rigid_body_entry& entry : m_bodies.items()) {
-            if (!entry.body || entry.body->getInvMass() == btScalar{0.0})
-                continue;
-            const bool was_active = entry.body->isActive();
-            if (!include_sleeping_bodies && !was_active)
-                continue;
-
-            const glm::dvec3 world_position = local_to_world_unchecked(from_bullet(entry.body->getCenterOfMassPosition()));
-            updates.push_back({
-                .body         = entry.body.get(),
-                .acceleration = sample_gravity_field(sampler, world_position),
-                .was_active   = was_active,
-            });
-        }
-        return updates;
-    }
-
-    static auto apply_gravity_updates(std::span<const gravity_update> updates, bool wake_changed_sleeping_bodies) -> void {
-        for (const gravity_update& update : updates) {
-            update.body->setFlags(update.body->getFlags() | BT_DISABLE_WORLD_GRAVITY);
-            const bool changed = set_body_gravity(*update.body, update.acceleration);
-            if (wake_changed_sleeping_bodies && changed && !update.was_active)
-                update.body->activate(true);
-        }
-    }
-
-    auto update_gravity_field(bool wake_changed_sleeping_bodies) -> void {
-        if (!m_gravity_field)
-            return;
-        const std::vector<gravity_update> updates = collect_gravity_updates(m_gravity_field, wake_changed_sleeping_bodies);
-        apply_gravity_updates(updates, wake_changed_sleeping_bodies);
     }
 
     static auto wz_aabbs_overlap(const btVector3& a_min,
@@ -776,8 +630,6 @@ private:
     std::unique_ptr<btDiscreteDynamicsWorld>             m_world;
     object_pool<rigid_body_entry, handle_rigid_body>     m_bodies;
     object_pool<static_triangle_mesh_collision_entry, handle_static_triangle_mesh_collision>
-                          m_static_triangle_mesh_collisions;
-    gravity_field_sampler m_gravity_field;
-    glm::dvec3            m_uniform_gravity{0.0};
-    glm::dvec3            m_world_origin{0.0};
+               m_static_triangle_mesh_collisions;
+    glm::dvec3 m_world_origin{0.0};
 };

@@ -2,6 +2,8 @@
 
 #include "engine/graphics/render_common.hpp"
 
+#include <filesystem>
+
 #include <glm/ext/vector_float4.hpp>
 
 class renderer;
@@ -26,6 +28,13 @@ public:
     // 1x1-pixel, flat-colored material with no textures — the common placeholder case (a surface
     // with a single base color, tinted only by these PBR factors, no actual texture data).
     auto upload_solid_material(glm::vec4 base_color, float metallic_factor, float roughness_factor) -> handle_primary_pbr_material;
+
+    // Loads a real photo as the base color and procedurally derives a tangent-space normal map
+    // from its own luminance (see generate_normal_map_from_albedo) — for source photos that ship
+    // with no dedicated normal/metallic-roughness maps at all. Metallic-roughness stays a flat 1x1
+    // texture, scaled by the given factors, same as upload_solid_material.
+    auto upload_photo_material(const std::filesystem::path& albedo_path, float metallic_factor, float roughness_factor,
+                               float normal_strength = 6.0f) -> handle_primary_pbr_material;
 
 private:
     renderer* m_p_engine;

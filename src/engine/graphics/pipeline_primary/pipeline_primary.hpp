@@ -87,18 +87,30 @@ public:
         const VkDevice device = device_context::instance().device();
 
         {
-            // Bindless material atlas: base color / normal / metallic-roughness texture arrays,
-            // indexed per-pixel by the material_id fetched from the G-buffer ids channel at
-            // resolve time, plus the per-material factor constants (base_color_factor,
-            // metallic_factor, roughness_factor, normal_scale, emissive_strength) that travel
-            // with the same material_id instead of being baked into the G-buffer per object.
-            // Array size (k_max_materials) must match the fixed-size arrays declared in
+            // Bindless material atlas: base color / normal / metallic-roughness textures, indexed
+            // per-pixel by the material_id fetched from the G-buffer ids channel at resolve time,
+            // plus the per-material factor constants (base_color_factor, metallic_factor,
+            // roughness_factor, normal_scale, emissive_strength) that travel with the same
+            // material_id instead of being baked into the G-buffer per object. Array size
+            // (k_max_materials) must match the fixed-size arrays declared in
             // primary_shading_simple_pbr_resolve.frag.hlsl.
-            const std::array<VkDescriptorBindingFlags, 5> binding_flags{
+            //
+            // Ideally each texture's sampler would travel with it as one VK_DESCRIPTOR_TYPE_
+            // COMBINED_IMAGE_SAMPLER descriptor per array entry, but DXC cannot compile
+            // [[vk::combinedImageSampler]] against a resource *array* (confirmed compiler
+            // limitation, not a usage mistake: https://github.com/microsoft/DirectXShaderCompiler/
+            // issues/4988) — it only supports that attribute on a single non-array resource pair.
+            // So each texture type instead gets its own parallel bindless SAMPLER array, indexed by
+            // the same material_id as its texture array: still every material's own gpu_texture
+            // sampler (mip/anisotropy tuned to that texture) reaches the shader, just as two
+            // same-indexed descriptors instead of one combined one.
+            const std::array<VkDescriptorBindingFlags, 7> binding_flags{
                 VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT,
                 VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT,
                 VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT,
-                0,
+                VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT,
+                VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT,
+                VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT,
                 0,
             };
             const VkDescriptorSetLayoutBindingFlagsCreateInfo binding_flags_info{
@@ -106,7 +118,7 @@ public:
                 .bindingCount  = static_cast<std::uint32_t>(binding_flags.size()),
                 .pBindingFlags = binding_flags.data(),
             };
-            const std::array<VkDescriptorSetLayoutBinding, 5> bindings{
+            const std::array<VkDescriptorSetLayoutBinding, 7> bindings{
                 VkDescriptorSetLayoutBinding{
                                              .binding         = 0,
                                              .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
@@ -115,7 +127,7 @@ public:
                                              },
                 VkDescriptorSetLayoutBinding{
                                              .binding         = 1,
-                                             .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                                             .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLER,
                                              .descriptorCount = k_max_materials,
                                              .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
                                              },
@@ -128,11 +140,23 @@ public:
                 VkDescriptorSetLayoutBinding{
                                              .binding         = 3,
                                              .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLER,
-                                             .descriptorCount = 1,
+                                             .descriptorCount = k_max_materials,
                                              .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
                                              },
                 VkDescriptorSetLayoutBinding{
                                              .binding         = 4,
+                                             .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                                             .descriptorCount = k_max_materials,
+                                             .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
+                                             },
+                VkDescriptorSetLayoutBinding{
+                                             .binding         = 5,
+                                             .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLER,
+                                             .descriptorCount = k_max_materials,
+                                             .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
+                                             },
+                VkDescriptorSetLayoutBinding{
+                                             .binding         = 6,
                                              .descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                                              .descriptorCount = 1,
                                              .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
@@ -150,7 +174,7 @@ public:
 
             const std::array<VkDescriptorPoolSize, 3> pool_sizes{
                 VkDescriptorPoolSize{.type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  .descriptorCount = k_max_materials * 3},
-                VkDescriptorPoolSize{.type = VK_DESCRIPTOR_TYPE_SAMPLER,        .descriptorCount = 1                  },
+                VkDescriptorPoolSize{.type = VK_DESCRIPTOR_TYPE_SAMPLER,        .descriptorCount = k_max_materials * 3},
                 VkDescriptorPoolSize{.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 1                  },
             };
             const VkDescriptorPoolCreateInfo pool_info{
@@ -171,20 +195,6 @@ public:
             };
             throw_if_vk_fail(vkAllocateDescriptorSets(device, &allocate_info, &m_material_set), "vkAllocateDescriptorSets");
 
-            const VkSamplerCreateInfo sampler_info{
-                .sType                   = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-                .magFilter               = VK_FILTER_LINEAR,
-                .minFilter               = VK_FILTER_LINEAR,
-                .mipmapMode              = VK_SAMPLER_MIPMAP_MODE_LINEAR,
-                .addressModeU            = VK_SAMPLER_ADDRESS_MODE_REPEAT,
-                .addressModeV            = VK_SAMPLER_ADDRESS_MODE_REPEAT,
-                .addressModeW            = VK_SAMPLER_ADDRESS_MODE_REPEAT,
-                .maxAnisotropy           = 1.0f,
-                .borderColor             = VK_BORDER_COLOR_INT_OPAQUE_BLACK,
-                .unnormalizedCoordinates = VK_FALSE,
-            };
-            throw_if_vk_fail(vkCreateSampler(device, &sampler_info, nullptr, m_material_sampler.put(device)), "vkCreateSampler");
-
             // One factors slot per material_id; contents are updated with plain host writes
             // (gpu_buffer::upload_blocking), never by rewriting the descriptor itself, so this
             // binding needs no update-after-bind flag despite streaming in after first use.
@@ -193,32 +203,19 @@ public:
                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
 
-            const VkDescriptorImageInfo sampler_write{
-                .sampler = m_material_sampler.get(),
-            };
             const VkDescriptorBufferInfo factors_buffer_write{
                 .buffer = m_material_factors_buffer.handle(),
                 .range  = VK_WHOLE_SIZE,
             };
-            const std::array<VkWriteDescriptorSet, 2> static_writes{
-                VkWriteDescriptorSet{
-                                     .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                                     .dstSet          = m_material_set,
-                                     .dstBinding      = 3,
-                                     .descriptorCount = 1,
-                                     .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLER,
-                                     .pImageInfo      = &sampler_write,
-                                     },
-                VkWriteDescriptorSet{
-                                     .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                                     .dstSet          = m_material_set,
-                                     .dstBinding      = 4,
-                                     .descriptorCount = 1,
-                                     .descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                                     .pBufferInfo     = &factors_buffer_write,
-                                     },
+            const VkWriteDescriptorSet factors_write{
+                .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                .dstSet          = m_material_set,
+                .dstBinding      = 6,
+                .descriptorCount = 1,
+                .descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                .pBufferInfo     = &factors_buffer_write,
             };
-            vkUpdateDescriptorSets(device, static_cast<std::uint32_t>(static_writes.size()), static_writes.data(), 0, nullptr);
+            vkUpdateDescriptorSets(device, 1, &factors_write, 0, nullptr);
         }
         {
             // Create descriptor resources for sampling G-buffer attachments during resolve: just
@@ -403,22 +400,18 @@ public:
         m_meshes.destroy(handle);
     }
 
-    auto upload_material_blocking(texture_rgba8_desc           base_color,
-                                  texture_rgba8_desc           normal,
-                                  texture_rgba8_desc           metallic_roughness,
-                                  primary_pbr_material_factors factors,
-                                  gpu_queue                    upload_queue) -> handle_primary_pbr_material {
+    auto upload_material_blocking(std::span<const texture_rgba8_desc> base_color_mips,
+                                  std::span<const texture_rgba8_desc> normal_mips,
+                                  std::span<const texture_rgba8_desc> metallic_roughness_mips,
+                                  primary_pbr_material_factors        factors,
+                                  gpu_queue                            upload_queue) -> handle_primary_pbr_material {
         if (m_material_set == VK_NULL_HANDLE)
             throw engine_exception(engine_error_code::vulkan_call_failed, "pipeline_primary::upload_material_blocking");
 
         primary_pbr_material_gpu material;
-        material.base_color.create_2d_rgba8_blocking(base_color.width, base_color.height, base_color.pixels, upload_queue);
-        material.normal.create_2d_rgba8_blocking(normal.width, normal.height, normal.pixels, upload_queue);
-        material.metallic_roughness.create_2d_rgba8_blocking(
-            metallic_roughness.width,
-            metallic_roughness.height,
-            metallic_roughness.pixels,
-            upload_queue);
+        material.base_color.create_2d_rgba8_blocking(base_color_mips, upload_queue);
+        material.normal.create_2d_rgba8_blocking(normal_mips, upload_queue);
+        material.metallic_roughness.create_2d_rgba8_blocking(metallic_roughness_mips, upload_queue);
 
         const handle_primary_pbr_material handle = m_materials.create(std::move(material));
         if (handle.index >= k_max_materials) {
@@ -604,7 +597,6 @@ public:
         m_resolve_descriptor_pool.reset();
         m_material_set_layout.reset();
         m_resolve_set_layout.reset();
-        m_material_sampler.reset();
         m_material_factors_buffer.reset();
         m_material_set = VK_NULL_HANDLE;
         m_v_resolve_descriptor_set.clear();
@@ -930,19 +922,27 @@ private:
     }
 
     auto write_material_texture_descriptors(std::uint32_t material_id, const primary_pbr_material_gpu& material) -> void {
-        const VkDescriptorImageInfo base_color_info{
+        // Texture (SAMPLED_IMAGE) and sampler (SAMPLER) are two separate same-array-element
+        // descriptors rather than one COMBINED_IMAGE_SAMPLER entry — see the descriptor-layout
+        // comment in initialize() for why (DXC cannot compile [[vk::combinedImageSampler]] against
+        // a resource array). Each sampler write still carries this specific gpu_texture's own
+        // sampler (mip/anisotropy tuned to that texture), just as its own descriptor.
+        const VkDescriptorImageInfo base_color_image{
             .imageView   = material.base_color.image_view(),
             .imageLayout = material.base_color.layout(),
         };
-        const VkDescriptorImageInfo normal_info{
+        const VkDescriptorImageInfo base_color_sampler{.sampler = material.base_color.sampler()};
+        const VkDescriptorImageInfo normal_image{
             .imageView   = material.normal.image_view(),
             .imageLayout = material.normal.layout(),
         };
-        const VkDescriptorImageInfo metallic_roughness_info{
+        const VkDescriptorImageInfo normal_sampler{.sampler = material.normal.sampler()};
+        const VkDescriptorImageInfo metallic_roughness_image{
             .imageView   = material.metallic_roughness.image_view(),
             .imageLayout = material.metallic_roughness.layout(),
         };
-        const std::array<VkWriteDescriptorSet, 3> writes{
+        const VkDescriptorImageInfo metallic_roughness_sampler{.sampler = material.metallic_roughness.sampler()};
+        const std::array<VkWriteDescriptorSet, 6> writes{
             VkWriteDescriptorSet{
                                  .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                                  .dstSet          = m_material_set,
@@ -950,7 +950,7 @@ private:
                                  .dstArrayElement = material_id,
                                  .descriptorCount = 1,
                                  .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                                 .pImageInfo      = &base_color_info,
+                                 .pImageInfo      = &base_color_image,
                                  },
             VkWriteDescriptorSet{
                                  .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
@@ -958,8 +958,8 @@ private:
                                  .dstBinding      = 1,
                                  .dstArrayElement = material_id,
                                  .descriptorCount = 1,
-                                 .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                                 .pImageInfo      = &normal_info,
+                                 .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLER,
+                                 .pImageInfo      = &base_color_sampler,
                                  },
             VkWriteDescriptorSet{
                                  .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
@@ -968,7 +968,34 @@ private:
                                  .dstArrayElement = material_id,
                                  .descriptorCount = 1,
                                  .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                                 .pImageInfo      = &metallic_roughness_info,
+                                 .pImageInfo      = &normal_image,
+                                 },
+            VkWriteDescriptorSet{
+                                 .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                 .dstSet          = m_material_set,
+                                 .dstBinding      = 3,
+                                 .dstArrayElement = material_id,
+                                 .descriptorCount = 1,
+                                 .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLER,
+                                 .pImageInfo      = &normal_sampler,
+                                 },
+            VkWriteDescriptorSet{
+                                 .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                 .dstSet          = m_material_set,
+                                 .dstBinding      = 4,
+                                 .dstArrayElement = material_id,
+                                 .descriptorCount = 1,
+                                 .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                                 .pImageInfo      = &metallic_roughness_image,
+                                 },
+            VkWriteDescriptorSet{
+                                 .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                 .dstSet          = m_material_set,
+                                 .dstBinding      = 5,
+                                 .dstArrayElement = material_id,
+                                 .descriptorCount = 1,
+                                 .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLER,
+                                 .pImageInfo      = &metallic_roughness_sampler,
                                  },
         };
         vkUpdateDescriptorSets(device_context::instance().device(), static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
@@ -1261,7 +1288,6 @@ private:
     VkDescriptorSet                                                    m_material_set{VK_NULL_HANDLE};
     std::vector<VkDescriptorSet>                                       m_v_resolve_descriptor_set; // one per frame-in-flight slot
     std::uint32_t                                                      m_max_frames_in_flight{1};
-    vk_sampler                                                         m_material_sampler;
     gpu_buffer                                                         m_material_factors_buffer;
     vk_pipeline_layout                                                 m_gbuffer_pipeline_layout;
     vk_pipeline_layout                                                 m_resolve_pipeline_layout;
