@@ -56,6 +56,18 @@ struct topology_params {
     // edge is cylinder_edge_probability alone — an O(1) hash roll with no extra per-pair searches
     // (unlike a true k-nearest-neighbor rule, which would need a fresh bounded search per endpoint
     // per candidate — too expensive to pay for every root chunk generated).
+    //
+    // This value is coupled to junction_lattice_cell_size/junction_jitter_fraction, not a free
+    // dial: two junctions in adjacent lattice cells (ring 1) can be as far apart as
+    // sqrt(3)*(1+jitter_fraction)*junction_lattice_cell_size for a corner-adjacent pair (~612744
+    // at the defaults below) — the cap needs to comfortably clear that so *most* immediate-ring
+    // pairs, including diagonals, can actually connect. Dropping it well below that (e.g. to
+    // reduce candidate count for performance) doesn't just shrink the world's long-range
+    // connectivity, it can fall *under* the minimum possible distance between even the closest
+    // neighbors, silently killing almost every link. Candidate-count growth from a large value
+    // like this is real, but it's junctions_in_region/sample_raw_topology_depth's job to stay
+    // cheap despite it (see the geometric pre-filter in sample_raw_topology_depth's own comment),
+    // not this field's.
     double cylinder_max_edge_length{600000.0};
     double cylinder_edge_probability{0.35};
 
@@ -115,11 +127,15 @@ auto junctions_near(const topology_params& params, glm::dvec3 world_position) no
 
 // A cylinder-graph edge with its bend offset already resolved — both depend only on the pair of
 // junctions, never on a query position, so resolve_topology_context computes them once per chunk
-// instead of once per cell (see that function's own comment).
+// instead of once per cell (see that function's own comment). reject_radius is likewise resolved
+// once per edge rather than once per (edge, cell) pair — see sample_raw_topology_depth's own
+// comment for how it's used to cheaply skip the expensive curve-distance computation for the
+// overwhelming majority of a chunk's candidate edges that have nothing to do with a given cell.
 struct topology_edge {
     glm::dvec3 pos_a{0.0};
     glm::dvec3 pos_b{0.0};
     glm::dvec3 bend_offset{0.0};
+    double       reject_radius{0.0};
 };
 
 struct topology_context {

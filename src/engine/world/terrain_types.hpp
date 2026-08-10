@@ -79,11 +79,13 @@ struct terrain_layout_params {
 };
 
 struct terrain_streaming_params {
-    // Index 0 = leaf's own radius, index level_count-1 = coarsest's. Default: leaf keeps roughly
-    // today's ~48m interaction radius; every coarser level adds a handful of chunks at 4x the cell
-    // size, compounding to a ~524km coarsest tier — total resident chunk count across every level
-    // stays in the low thousands (vs. the old single macro tier's ~17,000 at radius 16 alone).
-    std::vector<std::int32_t> radius_chunks_per_level{6, 4, 4, 4, 4, 4, 4, 4};
+    // Index 0 = leaf's own radius, index level_count-1 = coarsest's. Levels 0-3 (leaf through
+    // ~2km) are the near tiers — left at their original radius so close-up detail density is
+    // unaffected. Levels 4-7 (8km and up) are the coarse/horizon tiers, raised from 4 to 6 chunks
+    // each to push the far view distance out (see k_camera_far_z's own comment for the resulting
+    // ~786km coarsest tier) — total resident chunk count grows accordingly but stays bounded
+    // (still nowhere near the old single macro tier's ~17,000 at radius 16 alone).
+    std::vector<std::int32_t> radius_chunks_per_level{6, 4, 4, 4, 6, 6, 6, 6};
     std::int32_t                max_generation_jobs_per_tick{8};
     // Mesh jobs are now distance-prioritized (see terrain_world::pump_ready_chunks), so this budget
     // no longer needs to be tiny purely to keep any one tick's work bounded — a somewhat larger

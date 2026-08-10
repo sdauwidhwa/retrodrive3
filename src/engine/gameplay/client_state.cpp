@@ -15,11 +15,14 @@
 
 namespace {
 
-// Ends inside the coarsest terrain tier's guaranteed rendered coverage (~524km minimum from an
-// arbitrary point in the focus chunk with radius 4). This exposes the vastly farther low-LOD
-// horizon without letting the projection see past the last generated cubes into empty space.
-// Reverse-Z keeps the near field precise across this range.
-constexpr float k_camera_far_z{500000.0f};
+// Ends inside the coarsest terrain tier's guaranteed rendered coverage (~786km minimum from an
+// arbitrary point in the focus chunk, now that radius_chunks_per_level's coarse tiers were raised
+// from 4 to 6 — see that field's own comment). This exposes the vastly farther low-LOD horizon
+// without letting the projection see past the last generated cubes into empty space. Reverse-Z
+// keeps the near field precise across this range regardless of how far this value reaches — see
+// camera_info::render_to_clip's own comment — so there's no precision cost to raising it alongside
+// the view radius increase above.
+constexpr float k_camera_far_z{750000.0f};
 constexpr float k_sprint_multiplier{3.0f};
 constexpr float k_look_sensitivity{0.0035f}; // radians per pixel of mouse delta
 constexpr float k_pitch_limit{1.5533f};      // ~89 degrees — stays just short of vertical, where

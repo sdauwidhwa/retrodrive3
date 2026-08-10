@@ -184,7 +184,17 @@ auto resolve_topology_context(const topology_params& params, glm::dvec3 region_m
             if (result.edges.size() >= topology_context::max_edges)
                 continue;
             const glm::dvec3 bend = cylinder_bend_offset(params, a.lattice_cell, a.position, b.lattice_cell, b.position);
-            result.edges.push_back({.pos_a = a.position, .pos_b = b.position, .bend_offset = bend});
+            // A quadratic bezier's maximum perpendicular deviation from its own straight chord is
+            // exactly half the bend offset's magnitude (reached at t=0.5) — so any point farther
+            // than cylinder_radius + that deviation from the *chord* provably can't be within
+            // cylinder_radius of the true (bent) curve either. safety_margin additionally covers
+            // the largest pyramid band (3x the coarsest level's cell_size) refine_topology_depth's
+            // noise gate could still care about, so a rejected edge is guaranteed irrelevant to
+            // the gate too, not just to the raw depth sign — see sample_raw_topology_depth's own
+            // comment for where this is spent.
+            const double safety_margin = params.pyramid_levels.empty() ? 0.0 : 3.0 * params.pyramid_levels.front().cell_size;
+            const double reject_radius   = params.cylinder_radius + 0.5 * glm::length(bend) + safety_margin;
+            result.edges.push_back({.pos_a = a.position, .pos_b = b.position, .bend_offset = bend, .reject_radius = reject_radius});
         }
     }
     return result;
@@ -204,6 +214,23 @@ auto sample_raw_topology_depth(const topology_context& context, const topology_p
     }
 
     for (const topology_edge& edge : context.edges) {
+        // Cheap reject before the expensive Newton-iteration curve distance below: distance to
+        // the edge's straight *chord* is O(1) (a projection + clamp, no iteration), and
+        // reject_radius already accounts for how far the true bent curve could deviate from that
+        // chord (see resolve_topology_context's own comment) — skipping here is exact, not a
+        // heuristic, for whether this edge could matter to the eventual "biggest depth wins"
+        // result. This is what keeps a chunk's ~100-250 candidate edges (a real count once the
+        // search radius correctly matches cylinder_max_edge_length — see topology_params's own
+        // comment) from each paying a full Newton iteration for every one of a chunk's ~32000
+        // cells, when only a handful are ever close enough to matter for any given cell.
+        const glm::dvec3 chord            = edge.pos_b - edge.pos_a;
+        const double       chord_length_sq = glm::dot(chord, chord);
+        const double       chord_t =
+            chord_length_sq > 1e-9 ? std::clamp(glm::dot(world_position - edge.pos_a, chord) / chord_length_sq, 0.0, 1.0) : 0.0;
+        const glm::dvec3 to_chord = world_position - (edge.pos_a + chord_t * chord);
+        if (glm::dot(to_chord, to_chord) > edge.reject_radius * edge.reject_radius)
+            continue;
+
         const glm::dvec3 point = nearest_point_on_cylinder_axis(edge.pos_a, edge.pos_b, edge.bend_offset, world_position);
         const double       depth = params.cylinder_radius - glm::length(world_position - point);
         if (depth > result.cylinder_depth) {

@@ -18,15 +18,68 @@
 
 namespace {
 
-// Trilinear sample of a parent chunk's already-resolved depth field at an arbitrary child-level
-// world position — the "take advantage of the approximation" half of the generation cascade (see
-// terrain_world::submit_generation_job). Clamped at the parent chunk's own cell-index bounds
-// rather than reaching into a neighboring parent chunk: correct interpolation everywhere strictly
-// inside the covering parent chunk, and a bounded, still-continuous (not stepped) approximation
-// only within half a parent cell of that chunk's own boundary — accepted so generating a child
-// chunk only ever depends on its single covering parent chunk, not a whole neighboring-parent-
-// chunk halo on top of the mesh halo terrain_world already builds for a different purpose.
-auto sample_parent_depth_field_trilinear(const terrain_depth_field& parent_field, const terrain_layout_params& layout,
+// Every distinct parent-level depth field a child chunk's trilinear parent-sample could actually
+// read from: the covering parent (offset {0,0,0}) always, plus whichever face/edge/corner
+// neighbor(s) the child's own position within its parent requires — see
+// compute_needed_parent_offsets for exactly which. Never more than 8 entries (a corner-adjacent
+// child needs all of them); most children need only 1 (interior) or 2 (face-adjacent).
+struct terrain_parent_halo {
+    std::vector<std::pair<glm::i64vec3, terrain_depth_field>> by_offset;
+};
+
+auto find_halo_field(const terrain_parent_halo& halo, glm::i64vec3 offset) noexcept -> const terrain_depth_field* {
+    for (const auto& [candidate_offset, field] : halo.by_offset) {
+        if (candidate_offset == offset)
+            return &field;
+    }
+    return nullptr;
+}
+
+// The set of parent-chunk offsets (relative to the covering parent, each axis in {-1,0,1}) whose
+// depth field a child chunk's trilinear parent-sample could actually read from, determined by
+// whether the child sits at the first or last position within its parent along each axis — a
+// child anywhere in the interior along a given axis can never need a neighbor on that axis, since
+// the trilinear stencil reaches at most half a parent cell beyond a query position and
+// cells_per_chunk_axis (32) is comfortably larger than level_ratio (4). Always includes {0,0,0}
+// (the covering parent itself); a child at a corner of its parent needs all 8 combinations (the
+// covering parent plus the 7 face/edge/corner neighbors in that corner's octant).
+auto compute_needed_parent_offsets(glm::i64vec3 child_chunk_coord, glm::i64vec3 parent_chunk_coord, std::int32_t level_ratio)
+    -> std::vector<glm::i64vec3> {
+    const glm::i64vec3 local_index = child_chunk_coord - parent_chunk_coord * static_cast<std::int64_t>(level_ratio);
+    const auto           axis_offset = [level_ratio](std::int64_t index) noexcept -> std::int64_t {
+        if (index == 0)
+            return -1;
+        if (index == level_ratio - 1)
+            return 1;
+        return 0;
+    };
+    const glm::i64vec3 extreme{axis_offset(local_index.x), axis_offset(local_index.y), axis_offset(local_index.z)};
+
+    std::vector<glm::i64vec3> offsets;
+    for (std::int64_t dx : {std::int64_t{0}, extreme.x}) {
+        for (std::int64_t dy : {std::int64_t{0}, extreme.y}) {
+            for (std::int64_t dz : {std::int64_t{0}, extreme.z}) {
+                const glm::i64vec3 offset{dx, dy, dz};
+                if (std::find(offsets.begin(), offsets.end(), offset) == offsets.end())
+                    offsets.push_back(offset);
+            }
+        }
+    }
+    return offsets;
+}
+
+// Trilinear sample of a parent-level depth field at an arbitrary child-level world position — the
+// "take advantage of the approximation" half of the generation cascade (see
+// terrain_world::submit_generation_job). Reaches into whichever neighboring parent chunk(s) the
+// halo actually carries instead of clamping at the covering parent's own cell-index bounds: a
+// child chunk touching a parent boundary used to clamp to a flat, repeated edge value there, and
+// two sibling children on either side of that same parent boundary would independently clamp to
+// *different* parents' own edge values — a real value-level discontinuity, not just a gradient
+// kink, showing up as a visible flat cut across cylinders/hubs that happen to cross a parent chunk
+// boundary. Sampling the real neighbor instead makes this mathematically continuous across that
+// boundary, matching how two neighboring root chunks now agree on which edges exist in the first
+// place (see resolve_topology_context's own comment) — this is the next link in the same chain.
+auto sample_parent_depth_field_trilinear(const terrain_parent_halo& halo, const terrain_layout_params& layout,
                                          glm::i64vec3 parent_chunk_coord, terrain_lod parent_level, glm::dvec3 world_position) noexcept
     -> terrain_topology::topology_depth {
     const std::int32_t n                 = layout.cells_per_chunk_axis;
@@ -36,17 +89,36 @@ auto sample_parent_depth_field_trilinear(const terrain_depth_field& parent_field
     // Continuous parent-local cell-index coordinate — cell centers sit at integer + 0.5.
     const glm::dvec3 local = (world_position - parent_chunk_origin) / parent_cell_size - glm::dvec3{0.5};
 
-    const auto floor_clamped = [n](double v) noexcept -> std::int32_t {
-        return std::clamp(static_cast<std::int32_t>(std::floor(v)), 0, n - 1);
-    };
-    const std::int32_t x0 = floor_clamped(local.x), y0 = floor_clamped(local.y), z0 = floor_clamped(local.z);
-    const std::int32_t x1 = std::min(x0 + 1, n - 1), y1 = std::min(y0 + 1, n - 1), z1 = std::min(z0 + 1, n - 1);
+    const auto floor_index = [](double v) noexcept -> std::int32_t { return static_cast<std::int32_t>(std::floor(v)); };
+    const std::int32_t x0 = floor_index(local.x), y0 = floor_index(local.y), z0 = floor_index(local.z);
+    const std::int32_t x1 = x0 + 1, y1 = y0 + 1, z1 = z0 + 1;
     const double         tx = std::clamp(local.x - static_cast<double>(x0), 0.0, 1.0);
     const double         ty = std::clamp(local.y - static_cast<double>(y0), 0.0, 1.0);
     const double         tz = std::clamp(local.z - static_cast<double>(z0), 0.0, 1.0);
 
-    const auto at = [&](std::int32_t x, std::int32_t y, std::int32_t z) noexcept -> const terrain_topology::topology_depth_field_entry& {
-        return parent_field.cells[terrain_chunk_grid::flat_index(x, y, z, n)];
+    // Resolves a possibly-out-of-[0,n-1] parent-cell index to (which neighbor offset owns it, the
+    // local index within that neighbor's own grid) — never more than one chunk-width out, per
+    // compute_needed_parent_offsets's own comment.
+    const auto resolve_axis = [n](std::int32_t index) noexcept -> std::pair<std::int64_t, std::int32_t> {
+        if (index < 0)
+            return {-1, index + n};
+        if (index >= n)
+            return {1, index - n};
+        return {0, index};
+    };
+
+    const auto at = [&](std::int32_t x, std::int32_t y, std::int32_t z) noexcept -> terrain_topology::topology_depth_field_entry {
+        const auto [ox, lx] = resolve_axis(x);
+        const auto [oy, ly] = resolve_axis(y);
+        const auto [oz, lz] = resolve_axis(z);
+        const terrain_depth_field* field = find_halo_field(halo, glm::i64vec3{ox, oy, oz});
+        // Shouldn't happen: submit_if_needed gates every offset compute_needed_parent_offsets
+        // returns on that neighbor being resident and cells_ready before this job is ever
+        // submitted. Falling back to a default (air-ish, deeply negative) entry rather than
+        // crashing keeps this noexcept if that invariant is ever violated.
+        if (field == nullptr || field->cells.empty())
+            return {};
+        return field->cells[terrain_chunk_grid::flat_index(lx, ly, lz, n)];
     };
     // hub_center: pick whichever endpoint's own depth is larger rather than interpolating the
     // *point* (blending two different junctions' positions is meaningless) — matches "biggest
@@ -353,17 +425,21 @@ auto terrain_world::submit_generation_job(terrain_chunk_coord coord, thread_pool
             edit_log_copy = durable_chunk->edit_log;
     }
 
-    // The single covering parent chunk's already-resolved depth field, copied by value now (main
-    // thread, synchronous read of already-committed state) — the caller (update_streaming's
-    // submit_if_needed) only reaches this once that parent chunk is cells_ready, so this is never
-    // empty for a non-coarsest level in practice; the coarsest level needs no parent at all.
+    // The covering parent chunk's depth field, plus whichever face/edge/corner neighbor parent(s)
+    // this child's own position within its parent requires (see compute_needed_parent_offsets),
+    // all copied by value now (main thread, synchronous read of already-committed state) — the
+    // caller (update_streaming's submit_if_needed) only reaches this once every one of those
+    // offsets' parent chunk is cells_ready, so none of them are empty for a non-coarsest level in
+    // practice; the coarsest level needs no parent at all.
     const bool           wz_root = coord.lod == m_layout.coarsest_level();
     glm::i64vec3          parent_coord{};
-    terrain_depth_field parent_depth_field;
+    terrain_parent_halo parent_halo;
     if (!wz_root) {
         parent_coord = terrain_coord::parent_chunk_coord(coord.coord, m_layout.level_ratio);
-        if (const terrain_chunk* parent = find_chunk({.coord = parent_coord, .lod = coord.lod + 1}))
-            parent_depth_field = parent->depth_field;
+        for (const glm::i64vec3& offset : compute_needed_parent_offsets(coord.coord, parent_coord, m_layout.level_ratio)) {
+            if (const terrain_chunk* neighbor = find_chunk({.coord = parent_coord + offset, .lod = coord.lod + 1}))
+                parent_halo.by_offset.push_back({offset, neighbor->depth_field});
+        }
     }
 
     terrain_layout_params                          layout     = m_layout;
@@ -376,7 +452,7 @@ auto terrain_world::submit_generation_job(terrain_chunk_coord coord, thread_pool
     // game_state — and therefore this terrain_world — is destroyed; see app.hpp's own comment on
     // background_thread_pool for exactly this hazard.
     pool.submit([layout, generation = std::move(generation), handle, coord, edit_log = std::move(edit_log_copy), wz_root, parent_coord,
-                 parent_depth_field = std::move(parent_depth_field), mutex, completions]() {
+                 parent_halo = std::move(parent_halo), mutex, completions]() {
         perf_zone_cpu zone("terrain_generate_chunk");
 
         const std::int32_t n         = layout.cells_per_chunk_axis;
@@ -416,7 +492,7 @@ auto terrain_world::submit_generation_job(terrain_chunk_coord coord, thread_pool
                                                                    };
                     const terrain_topology::topology_depth parent_or_raw =
                         wz_root ? terrain_topology::sample_raw_topology_depth(*root_context, generation.topology, cell_center)
-                                : sample_parent_depth_field_trilinear(parent_depth_field, layout, parent_coord, coord.lod + 1, cell_center);
+                                : sample_parent_depth_field_trilinear(parent_halo, layout, parent_coord, coord.lod + 1, cell_center);
                     const terrain_topology::topology_depth resolved =
                         terrain_topology::refine_topology_depth(generation.topology, pyramid_index, cell_center, parent_or_raw);
                     if (!wz_leaf) {
@@ -653,15 +729,23 @@ auto terrain_world::update_streaming(glm::dvec3 focus, thread_pool& pool) -> voi
             return;
 
         // The real generation-order dependency: a level below the coarsest can't generate until
-        // its single covering parent chunk has an already-resolved depth field to refine (see
-        // submit_generation_job/sample_parent_depth_field_trilinear). Not yet ready simply means
-        // wait — retried automatically next tick, since the coarsest-first loop below always
-        // submits/advances the parent first.
+        // every parent-level chunk its trilinear parent-sample could read from — its covering
+        // parent, plus whichever face/edge/corner neighbor(s) its own position within that parent
+        // requires (see compute_needed_parent_offsets) — has an already-resolved depth field to
+        // refine (see submit_generation_job/sample_parent_depth_field_trilinear). Not yet ready
+        // simply means wait — retried automatically next tick, since the coarsest-first loop below
+        // always submits/advances every parent-level chunk before any child's own submission is
+        // considered. Requiring neighbor parents too (not just the covering one) is what lets a
+        // child sample real data across its parent's boundary instead of clamping to a flat,
+        // independently-resolved edge value that could disagree with its sibling on the other
+        // side of that boundary.
         if (coord.lod != m_layout.coarsest_level()) {
-            const glm::i64vec3    parent_coord = terrain_coord::parent_chunk_coord(coord.coord, m_layout.level_ratio);
-            const terrain_chunk* parent       = find_chunk({.coord = parent_coord, .lod = coord.lod + 1});
-            if (!parent || parent->stage == terrain_chunk_stage::cells_pending || parent->stage == terrain_chunk_stage::cells_generating)
-                return;
+            const glm::i64vec3 parent_coord = terrain_coord::parent_chunk_coord(coord.coord, m_layout.level_ratio);
+            for (const glm::i64vec3& offset : compute_needed_parent_offsets(coord.coord, parent_coord, m_layout.level_ratio)) {
+                const terrain_chunk* parent = find_chunk({.coord = parent_coord + offset, .lod = coord.lod + 1});
+                if (!parent || parent->stage == terrain_chunk_stage::cells_pending || parent->stage == terrain_chunk_stage::cells_generating)
+                    return;
+            }
         }
 
         submit_generation_job(coord, pool);
