@@ -86,14 +86,24 @@ auto render_tick(game_state&         state,
 
     state.object_registry.sync_render_transforms(scene, alpha);
 
+    const VkExtent2D extent = window.extent();
+
     // UI/DOM content is rebuilt fresh into the per-frame upload ring every frame (never a
     // pool-backed static mesh, since the tree's layout can change every frame) — must happen
     // before render_submit() below, which is why begin_frame_uploads() is a separate call the
     // caller controls the timing of rather than something render_submit() does itself.
-    ui_renderer.submit(ui_tree, ui_tree.root(), engine.begin_frame_uploads(), scene);
+    // Unknown occupancy deliberately produces no warning until the canonical leaf chunk is ready;
+    // visual LODs are approximations and are never used as a timing-dependent fallback.
+    const bool wz_entombed = state.terrain.wz_solid_at(client.camera.position).value_or(false);
+    ui_renderer.submit(
+        ui_tree,
+        ui_tree.root(),
+        engine.begin_frame_uploads(),
+        scene,
+        wz_entombed,
+        {static_cast<float>(extent.width), static_cast<float>(extent.height)});
 
     // Submit the scene with fixed directional lighting.
-    const VkExtent2D extent = window.extent();
     const float      aspect = extent.height == 0 ? 1.0f : static_cast<float>(extent.width) / static_cast<float>(extent.height);
 
     // Camera comes from client (the true, navigated viewpoint), never from state — see
@@ -103,7 +113,7 @@ auto render_tick(game_state&         state,
         .lighting               = {.ambient_radiance            = {0.06f, 0.07f, 0.08f, 1.0f},
                                    .directional_light_direction = {-0.35f, -0.8f, -0.45f, 0.0f},
                                    .directional_light_radiance  = {1.15f, 1.08f, 0.96f, 0.0f}},
-        .fog                    = {.color = {0.015f, 0.02f, 0.04f, 1.0f}, .density = 1.0f / 100000.0f, .power = 1.35f, .min_transmittance = 0.05f},
+        .fog                    = {.color = {0.015f, 0.02f, 0.04f, 1.0f}, .density = 1.0f / 100000.0f, .power = 1.35f, .min_transmittance = 0.15f},
         .render_origin_world    = client.render_origin.position,
         .render_to_clip         = client.camera.render_to_clip(aspect, client.render_origin.position),
         .camera_render_position = client.camera.position_relative_to(client.render_origin.position),

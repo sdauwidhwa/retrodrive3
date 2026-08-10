@@ -14,11 +14,9 @@
 #include <glm/ext/vector_int3_sized.hpp>
 
 // One boundary layer (n*n materials) per one of the 6 faces of a chunk, order {+x,-x,+y,-y,+z,-z}.
-// nullopt for a face means no same-level neighbor snapshot was available for it yet — a chunk
-// meshes as soon as its own cells are ready rather than waiting on every neighbor (see
-// terrain_world::build_halo), so this is a real, regularly-hit case: the mesher treats a missing
-// face as solid (caps it shut) rather than leaving a hole, and terrain_world triggers a remesh to
-// replace the cap with real data once that neighbor actually arrives.
+// nullopt for a face means no same-level neighbor snapshot was supplied. terrain_world does not
+// submit production meshes until all six faces are ready; direct callers get a closed boundary
+// face for nullopt rather than a silently suppressed face/hole.
 struct terrain_chunk_halo {
     std::array<std::optional<std::vector<terrain_material>>, 6> faces;
 };

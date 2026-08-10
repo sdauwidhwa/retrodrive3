@@ -74,15 +74,11 @@ struct i64vec3_hash {
     }
 };
 
-// Boundary rule: same-level resident neighbor -> its real boundary cell; no halo data at all ->
-// solid (never a hole). terrain_world meshes a chunk as soon as its own cells are ready rather than
-// waiting on every same-level neighbor (see terrain_world::build_halo's own comment), so this
-// "solid" default is a real, regularly-exercised behavior in production, not just test-only dead-
-// code protection — a chunk with a not-yet-resident neighbor caps that face shut instead of leaving
-// it open, and terrain_world::bump_same_level_neighbor_generation triggers a remesh to replace the
-// cap with real data once that neighbor actually arrives. Solid was chosen over open specifically
-// because a wrongly-closed face is a self-correcting, easy-to-miss extra wall, while a wrongly-open
-// one is a hole into the void.
+// Boundary rule: same-level resident neighbor -> its real boundary cell. Production terrain_world
+// waits for all six real halo snapshots before submitting a mesh, so missing data is not a normal,
+// scheduling-dependent rendering mode. Treat a missing halo as air only as a fail-closed contract
+// for direct callers: it emits the chunk boundary face, making an isolated generated mesh closed
+// instead of silently suppressing a face and exposing a hole.
 auto neighbor_material(const terrain_chunk_grid&      grid,
                        const terrain_layout_params&    layout,
                        terrain_lod                     lod,
@@ -103,8 +99,8 @@ auto neighbor_material(const terrain_chunk_grid&      grid,
         return (*halo_face)[static_cast<std::size_t>(a) + static_cast<std::size_t>(n) * static_cast<std::size_t>(b)];
     }
 
-    (void)lod; // unused now that there's no per-level fallback branch; kept for signature symmetry with the collision-geometry builder
-    return terrain_material::stone;
+    (void)lod; // kept for signature symmetry with the collision-geometry builder
+    return terrain_material::air;
 }
 
 } // namespace

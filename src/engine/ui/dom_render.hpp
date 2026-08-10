@@ -6,7 +6,9 @@
 #include "engine/ui/dom_node.hpp"
 #include "engine/ui/dom_text_layout.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -39,7 +41,12 @@ public:
         return m_atlas;
     }
 
-    auto submit(const dom_tree& tree, handle_dom_node root, frame_upload_ring& ring, render_scene& scene) const -> void {
+    auto submit(const dom_tree& tree,
+                handle_dom_node root,
+                frame_upload_ring& ring,
+                render_scene& scene,
+                bool wz_entombed = false,
+                glm::vec2 viewport_size = {}) const -> void {
         scene.clear_dynamic_simple_draws();
 
         std::vector<rendered_object_simple_vertex> background_vertices;
@@ -48,12 +55,56 @@ public:
         std::vector<std::uint32_t>                 glyph_indices;
 
         collect(tree, root, background_vertices, background_indices, glyph_vertices, glyph_indices);
+        if (wz_entombed)
+            append_entombment_ring(background_vertices, background_indices, viewport_size);
 
         queue_batch(scene, ring, background_vertices, background_indices, m_white_texture);
         queue_batch(scene, ring, glyph_vertices, glyph_indices, m_atlas_texture);
     }
 
 private:
+    static auto append_entombment_ring(std::vector<rendered_object_simple_vertex>& vertices,
+                                       std::vector<std::uint32_t>& indices,
+                                       glm::vec2 viewport_size) -> void {
+        const float shortest_axis = std::min(viewport_size.x, viewport_size.y);
+        if (shortest_axis <= 0.0f)
+            return;
+
+        constexpr std::uint32_t k_segments = 64;
+        constexpr float         k_tau      = 6.28318530717958647692f;
+        constexpr float         k_depth    = 1000.0f; // in front of ordinary DOM content
+        constexpr glm::vec4     k_color{0.0f, 0.0f, 0.0f, 0.72f};
+        const glm::vec2 center       = viewport_size * 0.5f;
+        const float     outer_radius = shortest_axis * 0.42f;
+        const float     thickness    = std::clamp(shortest_axis * 0.04f, 18.0f, 36.0f);
+        const float     inner_radius = std::max(0.0f, outer_radius - thickness);
+        const auto      base         = static_cast<std::uint32_t>(vertices.size());
+
+        vertices.reserve(vertices.size() + (k_segments + 1) * 2);
+        indices.reserve(indices.size() + k_segments * 6);
+        for (std::uint32_t i = 0; i <= k_segments; ++i) {
+            const float angle = k_tau * static_cast<float>(i) / static_cast<float>(k_segments);
+            const glm::vec2 direction{std::cos(angle), std::sin(angle)};
+            vertices.push_back({
+                .position = {center + direction * outer_radius, k_depth},
+                .color    = k_color,
+                .texcoord = {0.0f, 0.0f},
+            });
+            vertices.push_back({
+                .position = {center + direction * inner_radius, k_depth},
+                .color    = k_color,
+                .texcoord = {0.0f, 0.0f},
+            });
+        }
+        for (std::uint32_t i = 0; i < k_segments; ++i) {
+            const std::uint32_t outer_0 = base + i * 2;
+            const std::uint32_t inner_0 = outer_0 + 1;
+            const std::uint32_t outer_1 = outer_0 + 2;
+            const std::uint32_t inner_1 = outer_0 + 3;
+            indices.insert(indices.end(), {outer_0, outer_1, inner_1, outer_0, inner_1, inner_0});
+        }
+    }
+
     auto collect(const dom_tree&                             tree,
                  handle_dom_node                             handle,
                  std::vector<rendered_object_simple_vertex>& background_vertices,

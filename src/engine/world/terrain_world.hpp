@@ -10,6 +10,7 @@
 #include <deque>
 #include <filesystem>
 #include <mutex>
+#include <optional>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -64,6 +65,11 @@ public:
     auto set_cells_sphere(glm::dvec3 center, double radius, terrain_material material) -> void;
     auto set_cells_box(glm::dvec3 center, glm::dvec3 half_extent, terrain_material material) -> void;
 
+    // Queries the gameplay-canonical leaf grid, never a coarser visual LOD. An empty result means
+    // the owning leaf chunk has not finished generating yet; callers must not infer occupancy from
+    // whichever coarse render chunk happened to win an asynchronous race in the meantime.
+    auto wz_solid_at(glm::dvec3 world_position) const noexcept -> std::optional<bool>;
+
     // Both are called once, right after construction, from create_new_game/load_game — never
     // mid-session. bind_save_directory alone enables on-demand loading of the coarsest level's
     // persisted edit log (see find_or_create_chunk) and best-effort appends (see record_edit); pass
@@ -95,6 +101,11 @@ private:
         prepared_static_triangle_mesh_collision collider; // leaf-level only; empty (operator bool false) otherwise
         std::uint64_t                            source_cell_generation;
     };
+    struct pending_collider_install {
+        handle_terrain_chunk                    handle;
+        prepared_static_triangle_mesh_collision collider;
+        std::uint64_t                            source_cell_generation;
+    };
 
     auto record_edit(terrain_edit_record record) -> void;
     auto find_or_create_chunk(terrain_chunk_coord coord) -> terrain_chunk&;
@@ -104,11 +115,15 @@ private:
     auto compute_desired_set(glm::i64vec3 focus_chunk_coord, std::int32_t radius_chunks) const -> std::vector<glm::i64vec3>;
     auto submit_generation_job(terrain_chunk_coord coord, thread_pool& pool) -> void;
     auto submit_mesh_job(terrain_chunk& chunk, thread_pool& pool, const terrain_material_bindings& bindings) -> void;
+    auto build_effective_grid(const terrain_chunk& chunk) const -> terrain_chunk_grid;
     auto build_halo(terrain_chunk_coord coord) const -> terrain_chunk_halo;
+    auto wz_same_level_halo_ready(terrain_chunk_coord coord) const noexcept -> bool;
+    auto invalidate_chunk_mesh_and_dependents(terrain_chunk& chunk) -> void;
     auto bump_same_level_neighbor_generation(terrain_chunk_coord coord) -> void;
     auto collect_resident_child_chunks(glm::i64vec3 parent_chunk_coord, terrain_lod parent_level) const -> std::vector<glm::i64vec3>;
     auto bump_covering_parent_generation(glm::i64vec3 child_chunk_coord, terrain_lod child_level) -> void;
     auto set_coverage_committed(terrain_chunk& chunk, bool wz_committed) -> void;
+    auto wz_coarser_coverage_current(const terrain_chunk& chunk) const noexcept -> bool;
     auto ancestor_chunk_coord(glm::i64vec3 chunk_coord, terrain_lod from_level, terrain_lod to_level) const noexcept -> glm::i64vec3;
     auto destroy_chunk_render_state(terrain_chunk& chunk, renderer& engine, render_scene& scene) -> void;
     // A chunk marked !wz_desired is only actually removed once BOTH its render half
@@ -133,10 +148,10 @@ private:
 
     // Collider install/destroy is deferred from pump_ready_chunks (which drains stage_b_result,
     // render-rate) to pump_ready_colliders (gameplay-tick-rate, the only place physics_world is
-    // accessible) — both only ever run on the main thread, never concurrently with each other, so
-    // this needs no additional synchronization beyond the completion-queue mutex already covering
-    // how it got populated.
-    std::vector<std::pair<handle_terrain_chunk, prepared_static_triangle_mesh_collision>> m_pending_collider_installs;
+    // accessible). Both run on the main thread, so the handoff needs no mutex; its source generation
+    // is nevertheless revalidated at install time because an edit can occur between those two
+    // main-thread phases and make the prepared collider obsolete.
+    std::vector<pending_collider_install> m_pending_collider_installs;
 
     // Empty means "run purely in-memory" — see bind_save_directory's own comment.
     std::filesystem::path m_save_dir;

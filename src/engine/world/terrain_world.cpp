@@ -166,6 +166,23 @@ auto terrain_world::set_cells_box(glm::dvec3 center, glm::dvec3 half_extent, ter
     });
 }
 
+auto terrain_world::wz_solid_at(glm::dvec3 world_position) const noexcept -> std::optional<bool> {
+    const std::int32_t n          = m_layout.cells_per_chunk_axis;
+    const glm::i64vec3 cell_index = terrain_coord::world_to_cell_index(world_position, m_layout.leaf_cell_size);
+    const terrain_chunk* chunk = find_chunk({
+        .coord = terrain_coord::chunk_coord_of_cell_index(cell_index, n),
+        .lod   = m_layout.finest_level(),
+    });
+    if (!chunk || chunk->stage == terrain_chunk_stage::cells_pending || chunk->stage == terrain_chunk_stage::cells_generating)
+        return std::nullopt;
+
+    const glm::ivec3 local = terrain_coord::local_cell_of_cell_index(cell_index, n);
+    const std::size_t index = terrain_chunk_grid::flat_index(local.x, local.y, local.z, n);
+    if (index >= chunk->grid.cells.size())
+        return std::nullopt;
+    return chunk->grid.cells[index] != terrain_material::air;
+}
+
 auto terrain_world::update_durable_override(terrain_chunk& durable_chunk, const terrain_edit_record& record) -> void {
     const std::int32_t n                = m_layout.cells_per_chunk_axis;
     const double         durable_cell_size = m_layout.cell_size(m_layout.coarsest_level());
@@ -226,6 +243,7 @@ auto terrain_world::record_edit(terrain_edit_record record) -> void {
     // Reapply directly to any currently-resident chunk (any level, including the coarsest-level
     // chunks just touched above) whose own bounds overlap — this is what makes the edit visible
     // immediately without waiting for a regeneration pass.
+    std::vector<terrain_chunk*> changed_chunks;
     for (terrain_chunk& chunk : m_chunks.items()) {
         if (chunk.stage == terrain_chunk_stage::cells_pending || chunk.stage == terrain_chunk_stage::cells_generating)
             continue;
@@ -233,8 +251,13 @@ auto terrain_world::record_edit(terrain_edit_record record) -> void {
             continue;
         const std::array<terrain_edit_record, 1> single_record{record};
         apply_edit_log(single_record, chunk.grid, m_layout, chunk.coord);
-        ++chunk.cell_generation;
+        changed_chunks.push_back(&chunk);
     }
+    // A same-level mesh owns a snapshot of each face neighbor's boundary cells. Invalidating only
+    // the edited chunk leaves those dependent snapshots permanently stale when an edit reaches a
+    // chunk boundary, so notify the six dependents after every affected grid has been patched.
+    for (terrain_chunk* chunk : changed_chunks)
+        invalidate_chunk_mesh_and_dependents(*chunk);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -285,7 +308,9 @@ auto terrain_world::bump_covering_parent_generation(glm::i64vec3 child_chunk_coo
     if (found == m_index.end())
         return;
     if (terrain_chunk* parent_chunk = m_chunks.get(found->second))
-        ++parent_chunk->cell_generation;
+        // Child commitment changes the parent's effective (masked) grid. The shared invalidation
+        // rule also reaches adjacent parents whose halos snapshot this boundary.
+        invalidate_chunk_mesh_and_dependents(*parent_chunk);
 }
 
 auto terrain_world::set_coverage_committed(terrain_chunk& chunk, bool wz_committed) -> void {
@@ -293,6 +318,20 @@ auto terrain_world::set_coverage_committed(terrain_chunk& chunk, bool wz_committ
         return;
     chunk.wz_coverage_committed = wz_committed;
     bump_covering_parent_generation(chunk.coord.coord, chunk.coord.lod);
+}
+
+auto terrain_world::wz_coarser_coverage_current(const terrain_chunk& chunk) const noexcept -> bool {
+    glm::i64vec3 coord = chunk.coord.coord;
+    for (terrain_lod level = chunk.coord.lod + 1; level <= m_layout.coarsest_level(); ++level) {
+        coord = terrain_coord::parent_chunk_coord(coord, m_layout.level_ratio);
+        const terrain_chunk* ancestor = find_chunk({.coord = coord, .lod = level});
+        if (!ancestor)
+            return false;
+        if (!ancestor->wz_coverage_committed)
+            continue; // this ancestor is handing off too; look for the first active one above it
+        return ancestor->stage == terrain_chunk_stage::mesh_ready && ancestor->mesh_generation == ancestor->cell_generation;
+    }
+    return true; // no coarser level: retiring beyond the coarsest render set intentionally reveals nothing
 }
 
 auto terrain_world::submit_generation_job(terrain_chunk_coord coord, thread_pool& pool) -> void {
@@ -410,22 +449,28 @@ auto terrain_world::collect_resident_child_chunks(glm::i64vec3 parent_chunk_coor
         return result; // the leaf has no finer children
 
     const terrain_lod child_level = parent_level - 1;
-    for (const terrain_chunk& chunk : m_chunks.items()) {
-        if (chunk.coord.lod != child_level)
-            continue;
-        if (!chunk.wz_coverage_committed)
-            continue;
-        if (terrain_coord::parent_chunk_coord(chunk.coord.coord, m_layout.level_ratio) == parent_chunk_coord)
-            result.push_back(chunk.coord.coord);
+    const std::int64_t r           = m_layout.level_ratio;
+    result.reserve(static_cast<std::size_t>(r * r * r));
+    // A parent chunk covers exactly r child chunks per axis. Enumerating that bounded coordinate
+    // block (64 lookups for today's r=4) avoids scanning the entire multi-level resident pool for
+    // every effective-grid and neighbor-halo snapshot.
+    const glm::i64vec3 child_min = parent_chunk_coord * r;
+    for (std::int64_t z = 0; z < r; ++z) {
+        for (std::int64_t y = 0; y < r; ++y) {
+            for (std::int64_t x = 0; x < r; ++x) {
+                const glm::i64vec3 child_coord = child_min + glm::i64vec3{x, y, z};
+                if (const terrain_chunk* child = find_chunk({.coord = child_coord, .lod = child_level});
+                    child && child->wz_coverage_committed)
+                    result.push_back(child_coord);
+            }
+        }
     }
     return result;
 }
 
-// Notifies every same-level face neighbor of coord that coord's own cells just became ready — each
-// resident neighbor's cell_generation is bumped so, if it's already meshed, pump_ready_chunks
-// remeshes it and build_halo below picks up coord's real data instead of whatever it was using
-// before (nothing, if it meshed before coord existed at all — see build_halo's own comment on why
-// that's a capped face, not a hole).
+// Notifies every same-level face neighbor that coord's effective boundary changed. Each resident
+// neighbor's cell_generation doubles as its mesh-input generation: bumping it rejects an in-flight
+// result or schedules a committed mesh for replacement, so its next halo snapshots coord anew.
 auto terrain_world::bump_same_level_neighbor_generation(terrain_chunk_coord coord) -> void {
     for (int face_index = 0; face_index < 6; ++face_index) {
         const glm::i64vec3        offset         = terrain_face_neighbor_offset(face_index);
@@ -438,18 +483,15 @@ auto terrain_world::bump_same_level_neighbor_generation(terrain_chunk_coord coor
     }
 }
 
-// A chunk meshes as soon as its own cells are ready, using whatever real same-level neighbor data
-// already exists — no longer gated on every neighbor being ready first (see git history for that
-// approach, removed here). A face whose neighbor isn't resident yet is simply left nullopt below;
-// mesh_terrain_chunk's own neighbor_material treats a missing halo entry as solid, i.e. this chunk
-// caps that face shut rather than opening it — always generating an enclosed volume rather than
-// ever guessing a face open. That's the deliberate trade this makes: a temporary, self-correcting
-// extra wall where a tunnel actually continues (invisible from outside, and fixed the moment the
-// real neighbor arrives and bump_same_level_neighbor_generation triggers a remesh) is far less
-// bad than a hole into the void, which was the actual reported bug with the old "wait for every
-// neighbor" gate — a chunk stuck waiting on a neighbor that itself never became eligible to mesh
-// (e.g. a neighbor generated only to serve as someone else's padding halo, never meshed itself)
-// could leave its covering parent masked out with nothing ever rendered in its place.
+auto terrain_world::invalidate_chunk_mesh_and_dependents(terrain_chunk& chunk) -> void {
+    ++chunk.cell_generation;
+    bump_same_level_neighbor_generation(chunk.coord);
+}
+
+// Captures the six real same-level boundary layers used by one mesh job. Eligibility separately
+// requires all six neighbors' cells to be ready; it never requires those padding-ring neighbors to
+// have meshes of their own. Keeping readiness and mesh commitment distinct avoids both a cyclic
+// mesh dependency and scheduling-dependent guesses at chunk boundaries.
 auto terrain_world::build_halo(terrain_chunk_coord coord) const -> terrain_chunk_halo {
     terrain_chunk_halo  halo;
     const std::int32_t   n = m_layout.cells_per_chunk_axis;
@@ -464,8 +506,23 @@ auto terrain_world::build_halo(terrain_chunk_coord coord) const -> terrain_chunk
 
         const terrain_chunk* neighbor = find_chunk(neighbor_coord);
         if (!neighbor || neighbor->stage == terrain_chunk_stage::cells_pending || neighbor->stage == terrain_chunk_stage::cells_generating)
-            continue; // leave nullopt -- mesh_terrain_chunk's own "solid" default applies
+            continue; // defensive nullopt; eligibility normally prevents this path
 
+        // A coarse neighbor's raw grid is not necessarily what it renders: committed children
+        // mask part of it away. Halo snapshots must use that same effective grid or the two sides
+        // of an LOD seam disagree about whether their shared boundary is solid. Keep leaf and
+        // child-free coarse neighbors on the raw grid so the common path copies only this n*n
+        // boundary layer, not six whole n^3 grids per mesh job.
+        const terrain_chunk_grid* p_effective_neighbor = &neighbor->grid;
+        terrain_chunk_grid        masked_neighbor;
+        if (neighbor->coord.lod > m_layout.finest_level()) {
+            const std::vector<glm::i64vec3> children = collect_resident_child_chunks(neighbor->coord.coord, neighbor->coord.lod);
+            if (!children.empty()) {
+                masked_neighbor = neighbor->grid;
+                mask_parent_grid_for_resident_children(masked_neighbor, m_layout, neighbor->coord.coord, children);
+                p_effective_neighbor = &masked_neighbor;
+            }
+        }
         std::vector<terrain_material> layer(static_cast<std::size_t>(n) * static_cast<std::size_t>(n));
         for (std::int32_t b = 0; b < n; ++b) {
             for (std::int32_t a = 0; a < n; ++a) {
@@ -473,7 +530,7 @@ auto terrain_world::build_halo(terrain_chunk_coord coord) const -> terrain_chunk
                 local[static_cast<std::size_t>(axes[0])]     = a;
                 local[static_cast<std::size_t>(axes[1])]     = b;
                 local[static_cast<std::size_t>(normal_axis)] = boundary_index;
-                layer[terrain_halo_local_index(a, b, n)]       = neighbor->grid.at(local[0], local[1], local[2], n);
+                layer[terrain_halo_local_index(a, b, n)]       = p_effective_neighbor->at(local[0], local[1], local[2], n);
             }
         }
         halo.faces[static_cast<std::size_t>(face_index)] = std::move(layer);
@@ -481,15 +538,32 @@ auto terrain_world::build_halo(terrain_chunk_coord coord) const -> terrain_chunk
     return halo;
 }
 
+auto terrain_world::wz_same_level_halo_ready(terrain_chunk_coord coord) const noexcept -> bool {
+    for (int face_index = 0; face_index < 6; ++face_index) {
+        const terrain_chunk* neighbor = find_chunk({
+            .coord = coord.coord + terrain_face_neighbor_offset(face_index),
+            .lod   = coord.lod,
+        });
+        if (!neighbor || neighbor->stage == terrain_chunk_stage::cells_pending ||
+            neighbor->stage == terrain_chunk_stage::cells_generating)
+            return false;
+    }
+    return true;
+}
+
+auto terrain_world::build_effective_grid(const terrain_chunk& chunk) const -> terrain_chunk_grid {
+    terrain_chunk_grid result = chunk.grid;
+    if (chunk.coord.lod > m_layout.finest_level()) {
+        const std::vector<glm::i64vec3> children = collect_resident_child_chunks(chunk.coord.coord, chunk.coord.lod);
+        mask_parent_grid_for_resident_children(result, m_layout, chunk.coord.coord, children);
+    }
+    return result;
+}
+
 auto terrain_world::submit_mesh_job(terrain_chunk& chunk, thread_pool& pool, const terrain_material_bindings& bindings) -> void {
     const std::uint64_t source_generation = chunk.cell_generation;
     const handle_terrain_chunk handle      = m_index.at(chunk.coord);
-    terrain_chunk_grid    grid_copy         = chunk.grid; // a worker must never touch the live grid directly
-
-    if (chunk.coord.lod > m_layout.finest_level()) {
-        const std::vector<glm::i64vec3> children = collect_resident_child_chunks(chunk.coord.coord, chunk.coord.lod);
-        mask_parent_grid_for_resident_children(grid_copy, m_layout, chunk.coord.coord, children);
-    }
+    terrain_chunk_grid    grid_copy         = build_effective_grid(chunk); // a worker must never touch the live grid directly
     const terrain_chunk_halo halo = build_halo(chunk.coord);
 
     const terrain_layout_params layout       = m_layout;
@@ -560,12 +634,10 @@ auto terrain_world::update_streaming(glm::dvec3 focus, thread_pool& pool) -> voi
             chunk->grid        = std::move(result.grid);
             chunk->depth_field = std::move(result.depth_field);
             chunk->stage        = terrain_chunk_stage::cells_ready;
-            ++chunk->cell_generation;
-            // This chunk's own data just became real for the first time — any same-level neighbor
-            // that already meshed before now (with this face capped, since this chunk didn't exist
-            // yet) gets a chance to remesh and pick up the real boundary. See build_halo/
-            // bump_same_level_neighbor_generation's own comments.
-            bump_same_level_neighbor_generation(result.coord);
+            // This chunk's own data just became real for the first time. Invalidate every
+            // same-level mesh whose halo depends on its boundary; this also rejects a neighbor job
+            // that captured the previous generation while it was in flight.
+            invalidate_chunk_mesh_and_dependents(*chunk);
         }
     }
 
@@ -601,12 +673,9 @@ auto terrain_world::update_streaming(glm::dvec3 focus, thread_pool& pool) -> voi
     // top-down dependency instead of just a traversal-order convenience.
     //
     // Two sets per level, not one: render_desired (the configured, "what you actually see" radius)
-    // and generation_desired (render_desired + 1 chunk). Meshing no longer requires a same-level
-    // neighbor to exist at all (see build_halo) — a missing one is simply capped — but the extra
-    // ring still means the *outermost meshed* shell usually has real neighbor data to mesh against
-    // instead of a capped guess, without which every chunk at the configured radius's outer edge
-    // would need a same-level remesh (see bump_same_level_neighbor_generation) the instant its
-    // outward neighbor eventually streams in.
+    // and generation_desired (render_desired + 1 chunk). The extra ring guarantees every chunk in
+    // the render set can obtain all six ready same-level halo snapshots without requiring those
+    // neighbors to mesh, which makes the readiness gate acyclic and bounds its added startup work.
     std::vector<std::vector<glm::i64vec3>> render_desired_per_level(static_cast<std::size_t>(m_layout.level_count));
     std::vector<std::vector<glm::i64vec3>> generation_desired_per_level(static_cast<std::size_t>(m_layout.level_count));
     for (terrain_lod level = m_layout.coarsest_level(); level >= m_layout.finest_level(); --level) {
@@ -691,7 +760,11 @@ auto terrain_world::pump_ready_chunks(glm::dvec3 focus, renderer& engine, render
             // Collider install/replace/destroy needs physics_world, only accessible from
             // pump_ready_colliders (gameplay-tick-rate) — hand it off rather than dropping it here.
             if (result.coord.lod == m_layout.finest_level())
-                m_pending_collider_installs.emplace_back(result.handle, std::move(result.collider));
+                m_pending_collider_installs.push_back({
+                    .handle                  = result.handle,
+                    .collider                = std::move(result.collider),
+                    .source_cell_generation = result.source_cell_generation,
+                });
         }
     }
 
@@ -706,9 +779,12 @@ auto terrain_world::pump_ready_chunks(glm::dvec3 focus, renderer& engine, render
     // coarse-level cubes lingering at close range as the camera moves on) distinct from — and not
     // fixed by — the earlier neighbor-gating/masking fixes, since nothing here was ever about
     // *removing* a render object once render-desired stops being true, only about *creating* one.
-    // Resetting an idle chunk to cells_ready makes it eligible to mesh again if it becomes
-    // render-desired a second time. A mesh-generating chunk keeps that stage until its sole job
-    // finishes, preserving the one-job-per-chunk invariant.
+    // Retirement is a two-phase coverage handoff: first stop masking coarser levels (which
+    // invalidates them), but retain the old fine render mesh until the first active ancestor has
+    // committed that replacement generation. This permits harmless overlap during coarsening but
+    // never an uncovered interval. Resetting an idle chunk to cells_ready makes it eligible to
+    // mesh again if it becomes render-desired a second time. A mesh-generating chunk keeps that
+    // stage until its sole job finishes, preserving the one-job-per-chunk invariant.
     {
         std::vector<handle_terrain_chunk> to_retire;
         for (const auto& [coord, handle] : m_index) {
@@ -718,8 +794,9 @@ auto terrain_world::pump_ready_chunks(glm::dvec3 focus, renderer& engine, render
         }
         for (handle_terrain_chunk handle : to_retire) {
             if (terrain_chunk* chunk = m_chunks.get(handle)) {
-                destroy_chunk_render_state(*chunk, engine, scene);
                 set_coverage_committed(*chunk, false);
+                if (chunk->render_object && wz_coarser_coverage_current(*chunk))
+                    destroy_chunk_render_state(*chunk, engine, scene);
                 // Preserve the one-job-per-chunk invariant. A job already running is allowed to
                 // finish and will be rejected above if the chunk remains retired; resetting its
                 // stage here could let a second job be submitted and make the old completion
@@ -732,9 +809,9 @@ auto terrain_world::pump_ready_chunks(glm::dvec3 focus, renderer& engine, render
 
     // Evict chunks below the coarsest level that update_streaming marked !wz_desired. Never
     // applies to the coarsest level (wz_desired is meaningless for it — it persists for the whole
-    // session, see the class comment). Only the render half is torn down here —
-    // try_finalize_chunk_eviction only actually removes the chunk once pump_ready_colliders has
-    // torn down the collider half too (or the chunk never had one).
+    // session, see the class comment). The render half begins the same coverage handoff here and
+    // is torn down once a current ancestor is ready; try_finalize_chunk_eviction only actually
+    // removes the chunk once that and pump_ready_colliders's collider teardown are both complete.
     {
         std::vector<handle_terrain_chunk> to_check;
         for (const auto& [coord, handle] : m_index) {
@@ -745,8 +822,9 @@ auto terrain_world::pump_ready_chunks(glm::dvec3 focus, renderer& engine, render
         }
         for (handle_terrain_chunk handle : to_check) {
             if (terrain_chunk* chunk = m_chunks.get(handle)) {
-                destroy_chunk_render_state(*chunk, engine, scene);
                 set_coverage_committed(*chunk, false);
+                if (chunk->render_object && wz_coarser_coverage_current(*chunk))
+                    destroy_chunk_render_state(*chunk, engine, scene);
             }
             try_finalize_chunk_eviction(handle);
         }
@@ -763,12 +841,15 @@ auto terrain_world::pump_ready_chunks(glm::dvec3 focus, renderer& engine, render
     for (terrain_chunk& chunk : m_chunks.items()) {
         // Uniform across every level, including the coarsest: a chunk in the padding-only ring
         // (generated so its inward neighbor has real data, but outside the true render radius —
-        // see update_streaming) never meshes itself. Otherwise, a chunk meshes as soon as its own
-        // cells are ready — see build_halo's own comment for why this no longer waits on every
-        // same-level neighbor first.
+        // see update_streaming) never meshes itself.
         if (!chunk.wz_render_desired)
             continue;
         if (chunk.stage != terrain_chunk_stage::cells_ready && !(chunk.stage == terrain_chunk_stage::mesh_ready && chunk.mesh_generation != chunk.cell_generation))
+            continue;
+        // The render set has a one-chunk generation-only padding ring, so every visible chunk's
+        // six face neighbors will become ready without themselves needing to mesh. Waiting here
+        // removes scheduling-dependent missing-halo guesses while retaining bounded startup work.
+        if (!wz_same_level_halo_ready(chunk.coord))
             continue;
         eligible.push_back(&chunk);
     }
@@ -797,16 +878,20 @@ auto terrain_world::try_finalize_chunk_eviction(handle_terrain_chunk handle) -> 
     terrain_chunk* chunk = m_chunks.get(handle);
     if (!chunk || chunk->wz_desired || chunk->render_object || chunk->collider)
         return;
+    // Cell availability is a halo dependency too. Usually every surviving rendered neighbor is
+    // protected by the generation padding ring; invalidating here also keeps that invariant safe
+    // under abrupt focus/radius changes.
+    bump_same_level_neighbor_generation(chunk->coord);
     m_index.erase(chunk->coord);
     m_chunks.destroy(handle);
 }
 
 auto terrain_world::pump_ready_colliders(physics_world& physics) -> void {
-    for (auto& [handle, prepared] : m_pending_collider_installs) {
-        terrain_chunk* chunk = m_chunks.get(handle);
-        if (!chunk)
-            continue; // evicted before this landed -- prepared's own destructor cleans it up, nothing leaks
-        if (!prepared) {
+    for (pending_collider_install& install : m_pending_collider_installs) {
+        terrain_chunk* chunk = m_chunks.get(install.handle);
+        if (!chunk || chunk->cell_generation != install.source_cell_generation)
+            continue; // evicted/invalidated before install; the prepared collider cleans itself up
+        if (!install.collider) {
             // The chunk went from having solid cells to none (e.g. dug away entirely) -- an empty
             // prepared collider can't replace_static_triangle_mesh_collision (that call leaves
             // the old collider intact on failure by design), so a genuinely empty result must be
@@ -818,9 +903,9 @@ auto terrain_world::pump_ready_colliders(physics_world& physics) -> void {
             continue;
         }
         if (chunk->collider)
-            physics.replace_static_triangle_mesh_collision(chunk->collider, std::move(prepared));
+            physics.replace_static_triangle_mesh_collision(chunk->collider, std::move(install.collider));
         else
-            chunk->collider = physics.create_static_triangle_mesh_collision(std::move(prepared));
+            chunk->collider = physics.create_static_triangle_mesh_collision(std::move(install.collider));
     }
     m_pending_collider_installs.clear();
 

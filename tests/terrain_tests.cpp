@@ -144,6 +144,21 @@ auto test_mesher_face_culling() -> void {
         CHECK(mesh.vertices.empty());
         CHECK(mesh.indices.empty());
     }
+    {
+        // A boundary solid with no supplied halo must still form a closed isolated mesh. The old
+        // missing-as-solid fallback suppressed -X here, producing five faces and a literal hole.
+        terrain_chunk_grid grid = make_grid(4);
+        grid.at(0, 1, 1, 4) = terrain_material::stone;
+        const terrain_mesh_build_result closed =
+            mesh_terrain_chunk(grid, layout, 0, glm::dvec3{0.0}, terrain_chunk_halo{}, bindings);
+        CHECK(closed.vertices.size() == 24);
+
+        // A real solid -X neighbor is different: that shared internal face is correctly culled.
+        terrain_chunk_halo halo;
+        halo.faces[1] = std::vector<terrain_material>(16, terrain_material::stone);
+        const terrain_mesh_build_result joined = mesh_terrain_chunk(grid, layout, 0, glm::dvec3{0.0}, halo, bindings);
+        CHECK(joined.vertices.size() == 20);
+    }
 }
 
 auto test_parent_mask_for_resident_children() -> void {
