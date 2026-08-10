@@ -1,9 +1,11 @@
 #include "engine/world/terrain_mesher.hpp"
 #include "engine/world/terrain_coord.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <unordered_set>
 
@@ -59,6 +61,22 @@ auto axis_component(glm::ivec3 v, int axis) noexcept -> std::int32_t {
     return axis == 0 ? v.x : (axis == 1 ? v.y : v.z);
 }
 
+// The 12 cube edges, grouped by which axis-pair they combine (XY, XZ, YZ — matching the 3 groups
+// of 4 below) and hence which single axis (2, 1, 0 respectively) varies along that edge; see
+// terrain_edge_neighbor_offset/terrain_edge_varying_axis.
+constexpr std::array<glm::ivec3, 12> k_edge_offsets{
+    glm::ivec3{1, 1, 0}, glm::ivec3{1, -1, 0}, glm::ivec3{-1, 1, 0}, glm::ivec3{-1, -1, 0}, // XY pairs, Z varies
+    glm::ivec3{1, 0, 1}, glm::ivec3{1, 0, -1}, glm::ivec3{-1, 0, 1}, glm::ivec3{-1, 0, -1}, // XZ pairs, Y varies
+    glm::ivec3{0, 1, 1}, glm::ivec3{0, 1, -1}, glm::ivec3{0, -1, 1}, glm::ivec3{0, -1, -1}, // YZ pairs, X varies
+};
+constexpr std::array<int, 12> k_edge_varying_axis{2, 2, 2, 2, 1, 1, 1, 1, 0, 0, 0, 0};
+
+// The 8 cube corners — see terrain_corner_neighbor_offset.
+constexpr std::array<glm::ivec3, 8> k_corner_offsets{
+    glm::ivec3{1, 1, 1},   glm::ivec3{1, 1, -1},   glm::ivec3{1, -1, 1},   glm::ivec3{1, -1, -1},
+    glm::ivec3{-1, 1, 1}, glm::ivec3{-1, 1, -1}, glm::ivec3{-1, -1, 1}, glm::ivec3{-1, -1, -1},
+};
+
 // Local to mask_parent_grid_for_resident_children: lets it check membership in
 // resident_child_chunk_coords in O(1) rather than a linear scan per candidate, since a parent cell
 // can in principle overlap many child chunks (see that function's own comment).
@@ -103,6 +121,83 @@ auto neighbor_material(const terrain_chunk_grid&      grid,
     return terrain_material::air;
 }
 
+// Surface Nets' corner-sample grid needs solid/air occupancy at grid points -1..n inclusive along
+// each axis (one more on *both* sides of cells_per_chunk_axis) — index n or -1 along a *single*
+// axis reads that face's halo boundary layer (same data neighbor_material above already uses,
+// just addressed by point instead of by cell-plus-face-offset); out of range on two or three axes
+// at once would need a diagonal (edge/corner) neighbor chunk terrain_chunk_halo does not carry, so
+// that case is treated as air — see mesh_terrain_chunk_marching_cubes's own comment for why this
+// is an accepted, bounded limitation rather than a hole in the underlying data. Reaching one cell
+// past *both* the max boundary (already true before) and now the min boundary too is what lets
+// two neighboring chunks' independently-computed boundary vertices land on the exact same
+// world-space position (see that function's own comment on why that closes the seam instead of
+// just moving it) — a chunk's own max-boundary cells never needed this, only the min ones did.
+auto wz_solid_point(const terrain_chunk_grid& grid, const terrain_layout_params& layout, const terrain_chunk_halo& halo, std::int32_t x,
+                    std::int32_t y, std::int32_t z) noexcept -> bool {
+    const std::int32_t n = layout.cells_per_chunk_axis;
+    const bool           wz_out_x = x < 0 || x >= n;
+    const bool           wz_out_y = y < 0 || y >= n;
+    const bool           wz_out_z = z < 0 || z >= n;
+    const int             out_count = (wz_out_x ? 1 : 0) + (wz_out_y ? 1 : 0) + (wz_out_z ? 1 : 0);
+
+    if (out_count == 0)
+        return grid.at(x, y, z, n) != terrain_material::air;
+
+    // Signed per-axis direction (-1, 0, +1) of how far out of range this point is — 0 for an
+    // axis already inside [0, n), matching k_edge_offsets/k_corner_offsets's own convention.
+    const auto sign_of = [n](std::int32_t v) noexcept -> std::int32_t { return v < 0 ? -1 : (v >= n ? 1 : 0); };
+    const glm::ivec3 sign_offset{sign_of(x), sign_of(y), sign_of(z)};
+
+    if (out_count == 2) {
+        for (std::size_t edge_index = 0; edge_index < k_edge_offsets.size(); ++edge_index) {
+            if (k_edge_offsets[edge_index] != sign_offset)
+                continue;
+            const auto& halo_edge = halo.edges[edge_index];
+            if (!halo_edge)
+                return false; // no same-level diagonal neighbor snapshot — fail-closed to air
+            const int             varying_axis = k_edge_varying_axis[edge_index];
+            const std::int32_t index         = axis_component(glm::ivec3{x, y, z}, varying_axis);
+            return (*halo_edge)[static_cast<std::size_t>(index)] != terrain_material::air;
+        }
+        return false; // unreachable: every out_count==2 sign combination has a matching edge entry
+    }
+    if (out_count == 3) {
+        for (std::size_t corner_index = 0; corner_index < k_corner_offsets.size(); ++corner_index) {
+            if (k_corner_offsets[corner_index] != sign_offset)
+                continue;
+            const std::optional<terrain_material>& halo_corner = halo.corners[corner_index];
+            return halo_corner.has_value() && *halo_corner != terrain_material::air;
+        }
+        return false; // unreachable: every out_count==3 sign combination has a matching corner entry
+    }
+
+    // Face index/halo-axis pair per terrain_mesher.hpp's {+X,-X,+Y,-Y,+Z,-Z} convention — the
+    // out-of-range axis picks which pair of faces is relevant, and its sign (< 0 vs >= n) picks
+    // which of that pair. The two in-range axes carry straight through as the halo's own (a, b)
+    // regardless of which face it is, since terrain_face_varying_axes is the same for a +/- pair.
+    int face_index{};
+    std::int32_t a{};
+    std::int32_t b{};
+    if (wz_out_x) {
+        face_index = x < 0 ? 1 : 0; // -X or +X, halo axes (y, z)
+        a           = y;
+        b           = z;
+    } else if (wz_out_y) {
+        face_index = y < 0 ? 3 : 2; // -Y or +Y, halo axes (x, z)
+        a           = x;
+        b           = z;
+    } else {
+        face_index = z < 0 ? 5 : 4; // -Z or +Z, halo axes (x, y)
+        a           = x;
+        b           = y;
+    }
+
+    const auto& halo_face = halo.faces[static_cast<std::size_t>(face_index)];
+    if (!halo_face)
+        return false; // no same-level neighbor snapshot — fail-closed to air, matching neighbor_material's own contract
+    return (*halo_face)[terrain_halo_local_index(a, b, n)] != terrain_material::air;
+}
+
 } // namespace
 
 auto terrain_face_neighbor_offset(int face_index) noexcept -> glm::i64vec3 {
@@ -118,13 +213,68 @@ auto terrain_halo_local_index(std::int32_t a, std::int32_t b, std::int32_t n) no
     return static_cast<std::size_t>(a) + static_cast<std::size_t>(n) * static_cast<std::size_t>(b);
 }
 
+auto terrain_edge_neighbor_offset(int edge_index) noexcept -> glm::i64vec3 {
+    const glm::ivec3 offset = k_edge_offsets[static_cast<std::size_t>(edge_index)];
+    return {offset.x, offset.y, offset.z};
+}
+
+auto terrain_edge_varying_axis(int edge_index) noexcept -> int {
+    return k_edge_varying_axis[static_cast<std::size_t>(edge_index)];
+}
+
+auto terrain_corner_neighbor_offset(int corner_index) noexcept -> glm::i64vec3 {
+    const glm::ivec3 offset = k_corner_offsets[static_cast<std::size_t>(corner_index)];
+    return {offset.x, offset.y, offset.z};
+}
+
+auto terrain_lod_debug_color(terrain_lod lod) noexcept -> std::array<std::uint8_t, 4> {
+    constexpr float k_golden_angle_degrees{137.50776f};
+    constexpr float k_saturation{0.85f};
+    constexpr float k_value{1.0f};
+
+    const float hue     = std::fmod(static_cast<float>(lod) * k_golden_angle_degrees, 360.0f);
+    const float chroma   = k_value * k_saturation;
+    const float h_prime = hue / 60.0f;
+    const float x         = chroma * (1.0f - std::abs(std::fmod(h_prime, 2.0f) - 1.0f));
+    const float m         = k_value - chroma;
+
+    float r{0.0f}, g{0.0f}, b{0.0f};
+    if (h_prime < 1.0f) {
+        r = chroma;
+        g = x;
+    } else if (h_prime < 2.0f) {
+        r = x;
+        g = chroma;
+    } else if (h_prime < 3.0f) {
+        g = chroma;
+        b = x;
+    } else if (h_prime < 4.0f) {
+        g = x;
+        b = chroma;
+    } else if (h_prime < 5.0f) {
+        r = x;
+        b = chroma;
+    } else {
+        r = chroma;
+        b = x;
+    }
+
+    const auto to_u8 = [&](float channel) noexcept -> std::uint8_t {
+        return static_cast<std::uint8_t>(std::clamp((channel + m) * 255.0f, 0.0f, 255.0f));
+    };
+    return {to_u8(r), to_u8(g), to_u8(b), 255};
+}
+
 auto mesh_terrain_chunk(const terrain_chunk_grid&        grid,
                         const terrain_layout_params&      layout,
                         terrain_lod                       lod,
                         glm::dvec3                        chunk_world_origin,
                         const terrain_chunk_halo&          halo,
-                        const terrain_material_bindings&   bindings) -> terrain_mesh_build_result {
+                        const terrain_material_bindings&   bindings,
+                        terrain_albedo_debug_mode          albedo_debug_mode) -> terrain_mesh_build_result {
     terrain_mesh_build_result result;
+    const std::array<std::uint8_t, 4> tint =
+        albedo_debug_mode == terrain_albedo_debug_mode::lod_level ? terrain_lod_debug_color(lod) : std::array<std::uint8_t, 4>{255, 255, 255, 255};
     const std::int32_t         n         = layout.cells_per_chunk_axis;
     const float                cell_size = static_cast<float>(layout.cell_size(lod));
 
@@ -210,6 +360,7 @@ auto mesh_terrain_chunk(const terrain_chunk_grid&        grid,
                             .normal        = face.normal,
                             .tangent       = glm::vec4{tangent, 1.0f},
                             .texcoord      = texcoord_of(corner),
+                            .tint_rgba8    = tint,
                             .material_slot = material_slot,
                         });
                     }
@@ -230,6 +381,248 @@ auto mesh_terrain_chunk(const terrain_chunk_grid&        grid,
         if (used_material[material_index])
             result.material_dependencies.push_back(bindings.by_material[material_index]);
     }
+    return result;
+}
+
+auto mesh_terrain_chunk_marching_cubes(const terrain_chunk_grid&      grid,
+                                       const terrain_layout_params&    layout,
+                                       terrain_lod                     lod,
+                                       glm::dvec3                      chunk_world_origin,
+                                       const terrain_chunk_halo&        halo,
+                                       const terrain_material_bindings& bindings,
+                                       terrain_albedo_debug_mode        albedo_debug_mode) -> terrain_mesh_build_result {
+    (void)chunk_world_origin; // no cross-chunk texture-phase continuity for this mesher — see this function's own header comment
+    terrain_mesh_build_result result;
+    const std::int32_t n         = layout.cells_per_chunk_axis;
+    const float           cell_size = static_cast<float>(layout.cell_size(lod));
+    const std::array<std::uint8_t, 4> tint =
+        albedo_debug_mode == terrain_albedo_debug_mode::lod_level ? terrain_lod_debug_color(lod) : std::array<std::uint8_t, 4>{255, 255, 255, 255};
+
+    // The one material every vertex of this chunk's smooth mesh gets — see this function's own
+    // header comment for why a single dominant material (not per-cell) is this mesher's deliberate
+    // trade-off. Index 0 (air) is never counted since a solid cell's material is never air.
+    std::array<std::int64_t, k_terrain_material_count> material_counts{};
+    for (std::int32_t z = 0; z < n; ++z) {
+        for (std::int32_t y = 0; y < n; ++y) {
+            for (std::int32_t x = 0; x < n; ++x) {
+                const terrain_material material = grid.at(x, y, z, n);
+                if (material != terrain_material::air)
+                    ++material_counts[static_cast<std::size_t>(material)];
+            }
+        }
+    }
+    std::size_t dominant_material_index = 1;
+    for (std::size_t material_index = 2; material_index < k_terrain_material_count; ++material_index) {
+        if (material_counts[material_index] > material_counts[dominant_material_index])
+            dominant_material_index = material_index;
+    }
+    if (material_counts[dominant_material_index] == 0)
+        return result; // entirely air — nothing to mesh, matching mesh_terrain_chunk's own natural no-op on an all-air grid
+    const std::uint16_t material_slot = bindings.by_material[dominant_material_index].index;
+
+    const auto solid_at = [&](std::int32_t x, std::int32_t y, std::int32_t z) noexcept -> bool {
+        return wz_solid_point(grid, layout, halo, x, y, z);
+    };
+
+    // Cube-local corner offsets (dx,dy,dz) and the 12 edges connecting them, purely for averaging
+    // edge-crossing points into one vertex per active cell — no triangle/case table needed (see
+    // this function's own header comment on why Surface Nets avoids that entirely).
+    constexpr std::array<glm::ivec3, 8> k_corner_offset{
+        glm::ivec3{0, 0, 0}, glm::ivec3{1, 0, 0}, glm::ivec3{1, 1, 0}, glm::ivec3{0, 1, 0},
+        glm::ivec3{0, 0, 1}, glm::ivec3{1, 0, 1}, glm::ivec3{1, 1, 1}, glm::ivec3{0, 1, 1},
+    };
+    constexpr std::array<std::pair<int, int>, 12> k_cube_edges{
+        std::pair{0, 1}, std::pair{1, 2}, std::pair{2, 3}, std::pair{3, 0}, std::pair{4, 5}, std::pair{5, 6},
+        std::pair{6, 7}, std::pair{7, 4}, std::pair{0, 4}, std::pair{1, 5}, std::pair{2, 6}, std::pair{3, 7},
+    };
+
+    // Covers cell indices [-1, n-1] per axis (n+1 values, not n) — see wz_solid_point's own
+    // comment for why a chunk now meshes one cell past *both* its max boundary (already true
+    // before) and its min boundary, not just the max.
+    const std::int32_t m = n + 1;
+    const auto           cell_index = [m](std::int32_t x, std::int32_t y, std::int32_t z) noexcept -> std::size_t {
+        return static_cast<std::size_t>(x + 1) +
+               static_cast<std::size_t>(m) * (static_cast<std::size_t>(y + 1) + static_cast<std::size_t>(m) * static_cast<std::size_t>(z + 1));
+    };
+    std::vector<std::int32_t> cell_vertex_index(static_cast<std::size_t>(m) * static_cast<std::size_t>(m) * static_cast<std::size_t>(m), -1);
+
+    for (std::int32_t z = -1; z < n; ++z) {
+        for (std::int32_t y = -1; y < n; ++y) {
+            for (std::int32_t x = -1; x < n; ++x) {
+                std::array<bool, 8> corner_solid{};
+                bool                   wz_any_solid{false};
+                bool                   wz_any_air{false};
+                for (int corner = 0; corner < 8; ++corner) {
+                    const glm::ivec3 p                                 = glm::ivec3{x, y, z} + k_corner_offset[static_cast<std::size_t>(corner)];
+                    const bool         wz_solid                          = solid_at(p.x, p.y, p.z);
+                    corner_solid[static_cast<std::size_t>(corner)] = wz_solid;
+                    if (wz_solid)
+                        wz_any_solid = true;
+                    else
+                        wz_any_air = true;
+                }
+                if (!wz_any_solid || !wz_any_air)
+                    continue; // uniform cell — not on the surface, nothing to emit
+
+                glm::vec3     position_sum{0.0f};
+                std::int32_t crossing_count{0};
+                for (const auto& [corner_a, corner_b] : k_cube_edges) {
+                    if (corner_solid[static_cast<std::size_t>(corner_a)] == corner_solid[static_cast<std::size_t>(corner_b)])
+                        continue;
+                    // Binary occupancy field: the crossing is always exactly the edge midpoint —
+                    // there is no continuous gradient between the two corners to interpolate along.
+                    position_sum += 0.5f * (glm::vec3{k_corner_offset[static_cast<std::size_t>(corner_a)]} +
+                                            glm::vec3{k_corner_offset[static_cast<std::size_t>(corner_b)]});
+                    ++crossing_count;
+                }
+                const glm::vec3 local_position = position_sum / static_cast<float>(crossing_count);
+                const glm::vec3 position =
+                    (glm::vec3{static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)} + local_position) * cell_size;
+
+                // Gradient of "solid-ness" over the 8 corners, central-difference style — points
+                // into the solid, so the outward surface normal is its negation.
+                const auto solid_f = [&](int dx, int dy, int dz) noexcept -> float {
+                    for (int corner = 0; corner < 8; ++corner) {
+                        if (k_corner_offset[static_cast<std::size_t>(corner)] == glm::ivec3{dx, dy, dz})
+                            return corner_solid[static_cast<std::size_t>(corner)] ? 1.0f : 0.0f;
+                    }
+                    return 0.0f;
+                };
+                glm::vec3 gradient{
+                    (solid_f(1, 0, 0) + solid_f(1, 1, 0) + solid_f(1, 0, 1) + solid_f(1, 1, 1)) -
+                        (solid_f(0, 0, 0) + solid_f(0, 1, 0) + solid_f(0, 0, 1) + solid_f(0, 1, 1)),
+                    (solid_f(0, 1, 0) + solid_f(1, 1, 0) + solid_f(0, 1, 1) + solid_f(1, 1, 1)) -
+                        (solid_f(0, 0, 0) + solid_f(1, 0, 0) + solid_f(0, 0, 1) + solid_f(1, 0, 1)),
+                    (solid_f(0, 0, 1) + solid_f(1, 0, 1) + solid_f(0, 1, 1) + solid_f(1, 1, 1)) -
+                        (solid_f(0, 0, 0) + solid_f(1, 0, 0) + solid_f(0, 1, 0) + solid_f(1, 1, 0)),
+                };
+                const float gradient_length = glm::length(gradient);
+                const glm::vec3 normal        = gradient_length > 1e-6f ? -gradient / gradient_length : glm::vec3{0.0f, 1.0f, 0.0f};
+
+                // Dominant-axis ("triplanar-lite") projection: no single flat UV works for an
+                // arbitrarily-oriented smooth surface, so pick whichever world axis this vertex's
+                // normal points most along and project the other two — a standard, cheap
+                // approximation that avoids gross stretching for most orientations. Chunk-local
+                // (not world) position, unlike mesh_terrain_chunk's phase-matched tiling — see this
+                // function's own header comment on the resulting per-chunk texture-phase seam.
+                const glm::vec3 abs_normal = glm::abs(normal);
+                glm::vec2         texcoord;
+                if (abs_normal.x >= abs_normal.y && abs_normal.x >= abs_normal.z)
+                    texcoord = glm::vec2{position.y, position.z};
+                else if (abs_normal.y >= abs_normal.x && abs_normal.y >= abs_normal.z)
+                    texcoord = glm::vec2{position.x, position.z};
+                else
+                    texcoord = glm::vec2{position.x, position.y};
+                texcoord /= static_cast<float>(k_texture_tile_meters);
+
+                // Any vector not parallel to normal works as a tangent basis seed; world-up fails
+                // only when normal itself is nearly vertical, so fall back to world-X there.
+                const glm::vec3 up_seed = std::abs(normal.y) < 0.99f ? glm::vec3{0.0f, 1.0f, 0.0f} : glm::vec3{1.0f, 0.0f, 0.0f};
+                const glm::vec3 tangent  = glm::normalize(glm::cross(up_seed, normal));
+
+                cell_vertex_index[cell_index(x, y, z)] = static_cast<std::int32_t>(result.vertices.size());
+                result.vertices.push_back(primary_meshing_simple_vertex{
+                    .position      = position,
+                    .normal        = normal,
+                    .tangent       = glm::vec4{tangent, 1.0f},
+                    .texcoord      = texcoord,
+                    .tint_rgba8    = tint,
+                    .material_slot = material_slot,
+                });
+            }
+        }
+    }
+
+    // Connects the per-cell vertices computed above into quads wherever a shared grid edge crosses
+    // the solid/air boundary — see this function's own header comment for the winding-order
+    // derivation (matched by hand against mesh_terrain_chunk's own validated k_unit_faces table,
+    // not invented fresh). Each of the 3 loops below now reaches one cell past this chunk's own
+    // min boundary (index -1, valid in cell_vertex_index — see its own comment) as well as its max
+    // boundary (index n-1, already valid before), which is what makes a chunk's own boundary
+    // quads exactly duplicate — not just approximate — the ones its neighbor independently emits
+    // for the same physical cells, closing the seam a strictly-interior-only [0, n-1] range left
+    // at every chunk boundary.
+    const auto emit_quad = [&](std::array<glm::ivec3, 4> cells, bool wz_reverse) noexcept {
+        std::array<std::int32_t, 4> indices{};
+        for (int i = 0; i < 4; ++i)
+            indices[static_cast<std::size_t>(i)] =
+                cell_vertex_index[cell_index(cells[static_cast<std::size_t>(i)].x, cells[static_cast<std::size_t>(i)].y,
+                                             cells[static_cast<std::size_t>(i)].z)];
+        for (std::int32_t index : indices) {
+            if (index < 0)
+                return; // shouldn't happen — every cell sharing an edge with a sign change is active by construction
+        }
+        if (wz_reverse) {
+            std::swap(indices[0], indices[3]);
+            std::swap(indices[1], indices[2]);
+        }
+
+        result.indices.push_back(static_cast<std::uint32_t>(indices[0]));
+        result.indices.push_back(static_cast<std::uint32_t>(indices[1]));
+        result.indices.push_back(static_cast<std::uint32_t>(indices[2]));
+        result.indices.push_back(static_cast<std::uint32_t>(indices[0]));
+        result.indices.push_back(static_cast<std::uint32_t>(indices[2]));
+        result.indices.push_back(static_cast<std::uint32_t>(indices[3]));
+    };
+
+    for (std::int32_t z = 0; z < n; ++z) {
+        for (std::int32_t y = 0; y < n; ++y) {
+            for (std::int32_t x = 0; x < n; ++x) {
+                if (solid_at(x, y, z) == solid_at(x + 1, y, z))
+                    continue;
+                emit_quad({glm::ivec3{x, y - 1, z - 1}, glm::ivec3{x, y, z - 1}, glm::ivec3{x, y, z}, glm::ivec3{x, y - 1, z}},
+                          !solid_at(x, y, z));
+            }
+        }
+    }
+    for (std::int32_t z = 0; z < n; ++z) {
+        for (std::int32_t y = 0; y < n; ++y) {
+            for (std::int32_t x = 0; x < n; ++x) {
+                if (solid_at(x, y, z) == solid_at(x, y + 1, z))
+                    continue;
+                emit_quad({glm::ivec3{x - 1, y, z - 1}, glm::ivec3{x - 1, y, z}, glm::ivec3{x, y, z}, glm::ivec3{x, y, z - 1}},
+                          !solid_at(x, y, z));
+            }
+        }
+    }
+    for (std::int32_t z = 0; z < n; ++z) {
+        for (std::int32_t y = 0; y < n; ++y) {
+            for (std::int32_t x = 0; x < n; ++x) {
+                if (solid_at(x, y, z) == solid_at(x, y, z + 1))
+                    continue;
+                emit_quad({glm::ivec3{x - 1, y - 1, z}, glm::ivec3{x, y - 1, z}, glm::ivec3{x, y, z}, glm::ivec3{x - 1, y, z}},
+                          !solid_at(x, y, z));
+            }
+        }
+    }
+
+    // Some active cells right at the chunk's own min-boundary (x=0, y=0, or z=0) can end up with
+    // every one of their sign-changing edges falling on the "no cross-chunk stitching" side the
+    // quad loops above exclude (see this function's own header comment), leaving that cell's
+    // vertex referenced by zero triangles. validate_primary_mesh_cpu treats an empty indices span
+    // as "vertices are an implicit non-indexed triangle list", so an orphaned vertex (or any count
+    // not itself a multiple of 3) would fail validation outright instead of just being a harmless
+    // stray point — compact unreferenced vertices away rather than special-casing every boundary
+    // configuration that can produce one.
+    if (!result.indices.empty() || !result.vertices.empty()) {
+        std::vector<std::int32_t> remap(result.vertices.size(), -1);
+        for (std::uint32_t index : result.indices)
+            remap[index] = 0;
+        std::vector<primary_meshing_simple_vertex> compacted_vertices;
+        compacted_vertices.reserve(result.vertices.size());
+        for (std::size_t i = 0; i < result.vertices.size(); ++i) {
+            if (remap[i] == 0) {
+                remap[i] = static_cast<std::int32_t>(compacted_vertices.size());
+                compacted_vertices.push_back(result.vertices[i]);
+            }
+        }
+        for (std::uint32_t& index : result.indices)
+            index = static_cast<std::uint32_t>(remap[index]);
+        result.vertices = std::move(compacted_vertices);
+    }
+
+    if (!result.vertices.empty())
+        result.material_dependencies.push_back(bindings.by_material[dominant_material_index]);
     return result;
 }
 

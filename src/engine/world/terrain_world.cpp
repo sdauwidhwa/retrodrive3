@@ -550,15 +550,24 @@ auto terrain_world::collect_resident_child_chunks(glm::i64vec3 parent_chunk_coor
 // neighbor's cell_generation doubles as its mesh-input generation: bumping it rejects an in-flight
 // result or schedules a committed mesh for replacement, so its next halo snapshots coord anew.
 auto terrain_world::bump_same_level_neighbor_generation(terrain_chunk_coord coord) -> void {
-    for (int face_index = 0; face_index < 6; ++face_index) {
-        const glm::i64vec3        offset         = terrain_face_neighbor_offset(face_index);
-        const terrain_chunk_coord neighbor_coord{.coord = coord.coord + offset, .lod = coord.lod};
-        const auto                  found           = m_index.find(neighbor_coord);
+    const auto bump_at = [&](glm::i64vec3 offset) {
+        const auto found = m_index.find({.coord = coord.coord + offset, .lod = coord.lod});
         if (found == m_index.end())
-            continue;
+            return;
         if (terrain_chunk* neighbor = m_chunks.get(found->second))
             ++neighbor->cell_generation;
-    }
+    };
+    for (int face_index = 0; face_index < 6; ++face_index)
+        bump_at(terrain_face_neighbor_offset(face_index));
+    // Diagonal (edge/corner) neighbors too — see terrain_chunk_halo's own comment on why the
+    // marching-cubes/surface-nets mesher needs them. Without this, a chunk whose corner/edge
+    // neighbor happened to become ready *after* it had already meshed would keep showing that
+    // corner's old air-fallback approximation forever, instead of self-healing on the next real
+    // change the way every other halo dependency here already does.
+    for (int edge_index = 0; edge_index < 12; ++edge_index)
+        bump_at(terrain_edge_neighbor_offset(edge_index));
+    for (int corner_index = 0; corner_index < 8; ++corner_index)
+        bump_at(terrain_corner_neighbor_offset(corner_index));
 }
 
 auto terrain_world::invalidate_chunk_mesh_and_dependents(terrain_chunk& chunk) -> void {
@@ -574,33 +583,41 @@ auto terrain_world::build_halo(terrain_chunk_coord coord) const -> terrain_chunk
     terrain_chunk_halo  halo;
     const std::int32_t   n = m_layout.cells_per_chunk_axis;
 
+    // Resolves a same-level neighbor's rendered ("effective") grid — masked for resident children
+    // exactly like build_effective_grid, since a coarse neighbor's raw grid isn't necessarily what
+    // it actually shows: committed children mask part of it away, and the two sides of an LOD seam
+    // must agree about whether their shared boundary is solid. nullptr means the neighbor isn't
+    // resident/ready (defensive; eligibility normally prevents this path from mattering). Keeps
+    // masked copies alive in masked_storage (a deque so earlier pointers this function already
+    // handed out stay valid — unlike a vector, push_back never reallocates/invalidates existing
+    // elements) until build_halo returns.
+    std::deque<terrain_chunk_grid> masked_storage;
+    const auto                      resolve_effective_neighbor = [&](glm::i64vec3 neighbor_chunk_coord) noexcept -> const terrain_chunk_grid* {
+        const terrain_chunk* neighbor = find_chunk({.coord = neighbor_chunk_coord, .lod = coord.lod});
+        if (!neighbor || neighbor->stage == terrain_chunk_stage::cells_pending || neighbor->stage == terrain_chunk_stage::cells_generating)
+            return nullptr;
+        if (neighbor->coord.lod > m_layout.finest_level()) {
+            const std::vector<glm::i64vec3> children = collect_resident_child_chunks(neighbor->coord.coord, neighbor->coord.lod);
+            if (!children.empty()) {
+                masked_storage.push_back(neighbor->grid);
+                mask_parent_grid_for_resident_children(masked_storage.back(), m_layout, neighbor->coord.coord, children);
+                return &masked_storage.back();
+            }
+        }
+        return &neighbor->grid;
+    };
+
     for (int face_index = 0; face_index < 6; ++face_index) {
-        const glm::i64vec3        offset         = terrain_face_neighbor_offset(face_index);
-        const terrain_chunk_coord neighbor_coord{.coord = coord.coord + offset, .lod = coord.lod};
+        const glm::i64vec3          offset               = terrain_face_neighbor_offset(face_index);
+        const terrain_chunk_grid* p_effective_neighbor = resolve_effective_neighbor(coord.coord + offset);
+        if (!p_effective_neighbor)
+            continue;
+
         const std::array<int, 2>  axes           = terrain_face_varying_axes(face_index);
         const bool                 positive_face   = (face_index % 2) == 0;
         const std::int32_t          boundary_index = positive_face ? 0 : n - 1;
         const int                    normal_axis     = face_index / 2;
 
-        const terrain_chunk* neighbor = find_chunk(neighbor_coord);
-        if (!neighbor || neighbor->stage == terrain_chunk_stage::cells_pending || neighbor->stage == terrain_chunk_stage::cells_generating)
-            continue; // defensive nullopt; eligibility normally prevents this path
-
-        // A coarse neighbor's raw grid is not necessarily what it renders: committed children
-        // mask part of it away. Halo snapshots must use that same effective grid or the two sides
-        // of an LOD seam disagree about whether their shared boundary is solid. Keep leaf and
-        // child-free coarse neighbors on the raw grid so the common path copies only this n*n
-        // boundary layer, not six whole n^3 grids per mesh job.
-        const terrain_chunk_grid* p_effective_neighbor = &neighbor->grid;
-        terrain_chunk_grid        masked_neighbor;
-        if (neighbor->coord.lod > m_layout.finest_level()) {
-            const std::vector<glm::i64vec3> children = collect_resident_child_chunks(neighbor->coord.coord, neighbor->coord.lod);
-            if (!children.empty()) {
-                masked_neighbor = neighbor->grid;
-                mask_parent_grid_for_resident_children(masked_neighbor, m_layout, neighbor->coord.coord, children);
-                p_effective_neighbor = &masked_neighbor;
-            }
-        }
         std::vector<terrain_material> layer(static_cast<std::size_t>(n) * static_cast<std::size_t>(n));
         for (std::int32_t b = 0; b < n; ++b) {
             for (std::int32_t a = 0; a < n; ++a) {
@@ -613,6 +630,54 @@ auto terrain_world::build_halo(terrain_chunk_coord coord) const -> terrain_chunk
         }
         halo.faces[static_cast<std::size_t>(face_index)] = std::move(layer);
     }
+
+    // Edges: same idea, but the shared boundary is a single n-length line (varying along whichever
+    // one axis terrain_edge_varying_axis names for this edge) rather than a full n*n layer — see
+    // terrain_chunk_halo's own comment for why only the marching-cubes/surface-nets mesher needs
+    // this (the cube mesher's neighbor_material never looks at more than one face at a time).
+    for (int edge_index = 0; edge_index < 12; ++edge_index) {
+        const glm::i64vec3          offset               = terrain_edge_neighbor_offset(edge_index);
+        const terrain_chunk_grid* p_effective_neighbor = resolve_effective_neighbor(coord.coord + offset);
+        if (!p_effective_neighbor)
+            continue;
+
+        const int                     varying_axis = terrain_edge_varying_axis(edge_index);
+        std::array<std::int32_t, 3> local{};
+        for (int axis = 0; axis < 3; ++axis) {
+            if (axis == varying_axis)
+                continue;
+            // This chunk sits on offset's +1 side of a fixed axis, so the neighbor's boundary
+            // cell closest to us is its own index 0; symmetric for -1 -> n-1 — same rule the face
+            // loop's boundary_index applies, just picked per-axis here instead of once for the
+            // whole face.
+            const std::int64_t offset_component = axis == 0 ? offset.x : (axis == 1 ? offset.y : offset.z);
+            local[static_cast<std::size_t>(axis)] = offset_component > 0 ? 0 : n - 1;
+        }
+
+        std::vector<terrain_material> line(static_cast<std::size_t>(n));
+        for (std::int32_t i = 0; i < n; ++i) {
+            local[static_cast<std::size_t>(varying_axis)] = i;
+            line[static_cast<std::size_t>(i)]               = p_effective_neighbor->at(local[0], local[1], local[2], n);
+        }
+        halo.edges[static_cast<std::size_t>(edge_index)] = std::move(line);
+    }
+
+    // Corners: a single cell, all 3 axes fixed to whichever of the neighbor's own boundary indices
+    // (0 or n-1) offset's sign selects on that axis — no varying axis at all.
+    for (int corner_index = 0; corner_index < 8; ++corner_index) {
+        const glm::i64vec3          offset               = terrain_corner_neighbor_offset(corner_index);
+        const terrain_chunk_grid* p_effective_neighbor = resolve_effective_neighbor(coord.coord + offset);
+        if (!p_effective_neighbor)
+            continue;
+
+        const std::array<std::int32_t, 3> local{
+            offset.x > 0 ? 0 : n - 1,
+            offset.y > 0 ? 0 : n - 1,
+            offset.z > 0 ? 0 : n - 1,
+        };
+        halo.corners[static_cast<std::size_t>(corner_index)] = p_effective_neighbor->at(local[0], local[1], local[2], n);
+    }
+
     return halo;
 }
 
@@ -650,14 +715,23 @@ auto terrain_world::submit_mesh_job(terrain_chunk& chunk, thread_pool& pool, con
     std::mutex*                     mutex         = &m_completion_mutex;
     std::deque<stage_b_result>*     completions   = &m_stage_b_completions;
     const bool                       wz_build_collision = coord.lod == layout.finest_level(); // only the leaf is collidable
+    const terrain_mesher_kind        mesher_kind         = m_streaming.mesher_kind;
+    const terrain_albedo_debug_mode albedo_debug_mode   = m_streaming.albedo_debug_mode;
 
     chunk.stage = terrain_chunk_stage::mesh_generating;
 
     pool.submit([layout, handle, coord, chunk_origin, halo, bindings, grid = std::move(grid_copy), source_generation, mutex, completions,
-                 wz_build_collision]() {
+                 wz_build_collision, mesher_kind, albedo_debug_mode]() {
         perf_zone_cpu zone("terrain_mesh_chunk");
 
-        terrain_mesh_build_result mesh = mesh_terrain_chunk(grid, layout, coord.lod, chunk_origin, halo, bindings);
+        // Only the render mesh depends on mesher_kind — collision below always uses the cube
+        // face-culled geometry regardless (see terrain_mesher.hpp's own comment on
+        // mesh_terrain_chunk_marching_cubes for why: physics wants exact axis-aligned cell
+        // boundaries either way, and the smooth mesher's cross-chunk seams/single-material
+        // trade-offs have no business leaking into collision).
+        terrain_mesh_build_result mesh = mesher_kind == terrain_mesher_kind::marching_cubes
+                                            ? mesh_terrain_chunk_marching_cubes(grid, layout, coord.lod, chunk_origin, halo, bindings, albedo_debug_mode)
+                                            : mesh_terrain_chunk(grid, layout, coord.lod, chunk_origin, halo, bindings, albedo_debug_mode);
 
         // Shares the grid/halo the render mesh just used — one worker pass builds both, rather
         // than a separate job re-deriving the same face list. Empty geometry (chunk is all air)
@@ -684,6 +758,30 @@ auto terrain_world::submit_mesh_job(terrain_chunk& chunk, thread_pool& pool, con
             .source_cell_generation = source_generation,
         });
     });
+}
+
+// Every resident chunk (any level, any stage) — deliberately unconditional rather than only
+// touching mesh_ready ones: a chunk mid-generation/mid-meshing right now already captured the old
+// mesher_kind/albedo_debug_mode by value in its in-flight job, so bumping it too just means it
+// gets one extra, harmless remesh immediately after that job lands, rather than needing its own
+// separate invalidation path.
+auto terrain_world::force_remesh_all() -> void {
+    for (terrain_chunk& chunk : m_chunks.items())
+        ++chunk.cell_generation;
+}
+
+auto terrain_world::set_mesher_kind(terrain_mesher_kind kind) -> void {
+    if (m_streaming.mesher_kind == kind)
+        return;
+    m_streaming.mesher_kind = kind;
+    force_remesh_all();
+}
+
+auto terrain_world::set_albedo_debug_mode(terrain_albedo_debug_mode mode) -> void {
+    if (m_streaming.albedo_debug_mode == mode)
+        return;
+    m_streaming.albedo_debug_mode = mode;
+    force_remesh_all();
 }
 
 auto terrain_world::destroy_chunk_render_state(terrain_chunk& chunk, renderer& engine, render_scene& scene) -> void {

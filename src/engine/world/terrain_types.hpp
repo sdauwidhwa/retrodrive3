@@ -16,6 +16,20 @@
 enum class terrain_material : std::uint8_t { air = 0, stone, dirt, sand, ore_iron, ore_copper, count };
 inline constexpr std::size_t k_terrain_material_count = static_cast<std::size_t>(terrain_material::count);
 
+// Which grid-to-mesh conversion terrain_world::submit_mesh_job hands a chunk's cells to — see
+// terrain_mesher.hpp's mesh_terrain_chunk/mesh_terrain_chunk_marching_cubes for the two
+// implementations. Purely a render-time choice: neither affects generation, collision (collision
+// always derives from the same face-culled cube geometry regardless, since physics wants exact
+// axis-aligned cell boundaries either way), or the persisted grid itself.
+enum class terrain_mesher_kind : std::uint8_t { cube, marching_cubes };
+
+// A debug visualization that overrides a mesh's *albedo only* (via the existing vertex-tint path
+// primary_shading_simple_pbr_resolve.frag.hlsl already multiplies into base_color — see
+// terrain_lod_debug_color) — normal/roughness/metallic keep coming from the real material
+// unchanged, so lighting/shape still read correctly, just recolored by LOD level for at-a-glance
+// boundary inspection.
+enum class terrain_albedo_debug_mode : std::uint8_t { none, lod_level };
+
 // Which of the N resolutions a chunk samples the same generation field at — a plain level index,
 // not an enum: 0 is the leaf (finest, gameplay-canonical: the only level that's edited, collided
 // against, or gets fbm cave/surface/ore texture) and terrain_layout_params::coarsest_level() is the
@@ -93,6 +107,11 @@ struct terrain_streaming_params {
     // candidates even when the prioritization sorts it first, since the whole eligible list is
     // still capped to this many submissions per tick.
     std::int32_t max_mesh_jobs_per_tick{24};
+
+    // Runtime-switchable via terrain_world::set_mesher_kind/set_albedo_debug_mode (which trigger a
+    // full remesh of every resident chunk on change) — defaults preserve today's look exactly.
+    terrain_mesher_kind        mesher_kind{terrain_mesher_kind::cube};
+    terrain_albedo_debug_mode albedo_debug_mode{terrain_albedo_debug_mode::none};
 };
 
 // index terrain_material::air (0) is left invalid — nothing ever meshes an air cell, so it never

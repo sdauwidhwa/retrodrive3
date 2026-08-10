@@ -45,6 +45,21 @@ FetchContent_Declare(
   GIT_SHALLOW    TRUE
 )
 
+# cpptrace
+# Keep this static so Windows builds do not need a matching cpptrace DLL beside the client.
+# cpptrace selects DbgHelp/PDB support on Windows and DWARF support on Linux automatically.
+# Debug and RelWithDebInfo builds therefore include source locations; a Release build without
+# debug information still produces a useful best-effort trace containing addresses and any
+# symbols retained in the binary.
+set(CPPTRACE_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+set(CPPTRACE_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(
+  cpptrace
+  GIT_REPOSITORY https://github.com/jeremy-rifkin/cpptrace.git
+  GIT_TAG        v1.0.4
+  GIT_SHALLOW    TRUE
+)
+
 # stb
 FetchContent_Declare(
   stb
@@ -86,6 +101,7 @@ FetchContent_MakeAvailable(
   glfw
   glm
   fmt
+  cpptrace
   stb
   cgltf
   bullet3
@@ -160,7 +176,7 @@ target_sources_search(client "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
 target_include_directories(client PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
 find_package(Threads REQUIRED)
-target_link_libraries(client PRIVATE Vulkan::Vulkan glfw glm::glm fmt::fmt stb_headers cgltf_headers bullet3_headers BulletDynamics BulletCollision LinearMath Threads::Threads)
+target_link_libraries(client PRIVATE Vulkan::Vulkan glfw glm::glm fmt::fmt cpptrace::cpptrace stb_headers cgltf_headers bullet3_headers BulletDynamics BulletCollision LinearMath Threads::Threads)
 target_compile_definitions(client PRIVATE GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
 target_precompile_headers(client PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/pch.hpp")
 

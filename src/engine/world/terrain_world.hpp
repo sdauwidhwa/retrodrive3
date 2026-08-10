@@ -87,6 +87,22 @@ public:
         return m_generation;
     }
 
+    auto mesher_kind() const noexcept -> terrain_mesher_kind {
+        return m_streaming.mesher_kind;
+    }
+
+    auto albedo_debug_mode() const noexcept -> terrain_albedo_debug_mode {
+        return m_streaming.albedo_debug_mode;
+    }
+
+    // Both a no-op (aside from the redundant force_remesh_all skip) when set to the value already
+    // in effect; otherwise every resident chunk is bumped so pump_ready_chunks's own
+    // stale-mesh-generation check (mesh_generation != cell_generation) picks it back up and
+    // resubmits it under the new setting — see submit_mesh_job's dispatch on m_streaming for where
+    // that setting actually gets read.
+    auto set_mesher_kind(terrain_mesher_kind kind) -> void;
+    auto set_albedo_debug_mode(terrain_albedo_debug_mode mode) -> void;
+
 private:
     struct stage_a_result {
         handle_terrain_chunk handle;
@@ -115,6 +131,8 @@ private:
     auto compute_desired_set(glm::i64vec3 focus_chunk_coord, std::int32_t radius_chunks) const -> std::vector<glm::i64vec3>;
     auto submit_generation_job(terrain_chunk_coord coord, thread_pool& pool) -> void;
     auto submit_mesh_job(terrain_chunk& chunk, thread_pool& pool, const terrain_material_bindings& bindings) -> void;
+    // See set_mesher_kind/set_albedo_debug_mode's own comment — the only two callers.
+    auto force_remesh_all() -> void;
     auto build_effective_grid(const terrain_chunk& chunk) const -> terrain_chunk_grid;
     auto build_halo(terrain_chunk_coord coord) const -> terrain_chunk_halo;
     auto wz_same_level_halo_ready(terrain_chunk_coord coord) const noexcept -> bool;

@@ -17,8 +17,19 @@
 // nullopt for a face means no same-level neighbor snapshot was supplied. terrain_world does not
 // submit production meshes until all six faces are ready; direct callers get a closed boundary
 // face for nullopt rather than a silently suppressed face/hole.
+//
+// edges/corners are the analogous diagonal-neighbor snapshots mesh_terrain_chunk_marching_cubes's
+// corner-sample grid needs (see wz_solid_point's own comment): a cell right at an actual chunk
+// edge or corner needs occupancy from a same-level neighbor that sits diagonally adjacent, not
+// reachable via any single face. edges holds one n-length line (varying along whichever single
+// axis isn't part of that edge) per one of the 12 cube edges; corners holds a single material per
+// one of the 8 cube corners. Both are optional for the same reason faces is: not every caller
+// needs or can supply them — mesh_terrain_chunk (the cube mesher) never reads either, since its
+// own neighbor_material only ever needs a single-face lookup.
 struct terrain_chunk_halo {
-    std::array<std::optional<std::vector<terrain_material>>, 6> faces;
+    std::array<std::optional<std::vector<terrain_material>>, 6>  faces;
+    std::array<std::optional<std::vector<terrain_material>>, 12> edges;
+    std::array<std::optional<terrain_material>, 8>                 corners;
 };
 
 // The face-order/axis convention terrain_chunk_halo::faces uses, exposed so terrain_world can build
@@ -27,23 +38,72 @@ auto terrain_face_neighbor_offset(int face_index) noexcept -> glm::i64vec3;
 auto terrain_face_varying_axes(int face_index) noexcept -> std::array<int, 2>;
 auto terrain_halo_local_index(std::int32_t a, std::int32_t b, std::int32_t n) noexcept -> std::size_t;
 
+// Same purpose as the face-convention functions above, for terrain_chunk_halo::edges/corners.
+// terrain_edge_neighbor_offset's result always has exactly one zero component (the axis
+// terrain_edge_varying_axis names); terrain_corner_neighbor_offset's result never has a zero
+// component.
+auto terrain_edge_neighbor_offset(int edge_index) noexcept -> glm::i64vec3;
+auto terrain_edge_varying_axis(int edge_index) noexcept -> int;
+auto terrain_corner_neighbor_offset(int corner_index) noexcept -> glm::i64vec3;
+
 struct terrain_mesh_build_result {
     std::vector<primary_meshing_simple_vertex> vertices;
     std::vector<std::uint32_t>                 indices;
     std::vector<handle_primary_pbr_material>   material_dependencies; // deduplicated, only materials actually used
 };
 
+// Deterministic, maximally-distinct color per LOD level for terrain_albedo_debug_mode::lod_level —
+// a golden-angle hue rotation (works for any level_count without needing to know it, unlike
+// dividing 360 degrees by a fixed count) at full saturation/value, so adjacent levels are always
+// clearly distinguishable by eye. Shared by both meshers below.
+auto terrain_lod_debug_color(terrain_lod lod) noexcept -> std::array<std::uint8_t, 4>;
+
 // Naive per-face culling: one duplicated quad per exposed solid/air boundary, no vertex welding —
 // every face's 4 vertices are unique to it, which trivially satisfies validate_primary_mesh_cpu's
 // per-triangle material-agreement rule (a face never shares a vertex with a differently-materialed
 // neighbor). Greedy meshing is a valid later optimization on top of this same face list, not
-// required for v1.
+// required for v1. albedo_debug_mode defaults to preserving today's look exactly (real material,
+// white tint) — see terrain_lod_debug_color.
 auto mesh_terrain_chunk(const terrain_chunk_grid&        grid,
                         const terrain_layout_params&      layout,
                         terrain_lod                       lod,
                         glm::dvec3                        chunk_world_origin,
                         const terrain_chunk_halo&          halo,
-                        const terrain_material_bindings&   bindings) -> terrain_mesh_build_result;
+                        const terrain_material_bindings&   bindings,
+                        terrain_albedo_debug_mode          albedo_debug_mode = terrain_albedo_debug_mode::none) -> terrain_mesh_build_result;
+
+// Smooth alternative to mesh_terrain_chunk's blocky per-cell cubes, for the same
+// terrain_chunk_grid/halo inputs. Implemented as Naive Surface Nets (one averaged vertex per
+// "active" — mixed solid/air — cell, connected by a quad wherever a shared grid edge crosses the
+// solid/air boundary) rather than textbook Marching Cubes' ~256-case triangle table: given the
+// input is a *binary* occupancy field (not a continuous SDF), Surface Nets produces the same
+// smooth, rounded look from the same data with far less code and no large hand-transcribed lookup
+// table to get subtly wrong in a way that would only show up as an unverified rendering artifact.
+// Two known, deliberately out-of-scope limitations (both purely cosmetic, never a hole in the
+// *cube* mesher's own output, and never a collision-correctness issue — collision always uses the
+// cube geometry regardless of mesher_kind):
+//   - No shared vertex *buffer* across chunks (each chunk uploads its own independent mesh), but
+//     boundaries are still seamless: each chunk meshes one cell past both its max boundary
+//     (already true regardless) and, using the halo's -X/-Y/-Z faces, its *min* boundary too —
+//     see wz_solid_point's own comment. Two neighboring chunks then each independently compute an
+//     exactly-matching world-space vertex for every cell straddling their shared face (same
+//     underlying halo data, read from opposite sides), so the boundary is redundantly double-
+//     meshed rather than left as a gap. The one residual seam this doesn't reach: cells at an
+//     actual chunk *edge or corner* (two or three axes at the boundary simultaneously) still fall
+//     back to treating the unreachable diagonal-neighbor corner as air (terrain_chunk_halo only
+//     carries face, not edge/corner, snapshots) — a much smaller-scale, rarely-visible imperfection
+//     than the full-face gap this replaced.
+//   - Single dominant material for the whole chunk (the most common non-air material), not
+//     per-cell: smoothly-shared vertices and per-triangle categorical materials (see
+//     validate_primary_mesh_cpu) are otherwise in direct tension. Coarser LOD levels — where this
+//     mesher is most likely to actually be used — already show less material detail anyway.
+auto mesh_terrain_chunk_marching_cubes(const terrain_chunk_grid&      grid,
+                                       const terrain_layout_params&    layout,
+                                       terrain_lod                     lod,
+                                       glm::dvec3                      chunk_world_origin,
+                                       const terrain_chunk_halo&        halo,
+                                       const terrain_material_bindings& bindings,
+                                       terrain_albedo_debug_mode        albedo_debug_mode = terrain_albedo_debug_mode::none) -> terrain_mesh_build_result;
 
 // Chunk-local vertices, matching static_triangle_mesh_collision_desc's own contract ("chunk-local
 // float vertices but an absolute double-precision placement" — see physics_world.hpp). Returned by

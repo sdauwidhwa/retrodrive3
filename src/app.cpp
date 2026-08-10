@@ -600,6 +600,24 @@ void application::run() {
             if (ui_input.wz_key_pressed(GLFW_KEY_G))
                 state->terrain.set_cells_sphere(client->camera.position, 2.0, terrain_material::air);
 
+            // Permanent debug binding: F4 cycles which grid-to-mesh conversion terrain uses (cube
+            // faces vs the smooth marching-cubes/surface-nets mesher — see terrain_mesher.hpp),
+            // F5 toggles overriding every terrain mesh's albedo with a color coding its LOD level
+            // (see terrain_lod_debug_color). Both trigger a full remesh of every resident chunk —
+            // see terrain_world::force_remesh_all — so the effect is visible within a few seconds,
+            // not just on newly-streamed-in chunks.
+            if (ui_input.wz_key_pressed(GLFW_KEY_F4)) {
+                const terrain_mesher_kind next =
+                    state->terrain.mesher_kind() == terrain_mesher_kind::cube ? terrain_mesher_kind::marching_cubes : terrain_mesher_kind::cube;
+                state->terrain.set_mesher_kind(next);
+            }
+            if (ui_input.wz_key_pressed(GLFW_KEY_F5)) {
+                const terrain_albedo_debug_mode next = state->terrain.albedo_debug_mode() == terrain_albedo_debug_mode::none
+                                                            ? terrain_albedo_debug_mode::lod_level
+                                                            : terrain_albedo_debug_mode::none;
+                state->terrain.set_albedo_debug_mode(next);
+            }
+
             // Permanent debug binding (terrain phase 4): fires a small visible projectile forward
             // from the camera on every T press — the exercise path for terrain collision (gravity
             // stays zero, so an initial velocity is how it reaches anything at all) until real
