@@ -81,23 +81,30 @@ auto junction_in_cell(const topology_params& params, glm::i64vec3 lattice_cell) 
     return cell_min + glm::dvec3{jitter_of(k_jitter_x_tag), jitter_of(k_jitter_y_tag), jitter_of(k_jitter_z_tag)} * cell_size;
 }
 
-auto junctions_near(const topology_params& params, glm::dvec3 world_position) noexcept -> junction_neighbor_list {
+auto junctions_in_region(const topology_params& params, glm::dvec3 region_min, glm::dvec3 region_max) noexcept -> junction_neighbor_list {
     junction_neighbor_list result;
-    const glm::i64vec3       center_cell = terrain_coord::world_to_cell_index(world_position, params.junction_lattice_cell_size);
-    const std::int64_t         ring         = params.neighbor_ring_cells;
 
-    for (std::int64_t dz = -ring; dz <= ring; ++dz) {
-        for (std::int64_t dy = -ring; dy <= ring; ++dy) {
-            for (std::int64_t dx = -ring; dx <= ring; ++dx) {
-                const glm::i64vec3 cell{center_cell.x + dx, center_cell.y + dy, center_cell.z + dz};
-                if (const std::optional<glm::dvec3> junction = junction_in_cell(params, cell)) {
-                    if (result.count < junction_neighbor_list::capacity)
-                        result.items[result.count++] = {.position = *junction, .lattice_cell = cell};
-                }
+    // Expand by the hard link-length cap in every direction, then scan every lattice cell
+    // overlapping the expanded box — see this field's own comment for why this exact margin (not
+    // some smaller hand-picked ring) is what makes two neighboring root chunks agree on a link.
+    const glm::dvec3   margin{params.cylinder_max_edge_length};
+    const glm::i64vec3 cell_min = terrain_coord::world_to_cell_index(region_min - margin, params.junction_lattice_cell_size);
+    const glm::i64vec3 cell_max = terrain_coord::world_to_cell_index(region_max + margin, params.junction_lattice_cell_size);
+
+    for (std::int64_t z = cell_min.z; z <= cell_max.z; ++z) {
+        for (std::int64_t y = cell_min.y; y <= cell_max.y; ++y) {
+            for (std::int64_t x = cell_min.x; x <= cell_max.x; ++x) {
+                const glm::i64vec3 cell{x, y, z};
+                if (const std::optional<glm::dvec3> junction = junction_in_cell(params, cell))
+                    result.push_back({.position = *junction, .lattice_cell = cell});
             }
         }
     }
     return result;
+}
+
+auto junctions_near(const topology_params& params, glm::dvec3 world_position) noexcept -> junction_neighbor_list {
+    return junctions_in_region(params, world_position, world_position);
 }
 
 auto wz_junctions_connected(const topology_params& params, glm::i64vec3 cell_a, glm::dvec3 pos_a, glm::i64vec3 cell_b,
@@ -164,20 +171,20 @@ auto nearest_point_on_cylinder_axis(glm::dvec3 pos_a, glm::dvec3 pos_b, glm::dve
     return quadratic_bezier_point(pos_a, control, pos_b, t);
 }
 
-auto resolve_topology_context(const topology_params& params, glm::dvec3 representative_point) noexcept -> topology_context {
+auto resolve_topology_context(const topology_params& params, glm::dvec3 region_min, glm::dvec3 region_max) noexcept -> topology_context {
     topology_context result;
-    result.junctions = junctions_near(params, representative_point);
+    result.junctions = junctions_in_region(params, region_min, region_max);
 
-    for (std::size_t i = 0; i < result.junctions.count; ++i) {
-        for (std::size_t j = i + 1; j < result.junctions.count; ++j) {
-            const located_junction& a = result.junctions.items[i];
-            const located_junction& b = result.junctions.items[j];
+    for (std::size_t i = 0; i < result.junctions.size(); ++i) {
+        for (std::size_t j = i + 1; j < result.junctions.size(); ++j) {
+            const located_junction& a = result.junctions[i];
+            const located_junction& b = result.junctions[j];
             if (!wz_junctions_connected(params, a.lattice_cell, a.position, b.lattice_cell, b.position))
                 continue;
-            if (result.edge_count >= topology_context::max_edges)
+            if (result.edges.size() >= topology_context::max_edges)
                 continue;
-            const glm::dvec3 bend             = cylinder_bend_offset(params, a.lattice_cell, a.position, b.lattice_cell, b.position);
-            result.edges[result.edge_count++] = {.pos_a = a.position, .pos_b = b.position, .bend_offset = bend};
+            const glm::dvec3 bend = cylinder_bend_offset(params, a.lattice_cell, a.position, b.lattice_cell, b.position);
+            result.edges.push_back({.pos_a = a.position, .pos_b = b.position, .bend_offset = bend});
         }
     }
     return result;
@@ -196,10 +203,9 @@ auto sample_raw_topology_depth(const topology_context& context, const topology_p
         }
     }
 
-    for (std::size_t i = 0; i < context.edge_count; ++i) {
-        const topology_edge& edge  = context.edges[i];
-        const glm::dvec3       point = nearest_point_on_cylinder_axis(edge.pos_a, edge.pos_b, edge.bend_offset, world_position);
-        const double             depth = params.cylinder_radius - glm::length(world_position - point);
+    for (const topology_edge& edge : context.edges) {
+        const glm::dvec3 point = nearest_point_on_cylinder_axis(edge.pos_a, edge.pos_b, edge.bend_offset, world_position);
+        const double       depth = params.cylinder_radius - glm::length(world_position - point);
         if (depth > result.cylinder_depth) {
             result.cylinder_depth      = depth;
             result.cylinder_axis_point = point;
@@ -209,7 +215,7 @@ auto sample_raw_topology_depth(const topology_context& context, const topology_p
 }
 
 auto sample_raw_topology_depth(const topology_params& params, glm::dvec3 world_position) noexcept -> topology_depth {
-    return sample_raw_topology_depth(resolve_topology_context(params, world_position), params, world_position);
+    return sample_raw_topology_depth(resolve_topology_context(params, world_position, world_position), params, world_position);
 }
 
 auto refine_topology_depth(const topology_params& params, int level_index, glm::dvec3 world_position,
@@ -279,7 +285,7 @@ auto sample_topology(const topology_context& context, const topology_params& par
 }
 
 auto sample_topology(const topology_params& params, glm::dvec3 world_position, int level_count) noexcept -> topology_sample {
-    return sample_topology(resolve_topology_context(params, world_position), params, world_position, level_count);
+    return sample_topology(resolve_topology_context(params, world_position, world_position), params, world_position, level_count);
 }
 
 } // namespace terrain_topology

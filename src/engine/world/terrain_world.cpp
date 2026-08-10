@@ -388,14 +388,16 @@ auto terrain_world::submit_generation_job(terrain_chunk_coord coord, thread_pool
         // Only the coarsest (root) level ever needs a fresh junction-lattice/cylinder-edge query —
         // every other level derives its depth from its parent's already-resolved field plus exactly
         // one refine_topology_depth step, never re-touching a coarser noise term or re-searching
-        // the lattice at all. Resolved once per chunk, not once per cell, for the same reason as
-        // before: a root chunk (at most ~131km across) is minuscule next to a ~262km junction
-        // lattice cell, so every cell in it shares the same nearby-junction/cylinder-edge set.
+        // the lattice at all. Resolved once per chunk, not once per cell: every cell in a root
+        // chunk shares the same nearby-junction/cylinder-edge set. Passing the chunk's own full
+        // [min, max] footprint (not just its center) is what makes two neighboring root chunks
+        // agree on a link between two junctions instead of independently discovering different
+        // candidate sets — see resolve_topology_context's own comment for why.
         std::optional<terrain_topology::topology_context> root_context;
         if (wz_root) {
             perf_zone_cpu resolve_zone("terrain_resolve_topology_context");
-            const glm::dvec3 chunk_center = chunk_origin + glm::dvec3{0.5 * static_cast<double>(n) * cell_size};
-            root_context                    = terrain_topology::resolve_topology_context(generation.topology, chunk_center);
+            const glm::dvec3 chunk_max = chunk_origin + glm::dvec3{static_cast<double>(n) * cell_size};
+            root_context                = terrain_topology::resolve_topology_context(generation.topology, chunk_origin, chunk_max);
         }
 
         terrain_chunk_grid grid;

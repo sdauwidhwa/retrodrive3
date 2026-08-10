@@ -1,6 +1,5 @@
 #pragma once
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -41,18 +40,22 @@ struct topology_params {
     double junction_occupancy_probability{0.45};
     double junction_jitter_fraction{0.35}; // fraction of the cell's own size the jitter may range over
 
-    // How many lattice cells out (per axis) junctions_near/the k-nearest search scans — bounded and
-    // symmetric, the accepted stand-in for an unbounded k-NN graph. junction_neighbor_list's fixed
-    // capacity (27 = (2*1+1)^3) is sized for this default; raising it requires raising that capacity
-    // too (see terrain_topology.cpp), or candidates beyond it are silently dropped.
-    std::int64_t neighbor_ring_cells{1};
-
-    // Cylinder-graph edges: a candidate pair already found within the same neighbor_ring_cells
-    // search (so already mutually within a couple lattice cells, well under this cap) is accepted
-    // as an edge by a single deterministic hash roll of the canonically-ordered pair — the sparsity
-    // knob is cylinder_edge_probability alone, an O(1) test with no extra per-pair searches (unlike
-    // a true k-nearest-neighbor rule, which would need a fresh bounded search per endpoint per
-    // candidate — too expensive to pay for every cell classified, including macro's cheap tier).
+    // The one hard limit on how far apart two junctions may be and still form a cylinder-graph
+    // edge (link) between them — enforced in wz_junctions_connected, and *also* what
+    // junctions_in_region derives its search radius from (see that function's own comment): every
+    // candidate search expands the queried region by exactly this distance in every direction, so
+    // any junction that could possibly satisfy this cap from somewhere inside the region is
+    // guaranteed to be found. That coupling is load-bearing, not incidental — two neighboring root
+    // chunks independently resolving their own topology_context only draw the identical edge for a
+    // link crossing their shared boundary because both chunks' own expanded search reaches both of
+    // that link's endpoints (each endpoint is within this distance of the boundary, hence within
+    // this distance of *both* chunks' own footprint). A search radius smaller than this cap (e.g.
+    // the old fixed-ring-of-lattice-cells approach) could silently miss a valid candidate that one
+    // neighbor's search happened to reach and the other's didn't, producing exactly that
+    // disagreement. Once a candidate pair is within this cap, whether it's actually accepted as an
+    // edge is cylinder_edge_probability alone — an O(1) hash roll with no extra per-pair searches
+    // (unlike a true k-nearest-neighbor rule, which would need a fresh bounded search per endpoint
+    // per candidate — too expensive to pay for every root chunk generated).
     double cylinder_max_edge_length{600000.0};
     double cylinder_edge_probability{0.35};
 
@@ -82,20 +85,15 @@ struct located_junction {
     glm::i64vec3 lattice_cell{0};
 };
 
-// Fixed-capacity, no heap allocation — see topology_params::neighbor_ring_cells for the coupling
-// between that field and this capacity.
-struct junction_neighbor_list {
-    static constexpr std::size_t capacity = 27;
-    std::array<located_junction, capacity> items{};
-    std::size_t                            count{0};
-
-    auto begin() const noexcept {
-        return items.begin();
-    }
-    auto end() const noexcept {
-        return items.begin() + static_cast<std::ptrdiff_t>(count);
-    }
-};
+// No fixed capacity: cylinder_max_edge_length (not a hand-picked ring count) determines how far a
+// search must reach, and that determines how many lattice cells end up scanned — a number that
+// depends on the size of the region being searched (a single point for one-shot queries, a whole
+// root chunk's footprint for chunk generation) and can't be predicted by one constant shared by
+// both. A per-root-chunk heap allocation here is negligible next to the rest of that chunk's
+// generation cost, and is far cheaper than the alternative of silently dropping candidates past a
+// fixed cap — exactly the kind of silent incompleteness that caused two neighboring root chunks to
+// disagree about a link in the first place.
+using junction_neighbor_list = std::vector<located_junction>;
 
 // One lattice cell's occupancy + jitter roll — pure function, no storage. nullopt means this cell
 // has no junction. Lattice cell {0,0,0} is a deliberate exception: it always has a junction, fixed
@@ -103,7 +101,16 @@ struct junction_neighbor_list {
 // (a guaranteed spawn landmark in a world where real junction spacing is otherwise 100-400km).
 auto junction_in_cell(const topology_params& params, glm::i64vec3 lattice_cell) noexcept -> std::optional<glm::dvec3>;
 
-// Every occupied junction within neighbor_ring_cells lattice cells of world_position's own cell.
+// Every occupied junction that could possibly form a cylinder-graph edge (link) reaching anywhere
+// inside [region_min, region_max] — scans every lattice cell overlapping that box expanded by
+// cylinder_max_edge_length in every direction (see that field's own comment for why this exact
+// margin, and not some smaller hand-picked ring, is what makes two neighboring root chunks agree).
+// A degenerate box (region_min == region_max, a single point) is what the junctions_near
+// convenience wrapper below uses for one-shot/test-facing queries.
+auto junctions_in_region(const topology_params& params, glm::dvec3 region_min, glm::dvec3 region_max) noexcept -> junction_neighbor_list;
+
+// Convenience point form of junctions_in_region — see that function's own comment for why chunk
+// generation calls resolve_topology_context with a whole region instead of a single point.
 auto junctions_near(const topology_params& params, glm::dvec3 world_position) noexcept -> junction_neighbor_list;
 
 // A cylinder-graph edge with its bend offset already resolved — both depend only on the pair of
@@ -115,32 +122,36 @@ struct topology_edge {
     glm::dvec3 bend_offset{0.0};
 };
 
-// Fixed-capacity, no heap allocation. max_edges is a generous empirical cap on how many of
-// junction_neighbor_list's candidates' pairs actually pass wz_junctions_connected's distance
-// cutoff and hash roll; edges beyond it are silently dropped, same pattern as
-// junction_neighbor_list's own candidate cap.
 struct topology_context {
-    static constexpr std::size_t max_edges = 128;
+    // A soft safety valve, not a hard capacity limit (edges is a vector, nothing is silently
+    // dropped below this count) — guards only against a pathological seed/parameter combination
+    // (e.g. a very high cylinder_edge_probability with a dense junction cluster) producing an
+    // unreasonably large per-cell edge-distance test list; ordinary seeds stay far under this.
+    static constexpr std::size_t max_edges = 256;
 
-    junction_neighbor_list                junctions;
-    std::array<topology_edge, max_edges> edges{};
-    std::size_t                            edge_count{0};
+    junction_neighbor_list      junctions;
+    std::vector<topology_edge> edges;
 };
 
 // Resolves the fixed set of nearby junctions and connected cylinder edges once for an entire
-// region no larger than a chunk (macro chunks are ~2km across, detail chunks ~16m — both minuscule
-// next to a ~262km junction_lattice_cell_size), rather than once per cell: every cell within such a
-// region shares the same nearby-junction/edge set, so recomputing junctions_near's lattice scan and
+// region — one root (coarsest-level) chunk's full [region_min, region_max] footprint, not just its
+// center point — rather than once per cell: every cell within such a region shares the same
+// nearby-junction/edge set, so recomputing junctions_in_region's lattice scan and
 // wz_junctions_connected's O(k^2) pair decisions from scratch for each of a chunk's ~32000 cells
-// wastes that same factor of redundant work. representative_point can be any point inside the
-// region (e.g. its center) — uses the same neighbor_ring_cells search radius junctions_near does,
-// centered on representative_point rather than each individual cell. A region that happens to
-// straddle a lattice-cell boundary can in principle see a cell near its far edge miss a candidate
-// its own (uncached) neighbor_ring_cells search would have found one ring further out — accepted
-// as part of the same "fixed search radius, occasionally under-connects" approximation the cylinder
-// graph's edge rule already makes elsewhere (see topology_params::cylinder_max_edge_length), not a
-// new class of inaccuracy, and negligible given a chunk is at most ~1% of one lattice cell across.
-auto resolve_topology_context(const topology_params& params, glm::dvec3 representative_point) noexcept -> topology_context;
+// wastes that same factor of redundant work.
+//
+// Searching the whole box (not a single representative point) is what makes two neighboring root
+// chunks agree on a link between two junctions: junctions_in_region expands [region_min,
+// region_max] by cylinder_max_edge_length in every direction before scanning, so any junction that
+// could possibly reach a link into this chunk's territory is found, *including one that actually
+// lives inside a neighboring root chunk*. A link whose curve crosses the shared boundary between
+// two chunks has both endpoints within cylinder_max_edge_length of any point on that boundary —
+// hence within cylinder_max_edge_length of *both* chunks' own footprints — so both chunks'
+// independently expanded searches reach both endpoints and both sides resolve the identical edge
+// (wz_junctions_connected/cylinder_bend_offset are pure functions of the junction pair alone, never
+// of which chunk is asking). The single-point overloads below (one-shot/test-facing queries) pass
+// region_min == region_max, which is still correct — just a smaller box to expand.
+auto resolve_topology_context(const topology_params& params, glm::dvec3 region_min, glm::dvec3 region_max) noexcept -> topology_context;
 
 // Symmetric: (a,b) and (b,a) always agree (a hard distance cap plus one hash roll of the
 // canonically-ordered pair — see cylinder_max_edge_length/cylinder_edge_probability above). The

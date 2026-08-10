@@ -19,6 +19,7 @@
 #include <glm/ext/vector_double3.hpp>
 #include <glm/ext/vector_int3.hpp>
 #include <glm/ext/vector_int3_sized.hpp>
+#include <glm/geometric.hpp>
 
 namespace {
 
@@ -474,6 +475,84 @@ auto test_cylinder_edge_symmetry() -> void {
     CHECK(bend_ab == bend_ba);
 }
 
+// The actual cross-chunk-disagreement bug this targets: resolve_topology_context used to search a
+// fixed ring of lattice cells around a single representative point (in practice, a root chunk's
+// own center) — two neighboring root chunks straddling a lattice-cell boundary could then resolve
+// different junction candidate sets, so one could accept and draw a cylinder edge (link) the other
+// never even considered, producing a serious mismatch in the generated terrain right at their
+// shared boundary. Fixed by searching each chunk's whole [min, max] footprint expanded by the hard
+// cylinder_max_edge_length cap in every direction (see resolve_topology_context's own comment) —
+// this test builds two chunk-sized regions that share a face straddling an actual connected
+// junction pair's midpoint (picking the farthest-apart connected pair available, so the link's
+// length is a meaningful fraction of cylinder_max_edge_length, the case a same-lattice-cell-only
+// search was most likely to disagree about) and checks both regions resolve the identical edge.
+auto test_neighboring_root_chunks_agree_on_link() -> void {
+    const terrain_topology::topology_params topology{.seed = 909};
+
+    std::vector<terrain_topology::located_junction> found;
+    for (std::int64_t z = -4; z <= 4; ++z)
+        for (std::int64_t y = -4; y <= 4; ++y)
+            for (std::int64_t x = -4; x <= 4; ++x)
+                if (const std::optional<glm::dvec3> junction = terrain_topology::junction_in_cell(topology, {x, y, z}))
+                    found.push_back({.position = *junction, .lattice_cell = {x, y, z}});
+    CHECK(found.size() >= 2);
+
+    // The farthest-apart connected pair in range, not just the first one found -- exercising a
+    // link whose length is close to cylinder_max_edge_length is what actually stresses the fix.
+    std::optional<std::size_t> best_i;
+    std::optional<std::size_t> best_j;
+    double                        best_distance_sq = -1.0;
+    for (std::size_t i = 0; i < found.size(); ++i) {
+        for (std::size_t j = i + 1; j < found.size(); ++j) {
+            if (!terrain_topology::wz_junctions_connected(
+                    topology, found[i].lattice_cell, found[i].position, found[j].lattice_cell, found[j].position))
+                continue;
+            const glm::dvec3 delta       = found[j].position - found[i].position;
+            const double        distance_sq = glm::dot(delta, delta);
+            if (distance_sq > best_distance_sq) {
+                best_distance_sq = distance_sq;
+                best_i             = i;
+                best_j             = j;
+            }
+        }
+    }
+    CHECK(best_i.has_value());
+    const terrain_topology::located_junction& junction_a = found[*best_i];
+    const terrain_topology::located_junction& junction_b = found[*best_j];
+
+    // Two chunk-sized regions sharing a face exactly at the connected pair's own midpoint -- the
+    // scenario where a real pair of neighboring root chunks would previously disagree.
+    const terrain_layout_params layout{};
+    const double                   chunk_size = layout.chunk_world_size(layout.coarsest_level());
+    const glm::dvec3               midpoint     = 0.5 * (junction_a.position + junction_b.position);
+    const glm::dvec3               half_extent{0.5 * chunk_size};
+
+    const glm::dvec3 region_a_min = midpoint - glm::dvec3{chunk_size, half_extent.y, half_extent.z};
+    const glm::dvec3 region_a_max = midpoint + glm::dvec3{0.0, half_extent.y, half_extent.z};
+    const glm::dvec3 region_b_min = midpoint - glm::dvec3{0.0, half_extent.y, half_extent.z};
+    const glm::dvec3 region_b_max = midpoint + glm::dvec3{chunk_size, half_extent.y, half_extent.z};
+
+    const terrain_topology::topology_context context_a = terrain_topology::resolve_topology_context(topology, region_a_min, region_a_max);
+    const terrain_topology::topology_context context_b = terrain_topology::resolve_topology_context(topology, region_b_min, region_b_max);
+
+    const auto find_edge = [&](const terrain_topology::topology_context& context) -> const terrain_topology::topology_edge* {
+        for (const terrain_topology::topology_edge& edge : context.edges) {
+            const bool wz_forward  = edge.pos_a == junction_a.position && edge.pos_b == junction_b.position;
+            const bool wz_backward = edge.pos_a == junction_b.position && edge.pos_b == junction_a.position;
+            if (wz_forward || wz_backward)
+                return &edge;
+        }
+        return nullptr;
+    };
+
+    const terrain_topology::topology_edge* edge_in_a = find_edge(context_a);
+    const terrain_topology::topology_edge* edge_in_b = find_edge(context_b);
+    CHECK(edge_in_a != nullptr);
+    CHECK(edge_in_b != nullptr);
+    if (edge_in_a != nullptr && edge_in_b != nullptr)
+        CHECK(edge_in_a->bend_offset == edge_in_b->bend_offset);
+}
+
 auto test_pyramid_level_count_and_early_exit() -> void {
     const terrain_topology::topology_params topology{}; // defaults: levels 4096/1024/256/64/16/4/1/0.25
 
@@ -619,6 +698,7 @@ auto main() -> int {
     test_edit_log_replay_determinism();
     test_junction_lattice_determinism_and_containment();
     test_cylinder_edge_symmetry();
+    test_neighboring_root_chunks_agree_on_link();
     test_pyramid_level_count_and_early_exit();
     test_macro_detail_topology_agreement();
     test_per_level_cascade_matches_one_shot_walk();
