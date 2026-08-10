@@ -4,6 +4,7 @@
 #include "engine/graphics/render_scene.hpp"
 #include "engine/graphics/renderer.hpp"
 #include "engine/ui/dom_node.hpp"
+#include "engine/ui/dom_text_layout.hpp"
 
 #include <array>
 #include <cstddef>
@@ -84,16 +85,14 @@ private:
 
     auto emit_text(const dom_node& node, std::vector<rendered_object_simple_vertex>& vertices, std::vector<std::uint32_t>& indices) const
         -> void {
-        const auto& line_starts = node.v_computed_line_starts;
-        for (std::size_t line_index = 0; line_index < line_starts.size(); ++line_index) {
-            const std::uint32_t begin = line_starts[line_index];
-            const std::uint32_t end =
-                line_index + 1 < line_starts.size() ? line_starts[line_index + 1] : static_cast<std::uint32_t>(node.text.size());
+        const auto& lines = node.v_computed_lines;
+        for (std::size_t line_index = 0; line_index < lines.size(); ++line_index) {
+            const wrapped_line& line = lines[line_index];
 
             float       cursor_x = node.computed_position.x;
             const float line_y   = node.computed_position.y + static_cast<float>(line_index) * node.text_style.glyph_height;
 
-            for (std::uint32_t i = begin; i < end; ++i) {
+            for (std::uint32_t i = line.begin; i < line.end; ++i) {
                 const unifont_atlas::glyph_info& info        = m_atlas.glyph(node.text[i]);
                 const float                      glyph_width = node.text_style.glyph_height * info.advance;
 

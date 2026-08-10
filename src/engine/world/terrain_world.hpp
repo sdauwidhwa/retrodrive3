@@ -83,11 +83,13 @@ public:
 
 private:
     struct stage_a_result {
+        handle_terrain_chunk handle;
         terrain_chunk_coord coord;
         terrain_chunk_grid  grid;
         terrain_depth_field depth_field; // empty at the leaf level — see terrain_chunk::depth_field
     };
     struct stage_b_result {
+        handle_terrain_chunk                    handle;
         terrain_chunk_coord                     coord;
         terrain_mesh_build_result              mesh;
         prepared_static_triangle_mesh_collision collider; // leaf-level only; empty (operator bool false) otherwise
@@ -106,6 +108,7 @@ private:
     auto bump_same_level_neighbor_generation(terrain_chunk_coord coord) -> void;
     auto collect_resident_child_chunks(glm::i64vec3 parent_chunk_coord, terrain_lod parent_level) const -> std::vector<glm::i64vec3>;
     auto bump_covering_parent_generation(glm::i64vec3 child_chunk_coord, terrain_lod child_level) -> void;
+    auto set_coverage_committed(terrain_chunk& chunk, bool wz_committed) -> void;
     auto ancestor_chunk_coord(glm::i64vec3 chunk_coord, terrain_lod from_level, terrain_lod to_level) const noexcept -> glm::i64vec3;
     auto destroy_chunk_render_state(terrain_chunk& chunk, renderer& engine, render_scene& scene) -> void;
     // A chunk marked !wz_desired is only actually removed once BOTH its render half

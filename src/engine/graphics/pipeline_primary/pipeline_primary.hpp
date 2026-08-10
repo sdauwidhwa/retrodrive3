@@ -28,6 +28,7 @@
 
 #include <glm/common.hpp>
 #include <glm/ext/matrix_float4x4.hpp>
+#include <glm/ext/matrix_transform.hpp>
 #include <glm/ext/vector_double3.hpp>
 #include <glm/ext/vector_float3.hpp>
 #include <glm/ext/vector_float4.hpp>
@@ -81,6 +82,7 @@ public:
 
         m_gbuffer_vertex_shader   = shader_manager.load(shader_directory / "primary_mesh_simple_gbuffer.vert.hlsl", L"vs_6_7");
         m_gbuffer_fragment_shader = shader_manager.load(shader_directory / "primary_mesh_simple_gbuffer.frag.hlsl", L"ps_6_7");
+        m_shadow_vertex_shader    = shader_manager.load(shader_directory / "primary_mesh_simple_shadow.vert.hlsl", L"vs_6_7");
         m_resolve_vertex_shader   = shader_manager.load(shader_directory / "primary_shading_simple_pbr_resolve.vert.hlsl", L"vs_6_7");
         m_resolve_fragment_shader = shader_manager.load(shader_directory / "primary_shading_simple_pbr_resolve.frag.hlsl", L"ps_6_7");
 
@@ -220,43 +222,26 @@ public:
         {
             // Create descriptor resources for sampling G-buffer attachments during resolve: just
             // the ids + raw surface attributes + depth, no material texture ever lives here.
-            const std::array<VkDescriptorSetLayoutBinding, 6> bindings{
-                VkDescriptorSetLayoutBinding{
-                                             .binding         = 0,
-                                             .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                                             .descriptorCount = 1,
-                                             .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
-                                             },
-                VkDescriptorSetLayoutBinding{
-                                             .binding         = 1,
-                                             .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                                             .descriptorCount = 1,
-                                             .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
-                                             },
-                VkDescriptorSetLayoutBinding{
-                                             .binding         = 2,
-                                             .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                                             .descriptorCount = 1,
-                                             .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
-                                             },
-                VkDescriptorSetLayoutBinding{
-                                             .binding         = 3,
-                                             .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                                             .descriptorCount = 1,
-                                             .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
-                                             },
-                VkDescriptorSetLayoutBinding{
-                                             .binding         = 4,
-                                             .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                                             .descriptorCount = 1,
-                                             .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
-                                             },
-                VkDescriptorSetLayoutBinding{
-                                             .binding         = 5,
-                                             .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                                             .descriptorCount = 1,
-                                             .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
-                                             },
+            std::array<VkDescriptorSetLayoutBinding, 11> bindings{};
+            for (std::uint32_t binding = 0; binding <= 8; ++binding) {
+                bindings[binding] = {
+                    .binding         = binding,
+                    .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                    .descriptorCount = 1,
+                    .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
+                };
+            }
+            bindings[9] = {
+                .binding         = 9,
+                .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLER,
+                .descriptorCount = 1,
+                .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
+            };
+            bindings[10] = {
+                .binding         = 10,
+                .descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+                .descriptorCount = 1,
+                .stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT,
             };
             const VkDescriptorSetLayoutCreateInfo layout_info{
                 .sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
@@ -272,11 +257,13 @@ public:
             // set bound and in use on the GPU while the next frame is being recorded — a single
             // shared set (created without UPDATE_AFTER_BIND, unlike the material atlas above)
             // would make that rewrite illegal and unsafe.
-            const std::array<VkDescriptorPoolSize, 1> pool_sizes{
+            const std::array<VkDescriptorPoolSize, 3> pool_sizes{
                 VkDescriptorPoolSize{
                                      .type            = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                                     .descriptorCount = static_cast<std::uint32_t>(bindings.size()) * m_max_frames_in_flight,
+                                     .descriptorCount = 9 * m_max_frames_in_flight,
                                      },
+                VkDescriptorPoolSize{.type = VK_DESCRIPTOR_TYPE_SAMPLER,        .descriptorCount = m_max_frames_in_flight},
+                VkDescriptorPoolSize{.type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = m_max_frames_in_flight},
             };
             const VkDescriptorPoolCreateInfo pool_info{
                 .sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
@@ -295,6 +282,29 @@ public:
                 .pSetLayouts        = set_layouts.data(),
             };
             throw_if_vk_fail(vkAllocateDescriptorSets(device, &allocate_info, m_v_resolve_descriptor_set.data()), "vkAllocateDescriptorSets");
+
+            m_v_resolve_frame_buffer.resize(m_max_frames_in_flight);
+            for (gpu_buffer& buffer : m_v_resolve_frame_buffer) {
+                buffer.create(
+                    sizeof(resolve_frame_constants),
+                    VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+            }
+
+            const VkSamplerCreateInfo shadow_sampler_info{
+                .sType                   = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+                .magFilter               = VK_FILTER_LINEAR,
+                .minFilter               = VK_FILTER_LINEAR,
+                .mipmapMode              = VK_SAMPLER_MIPMAP_MODE_NEAREST,
+                .addressModeU            = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER,
+                .addressModeV            = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER,
+                .addressModeW            = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER,
+                .compareEnable           = VK_TRUE,
+                .compareOp               = VK_COMPARE_OP_LESS_OR_EQUAL,
+                .borderColor             = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE,
+                .unnormalizedCoordinates = VK_FALSE,
+            };
+            throw_if_vk_fail(vkCreateSampler(device, &shadow_sampler_info, nullptr, m_shadow_sampler.put(device)), "vkCreateSampler");
         }
         {
             // Create the G-buffer and resolve pipeline layouts after their descriptor layouts
@@ -312,21 +322,27 @@ public:
                 .pPushConstantRanges    = &gbuffer_push,
             };
 
-            const std::array<VkDescriptorSetLayout, 2> resolve_set_layouts{m_resolve_set_layout.get(), m_material_set_layout.get()};
-            const VkPushConstantRange                  resolve_push{
-                .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+            const VkPushConstantRange shadow_push{
+                .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
                 .offset     = 0,
-                .size       = sizeof(resolve_push_constants),
+                .size       = sizeof(shadow_push_constants),
             };
+            const VkPipelineLayoutCreateInfo shadow_layout_info{
+                .sType                  = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+                .pushConstantRangeCount = 1,
+                .pPushConstantRanges    = &shadow_push,
+            };
+
+            const std::array<VkDescriptorSetLayout, 2> resolve_set_layouts{m_resolve_set_layout.get(), m_material_set_layout.get()};
             const VkPipelineLayoutCreateInfo resolve_layout_info{
                 .sType                  = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
                 .setLayoutCount         = static_cast<std::uint32_t>(resolve_set_layouts.size()),
                 .pSetLayouts            = resolve_set_layouts.data(),
-                .pushConstantRangeCount = 1,
-                .pPushConstantRanges    = &resolve_push,
             };
 
             throw_if_vk_fail(vkCreatePipelineLayout(device, &gbuffer_layout_info, nullptr, m_gbuffer_pipeline_layout.put(device)),
+                             "vkCreatePipelineLayout");
+            throw_if_vk_fail(vkCreatePipelineLayout(device, &shadow_layout_info, nullptr, m_shadow_pipeline_layout.put(device)),
                              "vkCreatePipelineLayout");
             throw_if_vk_fail(vkCreatePipelineLayout(device, &resolve_layout_info, nullptr, m_resolve_pipeline_layout.put(device)),
                              "vkCreatePipelineLayout");
@@ -438,11 +454,15 @@ public:
                          const glm::mat4&                                                                 render_to_clip,
                          const glm::vec3&                                                                 camera_render_position,
                          const lighting_frame_data&                                                       lighting,
+                         const fog_frame_data&                                                            fog,
+                         float                                                                            camera_near_z,
+                         float                                                                            camera_far_z,
                          gpu_render_view&                                                                 view,
                          gpu_image&                                                                       output,
                          const gpu_zone_recorder&                                                         gpu_zones) -> bool {
         const view_frustum frustum           = view_frustum::from_render_to_clip(render_to_clip);
-        const bool         wz_has_renderable = !objects.empty() && !m_gbuffer_pipeline.wz_empty() && !m_resolve_pipeline.wz_empty() && [&] {
+        const bool         wz_has_renderable = !objects.empty() && !m_shadow_pipeline.wz_empty() && !m_gbuffer_pipeline.wz_empty() &&
+                                               !m_resolve_pipeline.wz_empty() && [&] {
             // Skip the deferred path entirely when every primary object is missing or outside
             // this view. Culling stays per-view and never mutates rendered_object::wz_visible.
             for (const rendered_object_primary& object : objects) {
@@ -463,6 +483,14 @@ public:
             gpu_zones.write_end(command_buffer, frame_in_flight_index, gpu_zone_id::resolve);
             return false;
         }
+
+        const directional_shadow_frame shadows = build_directional_shadow_frame(
+            render_to_clip,
+            camera_render_position,
+            lighting.directional_light_direction,
+            camera_near_z,
+            camera_far_z);
+        draw_directional_shadows(command_buffer, objects, render_origin, shadows, view);
 
         {
             // Move G-buffer attachments into layouts required by the mesh pass.
@@ -569,9 +597,19 @@ public:
                 VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
                 VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
         }
+        const resolve_frame_constants frame_constants{
+            .inverse_view_projection = glm::inverse(render_to_clip),
+            .camera_render_position  = glm::vec4{camera_render_position, 1.0f},
+            .lighting                = lighting,
+            .fog_color               = fog.color,
+            .fog_params              = {fog.density, fog.power, fog.min_transmittance, 0.0f},
+            .render_to_shadow_clip   = shadows.render_to_clip,
+            .shadow_cascade_splits   = shadows.splits,
+        };
+        m_v_resolve_frame_buffer[frame_in_flight_index].upload_blocking(std::as_bytes(std::span{&frame_constants, 1}));
         write_resolve_descriptors(view, frame_in_flight_index);
         gpu_zones.write_begin(command_buffer, frame_in_flight_index, gpu_zone_id::resolve);
-        resolve_lighting(command_buffer, frame_in_flight_index, render_to_clip, camera_render_position, lighting, view.extent(), output);
+        resolve_lighting(command_buffer, frame_in_flight_index, view.extent(), output);
         gpu_zones.write_end(command_buffer, frame_in_flight_index, gpu_zone_id::resolve);
         return true;
     }
@@ -582,6 +620,7 @@ public:
     }
 
     auto reset_pipeline() noexcept -> void {
+        m_shadow_pipeline.reset();
         m_gbuffer_pipeline.reset();
         m_resolve_pipeline.reset();
     }
@@ -589,17 +628,22 @@ public:
     auto reset() noexcept -> void {
         m_meshes.clear();
         m_materials.clear();
+        m_shadow_pipeline.reset();
         m_gbuffer_pipeline.reset();
         m_resolve_pipeline.reset();
+        m_shadow_pipeline_layout.reset();
         m_gbuffer_pipeline_layout.reset();
         m_resolve_pipeline_layout.reset();
         m_material_descriptor_pool.reset();
         m_resolve_descriptor_pool.reset();
         m_material_set_layout.reset();
         m_resolve_set_layout.reset();
+        m_shadow_sampler.reset();
         m_material_factors_buffer.reset();
         m_material_set = VK_NULL_HANDLE;
         m_v_resolve_descriptor_set.clear();
+        m_v_resolve_frame_buffer.clear();
+        m_shadow_vertex_shader    = VK_NULL_HANDLE;
         m_gbuffer_vertex_shader   = VK_NULL_HANDLE;
         m_gbuffer_fragment_shader = VK_NULL_HANDLE;
         m_resolve_vertex_shader   = VK_NULL_HANDLE;
@@ -633,10 +677,23 @@ private:
         std::uint32_t material_id{0};
     };
 
-    struct resolve_push_constants {
+    struct shadow_push_constants {
+        glm::mat4 object_to_light_clip{1.0f};
+    };
+
+    struct resolve_frame_constants {
         glm::mat4           inverse_view_projection{1.0f};
         glm::vec4           camera_render_position{0.0f, 0.0f, 0.0f, 1.0f};
         lighting_frame_data lighting;
+        glm::vec4           fog_color{0.015f, 0.02f, 0.04f, 1.0f};
+        glm::vec4           fog_params{1.0f / 100000.0f, 1.35f, 0.05f, 0.0f};
+        std::array<glm::mat4, k_directional_shadow_cascade_count> render_to_shadow_clip{};
+        glm::vec4                                                    shadow_cascade_splits{0.0f};
+    };
+
+    struct directional_shadow_frame {
+        std::array<glm::mat4, k_directional_shadow_cascade_count> render_to_clip{};
+        glm::vec4                                                  splits{0.0f};
     };
 
     auto wz_object_ready(const rendered_object_primary& object) const noexcept -> bool {
@@ -677,6 +734,167 @@ private:
             return false;
         const axis_aligned_bounds render_bounds = transform_bounds(mesh->local_bounds, transform);
         return render_bounds.wz_bounded() && frustum.intersects(render_bounds);
+    }
+
+    static auto build_directional_shadow_frame(const glm::mat4& render_to_clip,
+                                                glm::vec3        camera_render_position,
+                                                glm::vec4        directional_light_direction,
+                                                float            camera_near_z,
+                                                float            camera_far_z) noexcept -> directional_shadow_frame {
+        directional_shadow_frame result;
+        const float near_z      = std::max(camera_near_z, 0.01f);
+        const float far_z       = std::max(camera_far_z, near_z + 1.0f);
+        const float shadow_far  = std::min(far_z, 4096.0f);
+        result.splits           = {
+            std::max(near_z + 1.0f, shadow_far / 64.0f),
+            std::max(near_z + 2.0f, shadow_far / 8.0f),
+            shadow_far,
+            shadow_far,
+        };
+
+        const glm::mat4 inverse_view_projection = glm::inverse(render_to_clip);
+        std::array<glm::vec3, 4> far_corners{};
+        std::size_t              corner_index{0};
+        for (float y : {-1.0f, 1.0f}) {
+            for (float x : {-1.0f, 1.0f}) {
+                const glm::vec4 corner_h = inverse_view_projection * glm::vec4{x, y, 0.0f, 1.0f};
+                far_corners[corner_index++] = glm::vec3{corner_h} / corner_h.w;
+            }
+        }
+
+        glm::vec3 light_direction{directional_light_direction};
+        const float light_length_squared = glm::dot(light_direction, light_direction);
+        light_direction = light_length_squared > 1.0e-8f
+                              ? light_direction * glm::inversesqrt(light_length_squared)
+                              : glm::vec3{-0.35f, -0.8f, -0.45f};
+        const glm::vec3 light_up = std::abs(light_direction.y) < 0.95f ? glm::vec3{0.0f, 1.0f, 0.0f} : glm::vec3{1.0f, 0.0f, 0.0f};
+
+        float previous_split = near_z;
+        for (std::size_t cascade = 0; cascade < k_directional_shadow_cascade_count; ++cascade) {
+            const float current_split = result.splits[cascade];
+            std::array<glm::vec3, 8> slice_corners{};
+            for (std::size_t corner = 0; corner < far_corners.size(); ++corner) {
+                const glm::vec3 far_ray = far_corners[corner] - camera_render_position;
+                slice_corners[corner]     = camera_render_position + far_ray * (previous_split / far_z);
+                slice_corners[corner + 4] = camera_render_position + far_ray * (current_split / far_z);
+            }
+
+            glm::vec3 center{0.0f};
+            for (const glm::vec3& corner : slice_corners)
+                center += corner;
+            center /= static_cast<float>(slice_corners.size());
+
+            float radius{1.0f};
+            for (const glm::vec3& corner : slice_corners)
+                radius = std::max(radius, glm::length(corner - center));
+            // Quantizing the extent prevents tiny camera rotations from continuously changing the
+            // projection scale. Translation is stabilized below in shadow-texel units.
+            radius = std::ceil(radius / 16.0f) * 16.0f;
+
+            const glm::vec3 light_position = center - light_direction * (radius * 2.0f);
+            const glm::mat4 light_view     = glm::lookAt(light_position, center, light_up);
+            glm::mat4       light_projection = glm::orthoRH_ZO(-radius, radius, -radius, radius, 0.1f, radius * 4.0f);
+
+            constexpr float shadow_resolution{2048.0f};
+            const glm::vec4 shadow_origin = light_projection * light_view * glm::vec4{0.0f, 0.0f, 0.0f, 1.0f};
+            const glm::vec2 origin_texels  = glm::vec2{shadow_origin} * (shadow_resolution * 0.5f);
+            const glm::vec2 rounded_texels = glm::round(origin_texels);
+            const glm::vec2 clip_offset    = (rounded_texels - origin_texels) * (2.0f / shadow_resolution);
+            light_projection[3][0] += clip_offset.x;
+            light_projection[3][1] += clip_offset.y;
+
+            result.render_to_clip[cascade] = light_projection * light_view;
+            previous_split                 = current_split;
+        }
+        return result;
+    }
+
+    auto draw_directional_shadows(
+        VkCommandBuffer                                                                  command_buffer,
+        object_pool<rendered_object_primary, handle_rendered_object_primary>::const_view objects,
+        const glm::dvec3&                                                                render_origin,
+        const directional_shadow_frame&                                                  shadows,
+        gpu_render_view&                                                                 view) -> void {
+        vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_shadow_pipeline.get());
+
+        for (std::size_t cascade = 0; cascade < k_directional_shadow_cascade_count; ++cascade) {
+            gpu_image& shadow_depth = view.shadow_depth(cascade);
+            transition_image(
+                command_buffer,
+                shadow_depth,
+                VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                VK_ACCESS_SHADER_READ_BIT,
+                VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT);
+
+            const VkClearValue clear_depth{.depthStencil = {.depth = 1.0f, .stencil = 0}};
+            const VkRenderingAttachmentInfo depth_attachment{
+                .sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+                .imageView   = shadow_depth.view(),
+                .imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                .loadOp      = VK_ATTACHMENT_LOAD_OP_CLEAR,
+                .storeOp     = VK_ATTACHMENT_STORE_OP_STORE,
+                .clearValue  = clear_depth,
+            };
+            const VkRect2D render_area{.offset = {0, 0}, .extent = shadow_depth.extent()};
+            const VkRenderingInfo rendering_info{
+                .sType            = VK_STRUCTURE_TYPE_RENDERING_INFO,
+                .renderArea       = render_area,
+                .layerCount       = 1,
+                .pDepthAttachment = &depth_attachment,
+            };
+            vkCmdBeginRendering(command_buffer, &rendering_info);
+
+            const VkViewport viewport{
+                .x        = 0.0f,
+                .y        = static_cast<float>(shadow_depth.extent().height),
+                .width    = static_cast<float>(shadow_depth.extent().width),
+                .height   = -static_cast<float>(shadow_depth.extent().height),
+                .minDepth = 0.0f,
+                .maxDepth = 1.0f,
+            };
+            vkCmdSetViewport(command_buffer, 0, 1, &viewport);
+            vkCmdSetScissor(command_buffer, 0, 1, &render_area);
+
+            const glm::mat4& light_clip = shadows.render_to_clip[cascade];
+            const view_frustum frustum  = view_frustum::from_render_to_clip(light_clip);
+            for (const rendered_object_primary& object : objects) {
+                if (!wz_object_in_view(object, frustum, render_origin))
+                    continue;
+                const primary_gpu_mesh* mesh = m_meshes.get(object.simple_mesh.mesh);
+                const shadow_push_constants push{
+                    .object_to_light_clip = light_clip * object_to_render(object, render_origin),
+                };
+                vkCmdPushConstants(
+                    command_buffer,
+                    m_shadow_pipeline_layout.get(),
+                    VK_SHADER_STAGE_VERTEX_BIT,
+                    0,
+                    sizeof(push),
+                    &push);
+
+                const VkBuffer     vertex_buffer = mesh->vertex_buffer.handle();
+                const VkDeviceSize vertex_offset{0};
+                vkCmdBindVertexBuffers(command_buffer, 0, 1, &vertex_buffer, &vertex_offset);
+                if (mesh->index_count != 0) {
+                    vkCmdBindIndexBuffer(command_buffer, mesh->index_buffer.handle(), 0, VK_INDEX_TYPE_UINT32);
+                    vkCmdDrawIndexed(command_buffer, mesh->index_count, 1, 0, 0, 0);
+                } else {
+                    vkCmdDraw(command_buffer, mesh->vertex_count, 1, 0, 0);
+                }
+            }
+            vkCmdEndRendering(command_buffer);
+
+            transition_image(
+                command_buffer,
+                shadow_depth,
+                VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL,
+                VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                VK_ACCESS_SHADER_READ_BIT,
+                VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+        }
     }
 
     static auto transition_image(VkCommandBuffer      command_buffer,
@@ -842,9 +1060,6 @@ private:
 
     auto resolve_lighting(VkCommandBuffer            command_buffer,
                           std::uint32_t              frame_in_flight_index,
-                          const glm::mat4&           render_to_clip,
-                          const glm::vec3&           camera_render_position,
-                          const lighting_frame_data& lighting,
                           VkExtent2D                 extent,
                           gpu_image&                 output) -> void {
         {
@@ -905,18 +1120,6 @@ private:
             0,
             nullptr);
 
-        const resolve_push_constants push_constants{
-            .inverse_view_projection = glm::inverse(render_to_clip),
-            .camera_render_position  = glm::vec4{camera_render_position, 1.0f},
-            .lighting                = lighting,
-        };
-        vkCmdPushConstants(
-            command_buffer,
-            m_resolve_pipeline_layout.get(),
-            VK_SHADER_STAGE_FRAGMENT_BIT,
-            0,
-            sizeof(push_constants),
-            &push_constants);
         vkCmdDraw(command_buffer, 3, 1, 0, 0);
         vkCmdEndRendering(command_buffer);
     }
@@ -1027,7 +1230,19 @@ private:
             .imageView   = view.gbuffer_depth().view(),
             .imageLayout = VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL,
         };
-        const std::array<VkWriteDescriptorSet, 6> writes{
+        std::array<VkDescriptorImageInfo, k_directional_shadow_cascade_count> shadow_depth{};
+        for (std::size_t cascade = 0; cascade < shadow_depth.size(); ++cascade) {
+            shadow_depth[cascade] = {
+                .imageView   = view.shadow_depth(cascade).view(),
+                .imageLayout = VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL,
+            };
+        }
+        const VkDescriptorImageInfo shadow_sampler{.sampler = m_shadow_sampler.get()};
+        const VkDescriptorBufferInfo frame_buffer{
+            .buffer = m_v_resolve_frame_buffer[frame_in_flight_index].handle(),
+            .range  = sizeof(resolve_frame_constants),
+        };
+        const std::array<VkWriteDescriptorSet, 11> writes{
             VkWriteDescriptorSet{
                                  .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                                  .dstSet          = resolve_set,
@@ -1076,13 +1291,144 @@ private:
                                  .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
                                  .pImageInfo      = &depth,
                                  },
+            VkWriteDescriptorSet{
+                                 .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                 .dstSet          = resolve_set,
+                                 .dstBinding      = 6,
+                                 .descriptorCount = 1,
+                                 .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                                 .pImageInfo      = &shadow_depth[0],
+                                 },
+            VkWriteDescriptorSet{
+                                 .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                 .dstSet          = resolve_set,
+                                 .dstBinding      = 7,
+                                 .descriptorCount = 1,
+                                 .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                                 .pImageInfo      = &shadow_depth[1],
+                                 },
+            VkWriteDescriptorSet{
+                                 .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                 .dstSet          = resolve_set,
+                                 .dstBinding      = 8,
+                                 .descriptorCount = 1,
+                                 .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                                 .pImageInfo      = &shadow_depth[2],
+                                 },
+            VkWriteDescriptorSet{
+                                 .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                 .dstSet          = resolve_set,
+                                 .dstBinding      = 9,
+                                 .descriptorCount = 1,
+                                 .descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLER,
+                                 .pImageInfo      = &shadow_sampler,
+                                 },
+            VkWriteDescriptorSet{
+                                 .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                 .dstSet          = resolve_set,
+                                 .dstBinding      = 10,
+                                 .descriptorCount = 1,
+                                 .descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+                                 .pBufferInfo     = &frame_buffer,
+                                 },
         };
         vkUpdateDescriptorSets(device_context::instance().device(), static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
     }
 
     auto create_pipelines(render_view_formats view_formats, VkFormat output_format) -> void {
+        create_shadow_pipeline(view_formats.shadow_depth);
         create_gbuffer_pipeline(view_formats);
         create_resolve_pipeline(output_format);
+    }
+
+    auto create_shadow_pipeline(VkFormat depth_format) -> void {
+        const VkPipelineShaderStageCreateInfo vertex_stage{
+            .sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+            .stage  = VK_SHADER_STAGE_VERTEX_BIT,
+            .module = m_shadow_vertex_shader,
+            .pName  = "main",
+        };
+        const VkVertexInputBindingDescription vertex_binding{
+            .binding   = 0,
+            .stride    = sizeof(primary_meshing_simple_vertex),
+            .inputRate = VK_VERTEX_INPUT_RATE_VERTEX,
+        };
+        const VkVertexInputAttributeDescription position_attribute{
+            .location = 0,
+            .binding  = 0,
+            .format   = VK_FORMAT_R32G32B32_SFLOAT,
+            .offset   = offsetof(primary_meshing_simple_vertex, position),
+        };
+        const VkPipelineVertexInputStateCreateInfo vertex_input{
+            .sType                           = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+            .vertexBindingDescriptionCount   = 1,
+            .pVertexBindingDescriptions      = &vertex_binding,
+            .vertexAttributeDescriptionCount = 1,
+            .pVertexAttributeDescriptions    = &position_attribute,
+        };
+        const VkPipelineInputAssemblyStateCreateInfo input_assembly{
+            .sType    = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+            .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+        };
+        const VkPipelineViewportStateCreateInfo viewport_state{
+            .sType         = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+            .viewportCount = 1,
+            .scissorCount  = 1,
+        };
+        const VkPipelineRasterizationStateCreateInfo rasterization{
+            .sType                   = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+            .depthClampEnable        = VK_FALSE,
+            .rasterizerDiscardEnable = VK_FALSE,
+            .polygonMode             = VK_POLYGON_MODE_FILL,
+            .cullMode                = VK_CULL_MODE_FRONT_BIT,
+            .frontFace               = VK_FRONT_FACE_COUNTER_CLOCKWISE,
+            .depthBiasEnable         = VK_TRUE,
+            .depthBiasConstantFactor = 1.25f,
+            .depthBiasClamp          = 0.0f,
+            .depthBiasSlopeFactor    = 1.75f,
+            .lineWidth               = 1.0f,
+        };
+        const VkPipelineMultisampleStateCreateInfo multisample{
+            .sType                = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+            .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
+        };
+        const VkPipelineDepthStencilStateCreateInfo depth_stencil{
+            .sType            = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+            .depthTestEnable  = VK_TRUE,
+            .depthWriteEnable = VK_TRUE,
+            .depthCompareOp   = VK_COMPARE_OP_LESS_OR_EQUAL,
+        };
+        const VkPipelineColorBlendStateCreateInfo color_blend{
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+        };
+        const std::array<VkDynamicState, 2> dynamic_states{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+        const VkPipelineDynamicStateCreateInfo dynamic_state{
+            .sType             = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+            .dynamicStateCount = static_cast<std::uint32_t>(dynamic_states.size()),
+            .pDynamicStates    = dynamic_states.data(),
+        };
+        const VkPipelineRenderingCreateInfo rendering_info{
+            .sType                 = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
+            .depthAttachmentFormat = depth_format,
+        };
+        const VkGraphicsPipelineCreateInfo create_info{
+            .sType               = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+            .pNext               = &rendering_info,
+            .stageCount          = 1,
+            .pStages             = &vertex_stage,
+            .pVertexInputState   = &vertex_input,
+            .pInputAssemblyState = &input_assembly,
+            .pViewportState      = &viewport_state,
+            .pRasterizationState = &rasterization,
+            .pMultisampleState   = &multisample,
+            .pDepthStencilState  = &depth_stencil,
+            .pColorBlendState    = &color_blend,
+            .pDynamicState       = &dynamic_state,
+            .layout              = m_shadow_pipeline_layout.get(),
+        };
+        const VkDevice device = device_context::instance().device();
+        throw_if_vk_fail(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &create_info, nullptr, m_shadow_pipeline.put(device)),
+                         "vkCreateGraphicsPipelines");
     }
 
     auto create_gbuffer_pipeline(render_view_formats view_formats) -> void {
@@ -1277,6 +1623,7 @@ private:
 
     object_pool<primary_gpu_mesh, handle_mesh_asset>                   m_meshes;
     object_pool<primary_pbr_material_gpu, handle_primary_pbr_material> m_materials;
+    VkShaderModule                                                     m_shadow_vertex_shader{VK_NULL_HANDLE};
     VkShaderModule                                                     m_gbuffer_vertex_shader{VK_NULL_HANDLE};
     VkShaderModule                                                     m_gbuffer_fragment_shader{VK_NULL_HANDLE};
     VkShaderModule                                                     m_resolve_vertex_shader{VK_NULL_HANDLE};
@@ -1287,10 +1634,14 @@ private:
     vk_descriptor_pool                                                 m_resolve_descriptor_pool;
     VkDescriptorSet                                                    m_material_set{VK_NULL_HANDLE};
     std::vector<VkDescriptorSet>                                       m_v_resolve_descriptor_set; // one per frame-in-flight slot
+    std::vector<gpu_buffer>                                            m_v_resolve_frame_buffer;
     std::uint32_t                                                      m_max_frames_in_flight{1};
     gpu_buffer                                                         m_material_factors_buffer;
+    vk_sampler                                                         m_shadow_sampler;
+    vk_pipeline_layout                                                 m_shadow_pipeline_layout;
     vk_pipeline_layout                                                 m_gbuffer_pipeline_layout;
     vk_pipeline_layout                                                 m_resolve_pipeline_layout;
     vk_pipeline                                                        m_gbuffer_pipeline;
+    vk_pipeline                                                        m_shadow_pipeline;
     vk_pipeline                                                        m_resolve_pipeline;
 };

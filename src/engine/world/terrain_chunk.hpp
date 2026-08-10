@@ -50,6 +50,13 @@ struct terrain_chunk {
     // coarsest — see terrain_world::pump_ready_chunks's mesh-submission eligibility.
     bool wz_render_desired{true};
 
+    // True once this render-desired chunk has committed a current mesh result and therefore owns
+    // its LOD footprint. This is deliberately independent of render_object: an empty mesh is a
+    // valid near-LOD answer (air), and a chunk whose own geometry is fully masked by finer
+    // descendants must continue suppressing coarser ancestors. Padding-only chunks never commit
+    // coverage because they are never meshed.
+    bool wz_coverage_committed{false};
+
     handle_rendered_object_primary        render_object;
     async_upload_ticket                   mesh_upload_ticket;
     handle_static_triangle_mesh_collision collider; // leaf-level only

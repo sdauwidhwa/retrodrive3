@@ -151,10 +151,13 @@ struct render_submit_desc {
     std::span<const external_render_target> color_targets;
     external_render_target                  depth_target;
     lighting_frame_data                     lighting;
+    fog_frame_data                          fog;
     // All primary 3D positions are relative to this high-precision origin. Screen-space simple/UI
     // draws keep their pixel coordinate system. A render_scene is not itself rebased, so two views
     // may submit the same scene with different origins.
     glm::dvec3                              render_origin_world{0.0};
     glm::mat4                               render_to_clip{1.0f};
     glm::vec3                               camera_render_position{0.0f};
+    float                                   camera_near_z{0.1f};
+    float                                   camera_far_z{500000.0f};
 };

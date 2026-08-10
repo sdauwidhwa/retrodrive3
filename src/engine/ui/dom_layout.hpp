@@ -38,13 +38,9 @@ inline auto layout_node(dom_tree& tree, handle_dom_node handle, glm::vec2 origin
     p_node->computed_depth    = depth + p_node->style.depth_offset;
 
     if (p_node->kind == dom_node_kind::text) {
-        const std::vector<wrapped_line> lines = wrap_text(p_node->text, resolved_width, atlas, p_node->text_style.glyph_height);
-        p_node->v_computed_line_starts.clear();
-        p_node->v_computed_line_starts.reserve(lines.size());
-        for (const wrapped_line& line : lines)
-            p_node->v_computed_line_starts.push_back(line.begin);
+        p_node->v_computed_lines = wrap_text(p_node->text, resolved_width, atlas, p_node->text_style.glyph_height);
 
-        const float height      = static_cast<float>(lines.size()) * p_node->text_style.glyph_height;
+        const float height      = static_cast<float>(p_node->v_computed_lines.size()) * p_node->text_style.glyph_height;
         p_node->computed_size.y = height;
         return height;
     }

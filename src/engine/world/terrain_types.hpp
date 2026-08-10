@@ -85,7 +85,12 @@ struct terrain_streaming_params {
     // stays in the low thousands (vs. the old single macro tier's ~17,000 at radius 16 alone).
     std::vector<std::int32_t> radius_chunks_per_level{6, 4, 4, 4, 4, 4, 4, 4};
     std::int32_t                max_generation_jobs_per_tick{8};
-    std::int32_t                max_mesh_jobs_per_tick{8};
+    // Mesh jobs are now distance-prioritized (see terrain_world::pump_ready_chunks), so this budget
+    // no longer needs to be tiny purely to keep any one tick's work bounded — a somewhat larger
+    // number shortens how long a nearby, freshly-relevant remask has to wait behind other eligible
+    // candidates even when the prioritization sorts it first, since the whole eligible list is
+    // still capped to this many submissions per tick.
+    std::int32_t max_mesh_jobs_per_tick{24};
 };
 
 // index terrain_material::air (0) is left invalid — nothing ever meshes an air cell, so it never

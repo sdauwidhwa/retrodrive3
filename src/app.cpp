@@ -12,6 +12,8 @@
 #include "engine/ui/dom_layout.hpp"
 #include "engine/ui/dom_node.hpp"
 #include "engine/ui/dom_render.hpp"
+#include "engine/world/terrain_coord.hpp"
+#include "engine/world/terrain_topology.hpp"
 
 #include <GLFW/glfw3.h>
 
@@ -27,6 +29,8 @@
 #include <string_view>
 
 #include <fmt/format.h>
+#include <glm/common.hpp>
+#include <glm/trigonometric.hpp>
 
 namespace {
 
@@ -99,6 +103,81 @@ auto render_menu_frame(renderer& engine, render_scene& scene, const dom_tree& ui
     ui_renderer.submit(ui_tree, ui_tree.root(), engine.begin_frame_uploads(), scene);
     const render_submit_desc submit{.p_scene = &scene};
     engine.render_submit(submit);
+}
+
+// dom_node::text is UTF-32; every debug line below is plain ASCII (digits/letters/punctuation),
+// which maps 1:1 onto the first 128 Unicode code points — a byte-for-byte widen is exact here,
+// unlike the general UTF-8 decode a user-facing string would need.
+auto to_u32string(std::string_view text) -> std::u32string {
+    return std::u32string(text.begin(), text.end());
+}
+
+auto root_biome_name(terrain_topology::root_biome biome) noexcept -> std::string_view {
+    switch (biome) {
+    case terrain_topology::root_biome::void_space:
+        return "void_space";
+    case terrain_topology::root_biome::cylinder:
+        return "cylinder";
+    case terrain_topology::root_biome::conjunction:
+        return "conjunction";
+    }
+    return "?";
+}
+
+// Minecraft-F3-styled debug readout: FPS, world position, chunk coordinates at the leaf and
+// coarsest LOD levels (with the in-chunk local cell), facing, current topology biome/depth, and
+// the spectator's current move speed. Built fresh every frame straight from live client/game_state
+// — no cached/smoothed state — since this is a debug aid, not real UI.
+auto build_debug_text(const client_state& client, const game_state& state, float frame_time) -> std::u32string {
+    const terrain_layout_params& layout   = state.terrain.layout();
+    const auto&                   topology = state.terrain.generation().topology;
+    const glm::dvec3               position = client.camera.position;
+
+    const auto chunk_and_local = [&](terrain_lod level) {
+        const glm::i64vec3 cell_index  = terrain_coord::world_to_cell_index(position, layout.cell_size(level));
+        const glm::i64vec3 chunk_coord = terrain_coord::chunk_coord_of_cell_index(cell_index, layout.cells_per_chunk_axis);
+        const glm::ivec3    local        = terrain_coord::local_cell_of_cell_index(cell_index, layout.cells_per_chunk_axis);
+        return std::pair{chunk_coord, local};
+    };
+    const auto [leaf_chunk, leaf_local]         = chunk_and_local(layout.finest_level());
+    const auto [coarsest_chunk, coarsest_local] = chunk_and_local(layout.coarsest_level());
+
+    // Full pyramid depth for an accurate on-screen readout — a one-off query, not the per-cell
+    // generation hot path, so there's no reason to settle for a cheaper partial walk here.
+    const int                                 level_count = static_cast<int>(topology.pyramid_levels.size());
+    const terrain_topology::topology_sample sample      = terrain_topology::sample_topology(topology, position, level_count);
+
+    return to_u32string(fmt::format(
+        "RetroDrive Debug (F3)\n"
+        "FPS: {:.0f} ({:.1f} ms)\n"
+        "XYZ: {:.2f} / {:.2f} / {:.2f}\n"
+        "Chunk (leaf): {} {} {}  local {} {} {}\n"
+        "Chunk (coarsest): {} {} {}  local {} {} {}\n"
+        "Facing: yaw {:.1f}  pitch {:.1f}\n"
+        "Topology: {}  depth {:.2f} m\n"
+        "Spectator speed: {:.2f} m/s",
+        frame_time > 0.0f ? 1.0f / frame_time : 0.0f,
+        frame_time * 1000.0f,
+        position.x,
+        position.y,
+        position.z,
+        leaf_chunk.x,
+        leaf_chunk.y,
+        leaf_chunk.z,
+        leaf_local.x,
+        leaf_local.y,
+        leaf_local.z,
+        coarsest_chunk.x,
+        coarsest_chunk.y,
+        coarsest_chunk.z,
+        coarsest_local.x,
+        coarsest_local.y,
+        coarsest_local.z,
+        glm::degrees(client.camera_yaw),
+        glm::degrees(client.camera_pitch),
+        root_biome_name(sample.biome),
+        sample.depth,
+        client.spectator_move_speed));
 }
 
 } // namespace
@@ -325,6 +404,30 @@ void application::run() {
             p_panel->on_click = [] { fmt::print("UI: panel clicked!\n"); };
     }
 
+    // Minecraft-F3-styled debug overlay, toggled on/off below — starts invisible (empty text, no
+    // background) rather than being added/removed from the tree each toggle, so
+    // dom_interaction_state's per-frame node handles never have to deal with these appearing and
+    // disappearing. debug_panel/debug_text are mutated live every frame while visible (see
+    // build_debug_text) rather than being rebuilt structurally, the same way any other frequently-
+    // changing single value would be.
+    constexpr glm::vec4  k_debug_panel_background{0.0f, 0.0f, 0.0f, 0.6f};
+    const handle_dom_node debug_panel = [&] {
+        dom_style style;
+        style.width_mode     = dom_size_mode::fixed;
+        style.width           = 420.0f;
+        style.padding_left    = 8.0f;
+        style.padding_right   = 8.0f;
+        style.padding_top     = 8.0f;
+        style.padding_bottom  = 8.0f;
+        return ui_tree.create_box(style, ui_tree.root());
+    }();
+    const handle_dom_node debug_text = [&] {
+        dom_text_style style;
+        style.glyph_height = 16.0f;
+        return ui_tree.create_text(U"", style, {}, debug_panel);
+    }();
+    bool wz_debug_overlay_visible = false;
+
     // Main menu content: New Game / Load Game / Multiplayer / Quit. New Game/Load Game both act
     // on the single default save slot (see k_default_save_slot) — there's no save-slot browsing UI
     // yet to pick a different one.
@@ -417,6 +520,25 @@ void application::run() {
         // layout first (so hit-testing below sees this frame's computed_position/computed_size),
         // then interaction. Whichever tree is active for this mode is the only one touched.
         dom_tree& active_tree = mode_state == app_mode::main_menu ? menu_tree : ui_tree;
+
+        // Must happen before layout_tree below, not after: layout_tree computes each text node's
+        // word-wrap line boundaries from whatever dom_node::text holds *at that call* — updating
+        // text afterward (as this used to, right before render_tick) renders this frame's fresh
+        // text against line boundaries computed from last frame's text. Since the debug overlay's
+        // text is rebuilt every frame with live values, its length shifts by a character or two
+        // whenever a number's digit count changes, which intermittently misaligned a stale
+        // boundary with the real '\n' position by exactly one character — the reported jitter
+        // between the swallowed newline's placeholder glyph showing at the end of one line, the
+        // start of the next, or (whenever the text length happened not to change) correctly not
+        // at all.
+        if (mode_state == app_mode::in_game) {
+            if (ui_input.wz_key_pressed(GLFW_KEY_F3))
+                wz_debug_overlay_visible = !wz_debug_overlay_visible;
+            if (dom_node* p_debug_panel = ui_tree.get(debug_panel))
+                p_debug_panel->style.background_color = wz_debug_overlay_visible ? k_debug_panel_background : glm::vec4{0.0f};
+            if (dom_node* p_debug_text = ui_tree.get(debug_text))
+                p_debug_text->text = wz_debug_overlay_visible ? build_debug_text(*client, *state, frame_time) : U"";
+        }
 
         const VkExtent2D window_extent = window.extent();
         layout_tree(

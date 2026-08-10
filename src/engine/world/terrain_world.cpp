@@ -288,8 +288,16 @@ auto terrain_world::bump_covering_parent_generation(glm::i64vec3 child_chunk_coo
         ++parent_chunk->cell_generation;
 }
 
+auto terrain_world::set_coverage_committed(terrain_chunk& chunk, bool wz_committed) -> void {
+    if (chunk.wz_coverage_committed == wz_committed)
+        return;
+    chunk.wz_coverage_committed = wz_committed;
+    bump_covering_parent_generation(chunk.coord.coord, chunk.coord.lod);
+}
+
 auto terrain_world::submit_generation_job(terrain_chunk_coord coord, thread_pool& pool) -> void {
     terrain_chunk& chunk = find_or_create_chunk(coord);
+    const handle_terrain_chunk handle = m_index.at(coord);
     chunk.stage           = terrain_chunk_stage::cells_generating;
 
     // The relevant durable edits, captured by value now (main thread) — any level below the
@@ -328,7 +336,7 @@ auto terrain_world::submit_generation_job(terrain_chunk_coord coord, thread_pool
     // background_thread_pool.shutdown() (which blocks until every in-flight job finishes) before
     // game_state — and therefore this terrain_world — is destroyed; see app.hpp's own comment on
     // background_thread_pool for exactly this hazard.
-    pool.submit([layout, generation = std::move(generation), coord, edit_log = std::move(edit_log_copy), wz_root, parent_coord,
+    pool.submit([layout, generation = std::move(generation), handle, coord, edit_log = std::move(edit_log_copy), wz_root, parent_coord,
                  parent_depth_field = std::move(parent_depth_field), mutex, completions]() {
         perf_zone_cpu zone("terrain_generate_chunk");
 
@@ -387,18 +395,15 @@ auto terrain_world::submit_generation_job(terrain_chunk_coord coord, thread_pool
         apply_edit_log(edit_log, grid, layout, coord);
 
         std::scoped_lock lock{*mutex};
-        completions->push_back({.coord = coord, .grid = std::move(grid), .depth_field = std::move(depth_field)});
+        completions->push_back({.handle = handle, .coord = coord, .grid = std::move(grid), .depth_field = std::move(depth_field)});
     });
 }
 
-// Only a child that currently has a *live render_object* actually covers the parent's cell —
-// checking "cells_ready" instead (as an earlier version of this did) masks the parent the instant
-// the child's cells are generated, well before the child itself clears its own meshing
-// (previously: wz_all_neighbors_ready) — worse, a child generated purely as another chunk's
-// padding halo (see terrain_streaming_params::radius_chunks_per_level's +1 ring) never gets meshed
-// at all, so keying off "cells_ready" could mask the parent there *permanently*, a real hole with
-// nothing to ever fill it back in. Keying off render_object instead means the parent only ever
-// hides a region once something is actually visible there.
+// Coverage is an explicit committed state rather than render_object presence. An empty child mesh
+// is still an authoritative near-LOD answer, and a child whose own triangles are fully masked by
+// finer descendants must continue suppressing its parent. cells_ready alone is still insufficient:
+// padding-only chunks reach it without ever being meshed, so treating them as coverage would create
+// holes. wz_coverage_committed becomes true only when a current mesh result is adopted.
 auto terrain_world::collect_resident_child_chunks(glm::i64vec3 parent_chunk_coord, terrain_lod parent_level) const -> std::vector<glm::i64vec3> {
     std::vector<glm::i64vec3> result;
     if (parent_level <= m_layout.finest_level())
@@ -408,7 +413,7 @@ auto terrain_world::collect_resident_child_chunks(glm::i64vec3 parent_chunk_coor
     for (const terrain_chunk& chunk : m_chunks.items()) {
         if (chunk.coord.lod != child_level)
             continue;
-        if (!chunk.render_object)
+        if (!chunk.wz_coverage_committed)
             continue;
         if (terrain_coord::parent_chunk_coord(chunk.coord.coord, m_layout.level_ratio) == parent_chunk_coord)
             result.push_back(chunk.coord.coord);
@@ -478,6 +483,7 @@ auto terrain_world::build_halo(terrain_chunk_coord coord) const -> terrain_chunk
 
 auto terrain_world::submit_mesh_job(terrain_chunk& chunk, thread_pool& pool, const terrain_material_bindings& bindings) -> void {
     const std::uint64_t source_generation = chunk.cell_generation;
+    const handle_terrain_chunk handle      = m_index.at(chunk.coord);
     terrain_chunk_grid    grid_copy         = chunk.grid; // a worker must never touch the live grid directly
 
     if (chunk.coord.lod > m_layout.finest_level()) {
@@ -495,7 +501,7 @@ auto terrain_world::submit_mesh_job(terrain_chunk& chunk, thread_pool& pool, con
 
     chunk.stage = terrain_chunk_stage::mesh_generating;
 
-    pool.submit([layout, coord, chunk_origin, halo, bindings, grid = std::move(grid_copy), source_generation, mutex, completions,
+    pool.submit([layout, handle, coord, chunk_origin, halo, bindings, grid = std::move(grid_copy), source_generation, mutex, completions,
                  wz_build_collision]() {
         perf_zone_cpu zone("terrain_mesh_chunk");
 
@@ -519,6 +525,7 @@ auto terrain_world::submit_mesh_job(terrain_chunk& chunk, thread_pool& pool, con
 
         std::scoped_lock lock{*mutex};
         completions->push_back({
+            .handle                  = handle,
             .coord                   = coord,
             .mesh                    = std::move(mesh),
             .collider                = std::move(collider),
@@ -538,8 +545,8 @@ auto terrain_world::destroy_chunk_render_state(terrain_chunk& chunk, renderer& e
 
 auto terrain_world::update_streaming(glm::dvec3 focus, thread_pool& pool) -> void {
     // Drain Stage A: adopt each finished grid, bumping cell_generation so pump_ready_chunks knows
-    // a (re)mesh is owed. A child chunk becoming ready also invalidates its covering parent
-    // chunk's mesh (mask_parent_grid_for_resident_children must now exclude this region).
+    // a mesh is owed. Parent coverage does not change here: cells without a committed mesh are not
+    // yet an LOD replacement, including every padding-only chunk that intentionally never meshes.
     {
         std::deque<stage_a_result> drained;
         {
@@ -547,17 +554,13 @@ auto terrain_world::update_streaming(glm::dvec3 focus, thread_pool& pool) -> voi
             drained.swap(m_stage_a_completions);
         }
         for (stage_a_result& result : drained) {
-            const auto found = m_index.find(result.coord);
-            if (found == m_index.end())
-                continue;
-            terrain_chunk* chunk = m_chunks.get(found->second);
-            if (!chunk || chunk->stage != terrain_chunk_stage::cells_generating)
+            terrain_chunk* chunk = m_chunks.get(result.handle);
+            if (!chunk || chunk->coord != result.coord || chunk->stage != terrain_chunk_stage::cells_generating)
                 continue;
             chunk->grid        = std::move(result.grid);
             chunk->depth_field = std::move(result.depth_field);
             chunk->stage        = terrain_chunk_stage::cells_ready;
             ++chunk->cell_generation;
-            bump_covering_parent_generation(result.coord.coord, result.coord.lod);
             // This chunk's own data just became real for the first time — any same-level neighbor
             // that already meshed before now (with this face capped, since this chunk didn't exist
             // yet) gets a chance to remesh and pick up the real boundary. See build_halo/
@@ -642,26 +645,32 @@ auto terrain_world::update_streaming(glm::dvec3 focus, thread_pool& pool) -> voi
 
 auto terrain_world::pump_ready_chunks(glm::dvec3 focus, renderer& engine, render_scene& scene, thread_pool& pool, const terrain_material_bindings& bindings)
     -> void {
-    (void)focus; // reserved for a future priority-by-distance choice among more candidates than the per-call budget allows
-
-    // Drain Stage B: upload + register/replace, then mark mesh_ready. If cell_generation moved
-    // again while this job was in flight, mesh_generation (left at the job's source generation)
-    // stays behind it, and the loop below naturally re-submits another mesh job next call.
+    // Drain Stage B fine-to-coarse so a child coverage transition invalidates any parent result
+    // completed in the same batch before that parent can be committed. A result whose source
+    // generation moved while it was in flight is discarded without touching the last committed
+    // render/collider state; the eligibility loop below then submits one replacement from the
+    // newest state. This coalesces arbitrarily many invalidations into at most one follow-up job.
     {
         std::deque<stage_b_result> drained;
         {
             std::scoped_lock lock{m_completion_mutex};
             drained.swap(m_stage_b_completions);
         }
+        std::stable_sort(drained.begin(), drained.end(), [](const stage_b_result& a, const stage_b_result& b) noexcept {
+            return a.coord.lod < b.coord.lod;
+        });
         for (stage_b_result& result : drained) {
-            const auto found = m_index.find(result.coord);
-            if (found == m_index.end())
-                continue;
-            terrain_chunk* chunk = m_chunks.get(found->second);
-            if (!chunk || chunk->stage != terrain_chunk_stage::mesh_generating)
+            terrain_chunk* chunk = m_chunks.get(result.handle);
+            if (!chunk || chunk->coord != result.coord || chunk->stage != terrain_chunk_stage::mesh_generating)
                 continue;
 
-            const bool wz_had_render_object = static_cast<bool>(chunk->render_object);
+            const bool wz_still_wanted = chunk->wz_render_desired &&
+                                         (chunk->coord.lod == m_layout.coarsest_level() || chunk->wz_desired);
+            if (!wz_still_wanted || result.source_cell_generation != chunk->cell_generation) {
+                chunk->stage = chunk->wz_coverage_committed ? terrain_chunk_stage::mesh_ready : terrain_chunk_stage::cells_ready;
+                continue;
+            }
+
             destroy_chunk_render_state(*chunk, engine, scene);
             if (!result.mesh.vertices.empty()) {
                 const handle_mesh_asset mesh_handle =
@@ -677,22 +686,47 @@ auto terrain_world::pump_ready_chunks(glm::dvec3 focus, renderer& engine, render
             }
             chunk->stage           = terrain_chunk_stage::mesh_ready;
             chunk->mesh_generation = result.source_cell_generation;
-
-            // Only bump the covering parent when this chunk's render_object *presence* actually
-            // flipped (appeared or disappeared) — a plain remesh (e.g. one triggered by
-            // bump_same_level_neighbor_generation to pick up a newly-real neighbor face) that
-            // still ends up with vs. without a render_object exactly as before changes nothing the
-            // parent's mask cares about. Bumping unconditionally here would cascade a same-level
-            // neighbor remesh into a parent remesh into a grandparent remesh and so on, every
-            // single time, all the way up the level hierarchy — never converging to idle even once
-            // streaming itself has settled down.
-            if (static_cast<bool>(chunk->render_object) != wz_had_render_object)
-                bump_covering_parent_generation(result.coord.coord, result.coord.lod);
+            set_coverage_committed(*chunk, true);
 
             // Collider install/replace/destroy needs physics_world, only accessible from
             // pump_ready_colliders (gameplay-tick-rate) — hand it off rather than dropping it here.
             if (result.coord.lod == m_layout.finest_level())
-                m_pending_collider_installs.emplace_back(found->second, std::move(result.collider));
+                m_pending_collider_installs.emplace_back(result.handle, std::move(result.collider));
+        }
+    }
+
+    // Retire (render-only, every level including the coarsest — wz_render_desired is meaningful
+    // there too) any chunk that no longer wants to be actively rendered, regardless of whether it
+    // still exists for halo/dependency purposes. wz_render_desired can go false well before
+    // wz_desired does (a chunk dropping from the true render radius into the padding-only ring as
+    // focus moves), or never at all for the coarsest level (whose wz_desired never goes false —
+    // see the class comment). Without this, a chunk that was meshed while still render-desired
+    // just kept showing its stale mesh forever once it dropped to padding-only, since the
+    // existence-eviction block below only ever looks at wz_desired: a real bug (large stale
+    // coarse-level cubes lingering at close range as the camera moves on) distinct from — and not
+    // fixed by — the earlier neighbor-gating/masking fixes, since nothing here was ever about
+    // *removing* a render object once render-desired stops being true, only about *creating* one.
+    // Resetting an idle chunk to cells_ready makes it eligible to mesh again if it becomes
+    // render-desired a second time. A mesh-generating chunk keeps that stage until its sole job
+    // finishes, preserving the one-job-per-chunk invariant.
+    {
+        std::vector<handle_terrain_chunk> to_retire;
+        for (const auto& [coord, handle] : m_index) {
+            if (const terrain_chunk* chunk = m_chunks.get(handle);
+                chunk && (chunk->render_object || chunk->wz_coverage_committed) && !chunk->wz_render_desired)
+                to_retire.push_back(handle);
+        }
+        for (handle_terrain_chunk handle : to_retire) {
+            if (terrain_chunk* chunk = m_chunks.get(handle)) {
+                destroy_chunk_render_state(*chunk, engine, scene);
+                set_coverage_committed(*chunk, false);
+                // Preserve the one-job-per-chunk invariant. A job already running is allowed to
+                // finish and will be rejected above if the chunk remains retired; resetting its
+                // stage here could let a second job be submitted and make the old completion
+                // indistinguishable from the new one.
+                if (chunk->stage != terrain_chunk_stage::mesh_generating)
+                    chunk->stage = terrain_chunk_stage::cells_ready;
+            }
         }
     }
 
@@ -711,22 +745,22 @@ auto terrain_world::pump_ready_chunks(glm::dvec3 focus, renderer& engine, render
         }
         for (handle_terrain_chunk handle : to_check) {
             if (terrain_chunk* chunk = m_chunks.get(handle)) {
-                const bool wz_had_render_object = static_cast<bool>(chunk->render_object);
                 destroy_chunk_render_state(*chunk, engine, scene);
-                // Only bump if this chunk actually had a live render_object to lose — same
-                // "only on an actual transition" reasoning as the Stage-B drain above (ahead of
-                // try_finalize_chunk_eviction's own bump, which waits on the collider half too).
-                if (wz_had_render_object)
-                    bump_covering_parent_generation(chunk->coord.coord, chunk->coord.lod);
+                set_coverage_committed(*chunk, false);
             }
             try_finalize_chunk_eviction(handle);
         }
     }
 
-    std::int32_t submitted_this_tick{0};
+    // Collect every currently-eligible chunk, then submit the ones nearest focus first, not in
+    // whatever order the chunk pool happens to iterate. This budget is shared across every level
+    // and gets a lot of simultaneous candidates from the same-level-neighbor/parent-generation
+    // bumps above (any one chunk becoming ready or gaining/losing committed coverage can make
+    // several others eligible at once). Distance ordering bounds the latency of a nearby parent
+    // remask instead of letting unrelated, farther-away churn win solely because of pool iteration
+    // order.
+    std::vector<terrain_chunk*> eligible;
     for (terrain_chunk& chunk : m_chunks.items()) {
-        if (submitted_this_tick >= m_streaming.max_mesh_jobs_per_tick)
-            break;
         // Uniform across every level, including the coarsest: a chunk in the padding-only ring
         // (generated so its inward neighbor has real data, but outside the true render radius —
         // see update_streaming) never meshes itself. Otherwise, a chunk meshes as soon as its own
@@ -736,7 +770,25 @@ auto terrain_world::pump_ready_chunks(glm::dvec3 focus, renderer& engine, render
             continue;
         if (chunk.stage != terrain_chunk_stage::cells_ready && !(chunk.stage == terrain_chunk_stage::mesh_ready && chunk.mesh_generation != chunk.cell_generation))
             continue;
-        submit_mesh_job(chunk, pool, bindings);
+        eligible.push_back(&chunk);
+    }
+
+    const auto chunk_world_center = [&](const terrain_chunk& chunk) noexcept -> glm::dvec3 {
+        const double      cell_size = m_layout.cell_size(chunk.coord.lod);
+        const glm::dvec3 origin    = terrain_coord::chunk_world_origin(chunk.coord.coord, cell_size, m_layout.cells_per_chunk_axis);
+        return origin + glm::dvec3{0.5 * cell_size * static_cast<double>(m_layout.cells_per_chunk_axis)};
+    };
+    std::sort(eligible.begin(), eligible.end(), [&](const terrain_chunk* a, const terrain_chunk* b) noexcept {
+        const glm::dvec3 delta_a = chunk_world_center(*a) - focus;
+        const glm::dvec3 delta_b = chunk_world_center(*b) - focus;
+        return glm::dot(delta_a, delta_a) < glm::dot(delta_b, delta_b);
+    });
+
+    std::int32_t submitted_this_tick{0};
+    for (terrain_chunk* p_chunk : eligible) {
+        if (submitted_this_tick >= m_streaming.max_mesh_jobs_per_tick)
+            break;
+        submit_mesh_job(*p_chunk, pool, bindings);
         ++submitted_this_tick;
     }
 }
@@ -745,7 +797,6 @@ auto terrain_world::try_finalize_chunk_eviction(handle_terrain_chunk handle) -> 
     terrain_chunk* chunk = m_chunks.get(handle);
     if (!chunk || chunk->wz_desired || chunk->render_object || chunk->collider)
         return;
-    bump_covering_parent_generation(chunk->coord.coord, chunk->coord.lod);
     m_index.erase(chunk->coord);
     m_chunks.destroy(handle);
 }

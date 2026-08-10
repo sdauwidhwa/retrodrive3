@@ -103,9 +103,12 @@ auto render_tick(game_state&         state,
         .lighting               = {.ambient_radiance            = {0.06f, 0.07f, 0.08f, 1.0f},
                                    .directional_light_direction = {-0.35f, -0.8f, -0.45f, 0.0f},
                                    .directional_light_radiance  = {1.15f, 1.08f, 0.96f, 0.0f}},
+        .fog                    = {.color = {0.015f, 0.02f, 0.04f, 1.0f}, .density = 1.0f / 100000.0f, .power = 1.35f, .min_transmittance = 0.05f},
         .render_origin_world    = client.render_origin.position,
         .render_to_clip         = client.camera.render_to_clip(aspect, client.render_origin.position),
         .camera_render_position = client.camera.position_relative_to(client.render_origin.position),
+        .camera_near_z          = client.camera.near_z,
+        .camera_far_z           = client.camera.far_z,
     };
     engine.render_submit(submit);
 }

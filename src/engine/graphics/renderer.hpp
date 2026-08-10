@@ -389,7 +389,10 @@ public:
             submit.render_origin_world,
             submit.render_to_clip,
             submit.camera_render_position,
-            submit.lighting);
+            submit.lighting,
+            submit.fog,
+            submit.camera_near_z,
+            submit.camera_far_z);
     }
 
 private:
@@ -689,7 +692,10 @@ private:
                          const glm::dvec3&          render_origin,
                          const glm::mat4&           render_to_clip,
                          const glm::vec3&           camera_render_position,
-                         const lighting_frame_data& lighting) -> void {
+                         const lighting_frame_data& lighting,
+                         const fog_frame_data&      fog,
+                         float                      camera_near_z,
+                         float                      camera_far_z) -> void {
         perf_zone_cpu cpu_zone("record_commands");
 
         auto&       target_image   = window().image(image_index);
@@ -714,6 +720,9 @@ private:
             render_to_clip,
             camera_render_position,
             lighting,
+            fog,
+            camera_near_z,
+            camera_far_z,
             *m_v_deferred_view[frame_in_flight_index],
             target_image,
             m_gpu_zones);
@@ -791,7 +800,7 @@ private:
             }
 
             const VkClearValue clear_color{
-                .color = {{0.015f, 0.02f, 0.04f, 1.0f}},
+                .color = {{fog.color.r, fog.color.g, fog.color.b, fog.color.a}},
             };
             const VkRenderingAttachmentInfo color_attachment{
                 .sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
@@ -930,7 +939,10 @@ private:
                     const glm::dvec3&          render_origin,
                     const glm::mat4&           render_to_clip,
                     const glm::vec3&           camera_render_position,
-                    const lighting_frame_data& lighting) -> void {
+                    const lighting_frame_data& lighting,
+                    const fog_frame_data&      fog,
+                    float                      camera_near_z,
+                    float                      camera_far_z) -> void {
         perf_zone_cpu cpu_zone("draw_frame");
 
         const auto&    context = device_context::instance();
@@ -978,7 +990,17 @@ private:
         throw_if_vk_fail(vkResetFences(device, 1, &frame_finished), "vkResetFences");
         const VkCommandBuffer command_buffer = m_v_command_lists[current]->get();
         throw_if_vk_fail(vkResetCommandBuffer(command_buffer, 0), "vkResetCommandBuffer");
-        record_commands(image_index, current, scene, render_origin, render_to_clip, camera_render_position, lighting);
+        record_commands(
+            image_index,
+            current,
+            scene,
+            render_origin,
+            render_to_clip,
+            camera_render_position,
+            lighting,
+            fog,
+            camera_near_z,
+            camera_far_z);
 
         // render_finished stays indexed by swapchain image (not frame-in-flight slot) — signaling
         // per presented image, rather than per frame-in-flight slot, is what avoids a semaphore

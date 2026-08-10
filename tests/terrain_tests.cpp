@@ -9,6 +9,7 @@
 #include "engine/world/terrain_types.hpp"
 
 #include <cstdint>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
@@ -169,6 +170,20 @@ auto test_parent_mask_for_resident_children() -> void {
         }
     }
 
+    // Coverage is a logical LOD commitment, not evidence that the child produced triangles. An
+    // authoritative near chunk can be entirely air (or have all of its own triangles masked by
+    // still-finer descendants) and must nevertheless suppress the conflicting coarse answer.
+    const terrain_chunk_grid        empty_child = make_grid(4);
+    const terrain_mesh_build_result empty_mesh  =
+        mesh_terrain_chunk(empty_child, layout, 0, glm::dvec3{0.0}, terrain_chunk_halo{}, make_test_bindings());
+    CHECK(empty_mesh.vertices.empty());
+
+    terrain_chunk_grid parent_covered_by_empty_child = make_grid(4);
+    parent_covered_by_empty_child.at(0, 0, 0, 4)      = terrain_material::stone;
+    mask_parent_grid_for_resident_children(
+        parent_covered_by_empty_child, layout, glm::i64vec3{0, 0, 0}, resident_children);
+    CHECK(parent_covered_by_empty_child.at(0, 0, 0, 4) == terrain_material::air);
+
     // Empty resident list must be a true no-op (every far-away parent chunk's common case).
     terrain_chunk_grid unmasked = make_grid(4);
     unmasked.at(0, 0, 0, 4)     = terrain_material::stone;
@@ -199,6 +214,33 @@ auto test_parent_mask_generalizes_beyond_single_child_chunk() -> void {
     CHECK(parent_grid.at(1, 0, 0, 4) == terrain_material::air);  // masked: edge-only overlap, missed by a center-only check
     CHECK(parent_grid.at(0, 0, 0, 4) == terrain_material::stone); // not masked: genuinely no overlap with chunk (4,1,1)
     CHECK(parent_grid.at(3, 3, 3, 4) == terrain_material::stone); // far corner: no overlap either
+}
+
+auto test_terrain_texcoords_keep_precision_far_from_origin() -> void {
+    const terrain_layout_params layout{.cells_per_chunk_axis = 4, .leaf_cell_size = 1.0, .level_ratio = 2};
+    terrain_chunk_grid          grid = make_grid(4);
+    grid.at(1, 1, 1, 4)             = terrain_material::stone;
+    const terrain_material_bindings bindings = make_test_bindings();
+
+    const terrain_mesh_build_result origin_mesh =
+        mesh_terrain_chunk(grid, layout, 0, glm::dvec3{0.0}, terrain_chunk_halo{}, bindings);
+    // The offset is an exact multiple of the 2 m texture period. Absolute float UVs at this
+    // magnitude lose all sub-cell precision; modulo-phase local UVs remain bit-scale small and
+    // reproduce the origin mesh's sampling exactly.
+    const terrain_mesh_build_result distant_mesh = mesh_terrain_chunk(
+        grid,
+        layout,
+        0,
+        glm::dvec3{1.0e12, -1.0e12, 1.0e12},
+        terrain_chunk_halo{},
+        bindings);
+    CHECK(origin_mesh.vertices.size() == distant_mesh.vertices.size());
+    for (std::size_t i = 0; i < origin_mesh.vertices.size(); ++i) {
+        CHECK(std::abs(origin_mesh.vertices[i].texcoord.x - distant_mesh.vertices[i].texcoord.x) < 1.0e-6f);
+        CHECK(std::abs(origin_mesh.vertices[i].texcoord.y - distant_mesh.vertices[i].texcoord.y) < 1.0e-6f);
+        CHECK(std::abs(distant_mesh.vertices[i].texcoord.x) < 4.0f);
+        CHECK(std::abs(distant_mesh.vertices[i].texcoord.y) < 4.0f);
+    }
 }
 
 auto test_collision_geometry_matches_face_count() -> void {
@@ -554,6 +596,7 @@ auto main() -> int {
     test_mesher_face_culling();
     test_parent_mask_for_resident_children();
     test_parent_mask_generalizes_beyond_single_child_chunk();
+    test_terrain_texcoords_keep_precision_far_from_origin();
     test_collision_geometry_matches_face_count();
     test_terrain_collision_end_to_end();
     test_persistence_round_trip_and_build_tag_refusal();

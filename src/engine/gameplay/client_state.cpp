@@ -15,7 +15,11 @@
 
 namespace {
 
-constexpr float k_camera_far_z{800.0f};
+// Ends inside the coarsest terrain tier's guaranteed rendered coverage (~524km minimum from an
+// arbitrary point in the focus chunk with radius 4). This exposes the vastly farther low-LOD
+// horizon without letting the projection see past the last generated cubes into empty space.
+// Reverse-Z keeps the near field precise across this range.
+constexpr float k_camera_far_z{500000.0f};
 constexpr float k_sprint_multiplier{3.0f};
 constexpr float k_look_sensitivity{0.0035f}; // radians per pixel of mouse delta
 constexpr float k_pitch_limit{1.5533f};      // ~89 degrees — stays just short of vertical, where

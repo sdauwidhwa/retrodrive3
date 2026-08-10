@@ -2,6 +2,7 @@
 #include "engine/world/terrain_coord.hpp"
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <functional>
 #include <unordered_set>
@@ -158,10 +159,10 @@ auto mesh_terrain_chunk(const terrain_chunk_grid&        grid,
                     const glm::vec3 v11 = origin + u_axis + v_axis;
                     const glm::vec3 v01 = origin + v_axis;
 
-                    // World-space plane coordinates (not chunk-local) so texturing tiles seamlessly
-                    // across chunk boundaries — geometry itself stays chunk-local (see the vertex
-                    // position values above), only texcoord derivation looks at the chunk's world
-                    // placement. Divided by a fixed real-world tile size (k_texture_tile_meters),
+                    // Chunk-local plane coordinates plus the world anchor's modulo-one tile phase
+                    // keep texturing seamless across chunk boundaries without ever converting a
+                    // huge absolute-world UV to float. Divided by a fixed real-world tile size
+                    // (k_texture_tile_meters),
                     // not by cell_size: a cube face's physical size varies by LOD (a macro cell is
                     // 128x a detail cell), and the texture's own apparent "grain" should not — a
                     // photo meant to represent ~k_texture_tile_meters of real material should look
@@ -190,11 +191,19 @@ auto mesh_terrain_chunk(const terrain_chunk_grid&        grid,
                         return axis.x != 0.0f ? world.x : (axis.y != 0.0f ? world.y : world.z);
                     };
                     const double tile = k_texture_tile_meters;
+                    const auto tile_phase = [&](glm::vec3 axis) noexcept -> float {
+                        const double world_tiles = axis_select(axis, chunk_world_origin) / tile;
+                        double       phase       = std::fmod(world_tiles, 1.0);
+                        if (phase < 0.0)
+                            phase += 1.0;
+                        return static_cast<float>(phase);
+                    };
+                    const float u_phase = tile_phase(face.u_axis);
+                    const float v_phase = tile_phase(face.v_axis);
                     const auto texcoord_of = [&](const glm::vec3& local_position) noexcept -> glm::vec2 {
-                        const glm::dvec3 world = chunk_world_origin + glm::dvec3{local_position};
                         return {
-                            static_cast<float>(axis_select(face.u_axis, world) / tile),
-                            static_cast<float>(axis_select(face.v_axis, world) / tile),
+                            static_cast<float>(axis_select(face.u_axis, glm::dvec3{local_position}) / tile) + u_phase,
+                            static_cast<float>(axis_select(face.v_axis, glm::dvec3{local_position}) / tile) + v_phase,
                         };
                     };
 

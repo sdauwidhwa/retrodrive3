@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/core/handle_pool.hpp"
+#include "engine/ui/dom_text_layout.hpp"
 
 #include <cstdint>
 #include <functional>
@@ -96,10 +97,14 @@ struct dom_node {
     // parent's, so e.g. a text node automatically renders in front of the box it's nested in
     // without needing its own explicit offset.
     float                       computed_depth{0.0f};
-    // Text nodes only: codepoint index into `text` where each wrapped line begins (line i spans
-    // [v_computed_line_starts[i], v_computed_line_starts[i+1]) for i+1 < count, else to text's
-    // end) — lets dom_render re-walk glyphs per line without re-running word-wrap.
-    std::vector<std::uint32_t> v_computed_line_starts;
+    // Text nodes only: each wrapped line's own [begin, end) codepoint range into `text` — lets
+    // dom_render re-walk glyphs per line without re-running word-wrap. Storing the full range
+    // (not just each line's begin, inferring end from the next line's begin) matters specifically
+    // for a line ended by an explicit '\n': wrap_text excludes that newline codepoint from the
+    // line it ends, but the *next* line's begin sits one codepoint past it, so inferring this
+    // line's end from the next line's begin would silently include the newline's own codepoint —
+    // rendered by dom_render as a stray, visible fallback glyph.
+    std::vector<wrapped_line> v_computed_lines;
 
     // Filled/read by dom_interaction::update() every frame; read by game/UI code.
     bool                  wz_hovered{false};
