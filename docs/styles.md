@@ -40,5 +40,13 @@ Use designated initializer syntax on POD structs, mostly vulkan create info.
 ## Avoid method used only once
 When need to describe a block of code, use comment and braces.
 
+
 ## Aggressive nesting
 When a type is mostly used as a member of another type, nest it.
+
+
+## Vulkan CreateInfo named as desc
+Variables of vulkan create info prefer names of `desc` or similar.  
+A convention borrowed from D3D.
+
+

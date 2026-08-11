@@ -383,25 +383,6 @@ void application::run() {
         root_style.padding_top  = 20.0f;
         ui_tree.set_root(ui_tree.create_box(root_style));
 
-        dom_style panel_style;
-        panel_style.width_mode       = dom_size_mode::fixed;
-        panel_style.width            = 340.0f;
-        panel_style.padding_left     = 16.0f;
-        panel_style.padding_right    = 16.0f;
-        panel_style.padding_top      = 16.0f;
-        panel_style.padding_bottom   = 16.0f;
-        panel_style.background_color = {0.1f, 0.12f, 0.16f, 0.85f};
-        panel_style.wz_focusable     = true;
-        const handle_dom_node demo_panel = ui_tree.create_box(panel_style, ui_tree.root());
-
-        dom_text_style label_text_style;
-        label_text_style.glyph_height = 24.0f;
-        // Fixed panel width (340px, minus padding) is narrow enough that this sentence wraps
-        // across multiple lines — exercising word-wrap for real rather than just fitting on one.
-        ui_tree.create_text(U"RetroDrive UI Test — click or Tab+Enter this panel", label_text_style, {}, demo_panel);
-
-        if (dom_node* p_panel = ui_tree.get(demo_panel))
-            p_panel->on_click = [] { fmt::print("UI: panel clicked!\n"); };
     }
 
     // Minecraft-F3-styled debug overlay, toggled on/off below — starts invisible (empty text, no
@@ -414,7 +395,7 @@ void application::run() {
     const handle_dom_node debug_panel = [&] {
         dom_style style;
         style.width_mode     = dom_size_mode::fixed;
-        style.width           = 420.0f;
+        style.width           = 600.0f;
         style.padding_left    = 8.0f;
         style.padding_right   = 8.0f;
         style.padding_top     = 8.0f;
