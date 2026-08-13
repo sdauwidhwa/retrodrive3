@@ -1,10 +1,9 @@
 #pragma once
 
+#include "pch.hpp"
 #include "engine/graphics/render_common.hpp"
 
-#include <filesystem>
 
-#include <glm/ext/vector_float4.hpp>
 
 class renderer;
 class cpu_mesh;

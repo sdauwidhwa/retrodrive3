@@ -2,10 +2,6 @@
 
 #include "engine/perf/zone_event.hpp"
 
-#include <array>
-#include <cstddef>
-#include <cstdint>
-#include <filesystem>
 
 // Fixed-capacity, thread_local ring buffer of completed zones. Every thread that ever records a
 // zone (CPU via perf_zone_cpu, GPU via gpu_timestamps) gets exactly one of these, lazily

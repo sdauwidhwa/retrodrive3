@@ -5,14 +5,6 @@
 #include "engine/ui/dom_hit_test.hpp"
 #include "engine/ui/dom_node.hpp"
 
-#include <algorithm>
-#include <cstddef>
-#include <functional>
-#include <iterator>
-#include <utility>
-#include <vector>
-
-#include <glm/ext/vector_float2.hpp>
 
 // Delivered to the active capture scope (if any) once per update() call — before, and regardless
 // of, whatever normal hit-tested dispatch (click bubbling, keyboard, focus navigation) does with

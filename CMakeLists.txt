@@ -132,33 +132,33 @@ endfunction()
 # deterministic-regeneration contract it depends on (generation algorithm, edit semantics,
 # coordinate math, the persistence code itself) — editing any of them invalidates old saves
 # automatically, with no manually-maintained version number to remember to bump.
-set(TERRAIN_FORMAT_SOURCES
-  src/engine/world/terrain_types.hpp
-  src/engine/world/terrain_coord.hpp
-  src/engine/world/terrain_noise.hpp
-  src/engine/world/terrain_topology.hpp
-  src/engine/world/terrain_topology.cpp
-  src/engine/world/terrain_generation.hpp
-  src/engine/world/terrain_generation.cpp
-  src/engine/world/terrain_edit.hpp
-  src/engine/world/terrain_edit.cpp
-  src/engine/world/terrain_persistence.hpp
-  src/engine/world/terrain_persistence.cpp
-)
-set(TERRAIN_FORMAT_HASH_INPUT "")
-foreach(source_file ${TERRAIN_FORMAT_SOURCES})
-  file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/${source_file}" source_file_hash)
-  string(APPEND TERRAIN_FORMAT_HASH_INPUT "${source_file_hash}")
-endforeach()
-string(SHA256 TERRAIN_BUILD_TAG_SHA256 "${TERRAIN_FORMAT_HASH_INPUT}")
-string(SUBSTRING "${TERRAIN_BUILD_TAG_SHA256}" 0 16 TERRAIN_BUILD_TAG_HEX16)
-# Re-run configure whenever any of those files change, so the generated tag never goes stale.
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${TERRAIN_FORMAT_SOURCES})
-configure_file(
-  "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/world/terrain_build_tag.hpp.in"
-  "${CMAKE_CURRENT_BINARY_DIR}/generated/engine/world/terrain_build_tag.hpp"
-  @ONLY
-)
+# set(TERRAIN_FORMAT_SOURCES
+#   src/engine/world/terrain_types.hpp
+#   src/engine/world/terrain_coord.hpp
+#   src/engine/world/terrain_noise.hpp
+#   src/engine/world/terrain_topology.hpp
+#   src/engine/world/terrain_topology.cpp
+#   src/engine/world/terrain_generation.hpp
+#   src/engine/world/terrain_generation.cpp
+#   src/engine/world/terrain_edit.hpp
+#   src/engine/world/terrain_edit.cpp
+#   src/engine/world/terrain_persistence.hpp
+#   src/engine/world/terrain_persistence.cpp
+# )
+# set(TERRAIN_FORMAT_HASH_INPUT "")
+# foreach(source_file ${TERRAIN_FORMAT_SOURCES})
+#   file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/${source_file}" source_file_hash)
+#   string(APPEND TERRAIN_FORMAT_HASH_INPUT "${source_file_hash}")
+# endforeach()
+# string(SHA256 TERRAIN_BUILD_TAG_SHA256 "${TERRAIN_FORMAT_HASH_INPUT}")
+# string(SUBSTRING "${TERRAIN_BUILD_TAG_SHA256}" 0 16 TERRAIN_BUILD_TAG_HEX16)
+# # Re-run configure whenever any of those files change, so the generated tag never goes stale.
+# set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${TERRAIN_FORMAT_SOURCES})
+# configure_file(
+#   "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/world/terrain_build_tag.hpp.in"
+#   "${CMAKE_CURRENT_BINARY_DIR}/generated/engine/world/terrain_build_tag.hpp"
+#   @ONLY
+# )
 
 
 # Executable

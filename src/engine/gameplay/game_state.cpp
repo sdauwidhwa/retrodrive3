@@ -1,4 +1,3 @@
-#include "pch.hpp"
 #include "engine/gameplay/game_state.hpp"
 #include "engine/gameplay/client_state.hpp"
 #include "engine/graphics/cpu/mesh.hpp"
@@ -10,14 +9,11 @@
 #include "engine/world/terrain_build_tag.hpp"
 #include "engine/world/terrain_persistence.hpp"
 
-#include <cstddef>
-#include <random>
 
-#include <glm/ext/vector_float4.hpp>
 
 auto initialize_game_state(game_state& state, renderer& engine, const std::filesystem::path& textures_dir) -> void {
     graphics_asset_manager assets(engine);
-    const auto              bind = [&state](terrain_material material, handle_primary_pbr_material handle) {
+    const auto             bind = [&state](terrain_material material, handle_primary_pbr_material handle) {
         state.terrain_materials.by_material[static_cast<std::size_t>(material)] = handle;
     };
     // One real photo per non-air material (assets/flat-textures — no dedicated normal maps
@@ -104,7 +100,7 @@ auto render_tick(game_state&         state,
         {static_cast<float>(extent.width), static_cast<float>(extent.height)});
 
     // Submit the scene with fixed directional lighting.
-    const float      aspect = extent.height == 0 ? 1.0f : static_cast<float>(extent.width) / static_cast<float>(extent.height);
+    const float aspect = extent.height == 0 ? 1.0f : static_cast<float>(extent.width) / static_cast<float>(extent.height);
 
     // Camera comes from client (the true, navigated viewpoint), never from state — see
     // camera_policy in game_state.hpp.
@@ -124,7 +120,7 @@ auto render_tick(game_state&         state,
 }
 
 auto create_new_game(const std::filesystem::path& save_dir, game_state& state) -> void {
-    std::random_device random_device;
+    std::random_device  random_device;
     const std::uint64_t seed = (static_cast<std::uint64_t>(random_device()) << 32) | static_cast<std::uint64_t>(random_device());
 
     const std::filesystem::path terrain_dir = save_dir / "terrain";
@@ -140,6 +136,7 @@ auto create_new_game(const std::filesystem::path& save_dir, game_state& state) -
 
 auto load_game(const std::filesystem::path& save_dir, game_state& state) -> void {
     const std::filesystem::path terrain_dir = save_dir / "terrain";
+
     // No backward compatibility: throws (saved_game_version_unsupported) outright on any build-tag
     // mismatch, same as a missing/corrupt file — never migrated, never partially trusted. See
     // docs/main.md's Terrain section and terrain_persistence.hpp's own comment for the policy.

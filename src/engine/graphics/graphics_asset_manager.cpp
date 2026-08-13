@@ -4,13 +4,6 @@
 #include "engine/graphics/cpu/procedural_normal_map.hpp"
 #include "engine/graphics/renderer.hpp"
 
-#include <algorithm>
-#include <array>
-#include <cmath>
-#include <cstddef>
-#include <cstdint>
-#include <span>
-#include <vector>
 
 namespace {
 

@@ -18,12 +18,7 @@
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include <stb_image_write.h>
 
-#include <algorithm>
 #include <cctype>
-#include <limits>
-#include <memory>
-#include <string>
-#include <utility>
 
 namespace {
 

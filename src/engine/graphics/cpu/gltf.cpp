@@ -3,24 +3,8 @@
 #define CGLTF_IMPLEMENTATION
 #include <cgltf.h>
 
-#include <cmath>
-#include <cstdint>
-#include <filesystem>
-#include <memory>
-#include <span>
-#include <stdexcept>
-#include <string>
-#include <string_view>
-#include <vector>
-
-#include <glm/ext/matrix_float4x4.hpp>
-#include <glm/ext/vector_float2.hpp>
-#include <glm/ext/vector_float3.hpp>
-#include <glm/geometric.hpp>
-#include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <glm/mat3x3.hpp>
-#include <glm/matrix.hpp>
 
 namespace {
 

@@ -11,15 +11,9 @@
 #endif
 #include <objidl.h>
 #include <unknwn.h>
-#include <windows.h>
 #endif
 
-#include <array>
-#include <cstdint>
 #include <dxc/dxcapi.h>
-#include <fmt/format.h>
-#include <fstream>
-#include <string>
 
 namespace {
 

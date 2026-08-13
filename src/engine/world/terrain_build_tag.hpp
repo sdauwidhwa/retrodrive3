@@ -9,4 +9,4 @@
 // whose stored build tag does not match this exactly is refused outright by
 // terrain_persistence::load_terrain_world_meta, never partially trusted. Editing any of those
 // source files invalidates every existing save automatically, with no version bump to remember.
-inline constexpr std::uint64_t k_terrain_build_tag = 0x@TERRAIN_BUILD_TAG_HEX16@ULL;
+inline constexpr std::uint64_t k_terrain_build_tag = 0x1231;

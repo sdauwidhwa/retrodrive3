@@ -1,6 +1,5 @@
 #include "engine/core/thread_pool.hpp"
 
-#include <algorithm>
 
 thread_pool::thread_pool(std::size_t worker_count) {
     m_workers.reserve(worker_count);

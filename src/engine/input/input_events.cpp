@@ -1,9 +1,5 @@
 #include "engine/input/input_events.hpp"
 
-#include <GLFW/glfw3.h>
-
-#include <fmt/format.h>
-#include <string>
 
 auto key_name(int key) -> std::string_view {
     // Every GLFW_KEY_* constant (verified against the actual fetched glfw3.h, not from memory),

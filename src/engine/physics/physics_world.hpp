@@ -3,47 +3,7 @@
 #include "engine/core/handle_pool.hpp"
 
 // The Jolt headers don't include Jolt.h themselves; it must come before any other Jolt header.
-#include <Jolt/Jolt.h>
 
-#include <Jolt/Core/Factory.h>
-#include <Jolt/Core/JobSystemThreadPool.h>
-#include <Jolt/Core/TempAllocator.h>
-#include <Jolt/Geometry/AABox.h>
-#include <Jolt/Geometry/IndexedTriangle.h>
-#include <Jolt/Geometry/Plane.h>
-#include <Jolt/Math/Mat44.h>
-#include <Jolt/Math/Quat.h>
-#include <Jolt/Math/Real.h>
-#include <Jolt/Math/Vec3.h>
-#include <Jolt/Physics/Body/BodyCreationSettings.h>
-#include <Jolt/Physics/Body/BodyID.h>
-#include <Jolt/Physics/Body/BodyInterface.h>
-#include <Jolt/Physics/Body/BodyManager.h>
-#include <Jolt/Physics/Body/MassProperties.h>
-#include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayer.h>
-#include <Jolt/Physics/Collision/ObjectLayer.h>
-#include <Jolt/Physics/Collision/Shape/CylinderShape.h>
-#include <Jolt/Physics/Collision/Shape/MeshShape.h>
-#include <Jolt/Physics/Collision/Shape/PlaneShape.h>
-#include <Jolt/Physics/Collision/Shape/Shape.h>
-#include <Jolt/Physics/PhysicsSystem.h>
-#include <Jolt/RegisterTypes.h>
-
-#include <cmath>
-#include <cstdint>
-#include <limits>
-#include <memory>
-#include <mutex>
-#include <span>
-#include <stdexcept>
-#include <thread>
-#include <utility>
-#include <vector>
-
-#include <glm/common.hpp>
-#include <glm/ext/quaternion_float.hpp>
-#include <glm/ext/vector_double3.hpp>
-#include <glm/ext/vector_float3.hpp>
 
 // One-time, process-lifetime Jolt setup (allocator hook, Factory, type registration). Every entry
 // point that can construct a Jolt object without going through physics_world::initialize() first

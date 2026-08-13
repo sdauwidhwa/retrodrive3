@@ -1,12 +1,5 @@
 #include "engine/graphics/cpu/procedural_normal_map.hpp"
 
-#include <algorithm>
-#include <cstdint>
-#include <span>
-#include <vector>
-
-#include <glm/ext/vector_float3.hpp>
-#include <glm/geometric.hpp>
 
 namespace {
 

@@ -10,13 +10,12 @@
 #include <windows.h>
 #endif
 
-#define GLFW_INCLUDE_VULKAN
+
 #include "engine/exception.hpp"
 #include "engine/graphics/device_context.hpp"
 #include "engine/graphics/gpu_image.hpp"
 #include "engine/graphics/vk_obj_raii.hpp"
 #include "engine/graphics/vk_util.hpp"
-#include <GLFW/glfw3.h>
 
 #include <algorithm>
 #include <cstddef>

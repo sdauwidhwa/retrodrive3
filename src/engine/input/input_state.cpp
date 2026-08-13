@@ -1,6 +1,5 @@
 #include "engine/input/input_state.hpp"
 
-#include <GLFW/glfw3.h>
 
 namespace {
 

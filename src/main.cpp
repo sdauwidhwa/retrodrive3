@@ -1,10 +1,6 @@
 #include "app.hpp"
 #include "utils/defer.hpp"
-#include <cstdio>
-#include <exception>
-#include <cpptrace/cpptrace.hpp>
-#include <cpptrace/formatting.hpp>
-#include <cpptrace/from_current.hpp>
+
 
 namespace {
 

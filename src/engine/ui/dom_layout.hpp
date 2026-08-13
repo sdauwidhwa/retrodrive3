@@ -3,11 +3,6 @@
 #include "engine/ui/dom_node.hpp"
 #include "engine/ui/dom_text_layout.hpp"
 
-#include <algorithm>
-#include <cstddef>
-#include <vector>
-
-#include <glm/ext/vector_float2.hpp>
 
 namespace dom_layout_detail {
 

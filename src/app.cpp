@@ -15,22 +15,6 @@
 #include "engine/world/terrain_coord.hpp"
 #include "engine/world/terrain_topology.hpp"
 
-#include <GLFW/glfw3.h>
-
-#include <algorithm>
-#include <array>
-#include <chrono>
-#include <cstdint>
-#include <filesystem>
-#include <memory>
-#include <optional>
-#include <stdexcept>
-#include <string>
-#include <string_view>
-
-#include <fmt/format.h>
-#include <glm/common.hpp>
-#include <glm/trigonometric.hpp>
 
 namespace {
 

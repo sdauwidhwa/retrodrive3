@@ -2,7 +2,6 @@
 
 #include "engine/ui/dom_node.hpp"
 
-#include <glm/ext/vector_float2.hpp>
 
 namespace dom_hit_test_detail {
 

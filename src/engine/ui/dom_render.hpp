@@ -6,16 +6,6 @@
 #include "engine/ui/dom_node.hpp"
 #include "engine/ui/dom_text_layout.hpp"
 
-#include <algorithm>
-#include <array>
-#include <cmath>
-#include <cstddef>
-#include <cstdint>
-#include <filesystem>
-#include <vector>
-
-#include <glm/ext/vector_float2.hpp>
-#include <glm/ext/vector_float4.hpp>
 
 // Turns a laid-out dom_tree into GPU draw data every frame: walks the tree emitting one quad per
 // visible background box (tinted, sampled from a 1x1 white pixel — the same trick the rest of the

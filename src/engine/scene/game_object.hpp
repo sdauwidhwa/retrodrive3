@@ -4,14 +4,8 @@
 #include "engine/graphics/render_scene.hpp"
 #include "engine/physics/physics_world.hpp"
 
-#include <algorithm>
-#include <cstdint>
-#include <vector>
 
-#include <glm/common.hpp>
-#include <glm/ext/matrix_float4x4.hpp>
-#include <glm/ext/vector_double3.hpp>
-#include <glm/gtc/quaternion.hpp>
+
 
 struct tag_game_object {};
 using handle_game_object = compact_handle<tag_game_object>;

@@ -1,6 +1,5 @@
 #include "engine/input/ui_action_map.hpp"
 
-#include <GLFW/glfw3.h>
 
 auto make_default_ui_action_map() -> ui_action_map {
     ui_action_map map;

@@ -2,9 +2,8 @@
 
 #include "engine/graphics/vk_obj_raii.hpp"
 
-#include <cstdint>
-#include <vector>
-#include <vulkan/vulkan.h>
+
+
 
 enum class gpu_zone_id : std::uint32_t {
     frame = 0,

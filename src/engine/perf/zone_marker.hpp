@@ -3,7 +3,6 @@
 #include "engine/perf/zone_event.hpp"
 #include "engine/perf/zone_ring.hpp"
 
-#include <chrono>
 
 // RAII CPU zone marker: declare one at the top of whatever scope you want timed —
 // `perf_zone_cpu zone("gameplay_tick");` — same "avoid a single-use helper, use a commented scoped

@@ -1,7 +1,6 @@
 #pragma once
 
-#include <atomic>
-#include <cstdint>
+#include "pch.hpp"
 
 // A small sequential id, assigned once per thread the first time it's touched by either the perf
 // or the log system — the one thing those two otherwise-separate components deliberately share,

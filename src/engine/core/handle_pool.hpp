@@ -1,17 +1,6 @@
 #pragma once
 
-#include <cstdint>
-#include <iterator>
-#include <limits>
-#include <memory>
-#include <utility>
-#include <vector>
 
-#include <glm/ext/matrix_float4x4.hpp>
-#include <glm/ext/matrix_transform.hpp>
-#include <glm/ext/quaternion_float.hpp>
-#include <glm/ext/vector_float3.hpp>
-#include <glm/gtc/quaternion.hpp>
 
 struct transform {
     glm::vec3 translation{0.0f, 0.0f, 0.0f};

@@ -6,15 +6,7 @@
 #include "engine/world/terrain_persistence.hpp"
 #include "engine/world/terrain_topology.hpp"
 
-#include <algorithm>
-#include <array>
-#include <cmath>
-#include <optional>
-#include <utility>
-
 #include "utils/integer_arithmetic.hpp"
-
-#include <glm/common.hpp>
 
 namespace {
 

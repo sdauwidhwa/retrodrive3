@@ -2,12 +2,7 @@
 
 #include "engine/core/thread_pool.hpp"
 
-#include <array>
-#include <filesystem>
-#include <optional>
-#include <span>
-#include <string>
-#include <vector>
+
 
 // path_config::saved_game is a folder that can hold *multiple* saved games (each its own
 // subdirectory) — not a single save itself. There's no save-management UI yet to list/pick among

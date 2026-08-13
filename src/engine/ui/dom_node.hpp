@@ -3,14 +3,6 @@
 #include "engine/core/handle_pool.hpp"
 #include "engine/ui/dom_text_layout.hpp"
 
-#include <cstdint>
-#include <functional>
-#include <string>
-#include <utility>
-#include <vector>
-
-#include <glm/ext/vector_float2.hpp>
-#include <glm/ext/vector_float4.hpp>
 
 enum class dom_node_kind : std::uint8_t {
     box,

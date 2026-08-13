@@ -1,10 +1,6 @@
 #pragma once
 
-#include <cmath>
-#include <limits>
-
-#include <glm/ext/vector_double3.hpp>
-#include <glm/ext/vector_float3.hpp>
+#include "pch.hpp"
 
 // Simulation and persistence identify positions in a high-precision world frame. Rendering still
 // operates on floats, so each client converts positions relative to a nearby snapped presentation

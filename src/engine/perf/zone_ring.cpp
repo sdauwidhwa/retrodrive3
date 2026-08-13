@@ -1,9 +1,6 @@
 #include "engine/perf/zone_ring.hpp"
 #include "engine/core/thread_index.hpp"
 
-#include <fmt/format.h>
-
-#include <fstream>
 
 namespace {
 

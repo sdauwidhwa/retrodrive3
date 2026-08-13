@@ -1,17 +1,7 @@
-#include "pch.hpp"
 #include "engine/gameplay/client_state.hpp"
 #include "engine/gameplay/game_state.hpp"
 #include "engine/input/input_state.hpp"
 #include "engine/world/terrain_topology.hpp"
-
-#include <algorithm>
-#include <cmath>
-#include <optional>
-
-#include <glm/ext/vector_float3.hpp>
-#include <glm/geometric.hpp>
-
-#include <GLFW/glfw3.h>
 
 namespace {
 

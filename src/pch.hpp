@@ -1,19 +1,39 @@
 #pragma once
 
-// Precompiled header: stable, broadly-used third-party/system headers only. Injected as an
-// implicit first include for every translation unit in the `client` target (see
-// target_precompile_headers in CMakeLists.txt) — no source file needs to include this directly.
-//
-// Deliberately excluded, and why:
-//  - <stb_image.h>, <stb_image_write.h>, <cgltf.h>: each is a single-header library where exactly
-//    one .cpp defines an IMPLEMENTATION macro immediately before including it. If pulled in here
-//    first (without that macro), the header's own include guard would make that later
-//    #define ..._IMPLEMENTATION + #include a no-op, silently dropping the implementation and
-//    failing at link time. They're only used by one file each anyway, so nothing is lost.
-//  - <dxc/dxcapi.h>: only used by shader_manager.cpp; no cross-TU benefit from precompiling it.
-//  - Any project-owned header (render_common.hpp, pipeline_primary.hpp, ...): these change during
-//    active development, and a PCH containing frequently-edited headers gets invalidated (and
-//    rebuilt in full) on every such edit, which can cost more than it saves.
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <exception>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iterator>
+#include <limits>
+#include <memory>
+#include <mutex>
+#include <numbers>
+#include <optional>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <type_traits>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include <fmt/format.h>
+
+#include <vulkan/vulkan.h>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -25,28 +45,55 @@
 #include <windows.h>
 #endif
 
-#include <vulkan/vulkan.h>
+#define GLFW_INCLUDE_VULKAN
+#include <GLFW/glfw3.h>
 
+#include <glm/common.hpp>
 #include <glm/ext/matrix_float4x4.hpp>
 #include <glm/ext/matrix_transform.hpp>
+#include <glm/ext/quaternion_float.hpp>
+#include <glm/ext/vector_double3.hpp>
 #include <glm/ext/vector_float2.hpp>
 #include <glm/ext/vector_float3.hpp>
 #include <glm/ext/vector_float4.hpp>
+#include <glm/ext/vector_int3.hpp>
+#include <glm/ext/vector_int3_sized.hpp>
+#include <glm/geometric.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <glm/matrix.hpp>
+#include <glm/trigonometric.hpp>
 
-#include <fmt/format.h>
 
-#include <algorithm>
-#include <array>
-#include <cstddef>
-#include <cstdint>
-#include <filesystem>
-#include <limits>
-#include <memory>
-#include <span>
-#include <stdexcept>
-#include <string>
-#include <string_view>
-#include <type_traits>
-#include <utility>
-#include <vector>
+#include <cpptrace/cpptrace.hpp>
+#include <cpptrace/formatting.hpp>
+#include <cpptrace/from_current.hpp>
+
+
+
+#pragma region Jolt
+#include <Jolt/Jolt.h>
+
+#include <Jolt/Core/Factory.h>
+#include <Jolt/Core/JobSystemThreadPool.h>
+#include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Geometry/AABox.h>
+#include <Jolt/Geometry/IndexedTriangle.h>
+#include <Jolt/Geometry/Plane.h>
+#include <Jolt/Math/Mat44.h>
+#include <Jolt/Math/Quat.h>
+#include <Jolt/Math/Real.h>
+#include <Jolt/Math/Vec3.h>
+#include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Body/BodyID.h>
+#include <Jolt/Physics/Body/BodyInterface.h>
+#include <Jolt/Physics/Body/BodyManager.h>
+#include <Jolt/Physics/Body/MassProperties.h>
+#include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayer.h>
+#include <Jolt/Physics/Collision/ObjectLayer.h>
+#include <Jolt/Physics/Collision/Shape/CylinderShape.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
+#include <Jolt/Physics/Collision/Shape/PlaneShape.h>
+#include <Jolt/Physics/Collision/Shape/Shape.h>
+#include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/RegisterTypes.h>
+#pragma endregion

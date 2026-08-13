@@ -2,9 +2,6 @@
 
 #include "engine/graphics/cpu/text.hpp"
 
-#include <cstdint>
-#include <string>
-#include <vector>
 
 struct wrapped_line {
     std::uint32_t begin{0}; // codepoint index into the source string, inclusive
