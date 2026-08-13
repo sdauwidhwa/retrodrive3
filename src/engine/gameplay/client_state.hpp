@@ -19,7 +19,7 @@ class input_state;
 struct client_state {
     camera_info     camera;
     // Presentation-local only. Physics owns a distinct simulation origin: a headless server has
-    // no camera, and two distant clients cannot drive one shared Bullet origin.
+    // no camera, and two distant clients cannot drive one shared Jolt origin.
     floating_origin render_origin;
 
     // Spectator navigation basis, kept here rather than re-derived from camera.target every frame

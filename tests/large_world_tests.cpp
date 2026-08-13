@@ -178,9 +178,9 @@ auto test_world_origin_rebase() -> void {
     const glm::dvec3        position_a{magnitude - 2.0, magnitude + 4.0, magnitude};
     const glm::dvec3        position_b{magnitude + 2.0, magnitude + 4.0, magnitude};
     const handle_rigid_body body_a =
-        physics.create_rigid_body_world(shape.get(), 1.0f, position_a, glm::quat{1.0f, 0.0f, 0.0f, 0.0f});
+        physics.create_rigid_body_world(shape.GetPtr(), 1.0f, position_a, glm::quat{1.0f, 0.0f, 0.0f, 0.0f});
     const handle_rigid_body body_b =
-        physics.create_rigid_body_world(shape.get(), 7.0f, position_b, glm::quat{1.0f, 0.0f, 0.0f, 0.0f});
+        physics.create_rigid_body_world(shape.GetPtr(), 7.0f, position_b, glm::quat{1.0f, 0.0f, 0.0f, 0.0f});
     CHECK(body_a);
     CHECK(body_b);
 
@@ -231,7 +231,7 @@ auto test_prepared_static_mesh_collider_contact_and_wake() -> void {
     // the correction — turned one-shot penetration recovery into a runaway launch).
     auto                    shape = make_cylinder_shape(0.5f, 0.5f);
     const handle_rigid_body body  = physics.create_rigid_body_world(
-        shape.get(),
+        shape.GetPtr(),
         1.0f,
         glm::dvec3{magnitude, magnitude + 3.0, magnitude},
         glm::quat{1.0f, 0.0f, 0.0f, 0.0f},
@@ -267,7 +267,7 @@ auto test_prepared_static_mesh_collider_contact_and_wake() -> void {
     physics_world wake_world;
     CHECK(wake_world.initialize());
     const handle_rigid_body sleeping_body = wake_world.create_rigid_body(
-        shape.get(),
+        shape.GetPtr(),
         1.0f,
         {0.0f, 0.0f, 0.0f},
         glm::quat{1.0f, 0.0f, 0.0f, 0.0f});
@@ -290,12 +290,12 @@ auto test_physics_input_guards() -> void {
 
     auto shape = make_cylinder_shape(0.5f, 0.5f);
     CHECK(!physics.create_rigid_body_world(
-        shape.get(),
+        shape.GetPtr(),
         1.0f,
         glm::dvec3{std::numeric_limits<double>::max(), 0.0, 0.0},
         glm::quat{1.0f, 0.0f, 0.0f, 0.0f}));
     CHECK(!physics.create_rigid_body(
-        shape.get(),
+        shape.GetPtr(),
         -1.0f,
         {},
         glm::quat{1.0f, 0.0f, 0.0f, 0.0f}));

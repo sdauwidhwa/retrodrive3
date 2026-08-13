@@ -6,7 +6,7 @@ Game targeting Linux and Windows, built natively on each system.
 - GLFW
 - GLM
 - DXC (lib shipped with application)
-- Bullet3
+- Jolt Physics
 - web assembly engine
 - web assembly peripheral for player building
 
@@ -303,7 +303,7 @@ imaginary heat source/sink pulls current temperature toward terminal ambient tem
 
 ### Characters
 
-Kinematic controller, not a Bullet3 rigid body: each tick does its own sweep/shape-cast against nearby collision shapes (terrain mesh, ship structures, other characters) via `physics_world`, rather than being driven by Bullet3's force integrator. Chosen for precise, responsive movement feel over physical realism.
+Kinematic controller, not a Jolt rigid body: each tick does its own sweep/shape-cast against nearby collision shapes (terrain mesh, ship structures, other characters) via `physics_world`, rather than being driven by Jolt's force integrator. Chosen for precise, responsive movement feel over physical realism.
 
 Per tick, the character's local "up" is slerped (not snapped) toward `-normalize(gravity)` sampled at its position, so crossing a gravity-field boundary doesn't visibly snap the character's orientation. Movement input is expressed in the tangent-plane basis derived from that local up plus camera yaw, not world XZ.
 
@@ -316,7 +316,7 @@ A ship/station's **structural connectivity** is a general graph (parts as nodes,
 - Each part is still one `game_object` (transform/render) + one rigid body (physics), the existing per-object pattern.
 - A new `ship_structure` graph tracks the real (possibly cyclic) connectivity, independent of any tree.
 - For transform propagation only, one part is picked as the ship's root and the rest are attached to `game_object_registry` via a spanning tree derived from `ship_structure` (BFS/DFS from root) — satisfies the tree's single-parent constraint without pretending the ship itself is tree-shaped.
-- Physically, each edge in `ship_structure` becomes a Bullet3 constraint between the two parts' rigid bodies (fixed/weld by default; hinge/slider for parts designed to move, e.g. turrets or doors) — constraints support arbitrary graphs including loops, unlike a single compound shape. Accepted tradeoff: many small linked rigid bodies cost more than one compound shape; not worth optimizing before it's measured to matter.
+- Physically, each edge in `ship_structure` becomes a Jolt constraint between the two parts' rigid bodies (fixed/weld by default; hinge/slider for parts designed to move, e.g. turrets or doors) — constraints support arbitrary graphs including loops, unlike a single compound shape. Accepted tradeoff: many small linked rigid bodies cost more than one compound shape; not worth optimizing before it's measured to matter.
 - Attachment is freeform, not grid-snapped: each part type defines its own socket positions/orientations in local space; two parts connect when compatible sockets align within tolerance.
 - Disconnection (e.g. destroying a part) only splits a ship into two when removing that edge actually disconnects the graph — not merely because it was "the parent" in the derived spanning tree. This is graph connectivity, checked against `ship_structure`, not against the transform tree.
 
@@ -379,23 +379,25 @@ Simple forward pipeline.
 
 ### physics_world
 
-Thin wrapper around a Bullet3 `btDiscreteDynamicsWorld`. Absolute positions are double precision;
-Bullet operates in a nearby float coordinate frame relative to `physics_world::world_origin()`.
-Rebasing that physics origin translates all Bullet objects and refreshes broadphase/contact state
-while preserving their absolute positions. This simulation origin is deliberately independent of
-every client's presentation-only render origin.
+Thin wrapper around a Jolt `JPH::PhysicsSystem`. Absolute positions are double precision; Jolt
+operates in a nearby float coordinate frame relative to `physics_world::world_origin()` (Jolt is
+built without `JPH_DOUBLE_PRECISION`). Rebasing that physics origin translates all Jolt bodies and
+refreshes broadphase state while preserving their absolute positions. This simulation origin is
+deliberately independent of every client's presentation-only render origin.
 
 Rigid bodies are referenced by handles. Collision shapes passed to generic rigid-body creation are
-not owned by `physics_world`; the caller must keep a shared shape alive for every body that uses it.
+Jolt's own ref-counted `JPH::Shape`; a created body takes its own reference, so the caller need not
+outlive the bodies using it, though shapes are still normally shared across many bodies to avoid
+rebuilding them.
 
 Prepared static triangle-mesh collision is a separate owned lifecycle intended for streamed
 terrain. `prepare_static_triangle_mesh_collision` copies chunk-local float vertices and 32-bit
-triangle indices and builds the expensive Bullet BVH without touching a dynamics world, so a
+triangle indices and builds the expensive Jolt mesh shape without touching a physics system, so a
 worker may perform it. The prepared result retains its absolute double-precision placement and is
-moved into a short physics-thread create/replace operation. The live handle owns the copied arrays,
-Bullet mesh interface, BVH shape, and static body. Replacement builds the complete new collider
-before changing the live one; invalid input leaves the old handle and collider intact. Create,
-replace, and destroy wake dynamic bodies overlapping affected terrain bounds.
+moved into a short physics-thread create/replace operation. The live handle owns the ref-counted
+mesh shape and static body. Replacement builds the complete new collider before changing the live
+one; invalid input leaves the old handle and collider intact. Create, replace, and destroy wake
+dynamic bodies overlapping affected terrain bounds.
 
 `physics_world` applies zero gravity and has no gravity API — no uniform vector, no
 position-dependent field. See "Gravity and Temperature" under Gameplay World for the deferred

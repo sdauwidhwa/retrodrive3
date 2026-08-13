@@ -76,26 +76,20 @@ FetchContent_Declare(
   GIT_SHALLOW    TRUE
 )
 
-# Bullet3
-set(BUILD_BULLET2_DEMOS OFF CACHE BOOL "" FORCE)
-set(BUILD_CPU_DEMOS OFF CACHE BOOL "" FORCE)
-set(BUILD_OPENGL3_DEMOS OFF CACHE BOOL "" FORCE)
-set(BUILD_BULLET3 OFF CACHE BOOL "" FORCE)
-set(BUILD_UNIT_TESTS OFF CACHE BOOL "" FORCE)
-set(BUILD_EXTRAS OFF CACHE BOOL "" FORCE)
-set(BUILD_PYBULLET_MODULE OFF CACHE BOOL "" FORCE)
-set(BULLET2_MULTITHREADING OFF CACHE BOOL "" FORCE)
-set(USE_GRAPHICAL_BENCHMARK OFF CACHE BOOL "" FORCE)
-set(INSTALL_LIBS OFF CACHE BOOL "" FORCE)
+# Jolt Physics
+# OVERRIDE_CXX_FLAGS defaults ON and otherwise clobbers this project's own
+# CMAKE_CXX_FLAGS_DEBUG/RELEASE (a documented Jolt CMake integration gotcha) -- disabled so Jolt
+# only affects its own target's compile options.
+set(OVERRIDE_CXX_FLAGS OFF CACHE BOOL "" FORCE)
+set(DOUBLE_PRECISION OFF CACHE BOOL "" FORCE)
+set(INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(
-  bullet3
-  GIT_REPOSITORY https://github.com/bulletphysics/bullet3.git
-  GIT_TAG        3.25
+  JoltPhysics
+  GIT_REPOSITORY https://github.com/jrouwe/JoltPhysics.git
+  GIT_TAG        v5.6.0
   GIT_SHALLOW    TRUE
+  SOURCE_SUBDIR  Build
 )
-# bullet3's own CMakeLists.txt declares a cmake_minimum_required() predating CMake's later
-# minimum-version floor; this tells CMake to tolerate that instead of hard-erroring.
-set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 
 FetchContent_MakeAvailable(
   glfw
@@ -104,16 +98,13 @@ FetchContent_MakeAvailable(
   cpptrace
   stb
   cgltf
-  bullet3
+  JoltPhysics
 )
 add_library(stb_headers INTERFACE)
 target_include_directories(stb_headers INTERFACE "${stb_SOURCE_DIR}")
 
 add_library(cgltf_headers INTERFACE)
 target_include_directories(cgltf_headers INTERFACE "${cgltf_SOURCE_DIR}")
-
-add_library(bullet3_headers INTERFACE)
-target_include_directories(bullet3_headers INTERFACE "${bullet3_SOURCE_DIR}/src")
 
 # Vulkan remains a system dependency. RetroDrive deliberately targets 1.4.
 find_package(Vulkan 1.4 REQUIRED)
@@ -176,7 +167,7 @@ target_sources_search(client "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
 target_include_directories(client PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
 find_package(Threads REQUIRED)
-target_link_libraries(client PRIVATE Vulkan::Vulkan glfw glm::glm fmt::fmt cpptrace::cpptrace stb_headers cgltf_headers bullet3_headers BulletDynamics BulletCollision LinearMath Threads::Threads)
+target_link_libraries(client PRIVATE Vulkan::Vulkan glfw glm::glm fmt::fmt cpptrace::cpptrace stb_headers cgltf_headers Jolt Threads::Threads)
 target_compile_definitions(client PRIVATE GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
 target_precompile_headers(client PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/pch.hpp")
 
@@ -186,7 +177,7 @@ if(BUILD_TESTING)
     tests/large_world_tests.cpp
   )
   target_include_directories(large_world_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-  target_link_libraries(large_world_tests PRIVATE glm::glm bullet3_headers BulletDynamics BulletCollision LinearMath)
+  target_link_libraries(large_world_tests PRIVATE glm::glm Jolt)
   target_compile_definitions(large_world_tests PRIVATE GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
   add_test(NAME large_world COMMAND large_world_tests)
 
@@ -200,7 +191,7 @@ if(BUILD_TESTING)
     src/engine/log/log_sink.cpp
   )
   target_include_directories(terrain_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src "${CMAKE_CURRENT_BINARY_DIR}/generated")
-  target_link_libraries(terrain_tests PRIVATE glm::glm fmt::fmt bullet3_headers BulletDynamics BulletCollision LinearMath)
+  target_link_libraries(terrain_tests PRIVATE glm::glm fmt::fmt Jolt)
   target_compile_definitions(terrain_tests PRIVATE GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
   add_test(NAME terrain COMMAND terrain_tests)
 endif()

@@ -301,7 +301,7 @@ auto test_terrain_collision_end_to_end() -> void {
     // separating bias would otherwise drift the body away indefinitely once touching).
     auto                    shape = make_cylinder_shape(0.5f, 0.5f);
     const handle_rigid_body body  = physics.create_rigid_body_world(
-        shape.get(), 1.0f, glm::dvec3{2.0, 4.0, 2.0}, glm::quat{1.0f, 0.0f, 0.0f, 0.0f}, glm::vec3{0.0f, -5.0f, 0.0f});
+        shape.GetPtr(), 1.0f, glm::dvec3{2.0, 4.0, 2.0}, glm::quat{1.0f, 0.0f, 0.0f, 0.0f}, glm::vec3{0.0f, -5.0f, 0.0f});
     CHECK(body);
     for (int step = 0; step < 80; ++step)
         physics.step(1.0f / 120.0f);

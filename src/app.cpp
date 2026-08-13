@@ -606,14 +606,14 @@ void application::run() {
             // it; `static` keeps it alive for the rest of the process after first use, which is
             // fine here since it only backs this debug feature, never anything state/client own.
             if (ui_input.wz_key_pressed(GLFW_KEY_T) && state->has_physics()) {
-                static const std::unique_ptr<btCollisionShape> debug_projectile_shape = make_cylinder_shape(0.25f, 0.25f);
+                static const JPH::RefConst<JPH::Shape> debug_projectile_shape = make_cylinder_shape(0.25f, 0.25f);
                 const glm::vec3                                   forward =
                     glm::normalize(glm::vec3{client->camera.target - client->camera.position});
 
                 const handle_game_object projectile = state->object_registry.create();
                 game_object*              p_projectile = state->object_registry.get(projectile);
                 p_projectile->physics_body               = state->request_physics().create_rigid_body_world(
-                    debug_projectile_shape.get(), 1.0f, client->camera.position, glm::quat{1.0f, 0.0f, 0.0f, 0.0f}, forward * 8.0f);
+                    debug_projectile_shape.GetPtr(), 1.0f, client->camera.position, glm::quat{1.0f, 0.0f, 0.0f, 0.0f}, forward * 8.0f);
 
                 rendered_object_primary object;
                 object.simple_mesh.mesh           = state->debug_projectile_mesh;

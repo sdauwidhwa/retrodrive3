@@ -8,7 +8,7 @@
 
 // Simulation and persistence identify positions in a high-precision world frame. Rendering still
 // operates on floats, so each client converts positions relative to a nearby snapped presentation
-// origin. Bullet uses a separate physics-owned origin; a camera must never rebase shared
+// origin. Jolt uses a separate physics-owned origin; a camera must never rebase shared
 // simulation. Keeping presentation conversion in one value type avoids subtly different casts at
 // each render boundary.
 struct floating_origin {
@@ -16,7 +16,7 @@ struct floating_origin {
     double     cell_extent{1024.0};
 
     // Moves the origin only when focus crosses the midpoint between two origin cells. Returns
-    // true when presentation caches need rebuilding. Bullet has an independent simulation origin
+    // true when presentation caches need rebuilding. Jolt has an independent simulation origin
     // and is never rebased by this camera-owned value. Snapping avoids invalidating presentation
     // state for every tiny camera movement.
     auto update(glm::dvec3 focus) noexcept -> bool {

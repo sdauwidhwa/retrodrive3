@@ -229,7 +229,7 @@ public:
 
     // Mirrors sync_render_transforms but runs the other direction and *before* tick(): physics is
     // the authoritative source for a physics-driven object's pose, so its transform flows into
-    // local_transform (translation/rotation only — Bullet has no notion of scale, and hands back
+    // local_transform (translation/rotation only — Jolt has no notion of scale, and hands back
     // a vector+quaternion directly with no matrix decomposition needed), then tick() composes
     // that into object_to_anchor exactly like any other object. Physics bodies are local to one
     // simulation origin and therefore only drive roots; a body accidentally attached to a child
