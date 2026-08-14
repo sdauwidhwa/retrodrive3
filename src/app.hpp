@@ -1,6 +1,6 @@
 #pragma once
 
-#include "engine/core/thread_pool.hpp"
+#include "core/thread_pool.hpp"
 
 
 
@@ -54,7 +54,7 @@ public:
         if (logs.empty()) {
             // Unlike assets/shaders (search for an existing directory), this is a *write*
             // directory the engine creates for itself — one sensible default, no candidate
-            // search. First real consumer: engine/log and engine/perf's per-thread output files.
+            // search. First real consumer: log and perf's per-thread output files.
             logs.push_back(pwd / "logs");
         }
         {

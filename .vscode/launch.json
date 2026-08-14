@@ -8,7 +8,7 @@
             "program": "${workspaceFolder}/build/client",
             "args": [
                 "--path-assets", "${workspaceFolder}/assets",
-                "--path-shaders", "${workspaceFolder}/src/engine/graphics/shaders"
+                "--path-shaders", "${workspaceFolder}/src/graphics/shaders"
             ],
             "cwd": "${workspaceFolder}",
             "preLaunchTask": "build-client"

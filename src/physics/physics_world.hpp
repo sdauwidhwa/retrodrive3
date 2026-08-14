@@ -1,0 +1,684 @@
+#pragma once
+
+#include "core/handle_pool.hpp"
+
+// The Jolt headers don't include Jolt.h themselves; it must come before any other Jolt header.
+
+
+// One-time, process-lifetime Jolt setup (allocator hook, Factory, type registration). Every entry
+// point that can construct a Jolt object without going through physics_world::initialize() first
+// (the free shape-making functions below, and the static prepare_static_triangle_mesh_collision)
+// must call this before touching Jolt. Being an ordinary inline function (not inside an anonymous
+// namespace) is what makes its function-local static shared across every translation unit that
+// includes this header, rather than each TU racing to register Jolt a second time.
+inline auto ensure_jolt_initialized() -> void {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        JPH::RegisterDefaultAllocator();
+        JPH::Factory::sInstance = new JPH::Factory();
+        JPH::RegisterTypes();
+    });
+}
+
+// Only two object layers exist: everything that never moves under simulation (terrain colliders,
+// mass == 0 rigid bodies) and everything that does (mass > 0 rigid bodies). Each gets its own
+// broadphase tree so the many static terrain colliders never need revisiting by a moving-object
+// broadphase update — the standard Jolt setup, see JoltPhysics/HelloWorld/HelloWorld.cpp.
+namespace physics_layers {
+inline constexpr JPH::ObjectLayer non_moving = 0;
+inline constexpr JPH::ObjectLayer moving     = 1;
+} // namespace physics_layers
+
+namespace physics_broad_phase_layers {
+inline constexpr JPH::BroadPhaseLayer non_moving{0};
+inline constexpr JPH::BroadPhaseLayer moving{1};
+inline constexpr JPH::uint            count{2};
+} // namespace physics_broad_phase_layers
+
+class physics_broad_phase_layer_interface final : public JPH::BroadPhaseLayerInterface {
+public:
+    auto GetNumBroadPhaseLayers() const -> JPH::uint override {
+        return physics_broad_phase_layers::count;
+    }
+
+    auto GetBroadPhaseLayer(JPH::ObjectLayer layer) const -> JPH::BroadPhaseLayer override {
+        return layer == physics_layers::moving ? physics_broad_phase_layers::moving : physics_broad_phase_layers::non_moving;
+    }
+
+#if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
+    auto GetBroadPhaseLayerName(JPH::BroadPhaseLayer layer) const -> const char* override {
+        return layer == physics_broad_phase_layers::moving ? "moving" : "non_moving";
+    }
+#endif
+};
+
+// Non-moving only collides with moving (static-vs-static never needs testing); moving collides
+// with everything.
+class physics_object_vs_broad_phase_layer_filter final : public JPH::ObjectVsBroadPhaseLayerFilter {
+public:
+    auto ShouldCollide(JPH::ObjectLayer layer, JPH::BroadPhaseLayer broad_phase_layer) const -> bool override {
+        return layer == physics_layers::moving || broad_phase_layer == physics_broad_phase_layers::moving;
+    }
+};
+
+class physics_object_layer_pair_filter final : public JPH::ObjectLayerPairFilter {
+public:
+    auto ShouldCollide(JPH::ObjectLayer first, JPH::ObjectLayer second) const -> bool override {
+        return first == physics_layers::moving || second == physics_layers::moving;
+    }
+};
+
+struct tag_rigid_body {};
+using handle_rigid_body = compact_handle<tag_rigid_body>;
+
+struct tag_static_triangle_mesh_collision {};
+using handle_static_triangle_mesh_collision = compact_handle<tag_static_triangle_mesh_collision>;
+
+// Terrain meshes use chunk-local float vertices but an absolute double-precision placement. The
+// spans are consumed synchronously: physics_world copies both arrays before this call returns, so
+// meshing-job output can be released immediately afterwards.
+struct static_triangle_mesh_collision_desc {
+    std::span<const glm::vec3>     vertices;
+    std::span<const std::uint32_t> indices;
+    glm::dvec3                     world_position{0.0};
+    glm::quat                      rotation{1.0f, 0.0f, 0.0f, 0.0f};
+};
+
+class physics_world;
+
+// The expensive, world-independent half of a static terrain collider: building a Jolt mesh shape
+// from raw vertex/index data. Jolt's MeshShapeSettings::Create() copies and re-encodes the input
+// into the shape's own compact BVH storage, so (unlike the vertex/index arrays a Bullet BVH shape
+// used to keep pointers into) the resulting shape is entirely self-contained. It stays move-only
+// so a prepared collider is installed exactly once. Preparing one does not touch a
+// JPH::PhysicsSystem and may therefore run on a terrain worker thread; move it into physics_world
+// only for the short install/replacement phase on the physics thread.
+class prepared_static_triangle_mesh_collision {
+public:
+    prepared_static_triangle_mesh_collision()  = default;
+    ~prepared_static_triangle_mesh_collision() = default;
+
+    prepared_static_triangle_mesh_collision(const prepared_static_triangle_mesh_collision&) = delete;
+    auto operator=(const prepared_static_triangle_mesh_collision&)
+        -> prepared_static_triangle_mesh_collision&                                             = delete;
+    prepared_static_triangle_mesh_collision(prepared_static_triangle_mesh_collision&&) noexcept = default;
+    auto operator=(prepared_static_triangle_mesh_collision&&) noexcept
+        -> prepared_static_triangle_mesh_collision& = default;
+
+    explicit operator bool() const noexcept {
+        return static_cast<bool>(m_storage);
+    }
+
+private:
+    friend class physics_world;
+
+    struct storage {
+        glm::dvec3                world_position{0.0};
+        glm::quat                 rotation{1.0f, 0.0f, 0.0f, 0.0f};
+        JPH::RefConst<JPH::Shape> shape;
+    };
+
+    std::unique_ptr<storage> m_storage;
+};
+
+// Ref-counted like every Jolt shape: the returned handle keeps the shape alive on its own, and any
+// body created against it takes its own reference in turn, so (unlike Bullet's non-owning
+// btCollisionShape*) the caller does not need to outlive the bodies using it. Still normally kept
+// around and shared across many bodies (e.g. every spawned cylinder in the stress test shares one
+// shape) simply to avoid rebuilding it repeatedly.
+inline auto make_cylinder_shape(float radius, float half_length) -> JPH::RefConst<JPH::Shape> {
+    ensure_jolt_initialized();
+    return JPH::RefConst<JPH::Shape>(new JPH::CylinderShape(half_length, radius));
+}
+
+// plane_constant matches Bullet's btStaticPlaneShape convention (a point x is solid when
+// dot(normal, x) <= plane_constant, i.e. plane_constant is the plane's signed distance from the
+// origin along normal). Jolt's JPH::Plane instead stores the negated constant (solid when
+// dot(normal, x) + constant <= 0), hence the sign flip below.
+inline auto make_static_plane_shape(glm::vec3 normal, float plane_constant) -> JPH::RefConst<JPH::Shape> {
+    ensure_jolt_initialized();
+    return JPH::RefConst<JPH::Shape>(new JPH::PlaneShape(JPH::Plane(JPH::Vec3(normal.x, normal.y, normal.z), -plane_constant)));
+}
+
+// Thin wrapper around a Jolt JPH::PhysicsSystem. Jolt coordinates are deliberately local floats
+// (JPH_DOUBLE_PRECISION is off); m_world_origin supplies their absolute double-precision origin.
+// All mutation is synchronous and must happen on the physics thread, outside step(). Applies zero
+// gravity — there is no uniform or position-dependent gravity API; see docs/main.md's "Gravity and
+// Temperature" for the deferred design this would eventually implement.
+class physics_world {
+public:
+    struct rigid_body_transform {
+        glm::vec3 position{0.0f};
+        glm::quat rotation{1.0f, 0.0f, 0.0f, 0.0f};
+    };
+
+    struct rigid_body_world_transform {
+        glm::dvec3 position{0.0};
+        glm::quat  rotation{1.0f, 0.0f, 0.0f, 0.0f};
+    };
+
+    physics_world() = default;
+    ~physics_world() {
+        reset();
+    }
+
+    physics_world(const physics_world&)                    = delete;
+    auto operator=(const physics_world&) -> physics_world& = delete;
+    physics_world(physics_world&&)                         = delete;
+    auto operator=(physics_world&&) -> physics_world&      = delete;
+
+    // world_origin is the absolute coordinate represented by Jolt's local origin and defaults to
+    // zero. False rejects invalid input without disturbing an already-initialized world.
+    auto initialize(glm::dvec3 world_origin = glm::dvec3{0.0}) -> bool {
+        if (!wz_finite(world_origin))
+            return false;
+
+        reset();
+        ensure_jolt_initialized();
+        m_world_origin = world_origin;
+
+        // Bodies/pairs/contacts sized generously for terrain-collider churn plus a modest number
+        // of dynamic bodies; see JoltPhysics/HelloWorld/HelloWorld.cpp for the "real project"
+        // guidance these follow.
+        constexpr JPH::uint max_bodies              = 65536;
+        constexpr JPH::uint num_body_mutexes        = 0; // 0 selects Jolt's own default
+        constexpr JPH::uint max_body_pairs          = 65536;
+        constexpr JPH::uint max_contact_constraints = 10240;
+
+        m_temp_allocator = std::make_unique<JPH::TempAllocatorImpl>(10 * 1024 * 1024);
+        m_job_system     = std::make_unique<JPH::JobSystemThreadPool>(
+            JPH::cMaxPhysicsJobs,
+            JPH::cMaxPhysicsBarriers,
+            std::max<int>(1, static_cast<int>(std::thread::hardware_concurrency()) - 1));
+
+        m_broad_phase_layer_interface  = std::make_unique<physics_broad_phase_layer_interface>();
+        m_object_vs_broad_phase_filter = std::make_unique<physics_object_vs_broad_phase_layer_filter>();
+        m_object_layer_pair_filter     = std::make_unique<physics_object_layer_pair_filter>();
+
+        m_physics_system = std::make_unique<JPH::PhysicsSystem>();
+        m_physics_system->Init(
+            max_bodies,
+            num_body_mutexes,
+            max_body_pairs,
+            max_contact_constraints,
+            *m_broad_phase_layer_interface,
+            *m_object_vs_broad_phase_filter,
+            *m_object_layer_pair_filter);
+        m_physics_system->SetGravity(JPH::Vec3::sZero());
+        m_body_interface = &m_physics_system->GetBodyInterface();
+        return true;
+    }
+
+    auto world_origin() const noexcept -> const glm::dvec3& {
+        return m_world_origin;
+    }
+
+    auto world_to_local(const glm::dvec3& world_position) const -> glm::vec3 {
+        glm::vec3 local_position;
+        if (!try_world_to_local(world_position, local_position))
+            throw std::invalid_argument("world position is non-finite or not representable by Jolt");
+        return local_position;
+    }
+
+    auto local_to_world(const glm::vec3& local_position) const -> glm::dvec3 {
+        if (!wz_finite(local_position))
+            throw std::invalid_argument("local Jolt position is non-finite");
+        const glm::dvec3 world_position = m_world_origin + glm::dvec3{local_position};
+        if (!wz_finite(world_position))
+            throw std::overflow_error("local-to-world position conversion overflowed");
+        return world_position;
+    }
+
+    // Uniformly translates every Jolt body so its absolute world position remains unchanged.
+    // Velocities and constraint-local frames are unchanged.
+    auto rebase_world_origin(const glm::dvec3& new_world_origin) -> bool {
+        if (!wz_finite(new_world_origin))
+            return false;
+        if (new_world_origin == m_world_origin)
+            return true;
+        if (!m_physics_system) {
+            m_world_origin = new_world_origin;
+            return true;
+        }
+
+        const glm::dvec3 precise_local_shift = m_world_origin - new_world_origin;
+        if (!wz_representable(precise_local_shift))
+            return false;
+
+        JPH::BodyIDVector body_ids;
+        m_physics_system->GetBodies(body_ids);
+
+        // Validate the complete operation before moving any object, keeping rejection atomic. An
+        // individually representable shift can still overflow an already-large local transform or
+        // AABB when the two are added.
+        for (const JPH::BodyID& id : body_ids) {
+            JPH::RVec3 position;
+            JPH::Quat  rotation;
+            m_body_interface->GetPositionAndRotation(id, position, rotation);
+            const JPH::AABox bounds = m_body_interface->GetShape(id)->GetWorldSpaceBounds(
+                JPH::Mat44::sRotationTranslation(rotation, position),
+                JPH::Vec3::sOne());
+            if (!wz_representable(to_double(position) + precise_local_shift) ||
+                !wz_representable(to_double(bounds.mMin) + precise_local_shift) ||
+                !wz_representable(to_double(bounds.mMax) + precise_local_shift))
+                return false;
+        }
+
+        const JPH::Vec3 local_shift = to_jolt(precise_local_shift);
+        for (const JPH::BodyID& id : body_ids) {
+            JPH::RVec3 position;
+            JPH::Quat  rotation;
+            m_body_interface->GetPositionAndRotation(id, position, rotation);
+            m_body_interface->SetPositionAndRotation(id, position + local_shift, rotation, JPH::EActivation::DontActivate);
+        }
+
+        m_world_origin = new_world_origin;
+        return true;
+    }
+
+    // The caller (gameplay_tick's fixed-timestep accumulator, see app.cpp) passes one gameplay
+    // tick. Supplying dt as the delta time with a single collision step guarantees exactly one
+    // simulation step of that size rather than accidentally falling back to some other rate.
+    auto step(float dt) -> void {
+        if (!m_physics_system || !std::isfinite(dt) || dt <= 0.0f)
+            return;
+        m_physics_system->Update(dt, 1, m_temp_allocator.get(), m_job_system.get());
+    }
+
+    // shape is non-owning to store beyond this call (see make_*_shape above: Jolt shapes are
+    // ref-counted and the created body takes its own reference). mass == 0 creates a static body
+    // (infinite mass, never moved by the simulation). linear_velocity seeds the body's initial
+    // velocity (e.g. a thrown/launched object) — plain kinematics, unrelated to the gravity API
+    // removed above.
+    auto create_rigid_body(const JPH::Shape* shape,
+                           float             mass,
+                           const glm::vec3&  position,
+                           const glm::quat&  rotation,
+                           const glm::vec3&  linear_velocity = glm::vec3{0.0f}) -> handle_rigid_body {
+        if (!m_physics_system || !shape || !std::isfinite(mass) || mass < 0.0f || !wz_finite(position) || !wz_valid_rotation(rotation) ||
+            !wz_finite(linear_velocity))
+            return {};
+        if (!wz_finite(local_to_world_unchecked(position)))
+            return {};
+
+        // JPH::Quat is (x,y,z,w); glm::quat is (w,x,y,z) — easy to transpose by accident.
+        const glm::quat normalized_rotation = normalize_rotation(rotation);
+        const JPH::Vec3 jolt_position{position.x, position.y, position.z};
+        const JPH::Quat jolt_rotation{normalized_rotation.x, normalized_rotation.y, normalized_rotation.z, normalized_rotation.w};
+
+        const JPH::AABox bounds =
+            shape->GetWorldSpaceBounds(JPH::Mat44::sRotationTranslation(jolt_rotation, jolt_position), JPH::Vec3::sOne());
+        if (!wz_finite(bounds.mMin) || !wz_finite(bounds.mMax))
+            return {};
+
+        const bool                wz_dynamic = mass > 0.0f;
+        JPH::BodyCreationSettings settings(
+            shape,
+            jolt_position,
+            jolt_rotation,
+            wz_dynamic ? JPH::EMotionType::Dynamic : JPH::EMotionType::Static,
+            wz_dynamic ? physics_layers::moving : physics_layers::non_moving);
+        if (wz_dynamic) {
+            settings.mOverrideMassProperties       = JPH::EOverrideMassProperties::CalculateInertia;
+            settings.mMassPropertiesOverride.mMass = mass;
+        }
+        settings.mLinearVelocity = JPH::Vec3(linear_velocity.x, linear_velocity.y, linear_velocity.z);
+
+        JPH::Body* body = m_body_interface->CreateBody(settings);
+        if (!body)
+            return {};
+
+        const handle_rigid_body handle = m_bodies.create({.id = body->GetID(), .dynamic = wz_dynamic});
+        m_body_interface->AddBody(body->GetID(), wz_dynamic ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
+        return handle;
+    }
+
+    auto create_rigid_body_world(const JPH::Shape* shape,
+                                 float             mass,
+                                 const glm::dvec3& world_position,
+                                 const glm::quat&  rotation,
+                                 const glm::vec3&  linear_velocity = glm::vec3{0.0f}) -> handle_rigid_body {
+        glm::vec3 local_position;
+        if (!try_world_to_local(world_position, local_position))
+            return {};
+        return create_rigid_body(shape, mass, local_position, rotation, linear_velocity);
+    }
+
+    // Immediate, unlike render_scene::destroy() — a physics body has no in-flight-GPU-style hazard
+    // requiring a deferred flush here.
+    auto destroy(handle_rigid_body handle) noexcept -> void {
+        if (rigid_body_entry* entry = m_bodies.get(handle); entry && m_body_interface) {
+            m_body_interface->RemoveBody(entry->id);
+            m_body_interface->DestroyBody(entry->id);
+        }
+        m_bodies.destroy(handle);
+    }
+
+    // Read-only activation state for regression tests and gameplay diagnostics. A dead/static
+    // handle reports false.
+    auto wz_active(handle_rigid_body handle) const noexcept -> bool {
+        const rigid_body_entry* entry = m_bodies.get(handle);
+        return entry && entry->dynamic && m_body_interface && m_body_interface->IsActive(entry->id);
+    }
+
+    // Copies and validates the source arrays, then builds the expensive Jolt mesh shape without
+    // touching this or any other physics system. This function is safe to run on a terrain worker
+    // provided each worker owns its input spans for the duration of the call.
+    static auto prepare_static_triangle_mesh_collision(const static_triangle_mesh_collision_desc& desc)
+        -> prepared_static_triangle_mesh_collision {
+        prepared_static_triangle_mesh_collision result;
+        if (desc.vertices.empty() || desc.indices.empty() || desc.indices.size() % 3 != 0 ||
+            !wz_finite(desc.world_position) || !wz_valid_rotation(desc.rotation))
+            return result;
+        // Jolt's indexed triangles reference vertices with a 32-bit index.
+        if (desc.vertices.size() > static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max()))
+            return result;
+        for (std::uint32_t index : desc.indices) {
+            if (index >= desc.vertices.size())
+                return result;
+        }
+
+        glm::dvec3 bounds_min{desc.vertices.front()};
+        glm::dvec3 bounds_max{desc.vertices.front()};
+        for (const glm::vec3& vertex : desc.vertices) {
+            if (!wz_finite(vertex))
+                return result;
+            const glm::dvec3 precise_vertex{vertex};
+            bounds_min = glm::min(bounds_min, precise_vertex);
+            bounds_max = glm::max(bounds_max, precise_vertex);
+        }
+        if (!wz_representable(bounds_min) || !wz_representable(bounds_max) || !wz_representable(bounds_max - bounds_min))
+            return result;
+
+        ensure_jolt_initialized();
+
+        JPH::VertexList jolt_vertices;
+        jolt_vertices.reserve(desc.vertices.size());
+        for (const glm::vec3& vertex : desc.vertices)
+            jolt_vertices.emplace_back(vertex.x, vertex.y, vertex.z);
+
+        JPH::IndexedTriangleList jolt_triangles;
+        jolt_triangles.reserve(desc.indices.size() / 3);
+        for (std::size_t index = 0; index < desc.indices.size(); index += 3)
+            jolt_triangles.emplace_back(desc.indices[index], desc.indices[index + 1], desc.indices[index + 2]);
+
+        JPH::MeshShapeSettings          mesh_settings(std::move(jolt_vertices), std::move(jolt_triangles));
+        JPH::ShapeSettings::ShapeResult mesh_result = mesh_settings.Create();
+        if (mesh_result.HasError())
+            return result;
+
+        auto storage            = std::make_unique<prepared_static_triangle_mesh_collision::storage>();
+        storage->world_position = desc.world_position;
+        storage->rotation       = normalize_rotation(desc.rotation);
+        storage->shape          = mesh_result.Get();
+        result.m_storage        = std::move(storage);
+        return result;
+    }
+
+    // Physics-thread install of an already-prepared collider. Ownership is consumed even when its
+    // absolute placement is not representable relative to the current Jolt origin.
+    auto create_static_triangle_mesh_collision(prepared_static_triangle_mesh_collision prepared)
+        -> handle_static_triangle_mesh_collision {
+        if (!m_physics_system)
+            return {};
+        auto resource = install_static_triangle_mesh_collision(std::move(prepared));
+        if (!resource)
+            return {};
+
+        const JPH::AABox                            affected_bounds = m_body_interface->GetShape(resource->id)->GetWorldSpaceBounds(m_body_interface->GetWorldTransform(resource->id), JPH::Vec3::sOne());
+        const handle_static_triangle_mesh_collision handle =
+            m_static_triangle_mesh_collisions.create({.resource = std::move(resource)});
+        m_body_interface->AddBody(m_static_triangle_mesh_collisions.get(handle)->resource->id, JPH::EActivation::DontActivate);
+        wake_dynamic_bodies_overlapping(affected_bounds);
+        return handle;
+    }
+
+    // Convenience path for callers that do not need off-thread preparation.
+    auto create_static_triangle_mesh_collision(const static_triangle_mesh_collision_desc& desc)
+        -> handle_static_triangle_mesh_collision {
+        return create_static_triangle_mesh_collision(prepare_static_triangle_mesh_collision(desc));
+    }
+
+    // Physics-thread replacement consumes a prepared shape. Failure leaves the old collider and
+    // stable handle intact; success wakes bodies overlapping either the retired or new AABB.
+    auto replace_static_triangle_mesh_collision(handle_static_triangle_mesh_collision   handle,
+                                                prepared_static_triangle_mesh_collision prepared) -> bool {
+        static_triangle_mesh_collision_entry* entry = m_static_triangle_mesh_collisions.get(handle);
+        if (!entry || !m_physics_system)
+            return false;
+        auto replacement = install_static_triangle_mesh_collision(std::move(prepared));
+        if (!replacement)
+            return false;
+
+        const JPH::AABox retired_bounds     = m_body_interface->GetShape(entry->resource->id)->GetWorldSpaceBounds(m_body_interface->GetWorldTransform(entry->resource->id), JPH::Vec3::sOne());
+        const JPH::AABox replacement_bounds = m_body_interface->GetShape(replacement->id)->GetWorldSpaceBounds(m_body_interface->GetWorldTransform(replacement->id), JPH::Vec3::sOne());
+
+        auto retired = std::move(entry->resource);
+        m_body_interface->AddBody(replacement->id, JPH::EActivation::DontActivate);
+        m_body_interface->RemoveBody(retired->id);
+        m_body_interface->DestroyBody(retired->id);
+        entry->resource = std::move(replacement);
+        wake_dynamic_bodies_overlapping(retired_bounds);
+        wake_dynamic_bodies_overlapping(replacement_bounds);
+        // retired's ref-counted shape is released here, after Jolt has dropped every reference to
+        // its body.
+        return true;
+    }
+
+    // Convenience replacement preserves the old API while doing preparation synchronously.
+    auto replace_static_triangle_mesh_collision(handle_static_triangle_mesh_collision      handle,
+                                                const static_triangle_mesh_collision_desc& desc) -> bool {
+        if (!m_static_triangle_mesh_collisions.get(handle) || !m_physics_system)
+            return false;
+        return replace_static_triangle_mesh_collision(handle, prepare_static_triangle_mesh_collision(desc));
+    }
+
+    auto destroy(handle_static_triangle_mesh_collision handle) noexcept -> void {
+        if (static_triangle_mesh_collision_entry* entry = m_static_triangle_mesh_collisions.get(handle); entry && m_body_interface) {
+            const JPH::AABox affected_bounds = m_body_interface->GetShape(entry->resource->id)->GetWorldSpaceBounds(m_body_interface->GetWorldTransform(entry->resource->id), JPH::Vec3::sOne());
+            m_body_interface->RemoveBody(entry->resource->id);
+            m_body_interface->DestroyBody(entry->resource->id);
+            wake_dynamic_bodies_overlapping(affected_bounds);
+        }
+        m_static_triangle_mesh_collisions.destroy(handle);
+    }
+
+    // Returns a default (origin, identity) transform for a dead handle, matching this codebase's
+    // existing silent-no-op convention for dead handles elsewhere (object_pool::get, etc.).
+    auto get_transform(handle_rigid_body handle) const noexcept -> rigid_body_transform {
+        const rigid_body_entry* entry = m_bodies.get(handle);
+        if (!entry || !m_body_interface)
+            return {};
+
+        JPH::RVec3 position;
+        JPH::Quat  rotation;
+        m_body_interface->GetPositionAndRotation(entry->id, position, rotation);
+        return {
+            .position = glm::vec3{position.GetX(), position.GetY(), position.GetZ()},
+            .rotation = glm::quat{rotation.GetW(), rotation.GetX(), rotation.GetY(), rotation.GetZ()},
+        };
+    }
+
+    auto get_world_transform(handle_rigid_body handle) const noexcept -> rigid_body_world_transform {
+        const rigid_body_entry* entry = m_bodies.get(handle);
+        if (!entry || !m_body_interface)
+            return {};
+
+        JPH::RVec3 position;
+        JPH::Quat  rotation;
+        m_body_interface->GetPositionAndRotation(entry->id, position, rotation);
+        return {
+            .position = local_to_world_unchecked(glm::vec3{position.GetX(), position.GetY(), position.GetZ()}
+              ),
+            .rotation = glm::quat{rotation.GetW(), rotation.GetX(), rotation.GetY(), rotation.GetZ()},
+        };
+    }
+
+    auto reset() noexcept -> void {
+        if (m_body_interface) {
+            for (rigid_body_entry& entry : m_bodies.items()) {
+                m_body_interface->RemoveBody(entry.id);
+                m_body_interface->DestroyBody(entry.id);
+            }
+            for (static_triangle_mesh_collision_entry& entry : m_static_triangle_mesh_collisions.items()) {
+                if (entry.resource) {
+                    m_body_interface->RemoveBody(entry.resource->id);
+                    m_body_interface->DestroyBody(entry.resource->id);
+                }
+            }
+        }
+        m_bodies.clear();
+        m_static_triangle_mesh_collisions.clear();
+        m_body_interface = nullptr;
+        m_physics_system.reset();
+        m_object_layer_pair_filter.reset();
+        m_object_vs_broad_phase_filter.reset();
+        m_broad_phase_layer_interface.reset();
+        m_job_system.reset();
+        m_temp_allocator.reset();
+        m_world_origin = glm::dvec3{0.0};
+    }
+
+private:
+    struct rigid_body_entry {
+        JPH::BodyID id;
+        bool        dynamic{false};
+    };
+
+    struct static_triangle_mesh_collision_resource {
+        // prepared keeps the ref-counted shape (and, through it, its Jolt-owned BVH storage)
+        // alive for as long as this resource exists.
+        prepared_static_triangle_mesh_collision prepared;
+        JPH::BodyID                             id;
+    };
+
+    struct static_triangle_mesh_collision_entry {
+        std::unique_ptr<static_triangle_mesh_collision_resource> resource;
+    };
+
+    static auto to_jolt(const glm::dvec3& value) noexcept -> JPH::Vec3 {
+        return JPH::Vec3{static_cast<float>(value.x), static_cast<float>(value.y), static_cast<float>(value.z)};
+    }
+
+    static auto to_double(const JPH::Vec3& value) noexcept -> glm::dvec3 {
+        return glm::dvec3{static_cast<double>(value.GetX()), static_cast<double>(value.GetY()), static_cast<double>(value.GetZ())};
+    }
+
+    static auto wz_finite(const glm::vec3& value) noexcept -> bool {
+        return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+    }
+
+    static auto wz_finite(const glm::dvec3& value) noexcept -> bool {
+        return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+    }
+
+    static auto wz_finite(const glm::quat& value) noexcept -> bool {
+        return std::isfinite(value.w) && std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+    }
+
+    static auto wz_finite(const JPH::Vec3& value) noexcept -> bool {
+        return std::isfinite(value.GetX()) && std::isfinite(value.GetY()) && std::isfinite(value.GetZ());
+    }
+
+    // Jolt is built without JPH_DOUBLE_PRECISION here, so its Real is float — the same bound
+    // btScalar used to enforce for Bullet.
+    static auto wz_representable(double value) noexcept -> bool {
+        constexpr double limit = static_cast<double>(std::numeric_limits<float>::max());
+        return std::isfinite(value) && value >= -limit && value <= limit;
+    }
+
+    static auto wz_representable(const glm::dvec3& value) noexcept -> bool {
+        return wz_representable(value.x) && wz_representable(value.y) && wz_representable(value.z);
+    }
+
+    static auto wz_valid_rotation(const glm::quat& rotation) noexcept -> bool {
+        if (!wz_finite(rotation))
+            return false;
+        const double length_squared = static_cast<double>(rotation.w) * rotation.w + static_cast<double>(rotation.x) * rotation.x +
+                                      static_cast<double>(rotation.y) * rotation.y + static_cast<double>(rotation.z) * rotation.z;
+        return std::isfinite(length_squared) && length_squared > static_cast<double>(std::numeric_limits<float>::epsilon());
+    }
+
+    static auto normalize_rotation(const glm::quat& rotation) noexcept -> glm::quat {
+        const double length_squared = static_cast<double>(rotation.w) * rotation.w + static_cast<double>(rotation.x) * rotation.x +
+                                      static_cast<double>(rotation.y) * rotation.y + static_cast<double>(rotation.z) * rotation.z;
+        const float  inverse_length = static_cast<float>(1.0 / std::sqrt(length_squared));
+        return glm::quat{
+            rotation.w * inverse_length,
+            rotation.x * inverse_length,
+            rotation.y * inverse_length,
+            rotation.z * inverse_length,
+        };
+    }
+
+    auto try_world_to_local(const glm::dvec3& world_position, glm::vec3& out_local_position) const noexcept -> bool {
+        if (!wz_finite(world_position) || !wz_finite(m_world_origin))
+            return false;
+        const glm::dvec3 precise_local = world_position - m_world_origin;
+        if (!wz_representable(precise_local))
+            return false;
+        out_local_position = glm::vec3{precise_local};
+        return wz_finite(out_local_position);
+    }
+
+    auto local_to_world_unchecked(const glm::vec3& local_position) const noexcept -> glm::dvec3 {
+        return m_world_origin + glm::dvec3{local_position};
+    }
+
+    // Restricted to the moving layer: only dynamic bodies can be asleep/need waking, matching
+    // wz_active's own dynamic-only definition of "active".
+    auto wake_dynamic_bodies_overlapping(const JPH::AABox& affected_bounds) noexcept -> void {
+        if (!m_body_interface)
+            return;
+        m_body_interface->ActivateBodiesInAABox(
+            affected_bounds,
+            JPH::SpecifiedBroadPhaseLayerFilter{physics_broad_phase_layers::moving},
+            JPH::SpecifiedObjectLayerFilter{physics_layers::moving});
+    }
+
+    auto install_static_triangle_mesh_collision(prepared_static_triangle_mesh_collision prepared)
+        -> std::unique_ptr<static_triangle_mesh_collision_resource> {
+        if (!prepared.m_storage || !prepared.m_storage->shape || !m_physics_system)
+            return {};
+
+        glm::vec3 local_position;
+        if (!try_world_to_local(prepared.m_storage->world_position, local_position))
+            return {};
+        const glm::quat& rotation = prepared.m_storage->rotation;
+        const JPH::Vec3  jolt_position{local_position.x, local_position.y, local_position.z};
+        const JPH::Quat  jolt_rotation{rotation.x, rotation.y, rotation.z, rotation.w};
+
+        const JPH::AABox bounds = prepared.m_storage->shape->GetWorldSpaceBounds(
+            JPH::Mat44::sRotationTranslation(jolt_rotation, jolt_position),
+            JPH::Vec3::sOne());
+        if (!wz_finite(bounds.mMin) || !wz_finite(bounds.mMax))
+            return {};
+
+        JPH::BodyCreationSettings settings(
+            prepared.m_storage->shape.GetPtr(),
+            jolt_position,
+            jolt_rotation,
+            JPH::EMotionType::Static,
+            physics_layers::non_moving);
+        JPH::Body* body = m_body_interface->CreateBody(settings);
+        if (!body)
+            return {};
+
+        auto resource      = std::make_unique<static_triangle_mesh_collision_resource>();
+        resource->prepared = std::move(prepared);
+        resource->id       = body->GetID();
+        return resource;
+    }
+
+    std::unique_ptr<JPH::TempAllocatorImpl>                     m_temp_allocator;
+    std::unique_ptr<JPH::JobSystemThreadPool>                   m_job_system;
+    std::unique_ptr<physics_broad_phase_layer_interface>        m_broad_phase_layer_interface;
+    std::unique_ptr<physics_object_vs_broad_phase_layer_filter> m_object_vs_broad_phase_filter;
+    std::unique_ptr<physics_object_layer_pair_filter>           m_object_layer_pair_filter;
+    std::unique_ptr<JPH::PhysicsSystem>                         m_physics_system;
+    JPH::BodyInterface*                                         m_body_interface{nullptr};
+    object_pool<rigid_body_entry, handle_rigid_body>            m_bodies;
+    object_pool<static_triangle_mesh_collision_entry, handle_static_triangle_mesh_collision>
+               m_static_triangle_mesh_collisions;
+    glm::dvec3 m_world_origin{0.0};
+};

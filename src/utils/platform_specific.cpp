@@ -1,5 +1,5 @@
 #include "platform_specific.hpp"
-#include "engine/exception.hpp"
+#include "exception.hpp"
 
 auto executable_directory() -> std::filesystem::path {
 #ifdef _WIN32

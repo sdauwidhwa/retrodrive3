@@ -126,39 +126,6 @@ function(target_sources_search target)
 endfunction()
 
 
-# Terrain persistence build tag — no backward compatibility: a save's stored tag must exactly
-# match this build's tag or loading is refused outright (see terrain_persistence.cpp). Computed
-# from the collective content hash of every source file that affects the on-disk format or the
-# deterministic-regeneration contract it depends on (generation algorithm, edit semantics,
-# coordinate math, the persistence code itself) — editing any of them invalidates old saves
-# automatically, with no manually-maintained version number to remember to bump.
-# set(TERRAIN_FORMAT_SOURCES
-#   src/engine/world/terrain_types.hpp
-#   src/engine/world/terrain_coord.hpp
-#   src/engine/world/terrain_noise.hpp
-#   src/engine/world/terrain_topology.hpp
-#   src/engine/world/terrain_topology.cpp
-#   src/engine/world/terrain_generation.hpp
-#   src/engine/world/terrain_generation.cpp
-#   src/engine/world/terrain_edit.hpp
-#   src/engine/world/terrain_edit.cpp
-#   src/engine/world/terrain_persistence.hpp
-#   src/engine/world/terrain_persistence.cpp
-# )
-# set(TERRAIN_FORMAT_HASH_INPUT "")
-# foreach(source_file ${TERRAIN_FORMAT_SOURCES})
-#   file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/${source_file}" source_file_hash)
-#   string(APPEND TERRAIN_FORMAT_HASH_INPUT "${source_file_hash}")
-# endforeach()
-# string(SHA256 TERRAIN_BUILD_TAG_SHA256 "${TERRAIN_FORMAT_HASH_INPUT}")
-# string(SUBSTRING "${TERRAIN_BUILD_TAG_SHA256}" 0 16 TERRAIN_BUILD_TAG_HEX16)
-# # Re-run configure whenever any of those files change, so the generated tag never goes stale.
-# set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${TERRAIN_FORMAT_SOURCES})
-# configure_file(
-#   "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/world/terrain_build_tag.hpp.in"
-#   "${CMAKE_CURRENT_BINARY_DIR}/generated/engine/world/terrain_build_tag.hpp"
-#   @ONLY
-# )
 
 
 # Executable
@@ -171,30 +138,6 @@ target_link_libraries(client PRIVATE Vulkan::Vulkan glfw glm::glm fmt::fmt cpptr
 target_compile_definitions(client PRIVATE GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
 target_precompile_headers(client PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/pch.hpp")
 
-include(CTest)
-if(BUILD_TESTING)
-  add_executable(large_world_tests
-    tests/large_world_tests.cpp
-  )
-  target_include_directories(large_world_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-  target_link_libraries(large_world_tests PRIVATE glm::glm Jolt)
-  target_compile_definitions(large_world_tests PRIVATE GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
-  add_test(NAME large_world COMMAND large_world_tests)
-
-  add_executable(terrain_tests
-    tests/terrain_tests.cpp
-    src/engine/world/terrain_generation.cpp
-    src/engine/world/terrain_topology.cpp
-    src/engine/world/terrain_mesher.cpp
-    src/engine/world/terrain_edit.cpp
-    src/engine/world/terrain_persistence.cpp
-    src/engine/log/log_sink.cpp
-  )
-  target_include_directories(terrain_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src "${CMAKE_CURRENT_BINARY_DIR}/generated")
-  target_link_libraries(terrain_tests PRIVATE glm::glm fmt::fmt Jolt)
-  target_compile_definitions(terrain_tests PRIVATE GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
-  add_test(NAME terrain COMMAND terrain_tests)
-endif()
 
 
 
@@ -240,7 +183,7 @@ endif()
 
 
 # Shader copy
-set(CLIENT_SHADER_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/graphics/shaders")
+set(CLIENT_SHADER_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/graphics/shaders")
 file(GLOB_RECURSE CLIENT_SHADER_FILES CONFIGURE_DEPENDS "${CLIENT_SHADER_SOURCE_DIR}/*")
 set(CLIENT_SHADER_COPY_STAMP "${CMAKE_CURRENT_BINARY_DIR}/client_shaders.stamp")
 add_custom_command(

@@ -58,7 +58,7 @@ the menu's Load Game button afterward.
 of the source files that define the save format and the deterministic-regeneration contract it
 depends on (generation algorithm, edit-record semantics, coordinate math, the persistence code
 itself), computed by CMake at configure time from their combined content
-(`engine/world/terrain_build_tag.hpp`, generated, not checked in). Loading a save whose stored tag
+(`world/terrain_build_tag.hpp`, generated, not checked in). Loading a save whose stored tag
 doesn't match the current build's tag exactly is refused outright — there is no version negotiation
 and no migration path. Editing any of those source files silently invalidates every existing save;
 there is no version number to remember to bump.
@@ -92,14 +92,14 @@ transition. Multiplayer logs "not implemented yet" and stays on the menu. Quit c
 `rendered_window::request_close()`.
 
 ### In game
-`app_mode::in_game` — the fixed-timestep loop (`gameplay_tick`/`render_tick`, see `engine/gameplay/game_state.hpp`) reached either by choosing New Game/Load Game from the menu, or directly via `--load-game`.
+`app_mode::in_game` — the fixed-timestep loop (`gameplay_tick`/`render_tick`, see `gameplay/game_state.hpp`) reached either by choosing New Game/Load Game from the menu, or directly via `--load-game`.
 
 ### Headless
 Not implemented yet. `--multiplayer-join`/`--headless-server` are recognized by the CLI parser (so they don't error as unknown options) — both log "not implemented yet" and exit before any window/renderer is created. Real networking is future work.
 
 ## Multiplayer
 
-**Principle, not a protocol design.** `game_state` (`engine/gameplay/game_state.hpp`) owns simulated
+**Principle, not a protocol design.** `game_state` (`gameplay/game_state.hpp`) owns simulated
 state but no live renderer, window, UI, filesystem path, or transport/session object. It should
 remain free of networking transport types as those are introduced. `gameplay_tick(state,
 fixed_dt)` is the fixed-cadence simulation entry point; client-local camera state and `render_tick`
@@ -311,7 +311,7 @@ A character is a `game_object` like any other, so standing on a moving ship and 
 
 ### Ships
 
-A ship/station's **structural connectivity** is a general graph (parts as nodes, joints as edges) that explicitly allows cycles — e.g. a ring station where segment N connects back to segment 0. This cannot be `game_object_registry`'s transform tree directly: that tree is single-parent and its `set_parent()` actively rejects cycles (by design, for unrelated reasons — see `engine/scene/game_object.hpp`). The two stay separate:
+A ship/station's **structural connectivity** is a general graph (parts as nodes, joints as edges) that explicitly allows cycles — e.g. a ring station where segment N connects back to segment 0. This cannot be `game_object_registry`'s transform tree directly: that tree is single-parent and its `set_parent()` actively rejects cycles (by design, for unrelated reasons — see `scene/game_object.hpp`). The two stay separate:
 
 - Each part is still one `game_object` (transform/render) + one rigid body (physics), the existing per-object pattern.
 - A new `ship_structure` graph tracks the real (possibly cyclic) connectivity, independent of any tree.
