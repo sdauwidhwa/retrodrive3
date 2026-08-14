@@ -1,58 +1,132 @@
 #include "core/thread_pool.hpp"
 
+#include <algorithm>
+#include <stdexcept>
 
-thread_pool::thread_pool(std::size_t worker_count) {
+namespace {
+thread_local thread_pool*  t_thread_pool{nullptr};
+thread_local std::size_t   t_worker_index{0};
+
+auto priority_count(std::int32_t min_priority, std::int32_t max_priority) -> std::size_t {
+    if (min_priority > max_priority)
+        throw std::invalid_argument("thread_pool minimum priority exceeds maximum priority");
+    return static_cast<std::size_t>(static_cast<std::int64_t>(max_priority) - min_priority + 1);
+}
+} // namespace
+
+auto thread_pool::pop_task(std::size_t worker_index) -> std::function<void()> {
+    const auto highest_ready = *m_ready_sources.rbegin();
+    auto&      local         = m_queue_sets[worker_index];
+
+    std::size_t source_index = highest_ready.second;
+    if (!local.active_priorities.empty() && local.active_priorities.front() == highest_ready.first)
+        source_index = worker_index;
+
+    auto&             source         = m_queue_sets[source_index];
+    const std::size_t priority_index = source.active_priorities.front();
+    auto&             queue          = source.queues[priority_index];
+
+    std::function<void()> task;
+    if (source_index == worker_index) {
+        task = std::move(queue.back());
+        queue.pop_back();
+    } else {
+        task = std::move(queue.front());
+        queue.pop_front();
+    }
+    --source.task_count;
+
+    if (queue.empty()) {
+        m_ready_sources.erase({priority_index, source_index});
+        std::pop_heap(source.active_priorities.begin(), source.active_priorities.end());
+        source.active_priorities.pop_back();
+        if (!source.active_priorities.empty())
+            m_ready_sources.emplace(source.active_priorities.front(), source_index);
+    }
+    return task;
+}
+
+auto thread_pool::worker_loop(std::stop_token stop_token, std::size_t worker_index) -> void {
+    t_thread_pool  = this;
+    t_worker_index = worker_index;
+
+    while (true) {
+        std::function<void()> task;
+        {
+            std::unique_lock lock(m_mutex);
+            m_cv.wait(lock, stop_token, [this] { return !m_ready_sources.empty(); });
+            if (stop_token.stop_requested()) {
+                t_thread_pool = nullptr;
+                return;
+            }
+            task = pop_task(worker_index);
+        }
+        task();
+    }
+}
+
+
+thread_pool::thread_pool(std::size_t worker_count, std::int32_t min_priority, std::int32_t max_priority)
+    : m_min_priority(min_priority),
+      m_max_priority(max_priority),
+      m_external_source(worker_count) {
+    const std::size_t priorities = priority_count(min_priority, max_priority);
+    m_queue_sets.reserve(worker_count + 1);
+    for (std::size_t i = 0; i <= worker_count; ++i)
+        m_queue_sets.emplace_back(priorities);
+
     m_workers.reserve(worker_count);
     for (std::size_t i = 0; i < worker_count; ++i)
-        m_workers.emplace_back([this](std::stop_token stop_token) { worker_loop(stop_token); });
+        m_workers.emplace_back([this, i](std::stop_token stop_token) { worker_loop(stop_token, i); });
 }
 
 thread_pool::thread_pool()
-    : thread_pool(std::max<std::size_t>(1, std::thread::hardware_concurrency())) {}
+    : thread_pool(std::max<std::size_t>(1, std::thread::hardware_concurrency()), 0, 0) {}
 
 thread_pool::~thread_pool() {
     shutdown();
 }
 
 auto thread_pool::shutdown() -> void {
-    // Request stop on every worker, then wake all waits. Each wait observes its worker's own
-    // jthread-assigned stop_token, so every worker receives the request rather than only one.
+    // discards jobs yet not started
     for (std::jthread& worker : m_workers)
         worker.request_stop();
     m_cv.notify_all();
-    // Explicit join (rather than just letting a later ~jthread do it): callers of shutdown() need
-    // every worker actually finished — not merely notified — before this returns (see this
-    // function's own doc comment on why that matters when a thread_pool outlives its callers).
-    // joinable() guards the case shutdown() runs twice (once explicitly, once from ~thread_pool).
     for (std::jthread& worker : m_workers) {
         if (worker.joinable())
             worker.join();
     }
 }
 
-auto thread_pool::submit(std::function<void()> task) -> void {
-    std::lock_guard lock(m_mutex);
-    m_queue.push_back(std::move(task));
-    m_cv.notify_one();
-}
+auto thread_pool::submit(std::function<void()> task, std::int32_t priority) -> void {
+    bool notify_worker{true};
+    {
+        std::lock_guard lock(m_mutex);
+        if (priority < m_min_priority || priority > m_max_priority)
+            throw std::out_of_range("thread_pool task priority is outside the configured range");
 
-auto thread_pool::worker_loop(std::stop_token stop_token) -> void {
-    while (true) {
-        std::function<void()> task;
-        {
-            std::unique_lock lock(m_mutex);
-            m_cv.wait(lock, stop_token, [this] { return !m_queue.empty(); });
-            // wait(lock, stoken, pred) does one final `return pred()` once stop is requested. Without
-            // this explicit re-check, a worker would keep picking up queued tasks for as long as the
-            // queue stays non-empty, fully draining a potentially large backlog before it actually
-            // stops. shutdown() needs a bounded wait (whatever's *already executing* finishing,
-            // which can't be preempted — not "however long the entire remaining queue takes"), so
-            // once stop is requested, abandon anything not yet started rather than draining it.
-            if (stop_token.stop_requested())
-                return;
-            task = std::move(m_queue.front());
-            m_queue.pop_front();
+        const std::size_t priority_index = static_cast<std::size_t>(static_cast<std::int64_t>(priority) - m_min_priority);
+        const std::size_t source_index   = t_thread_pool == this ? t_worker_index : m_external_source;
+        auto&             source         = m_queue_sets[source_index];
+        auto&             queue          = source.queues[priority_index];
+        const bool        was_empty      = queue.empty();
+        const bool        source_was_empty = source.active_priorities.empty();
+        const std::size_t old_top = source_was_empty ? 0 : source.active_priorities.front();
+
+        queue.push_back(std::move(task));
+        ++source.task_count;
+        if (was_empty) {
+            source.active_priorities.push_back(priority_index);
+            std::push_heap(source.active_priorities.begin(), source.active_priorities.end());
+            if (source_was_empty) {
+                m_ready_sources.emplace(priority_index, source_index);
+            } else if (source.active_priorities.front() != old_top) {
+                m_ready_sources.erase({old_top, source_index});
+                m_ready_sources.emplace(source.active_priorities.front(), source_index);
+            }
         }
-        task();
+        notify_worker = source_index == m_external_source || source.task_count > 1;
     }
+    if (notify_worker)
+        m_cv.notify_one();
 }
