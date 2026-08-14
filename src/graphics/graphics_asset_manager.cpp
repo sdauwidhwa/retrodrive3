@@ -76,17 +76,24 @@ auto graphics_asset_manager::upload_solid_material(glm::vec4 base_color, float m
     constexpr std::array<std::byte, 4> k_white_pixel{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}};
     constexpr std::array<std::byte, 4> k_flat_normal_pixel{std::byte{128}, std::byte{128}, std::byte{255}, std::byte{255}};
 
-    const std::array<texture_rgba8_desc, 1> base_color_mip{texture_rgba8_desc{.width = 1, .height = 1, .pixels = k_white_pixel}};
-    const std::array<texture_rgba8_desc, 1> normal_mip{texture_rgba8_desc{.width = 1, .height = 1, .pixels = k_flat_normal_pixel}};
-    const std::array<texture_rgba8_desc, 1> metallic_roughness_mip{texture_rgba8_desc{.width = 1, .height = 1, .pixels = k_white_pixel}};
+    const std::array<texture_rgba8_desc, 1> base_color_mip{
+        texture_rgba8_desc{.width = 1, .height = 1, .pixels = k_white_pixel}
+    };
+    const std::array<texture_rgba8_desc, 1> normal_mip{
+        texture_rgba8_desc{.width = 1, .height = 1, .pixels = k_flat_normal_pixel}
+    };
+    const std::array<texture_rgba8_desc, 1> metallic_roughness_mip{
+        texture_rgba8_desc{.width = 1, .height = 1, .pixels = k_white_pixel}
+    };
 
     return m_p_engine->upload_primary_material_blocking(
-        base_color_mip, normal_mip, metallic_roughness_mip,
+        base_color_mip,
+        normal_mip,
+        metallic_roughness_mip,
         {.base_color_factor = base_color, .metallic_factor = metallic_factor, .roughness_factor = roughness_factor});
 }
 
-auto graphics_asset_manager::upload_photo_material(const std::filesystem::path& albedo_path, float metallic_factor,
-                                                    float roughness_factor, float normal_strength) -> handle_primary_pbr_material {
+auto graphics_asset_manager::upload_photo_material(const std::filesystem::path& albedo_path, float metallic_factor, float roughness_factor, float normal_strength) -> handle_primary_pbr_material {
     constexpr std::array<std::byte, 4> k_white_pixel{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}};
 
     // Full CPU-side mip chains for both albedo and normal — every level's normal map is derived
@@ -108,9 +115,17 @@ auto graphics_asset_manager::upload_photo_material(const std::filesystem::path& 
     // safe here.
     const std::vector<texture_rgba8_desc>   base_color_descs = as_texture_descs(albedo_mips);
     const std::vector<texture_rgba8_desc>   normal_descs     = as_texture_descs(normal_mips);
-    const std::array<texture_rgba8_desc, 1> metallic_roughness_mip{texture_rgba8_desc{.width = 1, .height = 1, .pixels = k_white_pixel}};
+    const std::array<texture_rgba8_desc, 1> metallic_roughness_mip{
+        texture_rgba8_desc{.width = 1, .height = 1, .pixels = k_white_pixel}
+    };
 
     return m_p_engine->upload_primary_material_blocking(
-        base_color_descs, normal_descs, metallic_roughness_mip,
-        {.base_color_factor = {1.0f, 1.0f, 1.0f, 1.0f}, .metallic_factor = metallic_factor, .roughness_factor = roughness_factor});
+        base_color_descs,
+        normal_descs,
+        metallic_roughness_mip,
+        {
+            .base_color_factor = {1.0f, 1.0f, 1.0f, 1.0f},
+            .metallic_factor   = metallic_factor,
+            .roughness_factor  = roughness_factor
+    });
 }

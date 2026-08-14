@@ -262,7 +262,7 @@ public:
                                      .type            = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
                                      .descriptorCount = 9 * m_max_frames_in_flight,
                                      },
-                VkDescriptorPoolSize{.type = VK_DESCRIPTOR_TYPE_SAMPLER,        .descriptorCount = m_max_frames_in_flight},
+                VkDescriptorPoolSize{.type = VK_DESCRIPTOR_TYPE_SAMPLER, .descriptorCount = m_max_frames_in_flight},
                 VkDescriptorPoolSize{.type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = m_max_frames_in_flight},
             };
             const VkDescriptorPoolCreateInfo pool_info{
@@ -334,10 +334,10 @@ public:
             };
 
             const std::array<VkDescriptorSetLayout, 2> resolve_set_layouts{m_resolve_set_layout.get(), m_material_set_layout.get()};
-            const VkPipelineLayoutCreateInfo resolve_layout_info{
-                .sType                  = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-                .setLayoutCount         = static_cast<std::uint32_t>(resolve_set_layouts.size()),
-                .pSetLayouts            = resolve_set_layouts.data(),
+            const VkPipelineLayoutCreateInfo           resolve_layout_info{
+                .sType          = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+                .setLayoutCount = static_cast<std::uint32_t>(resolve_set_layouts.size()),
+                .pSetLayouts    = resolve_set_layouts.data(),
             };
 
             throw_if_vk_fail(vkCreatePipelineLayout(device, &gbuffer_layout_info, nullptr, m_gbuffer_pipeline_layout.put(device)),
@@ -420,7 +420,7 @@ public:
                                   std::span<const texture_rgba8_desc> normal_mips,
                                   std::span<const texture_rgba8_desc> metallic_roughness_mips,
                                   primary_pbr_material_factors        factors,
-                                  gpu_queue                            upload_queue) -> handle_primary_pbr_material {
+                                  gpu_queue                           upload_queue) -> handle_primary_pbr_material {
         if (m_material_set == VK_NULL_HANDLE)
             throw engine_exception(engine_error_code::vulkan_call_failed, "pipeline_primary::upload_material_blocking");
 
@@ -463,14 +463,14 @@ public:
         const view_frustum frustum           = view_frustum::from_render_to_clip(render_to_clip);
         const bool         wz_has_renderable = !objects.empty() && !m_shadow_pipeline.wz_empty() && !m_gbuffer_pipeline.wz_empty() &&
                                                !m_resolve_pipeline.wz_empty() && [&] {
-            // Skip the deferred path entirely when every primary object is missing or outside
-            // this view. Culling stays per-view and never mutates rendered_object::wz_visible.
-            for (const rendered_object_primary& object : objects) {
-                if (wz_object_in_view(object, frustum, render_origin))
-                    return true;
-            }
-            return false;
-        }();
+                                           // Skip the deferred path entirely when every primary object is missing or outside
+                                           // this view. Culling stays per-view and never mutates rendered_object::wz_visible.
+                                           for (const rendered_object_primary& object : objects) {
+                                               if (wz_object_in_view(object, frustum, render_origin))
+                                                   return true;
+                                           }
+                                           return false;
+                                               }();
         if (!wz_has_renderable) {
             // gbuffer/resolve timestamps must still be written every frame, even when this pass
             // is skipped entirely — a query left reset-but-never-written this frame would make
@@ -682,18 +682,18 @@ private:
     };
 
     struct resolve_frame_constants {
-        glm::mat4           inverse_view_projection{1.0f};
-        glm::vec4           camera_render_position{0.0f, 0.0f, 0.0f, 1.0f};
-        lighting_frame_data lighting;
-        glm::vec4           fog_color{0.015f, 0.02f, 0.04f, 1.0f};
-        glm::vec4           fog_params{1.0f / 100000.0f, 1.35f, 0.05f, 0.0f};
+        glm::mat4                                                 inverse_view_projection{1.0f};
+        glm::vec4                                                 camera_render_position{0.0f, 0.0f, 0.0f, 1.0f};
+        lighting_frame_data                                       lighting;
+        glm::vec4                                                 fog_color{0.015f, 0.02f, 0.04f, 1.0f};
+        glm::vec4                                                 fog_params{1.0f / 100000.0f, 1.35f, 0.05f, 0.0f};
         std::array<glm::mat4, k_directional_shadow_cascade_count> render_to_shadow_clip{};
-        glm::vec4                                                    shadow_cascade_splits{0.0f};
+        glm::vec4                                                 shadow_cascade_splits{0.0f};
     };
 
     struct directional_shadow_frame {
         std::array<glm::mat4, k_directional_shadow_cascade_count> render_to_clip{};
-        glm::vec4                                                  splits{0.0f};
+        glm::vec4                                                 splits{0.0f};
     };
 
     auto wz_object_ready(const rendered_object_primary& object) const noexcept -> bool {
@@ -737,44 +737,44 @@ private:
     }
 
     static auto build_directional_shadow_frame(const glm::mat4& render_to_clip,
-                                                glm::vec3        camera_render_position,
-                                                glm::vec4        directional_light_direction,
-                                                float            camera_near_z,
-                                                float            camera_far_z) noexcept -> directional_shadow_frame {
+                                               glm::vec3        camera_render_position,
+                                               glm::vec4        directional_light_direction,
+                                               float            camera_near_z,
+                                               float            camera_far_z) noexcept -> directional_shadow_frame {
         directional_shadow_frame result;
-        const float near_z      = std::max(camera_near_z, 0.01f);
-        const float far_z       = std::max(camera_far_z, near_z + 1.0f);
-        const float shadow_far  = std::min(far_z, 4096.0f);
-        result.splits           = {
+        const float              near_z     = std::max(camera_near_z, 0.01f);
+        const float              far_z      = std::max(camera_far_z, near_z + 1.0f);
+        const float              shadow_far = std::min(far_z, 4096.0f);
+        result.splits                       = {
             std::max(near_z + 1.0f, shadow_far / 64.0f),
             std::max(near_z + 2.0f, shadow_far / 8.0f),
             shadow_far,
             shadow_far,
         };
 
-        const glm::mat4 inverse_view_projection = glm::inverse(render_to_clip);
+        const glm::mat4          inverse_view_projection = glm::inverse(render_to_clip);
         std::array<glm::vec3, 4> far_corners{};
         std::size_t              corner_index{0};
         for (float y : {-1.0f, 1.0f}) {
             for (float x : {-1.0f, 1.0f}) {
-                const glm::vec4 corner_h = inverse_view_projection * glm::vec4{x, y, 0.0f, 1.0f};
+                const glm::vec4 corner_h    = inverse_view_projection * glm::vec4{x, y, 0.0f, 1.0f};
                 far_corners[corner_index++] = glm::vec3{corner_h} / corner_h.w;
             }
         }
 
-        glm::vec3 light_direction{directional_light_direction};
+        glm::vec3   light_direction{directional_light_direction};
         const float light_length_squared = glm::dot(light_direction, light_direction);
-        light_direction = light_length_squared > 1.0e-8f
-                              ? light_direction * glm::inversesqrt(light_length_squared)
-                              : glm::vec3{-0.35f, -0.8f, -0.45f};
-        const glm::vec3 light_up = std::abs(light_direction.y) < 0.95f ? glm::vec3{0.0f, 1.0f, 0.0f} : glm::vec3{1.0f, 0.0f, 0.0f};
+        light_direction                  = light_length_squared > 1.0e-8f
+                                               ? light_direction * glm::inversesqrt(light_length_squared)
+                                               : glm::vec3{-0.35f, -0.8f, -0.45f};
+        const glm::vec3 light_up         = std::abs(light_direction.y) < 0.95f ? glm::vec3{0.0f, 1.0f, 0.0f} : glm::vec3{1.0f, 0.0f, 0.0f};
 
         float previous_split = near_z;
         for (std::size_t cascade = 0; cascade < k_directional_shadow_cascade_count; ++cascade) {
-            const float current_split = result.splits[cascade];
+            const float              current_split = result.splits[cascade];
             std::array<glm::vec3, 8> slice_corners{};
             for (std::size_t corner = 0; corner < far_corners.size(); ++corner) {
-                const glm::vec3 far_ray = far_corners[corner] - camera_render_position;
+                const glm::vec3 far_ray   = far_corners[corner] - camera_render_position;
                 slice_corners[corner]     = camera_render_position + far_ray * (previous_split / far_z);
                 slice_corners[corner + 4] = camera_render_position + far_ray * (current_split / far_z);
             }
@@ -791,17 +791,17 @@ private:
             // projection scale. Translation is stabilized below in shadow-texel units.
             radius = std::ceil(radius / 16.0f) * 16.0f;
 
-            const glm::vec3 light_position = center - light_direction * (radius * 2.0f);
-            const glm::mat4 light_view     = glm::lookAt(light_position, center, light_up);
+            const glm::vec3 light_position   = center - light_direction * (radius * 2.0f);
+            const glm::mat4 light_view       = glm::lookAt(light_position, center, light_up);
             glm::mat4       light_projection = glm::orthoRH_ZO(-radius, radius, -radius, radius, 0.1f, radius * 4.0f);
 
             constexpr float shadow_resolution{2048.0f};
-            const glm::vec4 shadow_origin = light_projection * light_view * glm::vec4{0.0f, 0.0f, 0.0f, 1.0f};
-            const glm::vec2 origin_texels  = glm::vec2{shadow_origin} * (shadow_resolution * 0.5f);
-            const glm::vec2 rounded_texels = glm::round(origin_texels);
-            const glm::vec2 clip_offset    = (rounded_texels - origin_texels) * (2.0f / shadow_resolution);
-            light_projection[3][0] += clip_offset.x;
-            light_projection[3][1] += clip_offset.y;
+            const glm::vec4 shadow_origin   = light_projection * light_view * glm::vec4{0.0f, 0.0f, 0.0f, 1.0f};
+            const glm::vec2 origin_texels   = glm::vec2{shadow_origin} * (shadow_resolution * 0.5f);
+            const glm::vec2 rounded_texels  = glm::round(origin_texels);
+            const glm::vec2 clip_offset     = (rounded_texels - origin_texels) * (2.0f / shadow_resolution);
+            light_projection[3][0]         += clip_offset.x;
+            light_projection[3][1]         += clip_offset.y;
 
             result.render_to_clip[cascade] = light_projection * light_view;
             previous_split                 = current_split;
@@ -828,7 +828,9 @@ private:
                 VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
                 VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT);
 
-            const VkClearValue clear_depth{.depthStencil = {.depth = 1.0f, .stencil = 0}};
+            const VkClearValue clear_depth{
+                .depthStencil = {.depth = 1.0f, .stencil = 0}
+            };
             const VkRenderingAttachmentInfo depth_attachment{
                 .sType       = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
                 .imageView   = shadow_depth.view(),
@@ -837,7 +839,10 @@ private:
                 .storeOp     = VK_ATTACHMENT_STORE_OP_STORE,
                 .clearValue  = clear_depth,
             };
-            const VkRect2D render_area{.offset = {0, 0}, .extent = shadow_depth.extent()};
+            const VkRect2D render_area{
+                .offset = {0, 0},
+                .extent = shadow_depth.extent()
+            };
             const VkRenderingInfo rendering_info{
                 .sType            = VK_STRUCTURE_TYPE_RENDERING_INFO,
                 .renderArea       = render_area,
@@ -857,12 +862,12 @@ private:
             vkCmdSetViewport(command_buffer, 0, 1, &viewport);
             vkCmdSetScissor(command_buffer, 0, 1, &render_area);
 
-            const glm::mat4& light_clip = shadows.render_to_clip[cascade];
-            const view_frustum frustum  = view_frustum::from_render_to_clip(light_clip);
+            const glm::mat4&   light_clip = shadows.render_to_clip[cascade];
+            const view_frustum frustum    = view_frustum::from_render_to_clip(light_clip);
             for (const rendered_object_primary& object : objects) {
                 if (!wz_object_in_view(object, frustum, render_origin))
                     continue;
-                const primary_gpu_mesh* mesh = m_meshes.get(object.simple_mesh.mesh);
+                const primary_gpu_mesh*     mesh = m_meshes.get(object.simple_mesh.mesh);
                 const shadow_push_constants push{
                     .object_to_light_clip = light_clip * object_to_render(object, render_origin),
                 };
@@ -1058,10 +1063,10 @@ private:
         vkCmdEndRendering(command_buffer);
     }
 
-    auto resolve_lighting(VkCommandBuffer            command_buffer,
-                          std::uint32_t              frame_in_flight_index,
-                          VkExtent2D                 extent,
-                          gpu_image&                 output) -> void {
+    auto resolve_lighting(VkCommandBuffer command_buffer,
+                          std::uint32_t   frame_in_flight_index,
+                          VkExtent2D      extent,
+                          gpu_image&      output) -> void {
         {
             // The resolve pass writes directly into the caller-owned output image.
             transition_image(
@@ -1144,7 +1149,7 @@ private:
             .imageView   = material.metallic_roughness.image_view(),
             .imageLayout = material.metallic_roughness.layout(),
         };
-        const VkDescriptorImageInfo metallic_roughness_sampler{.sampler = material.metallic_roughness.sampler()};
+        const VkDescriptorImageInfo               metallic_roughness_sampler{.sampler = material.metallic_roughness.sampler()};
         const std::array<VkWriteDescriptorSet, 6> writes{
             VkWriteDescriptorSet{
                                  .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
@@ -1237,7 +1242,7 @@ private:
                 .imageLayout = VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL,
             };
         }
-        const VkDescriptorImageInfo shadow_sampler{.sampler = m_shadow_sampler.get()};
+        const VkDescriptorImageInfo  shadow_sampler{.sampler = m_shadow_sampler.get()};
         const VkDescriptorBufferInfo frame_buffer{
             .buffer = m_v_resolve_frame_buffer[frame_in_flight_index].handle(),
             .range  = sizeof(resolve_frame_constants),
@@ -1401,7 +1406,7 @@ private:
         const VkPipelineColorBlendStateCreateInfo color_blend{
             .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
         };
-        const std::array<VkDynamicState, 2> dynamic_states{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+        const std::array<VkDynamicState, 2>    dynamic_states{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
         const VkPipelineDynamicStateCreateInfo dynamic_state{
             .sType             = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
             .dynamicStateCount = static_cast<std::uint32_t>(dynamic_states.size()),

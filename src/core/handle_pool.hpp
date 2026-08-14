@@ -2,16 +2,7 @@
 
 
 
-struct transform {
-    glm::vec3 translation{0.0f, 0.0f, 0.0f};
-    glm::quat rotation{1.0f, 0.0f, 0.0f, 0.0f};
-    glm::vec3 scale{1.0f, 1.0f, 1.0f};
 
-    auto matrix() const noexcept -> glm::mat4 {
-        auto result = glm::translate(glm::mat4{1.0f}, translation) * glm::mat4_cast(rotation);
-        return glm::scale(result, scale);
-    }
-};
 
 template <typename TTag>
 struct compact_handle {

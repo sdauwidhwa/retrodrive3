@@ -27,9 +27,9 @@ class thread_pool;
 // not even exist for a given game_state (see game_state.hpp's request_physics()).
 class terrain_world {
 public:
-    explicit terrain_world(terrain_layout_params                          layout     = {},
+    explicit terrain_world(terrain_layout_params                         layout     = {},
                            terrain_generation::terrain_generation_params generation = terrain_generation::terrain_generation_params::from_seed(0),
-                           terrain_streaming_params                       streaming  = {});
+                           terrain_streaming_params                      streaming  = {});
 
     // Fixed-rate, renderer-free — headless-server-safe by construction. Drains completed Stage-A
     // (background generation) jobs, computes the sphere-filtered desired chunk set at every LOD
@@ -106,21 +106,21 @@ public:
 private:
     struct stage_a_result {
         handle_terrain_chunk handle;
-        terrain_chunk_coord coord;
-        terrain_chunk_grid  grid;
-        terrain_depth_field depth_field; // empty at the leaf level — see terrain_chunk::depth_field
+        terrain_chunk_coord  coord;
+        terrain_chunk_grid   grid;
+        terrain_depth_field  depth_field; // empty at the leaf level — see terrain_chunk::depth_field
     };
     struct stage_b_result {
         handle_terrain_chunk                    handle;
         terrain_chunk_coord                     coord;
-        terrain_mesh_build_result              mesh;
+        terrain_mesh_build_result               mesh;
         prepared_static_triangle_mesh_collision collider; // leaf-level only; empty (operator bool false) otherwise
-        std::uint64_t                            source_cell_generation;
+        std::uint64_t                           source_cell_generation;
     };
     struct pending_collider_install {
         handle_terrain_chunk                    handle;
         prepared_static_triangle_mesh_collision collider;
-        std::uint64_t                            source_cell_generation;
+        std::uint64_t                           source_cell_generation;
     };
 
     auto record_edit(terrain_edit_record record) -> void;
@@ -153,14 +153,14 @@ private:
     // immediately.
     auto try_finalize_chunk_eviction(handle_terrain_chunk handle) -> void;
 
-    terrain_layout_params                          m_layout;
-    terrain_generation::terrain_generation_params m_generation;
-    terrain_streaming_params                       m_streaming;
-    object_pool<terrain_chunk, handle_terrain_chunk>                                       m_chunks;
+    terrain_layout_params                                                                   m_layout;
+    terrain_generation::terrain_generation_params                                           m_generation;
+    terrain_streaming_params                                                                m_streaming;
+    object_pool<terrain_chunk, handle_terrain_chunk>                                        m_chunks;
     std::unordered_map<terrain_chunk_coord, handle_terrain_chunk, terrain_chunk_coord_hash> m_index;
-    std::uint64_t                                                                          m_next_edit_sequence{1};
+    std::uint64_t                                                                           m_next_edit_sequence{1};
 
-    std::mutex                  m_completion_mutex;
+    std::mutex                 m_completion_mutex;
     std::deque<stage_a_result> m_stage_a_completions;
     std::deque<stage_b_result> m_stage_b_completions;
 

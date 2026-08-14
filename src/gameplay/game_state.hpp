@@ -52,7 +52,7 @@ struct game_state {
 
     // Real per-material bindless handles, filled once by initialize_game_state.
     terrain_material_bindings terrain_materials;
-    terrain_world              terrain;
+    terrain_world             terrain;
 
     // A small bright sphere mesh/material, uploaded once by initialize_game_state — used only by
     // app.cpp's debug collision-test key (spawns one as a physics-driven game_object aimed along

@@ -5,8 +5,8 @@ namespace terrain_generation {
 
 auto terrain_generation_params::from_seed(std::uint64_t seed) -> terrain_generation_params {
     terrain_generation_params params;
-    params.seed             = seed;
-    params.topology.seed    = seed;
+    params.seed                   = seed;
+    params.topology.seed          = seed;
     params.surface_band_thickness = 1.0;
     return params;
 }
@@ -15,8 +15,7 @@ auto classify_macro_material(const terrain_topology::topology_sample& topology) 
     return topology.depth > 0.0 ? terrain_material::stone : terrain_material::air;
 }
 
-auto classify_detail_material(const terrain_generation_params& params, const terrain_topology::topology_sample& topology,
-                              glm::dvec3 world_position) noexcept -> terrain_material {
+auto classify_detail_material(const terrain_generation_params& params, const terrain_topology::topology_sample& topology, glm::dvec3 world_position) noexcept -> terrain_material {
     if (!(topology.depth > 0.0))
         return terrain_material::air;
 

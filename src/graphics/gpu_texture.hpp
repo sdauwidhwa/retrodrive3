@@ -57,8 +57,8 @@ public:
     // material's 1x1 fallback textures still pass one).
     auto create_2d_rgba8_blocking(
         std::span<const texture_rgba8_desc> mip_levels,
-        gpu_queue                            upload_queue,
-        VkFilter                              filter = VK_FILTER_LINEAR)
+        gpu_queue                           upload_queue,
+        VkFilter                            filter = VK_FILTER_LINEAR)
         -> void {
         if (mip_levels.empty() || mip_levels.front().width == 0 || mip_levels.front().height == 0)
             throw engine_exception(engine_error_code::vulkan_call_failed, "gpu_texture::create_2d_rgba8_blocking");
@@ -71,17 +71,17 @@ public:
 
         reset();
 
-        const std::uint32_t width       = mip_levels.front().width;
-        const std::uint32_t height      = mip_levels.front().height;
-        const std::uint32_t mip_count  = static_cast<std::uint32_t>(mip_levels.size());
+        const std::uint32_t width     = mip_levels.front().width;
+        const std::uint32_t height    = mip_levels.front().height;
+        const std::uint32_t mip_count = static_cast<std::uint32_t>(mip_levels.size());
 
         // One staging buffer holding every level back-to-back, uploaded in a single multi-region
         // copy below rather than one command per level.
         std::vector<VkDeviceSize> level_offsets(mip_levels.size());
-        VkDeviceSize                 total_bytes = 0;
+        VkDeviceSize              total_bytes = 0;
         for (std::size_t i = 0; i < mip_levels.size(); ++i) {
-            level_offsets[i] = total_bytes;
-            total_bytes += static_cast<VkDeviceSize>(mip_levels[i].pixels.size_bytes());
+            level_offsets[i]  = total_bytes;
+            total_bytes      += static_cast<VkDeviceSize>(mip_levels[i].pixels.size_bytes());
         }
 
         gpu_buffer staging;
@@ -174,14 +174,23 @@ public:
                 .subresourceRange    = full_range,
             };
             vkCmdPipelineBarrier(
-                command_buffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &to_transfer);
+                command_buffer,
+                VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT,
+                0,
+                0,
+                nullptr,
+                0,
+                nullptr,
+                1,
+                &to_transfer);
 
             std::vector<VkBufferImageCopy> copy_regions(mip_levels.size());
             for (std::uint32_t mip = 0; mip < mip_count; ++mip) {
                 copy_regions[mip] = VkBufferImageCopy{
-                    .bufferOffset      = level_offsets[mip],
-                    .imageSubresource = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = mip, .layerCount = 1},
-                    .imageExtent      = {.width = mip_levels[mip].width, .height = mip_levels[mip].height, .depth = 1},
+                    .bufferOffset     = level_offsets[mip],
+                    .imageSubresource = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = mip,                  .layerCount = 1},
+                    .imageExtent      = {.width = mip_levels[mip].width,          .height = mip_levels[mip].height, .depth = 1     },
                 };
             }
             vkCmdCopyBufferToImage(

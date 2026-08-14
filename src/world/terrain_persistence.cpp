@@ -1,7 +1,7 @@
-#include "pch.hpp"
 #include "world/terrain_persistence.hpp"
 #include "exception.hpp"
 #include "log/log.hpp"
+#include "pch.hpp"
 #include "world/terrain_build_tag.hpp"
 
 #include <fstream>
@@ -38,7 +38,7 @@ auto save_terrain_world_meta(const std::filesystem::path& terrain_dir, const ter
         throw engine_exception(engine_error_code::saved_game_directory_create_failed, terrain_dir.string());
 
     const std::filesystem::path path = world_meta_path(terrain_dir);
-    std::ofstream                 file(path, std::ios::binary | std::ios::trunc);
+    std::ofstream               file(path, std::ios::binary | std::ios::trunc);
     if (!file)
         throw engine_exception(engine_error_code::saved_game_open_failed, path.string());
 
@@ -55,7 +55,7 @@ auto load_terrain_world_meta(const std::filesystem::path& terrain_dir) -> terrai
     static_assert(std::is_trivially_copyable_v<terrain_layout_params>);
 
     const std::filesystem::path path = world_meta_path(terrain_dir);
-    std::ifstream                 file(path, std::ios::binary);
+    std::ifstream               file(path, std::ios::binary);
     if (!file)
         throw engine_exception(engine_error_code::saved_game_open_failed, path.string());
 
@@ -84,14 +84,14 @@ auto append_terrain_edit_record(const std::filesystem::path& terrain_dir, glm::i
     static_assert(std::is_trivially_copyable_v<terrain_edit_record>);
 
     const std::filesystem::path path = edit_log_path(terrain_dir, macro_chunk_coord);
-    std::error_code                ec;
+    std::error_code             ec;
     std::filesystem::create_directories(path.parent_path(), ec);
     if (ec) {
         log_error("terrain: failed to create edit log directory {}: {}", path.parent_path().string(), ec.message());
         return false;
     }
 
-    const bool     wz_new_file = !std::filesystem::exists(path);
+    const bool    wz_new_file = !std::filesystem::exists(path);
     std::ofstream file(path, std::ios::binary | std::ios::app);
     if (!file) {
         log_error("terrain: failed to open edit log {} for append", path.string());
@@ -130,7 +130,7 @@ auto load_terrain_edit_log(const std::filesystem::path& terrain_dir, glm::i64vec
     }
 
     std::vector<terrain_edit_record> log;
-    terrain_edit_record                record;
+    terrain_edit_record              record;
     while (file.read(reinterpret_cast<char*>(&record), sizeof(record)))
         log.push_back(record);
     return log;

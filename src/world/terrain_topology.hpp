@@ -19,7 +19,9 @@
 // materialized global structure.
 namespace terrain_topology {
 
-enum class root_biome : std::uint8_t { void_space, cylinder, conjunction };
+enum class root_biome : std::uint8_t { void_space,
+                                       cylinder,
+                                       conjunction };
 
 // One step of the fractal displacement pyramid (see refine_topology_depth) — coarsest first.
 struct pyramid_level {
@@ -38,7 +40,7 @@ struct topology_params {
     // cell says it should be).
     double junction_lattice_cell_size{262144.0}; // 2^18 m, the power-of-2 point closest to ~200km
     double junction_occupancy_probability{0.45};
-    double junction_jitter_fraction{0.35}; // fraction of the cell's own size the jitter may range over
+    double junction_jitter_fraction{0.35};       // fraction of the cell's own size the jitter may range over
 
     // The one hard limit on how far apart two junctions may be and still form a cylinder-graph
     // edge (link) between them — enforced in wz_junctions_connected, and *also* what
@@ -81,14 +83,14 @@ struct topology_params {
     // level therefore does exactly one incremental refine_topology_depth step on top of its parent
     // level's already-resolved depth, never a re-walk of every coarser level from scratch.
     std::vector<pyramid_level> pyramid_levels{
-        pyramid_level{.cell_size = 4096.0, .amplitude = 1536.0},
-        pyramid_level{.cell_size = 1024.0, .amplitude = 384.0},
-        pyramid_level{.cell_size = 256.0, .amplitude = 96.0},
-        pyramid_level{.cell_size = 64.0, .amplitude = 24.0},
-        pyramid_level{.cell_size = 16.0, .amplitude = 6.0},
-        pyramid_level{.cell_size = 4.0, .amplitude = 1.5},
-        pyramid_level{.cell_size = 1.0, .amplitude = 0.375},
-        pyramid_level{.cell_size = 0.25, .amplitude = 0.09375},
+        pyramid_level{.cell_size = 4096.0, .amplitude = 1536.0 },
+        pyramid_level{.cell_size = 1024.0, .amplitude = 384.0  },
+        pyramid_level{.cell_size = 256.0,  .amplitude = 96.0   },
+        pyramid_level{.cell_size = 64.0,   .amplitude = 24.0   },
+        pyramid_level{.cell_size = 16.0,   .amplitude = 6.0    },
+        pyramid_level{.cell_size = 4.0,    .amplitude = 1.5    },
+        pyramid_level{.cell_size = 1.0,    .amplitude = 0.375  },
+        pyramid_level{.cell_size = 0.25,   .amplitude = 0.09375},
     };
 };
 
@@ -135,7 +137,7 @@ struct topology_edge {
     glm::dvec3 pos_a{0.0};
     glm::dvec3 pos_b{0.0};
     glm::dvec3 bend_offset{0.0};
-    double       reject_radius{0.0};
+    double     reject_radius{0.0};
 };
 
 struct topology_context {
@@ -145,7 +147,7 @@ struct topology_context {
     // unreasonably large per-cell edge-distance test list; ordinary seeds stay far under this.
     static constexpr std::size_t max_edges = 256;
 
-    junction_neighbor_list      junctions;
+    junction_neighbor_list     junctions;
     std::vector<topology_edge> edges;
 };
 
@@ -172,19 +174,16 @@ auto resolve_topology_context(const topology_params& params, glm::dvec3 region_m
 // Symmetric: (a,b) and (b,a) always agree (a hard distance cap plus one hash roll of the
 // canonically-ordered pair — see cylinder_max_edge_length/cylinder_edge_probability above). The
 // accepted, O(1)-per-pair stand-in for an unbounded k-NN graph.
-auto wz_junctions_connected(const topology_params& params, glm::i64vec3 cell_a, glm::dvec3 pos_a, glm::i64vec3 cell_b,
-                           glm::dvec3 pos_b) noexcept -> bool;
+auto wz_junctions_connected(const topology_params& params, glm::i64vec3 cell_a, glm::dvec3 pos_a, glm::i64vec3 cell_b, glm::dvec3 pos_b) noexcept -> bool;
 
 // Deterministic per-edge quadratic-Bezier control-point offset (the "bend"), keyed by the
 // canonically-ordered pair of lattice cells — agrees regardless of which endpoint is passed first.
-auto cylinder_bend_offset(const topology_params& params, glm::i64vec3 cell_a, glm::dvec3 pos_a, glm::i64vec3 cell_b,
-                          glm::dvec3 pos_b) noexcept -> glm::dvec3;
+auto cylinder_bend_offset(const topology_params& params, glm::i64vec3 cell_a, glm::dvec3 pos_a, glm::i64vec3 cell_b, glm::dvec3 pos_b) noexcept -> glm::dvec3;
 
 // Nearest point on the curved (quadratic Bezier), end-clamped axis to world_position — chord
 // projection for an initial guess, then 2 fixed Newton refinement iterations. Clamping to [0,1]
 // gives capsule-like rounded caps at both ends, matching cylinder_radius even right at a junction.
-auto nearest_point_on_cylinder_axis(glm::dvec3 pos_a, glm::dvec3 pos_b, glm::dvec3 bend_offset,
-                                    glm::dvec3 world_position) noexcept -> glm::dvec3;
+auto nearest_point_on_cylinder_axis(glm::dvec3 pos_a, glm::dvec3 pos_b, glm::dvec3 bend_offset, glm::dvec3 world_position) noexcept -> glm::dvec3;
 
 struct topology_depth {
     double     hub_depth{-1e300};
@@ -226,8 +225,7 @@ auto sample_raw_topology_depth(const topology_context& context, const topology_p
 // close parent's depth already is to this level's own boundary band (see terrain_topology.cpp for
 // the exact formula) — not flat independent-octave summing. A zero gate leaves depth bit-identical,
 // which is what lets sample_topology stop early once nothing is changing.
-auto refine_topology_depth(const topology_params& params, int level_index, glm::dvec3 world_position,
-                           const topology_depth& parent) noexcept -> topology_depth;
+auto refine_topology_depth(const topology_params& params, int level_index, glm::dvec3 world_position, const topology_depth& parent) noexcept -> topology_depth;
 
 // How many coarsest-first pyramid_levels a caller sampling no finer than min_cell_size should walk
 // — used by the one-shot/test-facing sample_topology overloads below, not by the per-terrain-level

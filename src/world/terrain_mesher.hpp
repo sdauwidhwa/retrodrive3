@@ -29,7 +29,7 @@
 struct terrain_chunk_halo {
     std::array<std::optional<std::vector<terrain_material>>, 6>  faces;
     std::array<std::optional<std::vector<terrain_material>>, 12> edges;
-    std::array<std::optional<terrain_material>, 8>                 corners;
+    std::array<std::optional<terrain_material>, 8>               corners;
 };
 
 // The face-order/axis convention terrain_chunk_halo::faces uses, exposed so terrain_world can build
@@ -65,12 +65,12 @@ auto terrain_lod_debug_color(terrain_lod lod) noexcept -> std::array<std::uint8_
 // required for v1. albedo_debug_mode defaults to preserving today's look exactly (real material,
 // white tint) — see terrain_lod_debug_color.
 auto mesh_terrain_chunk(const terrain_chunk_grid&        grid,
-                        const terrain_layout_params&      layout,
-                        terrain_lod                       lod,
-                        glm::dvec3                        chunk_world_origin,
-                        const terrain_chunk_halo&          halo,
-                        const terrain_material_bindings&   bindings,
-                        terrain_albedo_debug_mode          albedo_debug_mode = terrain_albedo_debug_mode::none) -> terrain_mesh_build_result;
+                        const terrain_layout_params&     layout,
+                        terrain_lod                      lod,
+                        glm::dvec3                       chunk_world_origin,
+                        const terrain_chunk_halo&        halo,
+                        const terrain_material_bindings& bindings,
+                        terrain_albedo_debug_mode        albedo_debug_mode = terrain_albedo_debug_mode::none) -> terrain_mesh_build_result;
 
 // Smooth alternative to mesh_terrain_chunk's blocky per-cell cubes, for the same
 // terrain_chunk_grid/halo inputs. Implemented as Naive Surface Nets (one averaged vertex per
@@ -97,10 +97,10 @@ auto mesh_terrain_chunk(const terrain_chunk_grid&        grid,
 //     per-cell: smoothly-shared vertices and per-triangle categorical materials (see
 //     validate_primary_mesh_cpu) are otherwise in direct tension. Coarser LOD levels — where this
 //     mesher is most likely to actually be used — already show less material detail anyway.
-auto mesh_terrain_chunk_marching_cubes(const terrain_chunk_grid&      grid,
-                                       const terrain_layout_params&    layout,
-                                       terrain_lod                     lod,
-                                       glm::dvec3                      chunk_world_origin,
+auto mesh_terrain_chunk_marching_cubes(const terrain_chunk_grid&        grid,
+                                       const terrain_layout_params&     layout,
+                                       terrain_lod                      lod,
+                                       glm::dvec3                       chunk_world_origin,
                                        const terrain_chunk_halo&        halo,
                                        const terrain_material_bindings& bindings,
                                        terrain_albedo_debug_mode        albedo_debug_mode = terrain_albedo_debug_mode::none) -> terrain_mesh_build_result;
@@ -118,7 +118,7 @@ struct terrain_collision_geometry {
 
 // Shares the same face-walk/halo-fallback logic as mesh_terrain_chunk (positions/indices only, no
 // material/tangent/texcoord) — terrain never runs two independent meshers.
-auto build_terrain_collision_geometry(const terrain_chunk_grid&   grid,
+auto build_terrain_collision_geometry(const terrain_chunk_grid&    grid,
                                       const terrain_layout_params& layout,
                                       terrain_lod                  lod,
                                       const terrain_chunk_halo&    halo) -> terrain_collision_geometry;
@@ -133,7 +133,7 @@ auto build_terrain_collision_geometry(const terrain_chunk_grid&   grid,
 // resident_child_chunk_coords covers, so a parent-level mesh never overlaps a child-level mesh
 // occupying the same volume. A caller with no nearby resident child chunks can pass an empty span;
 // this is then a no-op scan, not a behavior change, so it is always safe to call unconditionally.
-auto mask_parent_grid_for_resident_children(terrain_chunk_grid&              parent_grid,
-                                            const terrain_layout_params&      layout,
-                                            glm::i64vec3                      parent_chunk_coord,
-                                            std::span<const glm::i64vec3>     resident_child_chunk_coords) -> void;
+auto mask_parent_grid_for_resident_children(terrain_chunk_grid&           parent_grid,
+                                            const terrain_layout_params&  layout,
+                                            glm::i64vec3                  parent_chunk_coord,
+                                            std::span<const glm::i64vec3> resident_child_chunk_coords) -> void;

@@ -50,7 +50,7 @@ inline auto level_name(log_level level) noexcept -> const char* {
 template <typename... Args>
 auto log_line(log_level level, fmt::format_string<Args...> format, Args&&... args) noexcept -> void {
     std::array<char, 8192> buffer{};
-    std::size_t           written = 0;
+    std::size_t            written = 0;
 
     try {
         const auto prefix_result  = fmt::format_to_n(buffer.data(), buffer.size(), "[{}] ", log_detail::level_name(level));

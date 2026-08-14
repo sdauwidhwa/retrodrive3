@@ -13,7 +13,13 @@
 // A cell is either air or exactly one solid material — the entire per-cell payload. Ore, player
 // structures, and ships are separate live game_object systems; terrain only relates to them via
 // collision/excavation/explosion, never by storing anything about them here.
-enum class terrain_material : std::uint8_t { air = 0, stone, dirt, sand, ore_iron, ore_copper, count };
+enum class terrain_material : std::uint8_t { air = 0,
+                                             stone,
+                                             dirt,
+                                             sand,
+                                             ore_iron,
+                                             ore_copper,
+                                             count };
 inline constexpr std::size_t k_terrain_material_count = static_cast<std::size_t>(terrain_material::count);
 
 // Which grid-to-mesh conversion terrain_world::submit_mesh_job hands a chunk's cells to — see
@@ -21,14 +27,16 @@ inline constexpr std::size_t k_terrain_material_count = static_cast<std::size_t>
 // implementations. Purely a render-time choice: neither affects generation, collision (collision
 // always derives from the same face-culled cube geometry regardless, since physics wants exact
 // axis-aligned cell boundaries either way), or the persisted grid itself.
-enum class terrain_mesher_kind : std::uint8_t { cube, marching_cubes };
+enum class terrain_mesher_kind : std::uint8_t { cube,
+                                                marching_cubes };
 
 // A debug visualization that overrides a mesh's *albedo only* (via the existing vertex-tint path
 // primary_shading_simple_pbr_resolve.frag.hlsl already multiplies into base_color — see
 // terrain_lod_debug_color) — normal/roughness/metallic keep coming from the real material
 // unchanged, so lighting/shape still read correctly, just recolored by LOD level for at-a-glance
 // boundary inspection.
-enum class terrain_albedo_debug_mode : std::uint8_t { none, lod_level };
+enum class terrain_albedo_debug_mode : std::uint8_t { none,
+                                                      lod_level };
 
 // Which of the N resolutions a chunk samples the same generation field at — a plain level index,
 // not an enum: 0 is the leaf (finest, gameplay-canonical: the only level that's edited, collided
@@ -47,7 +55,7 @@ struct terrain_chunk_coord {
 
 struct terrain_chunk_coord_hash {
     auto operator()(const terrain_chunk_coord& c) const noexcept -> std::size_t {
-        std::size_t seed = std::hash<std::int64_t>{}(c.coord.x);
+        std::size_t seed    = std::hash<std::int64_t>{}(c.coord.x);
         const auto  combine = [&seed](std::int64_t value) noexcept {
             // boost::hash_combine's mixing constant/shift pattern.
             seed ^= std::hash<std::int64_t>{}(value) + 0x9e3779b97f4a7c15ULL + (seed << 6) + (seed >> 2);
@@ -69,8 +77,8 @@ using handle_terrain_chunk = compact_handle<tag_terrain_chunk>;
 struct terrain_layout_params {
     std::int32_t cells_per_chunk_axis{32};
     double       leaf_cell_size{0.25};
-    std::int32_t level_ratio{4};  // uniform factor between adjacent levels, per axis
-    std::int32_t level_count{8};  // number of LOD levels; level 0 = leaf .. level_count-1 = coarsest
+    std::int32_t level_ratio{4}; // uniform factor between adjacent levels, per axis
+    std::int32_t level_count{8}; // number of LOD levels; level 0 = leaf .. level_count-1 = coarsest
 
     auto finest_level() const noexcept -> terrain_lod {
         return 0;
@@ -100,17 +108,17 @@ struct terrain_streaming_params {
     // ~786km coarsest tier) — total resident chunk count grows accordingly but stays bounded
     // (still nowhere near the old single macro tier's ~17,000 at radius 16 alone).
     std::vector<std::int32_t> radius_chunks_per_level{6, 4, 4, 4, 6, 6, 6, 6};
-    std::int32_t                max_generation_jobs_per_tick{8};
+    std::int32_t              max_generation_jobs_per_tick{8};
     // Mesh jobs are now distance-prioritized (see terrain_world::pump_ready_chunks), so this budget
     // no longer needs to be tiny purely to keep any one tick's work bounded — a somewhat larger
     // number shortens how long a nearby, freshly-relevant remask has to wait behind other eligible
     // candidates even when the prioritization sorts it first, since the whole eligible list is
     // still capped to this many submissions per tick.
-    std::int32_t max_mesh_jobs_per_tick{24};
+    std::int32_t              max_mesh_jobs_per_tick{24};
 
     // Runtime-switchable via terrain_world::set_mesher_kind/set_albedo_debug_mode (which trigger a
     // full remesh of every resident chunk on change) — defaults preserve today's look exactly.
-    terrain_mesher_kind        mesher_kind{terrain_mesher_kind::cube};
+    terrain_mesher_kind       mesher_kind{terrain_mesher_kind::cube};
     terrain_albedo_debug_mode albedo_debug_mode{terrain_albedo_debug_mode::none};
 };
 

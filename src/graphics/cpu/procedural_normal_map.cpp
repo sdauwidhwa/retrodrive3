@@ -13,13 +13,13 @@ auto wrap_index(int coordinate, int size) noexcept -> int {
 // and color-value variation to work with. Wrapped at the image boundary (not clamped) so the 3x3
 // Sobel taps below stay correct right up to the edge of a tileable, REPEAT-addressed texture.
 auto luminance_at(std::span<const std::uint8_t> pixels, int width, int height, int depth, int x, int y) noexcept -> float {
-    const int          wrapped_x = wrap_index(x, width);
-    const int          wrapped_y = wrap_index(y, height);
+    const int         wrapped_x = wrap_index(x, width);
+    const int         wrapped_y = wrap_index(y, height);
     const std::size_t index     = (static_cast<std::size_t>(wrapped_y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(wrapped_x)) *
-                               static_cast<std::size_t>(depth);
-    const float r = static_cast<float>(pixels[index + 0]) / 255.0f;
-    const float g = static_cast<float>(pixels[index + 1]) / 255.0f;
-    const float b = static_cast<float>(pixels[index + 2]) / 255.0f;
+                                  static_cast<std::size_t>(depth);
+    const float       r         = static_cast<float>(pixels[index + 0]) / 255.0f;
+    const float       g         = static_cast<float>(pixels[index + 1]) / 255.0f;
+    const float       b         = static_cast<float>(pixels[index + 2]) / 255.0f;
     return 0.2126f * r + 0.7152f * g + 0.0722f * b;
 }
 
@@ -54,7 +54,7 @@ auto generate_normal_map_from_albedo(const cpu_image& albedo, float strength) ->
 
             const glm::vec3 normal = glm::normalize(glm::vec3{-gradient_x * strength, -gradient_y * strength, 1.0f});
 
-            const std::size_t out_index      = (static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)) * 4;
+            const std::size_t out_index  = (static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)) * 4;
             normal_pixels[out_index + 0] = encode_signed_unit(normal.x);
             normal_pixels[out_index + 1] = encode_signed_unit(normal.y);
             normal_pixels[out_index + 2] = encode_signed_unit(normal.z);

@@ -43,12 +43,17 @@ auto resolve_save_slot_path(const path_config& paths, std::string_view slot_name
     return paths.saved_game.front() / slot_name;
 }
 
-enum class app_mode : std::uint8_t { main_menu, in_game };
+enum class app_mode : std::uint8_t { main_menu,
+                                     in_game };
 
 // What a CLI invocation resolved to — distinct from app_mode, since three of these five
 // possibilities (create_saved_game, multiplayer_join, headless_server) never reach the main loop
 // at all; they're handled and exited before any window/renderer exists.
-enum class launch_mode : std::uint8_t { menu, load_game, create_saved_game, multiplayer_join, headless_server };
+enum class launch_mode : std::uint8_t { menu,
+                                        load_game,
+                                        create_saved_game,
+                                        multiplayer_join,
+                                        headless_server };
 
 auto resolve_launch_mode(const launch_options& options) -> launch_mode {
     int         count = 0;
@@ -79,7 +84,10 @@ auto resolve_launch_mode(const launch_options& options) -> launch_mode {
 // Set by a menu button's on_click (captured by reference), checked once per frame — a small flag
 // rather than a generic event bus, since there are exactly three buttons that need one (Quit is
 // handled directly by its own on_click via rendered_window::request_close(), no flag needed).
-enum class menu_action : std::uint8_t { none, new_game, load_game, multiplayer };
+enum class menu_action : std::uint8_t { none,
+                                        new_game,
+                                        load_game,
+                                        multiplayer };
 
 // Menu-mode's counterpart to render_tick: submits the UI tree and an otherwise-empty render_scene
 // (no 3D camera math — there's nothing to project in 3D while on the menu).
@@ -114,13 +122,13 @@ auto root_biome_name(terrain_topology::root_biome biome) noexcept -> std::string
 // — no cached/smoothed state — since this is a debug aid, not real UI.
 auto build_debug_text(const client_state& client, const game_state& state, float frame_time) -> std::u32string {
     const terrain_layout_params& layout   = state.terrain.layout();
-    const auto&                   topology = state.terrain.generation().topology;
-    const glm::dvec3               position = client.camera.position;
+    const auto&                  topology = state.terrain.generation().topology;
+    const glm::dvec3             position = client.camera.position;
 
     const auto chunk_and_local = [&](terrain_lod level) {
         const glm::i64vec3 cell_index  = terrain_coord::world_to_cell_index(position, layout.cell_size(level));
         const glm::i64vec3 chunk_coord = terrain_coord::chunk_coord_of_cell_index(cell_index, layout.cells_per_chunk_axis);
-        const glm::ivec3    local        = terrain_coord::local_cell_of_cell_index(cell_index, layout.cells_per_chunk_axis);
+        const glm::ivec3   local       = terrain_coord::local_cell_of_cell_index(cell_index, layout.cells_per_chunk_axis);
         return std::pair{chunk_coord, local};
     };
     const auto [leaf_chunk, leaf_local]         = chunk_and_local(layout.finest_level());
@@ -128,7 +136,7 @@ auto build_debug_text(const client_state& client, const game_state& state, float
 
     // Full pyramid depth for an accurate on-screen readout — a one-off query, not the per-cell
     // generation hot path, so there's no reason to settle for a cheaper partial walk here.
-    const int                                 level_count = static_cast<int>(topology.pyramid_levels.size());
+    const int                               level_count = static_cast<int>(topology.pyramid_levels.size());
     const terrain_topology::topology_sample sample      = terrain_topology::sample_topology(topology, position, level_count);
 
     return to_u32string(fmt::format(
@@ -214,12 +222,12 @@ void application::parse_and_save_process_args(int argc, const char** argv) {
         option_spec{"--load-game",         true, false, [](application& app, std::string_view v, std::string_view) { app.options.load_game_path = v; }        },
         option_spec{"--create-saved-game", true, false, [](application& app, std::string_view v, std::string_view) { app.options.create_saved_game_path = v; }},
         option_spec{"--multiplayer-join",  true, false, [](application& app, std::string_view v, std::string_view) {
-             app.options.multiplayer_join_target = std::string(v);
-         }                                                                                                                                                    },
+                        app.options.multiplayer_join_target = std::string(v);
+                    }                                         },
         option_spec{"--headless-server",   true, true,  [](application& app, std::string_view v, std::string_view v2) {
-             app.options.headless_server_port      = std::string(v);
-             app.options.headless_server_save_path = v2;
-         }                                                                                                                                                    },
+                        app.options.headless_server_port      = std::string(v);
+                        app.options.headless_server_save_path = v2;
+                    }                                         },
     };
 
     paths   = {};
@@ -366,7 +374,6 @@ void application::run() {
         root_style.padding_left = 20.0f;
         root_style.padding_top  = 20.0f;
         ui_tree.set_root(ui_tree.create_box(root_style));
-
     }
 
     // Minecraft-F3-styled debug overlay, toggled on/off below — starts invisible (empty text, no
@@ -375,15 +382,15 @@ void application::run() {
     // disappearing. debug_panel/debug_text are mutated live every frame while visible (see
     // build_debug_text) rather than being rebuilt structurally, the same way any other frequently-
     // changing single value would be.
-    constexpr glm::vec4  k_debug_panel_background{0.0f, 0.0f, 0.0f, 0.6f};
+    constexpr glm::vec4   k_debug_panel_background{0.0f, 0.0f, 0.0f, 0.6f};
     const handle_dom_node debug_panel = [&] {
         dom_style style;
         style.width_mode     = dom_size_mode::fixed;
-        style.width           = 600.0f;
-        style.padding_left    = 8.0f;
-        style.padding_right   = 8.0f;
-        style.padding_top     = 8.0f;
-        style.padding_bottom  = 8.0f;
+        style.width          = 600.0f;
+        style.padding_left   = 8.0f;
+        style.padding_right  = 8.0f;
+        style.padding_top    = 8.0f;
+        style.padding_bottom = 8.0f;
         return ui_tree.create_box(style, ui_tree.root());
     }();
     const handle_dom_node debug_text = [&] {
@@ -453,7 +460,7 @@ void application::run() {
     // clears hover/press/focus safely (see its own class comment), so no second instance is needed.
     dom_interaction_state ui_interaction;
 
-    app_mode                     mode_state = app_mode::main_menu;
+    app_mode                    mode_state = app_mode::main_menu;
     std::optional<game_state>   state;
     std::optional<client_state> client;
 
@@ -529,7 +536,7 @@ void application::run() {
                     client.emplace();
                     initialize_client_state(*client, *state);
 
-                    mode_state = app_mode::in_game;
+                    mode_state  = app_mode::in_game;
                     // initialize_game_state above uploads assets, which takes real wall-clock
                     // time — reset the accumulator right at the transition so the first in-game
                     // frame doesn't try to "catch up" that whole span as a burst of fixed ticks.
@@ -578,8 +585,8 @@ void application::run() {
             }
             if (ui_input.wz_key_pressed(GLFW_KEY_F5)) {
                 const terrain_albedo_debug_mode next = state->terrain.albedo_debug_mode() == terrain_albedo_debug_mode::none
-                                                            ? terrain_albedo_debug_mode::lod_level
-                                                            : terrain_albedo_debug_mode::none;
+                                                           ? terrain_albedo_debug_mode::lod_level
+                                                           : terrain_albedo_debug_mode::none;
                 state->terrain.set_albedo_debug_mode(next);
             }
 
@@ -591,20 +598,24 @@ void application::run() {
             // fine here since it only backs this debug feature, never anything state/client own.
             if (ui_input.wz_key_pressed(GLFW_KEY_T) && state->has_physics()) {
                 static const JPH::RefConst<JPH::Shape> debug_projectile_shape = make_cylinder_shape(0.25f, 0.25f);
-                const glm::vec3                                   forward =
+                const glm::vec3                        forward =
                     glm::normalize(glm::vec3{client->camera.target - client->camera.position});
 
-                const handle_game_object projectile = state->object_registry.create();
-                game_object*              p_projectile = state->object_registry.get(projectile);
-                p_projectile->physics_body               = state->request_physics().create_rigid_body_world(
-                    debug_projectile_shape.GetPtr(), 1.0f, client->camera.position, glm::quat{1.0f, 0.0f, 0.0f, 0.0f}, forward * 8.0f);
+                const handle_game_object projectile   = state->object_registry.create();
+                game_object*             p_projectile = state->object_registry.get(projectile);
+                p_projectile->physics_body            = state->request_physics().create_rigid_body_world(
+                    debug_projectile_shape.GetPtr(),
+                    1.0f,
+                    client->camera.position,
+                    glm::quat{1.0f, 0.0f, 0.0f, 0.0f},
+                    forward * 8.0f);
 
                 rendered_object_primary object;
                 object.simple_mesh.mesh           = state->debug_projectile_mesh;
                 object.simple_mesh.mesh_state     = render_asset_state::ready;
                 object.simple_pbr.material.handle = state->debug_projectile_material;
                 object.simple_pbr.material.state  = render_asset_state::ready;
-                p_projectile->render_primary       = scene.create_primary(object);
+                p_projectile->render_primary      = scene.create_primary(object);
             }
 
             // Fraction of a gameplay tick still left in the accumulator — how far between the

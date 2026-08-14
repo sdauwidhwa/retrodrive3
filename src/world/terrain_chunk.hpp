@@ -17,7 +17,11 @@
 // grid populated (procedural + edit_log replayed), no mesh job in flight. mesh_generating: a
 // Stage-B mesh-build job has been submitted, not yet drained. mesh_ready: the live
 // render_object/collider reflect mesh_generation == cell_generation.
-enum class terrain_chunk_stage : std::uint8_t { cells_pending, cells_generating, cells_ready, mesh_generating, mesh_ready };
+enum class terrain_chunk_stage : std::uint8_t { cells_pending,
+                                                cells_generating,
+                                                cells_ready,
+                                                mesh_generating,
+                                                mesh_ready };
 
 // Populated for every level except the leaf (level 0) — exactly the inputs refine_topology_depth
 // needs to add one more cascade step without re-deriving a coarser noise term. Same N^3
@@ -30,12 +34,12 @@ struct terrain_depth_field {
 
 struct terrain_chunk {
     terrain_chunk_coord coord;
-    terrain_chunk_stage  stage{terrain_chunk_stage::cells_pending};
-    terrain_chunk_grid   grid;
-    terrain_depth_field  depth_field;
-    std::uint64_t        cell_generation{0}; // bumped on regeneration, a direct edit patch, or a
-                                              // macro chunk's detail-coverage mask changing
-    std::uint64_t        mesh_generation{0}; // which cell_generation the live mesh/collider reflect
+    terrain_chunk_stage stage{terrain_chunk_stage::cells_pending};
+    terrain_chunk_grid  grid;
+    terrain_depth_field depth_field;
+    std::uint64_t       cell_generation{0}; // bumped on regeneration, a direct edit patch, or a
+                                            // macro chunk's detail-coverage mask changing
+    std::uint64_t       mesh_generation{0}; // which cell_generation the live mesh/collider reflect
 
     // update_streaming() (headless-safe, no renderer/render_scene access) can only decide whether a
     // chunk should keep existing; actual GPU-side teardown for a no-longer-desired chunk happens in
@@ -65,6 +69,6 @@ struct terrain_chunk {
     // empty; their edits are owned by the covering coarsest-level chunk (see
     // terrain_world::record_edit) and reapplied by replaying that chunk's log whenever any level's
     // chunk regenerates.
-    std::vector<terrain_edit_record>                  edit_log;
+    std::vector<terrain_edit_record>                   edit_log;
     std::unordered_map<std::int64_t, terrain_material> durable_override; // local flat coarsest-level-cell index -> material
 };

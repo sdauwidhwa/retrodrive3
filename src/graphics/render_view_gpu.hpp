@@ -86,7 +86,7 @@ public:
             .extent = m_extent,
             .resources =
                 {
-                            .shadow_depth          = {m_shadow_depth[0].view(), m_shadow_depth[1].view(), m_shadow_depth[2].view()},
+                            .shadow_depth           = {m_shadow_depth[0].view(), m_shadow_depth[1].view(), m_shadow_depth[2].view()},
                             .gbuffer_ids            = m_gbuffer_ids.view(),
                             .gbuffer_normal         = m_gbuffer_normal.view(),
                             .gbuffer_tangent        = m_gbuffer_tangent.view(),
@@ -139,14 +139,14 @@ public:
     }
 
 private:
-    VkExtent2D          m_extent{};
-    render_view_formats m_formats{};
+    VkExtent2D                                                m_extent{};
+    render_view_formats                                       m_formats{};
     std::array<gpu_image, k_directional_shadow_cascade_count> m_shadow_depth;
-    gpu_image           m_gbuffer_ids;
-    gpu_image           m_gbuffer_normal;
-    gpu_image           m_gbuffer_tangent;
-    gpu_image           m_gbuffer_texcoord;
-    gpu_image           m_gbuffer_color;
-    gpu_image           m_gbuffer_depth;
-    gpu_image           m_post_process_temporary;
+    gpu_image                                                 m_gbuffer_ids;
+    gpu_image                                                 m_gbuffer_normal;
+    gpu_image                                                 m_gbuffer_tangent;
+    gpu_image                                                 m_gbuffer_texcoord;
+    gpu_image                                                 m_gbuffer_color;
+    gpu_image                                                 m_gbuffer_depth;
+    gpu_image                                                 m_post_process_temporary;
 };

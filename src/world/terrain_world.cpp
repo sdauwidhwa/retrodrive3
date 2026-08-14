@@ -38,7 +38,7 @@ auto find_halo_field(const terrain_parent_halo& halo, glm::i64vec3 offset) noexc
 auto compute_needed_parent_offsets(glm::i64vec3 child_chunk_coord, glm::i64vec3 parent_chunk_coord, std::int32_t level_ratio)
     -> std::vector<glm::i64vec3> {
     const glm::i64vec3 local_index = child_chunk_coord - parent_chunk_coord * static_cast<std::int64_t>(level_ratio);
-    const auto           axis_offset = [level_ratio](std::int64_t index) noexcept -> std::int64_t {
+    const auto         axis_offset = [level_ratio](std::int64_t index) noexcept -> std::int64_t {
         if (index == 0)
             return -1;
         if (index == level_ratio - 1)
@@ -71,22 +71,21 @@ auto compute_needed_parent_offsets(glm::i64vec3 child_chunk_coord, glm::i64vec3 
 // boundary. Sampling the real neighbor instead makes this mathematically continuous across that
 // boundary, matching how two neighboring root chunks now agree on which edges exist in the first
 // place (see resolve_topology_context's own comment) — this is the next link in the same chain.
-auto sample_parent_depth_field_trilinear(const terrain_parent_halo& halo, const terrain_layout_params& layout,
-                                         glm::i64vec3 parent_chunk_coord, terrain_lod parent_level, glm::dvec3 world_position) noexcept
+auto sample_parent_depth_field_trilinear(const terrain_parent_halo& halo, const terrain_layout_params& layout, glm::i64vec3 parent_chunk_coord, terrain_lod parent_level, glm::dvec3 world_position) noexcept
     -> terrain_topology::topology_depth {
-    const std::int32_t n                 = layout.cells_per_chunk_axis;
-    const double         parent_cell_size = layout.cell_size(parent_level);
-    const glm::dvec3      parent_chunk_origin = terrain_coord::chunk_world_origin(parent_chunk_coord, parent_cell_size, n);
+    const std::int32_t n                   = layout.cells_per_chunk_axis;
+    const double       parent_cell_size    = layout.cell_size(parent_level);
+    const glm::dvec3   parent_chunk_origin = terrain_coord::chunk_world_origin(parent_chunk_coord, parent_cell_size, n);
 
     // Continuous parent-local cell-index coordinate — cell centers sit at integer + 0.5.
     const glm::dvec3 local = (world_position - parent_chunk_origin) / parent_cell_size - glm::dvec3{0.5};
 
-    const auto floor_index = [](double v) noexcept -> std::int32_t { return static_cast<std::int32_t>(std::floor(v)); };
+    const auto         floor_index = [](double v) noexcept -> std::int32_t { return static_cast<std::int32_t>(std::floor(v)); };
     const std::int32_t x0 = floor_index(local.x), y0 = floor_index(local.y), z0 = floor_index(local.z);
     const std::int32_t x1 = x0 + 1, y1 = y0 + 1, z1 = z0 + 1;
-    const double         tx = std::clamp(local.x - static_cast<double>(x0), 0.0, 1.0);
-    const double         ty = std::clamp(local.y - static_cast<double>(y0), 0.0, 1.0);
-    const double         tz = std::clamp(local.z - static_cast<double>(z0), 0.0, 1.0);
+    const double       tx = std::clamp(local.x - static_cast<double>(x0), 0.0, 1.0);
+    const double       ty = std::clamp(local.y - static_cast<double>(y0), 0.0, 1.0);
+    const double       tz = std::clamp(local.z - static_cast<double>(z0), 0.0, 1.0);
 
     // Resolves a possibly-out-of-[0,n-1] parent-cell index to (which neighbor offset owns it, the
     // local index within that neighbor's own grid) — never more than one chunk-width out, per
@@ -100,9 +99,9 @@ auto sample_parent_depth_field_trilinear(const terrain_parent_halo& halo, const 
     };
 
     const auto at = [&](std::int32_t x, std::int32_t y, std::int32_t z) noexcept -> terrain_topology::topology_depth_field_entry {
-        const auto [ox, lx] = resolve_axis(x);
-        const auto [oy, ly] = resolve_axis(y);
-        const auto [oz, lz] = resolve_axis(z);
+        const auto [ox, lx]              = resolve_axis(x);
+        const auto [oy, ly]              = resolve_axis(y);
+        const auto [oz, lz]              = resolve_axis(z);
         const terrain_depth_field* field = find_halo_field(halo, glm::i64vec3{ox, oy, oz});
         // Shouldn't happen: submit_if_needed gates every offset compute_needed_parent_offsets
         // returns on that neighbor being resident and cells_ready before this job is ever
@@ -117,16 +116,15 @@ auto sample_parent_depth_field_trilinear(const terrain_parent_halo& halo, const 
     // depth wins" everywhere else in this system. Interpolation stays in float (matching the
     // compact entry's own precision); only the final result is promoted to double for
     // refine_topology_depth, which is the one place that still needs it.
-    const auto lerp_entry = [](const terrain_topology::topology_depth_field_entry& a, const terrain_topology::topology_depth_field_entry& b,
-                               float t) noexcept {
+    const auto lerp_entry = [](const terrain_topology::topology_depth_field_entry& a, const terrain_topology::topology_depth_field_entry& b, float t) noexcept {
         terrain_topology::topology_depth_field_entry result;
         result.hub_depth      = glm::mix(a.hub_depth, b.hub_depth, t);
         result.cylinder_depth = glm::mix(a.cylinder_depth, b.cylinder_depth, t);
-        result.hub_center      = a.hub_depth >= b.hub_depth ? a.hub_center : b.hub_center;
+        result.hub_center     = a.hub_depth >= b.hub_depth ? a.hub_center : b.hub_center;
         return result;
     };
 
-    const float ftx = static_cast<float>(tx), fty = static_cast<float>(ty), ftz = static_cast<float>(tz);
+    const float                                        ftx = static_cast<float>(tx), fty = static_cast<float>(ty), ftz = static_cast<float>(tz);
     const terrain_topology::topology_depth_field_entry c00 = lerp_entry(at(x0, y0, z0), at(x1, y0, z0), ftx);
     const terrain_topology::topology_depth_field_entry c10 = lerp_entry(at(x0, y1, z0), at(x1, y1, z0), ftx);
     const terrain_topology::topology_depth_field_entry c01 = lerp_entry(at(x0, y0, z1), at(x1, y0, z1), ftx);
@@ -141,15 +139,15 @@ auto sample_parent_depth_field_trilinear(const terrain_parent_halo& halo, const 
     terrain_topology::topology_depth result;
     result.hub_depth      = static_cast<double>(c.hub_depth);
     result.cylinder_depth = static_cast<double>(c.cylinder_depth);
-    result.hub_center      = glm::dvec3{c.hub_center};
+    result.hub_center     = glm::dvec3{c.hub_center};
     return result;
 }
 
 } // namespace
 
-terrain_world::terrain_world(terrain_layout_params                          layout,
+terrain_world::terrain_world(terrain_layout_params                         layout,
                              terrain_generation::terrain_generation_params generation,
-                             terrain_streaming_params                       streaming)
+                             terrain_streaming_params                      streaming)
     : m_layout(layout)
     , m_generation(std::move(generation))
     , m_streaming(streaming) {}
@@ -231,16 +229,16 @@ auto terrain_world::set_cells_box(glm::dvec3 center, glm::dvec3 half_extent, ter
 }
 
 auto terrain_world::wz_solid_at(glm::dvec3 world_position) const noexcept -> std::optional<bool> {
-    const std::int32_t n          = m_layout.cells_per_chunk_axis;
-    const glm::i64vec3 cell_index = terrain_coord::world_to_cell_index(world_position, m_layout.leaf_cell_size);
-    const terrain_chunk* chunk = find_chunk({
+    const std::int32_t   n          = m_layout.cells_per_chunk_axis;
+    const glm::i64vec3   cell_index = terrain_coord::world_to_cell_index(world_position, m_layout.leaf_cell_size);
+    const terrain_chunk* chunk      = find_chunk({
         .coord = terrain_coord::chunk_coord_of_cell_index(cell_index, n),
         .lod   = m_layout.finest_level(),
     });
     if (!chunk || chunk->stage == terrain_chunk_stage::cells_pending || chunk->stage == terrain_chunk_stage::cells_generating)
         return std::nullopt;
 
-    const glm::ivec3 local = terrain_coord::local_cell_of_cell_index(cell_index, n);
+    const glm::ivec3  local = terrain_coord::local_cell_of_cell_index(cell_index, n);
     const std::size_t index = terrain_chunk_grid::flat_index(local.x, local.y, local.z, n);
     if (index >= chunk->grid.cells.size())
         return std::nullopt;
@@ -248,20 +246,20 @@ auto terrain_world::wz_solid_at(glm::dvec3 world_position) const noexcept -> std
 }
 
 auto terrain_world::update_durable_override(terrain_chunk& durable_chunk, const terrain_edit_record& record) -> void {
-    const std::int32_t n                = m_layout.cells_per_chunk_axis;
-    const double         durable_cell_size = m_layout.cell_size(m_layout.coarsest_level());
-    const glm::dvec3      chunk_origin      = terrain_coord::chunk_world_origin(durable_chunk.coord.coord, durable_cell_size, n);
+    const std::int32_t n                 = m_layout.cells_per_chunk_axis;
+    const double       durable_cell_size = m_layout.cell_size(m_layout.coarsest_level());
+    const glm::dvec3   chunk_origin      = terrain_coord::chunk_world_origin(durable_chunk.coord.coord, durable_cell_size, n);
 
     for (std::int32_t z = 0; z < n; ++z) {
         for (std::int32_t y = 0; y < n; ++y) {
             for (std::int32_t x = 0; x < n; ++x) {
                 const glm::dvec3 cell_center = chunk_origin + glm::dvec3{
-                                                                   (static_cast<double>(x) + 0.5) * durable_cell_size,
-                                                                   (static_cast<double>(y) + 0.5) * durable_cell_size,
-                                                                   (static_cast<double>(z) + 0.5) * durable_cell_size,
-                                                               };
+                                                                  (static_cast<double>(x) + 0.5) * durable_cell_size,
+                                                                  (static_cast<double>(y) + 0.5) * durable_cell_size,
+                                                                  (static_cast<double>(z) + 0.5) * durable_cell_size,
+                                                              };
                 if (wz_edit_record_contains(record, cell_center)) {
-                    const auto flat_index                          = static_cast<std::int64_t>(terrain_chunk_grid::flat_index(x, y, z, n));
+                    const auto flat_index                      = static_cast<std::int64_t>(terrain_chunk_grid::flat_index(x, y, z, n));
                     durable_chunk.durable_override[flat_index] = record.material;
                 }
             }
@@ -280,13 +278,15 @@ auto terrain_world::wz_chunk_bounds_overlap(terrain_chunk_coord coord, glm::dvec
 auto terrain_world::record_edit(terrain_edit_record record) -> void {
     record.sequence = m_next_edit_sequence++;
 
-    const auto [bounds_min, bounds_max] = edit_record_world_bounds(record);
-    const terrain_lod   durable_level      = m_layout.coarsest_level();
-    const double         durable_cell_size = m_layout.cell_size(durable_level);
-    const glm::i64vec3   durable_chunk_min = terrain_coord::chunk_coord_of_cell_index(
-        terrain_coord::world_to_cell_index(bounds_min, durable_cell_size), m_layout.cells_per_chunk_axis);
+    const auto [bounds_min, bounds_max]  = edit_record_world_bounds(record);
+    const terrain_lod  durable_level     = m_layout.coarsest_level();
+    const double       durable_cell_size = m_layout.cell_size(durable_level);
+    const glm::i64vec3 durable_chunk_min = terrain_coord::chunk_coord_of_cell_index(
+        terrain_coord::world_to_cell_index(bounds_min, durable_cell_size),
+        m_layout.cells_per_chunk_axis);
     const glm::i64vec3 durable_chunk_max = terrain_coord::chunk_coord_of_cell_index(
-        terrain_coord::world_to_cell_index(bounds_max, durable_cell_size), m_layout.cells_per_chunk_axis);
+        terrain_coord::world_to_cell_index(bounds_max, durable_cell_size),
+        m_layout.cells_per_chunk_axis);
 
     // Append to every coarsest-level chunk's durable log whose footprint overlaps the edit — almost
     // always exactly one, more only for an edit that straddles a coarsest-level chunk boundary.
@@ -295,7 +295,10 @@ auto terrain_world::record_edit(terrain_edit_record record) -> void {
     for (std::int64_t cz = durable_chunk_min.z; cz <= durable_chunk_max.z; ++cz) {
         for (std::int64_t cy = durable_chunk_min.y; cy <= durable_chunk_max.y; ++cy) {
             for (std::int64_t cx = durable_chunk_min.x; cx <= durable_chunk_max.x; ++cx) {
-                terrain_chunk& durable_chunk = find_or_create_chunk({.coord = {cx, cy, cz}, .lod = durable_level});
+                terrain_chunk& durable_chunk = find_or_create_chunk({
+                    .coord = {cx, cy, cz},
+                    .lod   = durable_level
+                });
                 durable_chunk.edit_log.push_back(record);
                 update_durable_override(durable_chunk, record);
                 if (!m_save_dir.empty())
@@ -330,7 +333,7 @@ auto terrain_world::record_edit(terrain_edit_record record) -> void {
 
 auto terrain_world::compute_desired_set(glm::i64vec3 focus_chunk_coord, std::int32_t radius_chunks) const -> std::vector<glm::i64vec3> {
     std::vector<std::pair<std::uint64_t, glm::i64vec3>> candidates;
-    const std::uint64_t                                     radius_sq = static_cast<std::uint64_t>(radius_chunks) * static_cast<std::uint64_t>(radius_chunks);
+    const std::uint64_t                                 radius_sq = static_cast<std::uint64_t>(radius_chunks) * static_cast<std::uint64_t>(radius_chunks);
     for (std::int64_t dz = -radius_chunks; dz <= radius_chunks; ++dz) {
         for (std::int64_t dy = -radius_chunks; dy <= radius_chunks; ++dy) {
             for (std::int64_t dx = -radius_chunks; dx <= radius_chunks; ++dx) {
@@ -368,7 +371,7 @@ auto terrain_world::bump_covering_parent_generation(glm::i64vec3 child_chunk_coo
     if (child_level >= m_layout.coarsest_level())
         return; // no coarser level exists
     const glm::i64vec3 parent_coord = terrain_coord::parent_chunk_coord(child_chunk_coord, m_layout.level_ratio);
-    const auto           found        = m_index.find({.coord = parent_coord, .lod = child_level + 1});
+    const auto         found        = m_index.find({.coord = parent_coord, .lod = child_level + 1});
     if (found == m_index.end())
         return;
     if (terrain_chunk* parent_chunk = m_chunks.get(found->second))
@@ -387,7 +390,7 @@ auto terrain_world::set_coverage_committed(terrain_chunk& chunk, bool wz_committ
 auto terrain_world::wz_coarser_coverage_current(const terrain_chunk& chunk) const noexcept -> bool {
     glm::i64vec3 coord = chunk.coord.coord;
     for (terrain_lod level = chunk.coord.lod + 1; level <= m_layout.coarsest_level(); ++level) {
-        coord = terrain_coord::parent_chunk_coord(coord, m_layout.level_ratio);
+        coord                         = terrain_coord::parent_chunk_coord(coord, m_layout.level_ratio);
         const terrain_chunk* ancestor = find_chunk({.coord = coord, .lod = level});
         if (!ancestor)
             return false;
@@ -399,9 +402,9 @@ auto terrain_world::wz_coarser_coverage_current(const terrain_chunk& chunk) cons
 }
 
 auto terrain_world::submit_generation_job(terrain_chunk_coord coord, thread_pool& pool) -> void {
-    terrain_chunk& chunk = find_or_create_chunk(coord);
+    terrain_chunk&             chunk  = find_or_create_chunk(coord);
     const handle_terrain_chunk handle = m_index.at(coord);
-    chunk.stage           = terrain_chunk_stage::cells_generating;
+    chunk.stage                       = terrain_chunk_stage::cells_generating;
 
     // The relevant durable edits, captured by value now (main thread) — any level below the
     // coarsest consults its ancestor coarsest-level chunk's log (its own edit_log/durable_override
@@ -423,8 +426,8 @@ auto terrain_world::submit_generation_job(terrain_chunk_coord coord, thread_pool
     // caller (update_streaming's submit_if_needed) only reaches this once every one of those
     // offsets' parent chunk is cells_ready, so none of them are empty for a non-coarsest level in
     // practice; the coarsest level needs no parent at all.
-    const bool           wz_root = coord.lod == m_layout.coarsest_level();
-    glm::i64vec3          parent_coord{};
+    const bool          wz_root = coord.lod == m_layout.coarsest_level();
+    glm::i64vec3        parent_coord{};
     terrain_parent_halo parent_halo;
     if (!wz_root) {
         parent_coord = terrain_coord::parent_chunk_coord(coord.coord, m_layout.level_ratio);
@@ -434,24 +437,23 @@ auto terrain_world::submit_generation_job(terrain_chunk_coord coord, thread_pool
         }
     }
 
-    terrain_layout_params                          layout     = m_layout;
-    terrain_generation::terrain_generation_params generation = m_generation;
-    std::mutex*                                    mutex       = &m_completion_mutex;
-    std::deque<stage_a_result>*                    completions = &m_stage_a_completions;
+    terrain_layout_params                         layout      = m_layout;
+    terrain_generation::terrain_generation_params generation  = m_generation;
+    std::mutex*                                   mutex       = &m_completion_mutex;
+    std::deque<stage_a_result>*                   completions = &m_stage_a_completions;
 
     // Raw pointers into *this are safe here only because application::run() calls
     // background_thread_pool.shutdown() (which blocks until every in-flight job finishes) before
     // game_state — and therefore this terrain_world — is destroyed; see app.hpp's own comment on
     // background_thread_pool for exactly this hazard.
-    pool.submit([layout, generation = std::move(generation), handle, coord, edit_log = std::move(edit_log_copy), wz_root, parent_coord,
-                 parent_halo = std::move(parent_halo), mutex, completions]() {
+    pool.submit([layout, generation = std::move(generation), handle, coord, edit_log = std::move(edit_log_copy), wz_root, parent_coord, parent_halo = std::move(parent_halo), mutex, completions]() {
         perf_zone_cpu zone("terrain_generate_chunk");
 
-        const std::int32_t n         = layout.cells_per_chunk_axis;
-        const double         cell_size = layout.cell_size(coord.lod);
-        const glm::dvec3      chunk_origin = terrain_coord::chunk_world_origin(coord.coord, cell_size, n);
-        const bool             wz_leaf       = coord.lod == layout.finest_level();
-        const int                pyramid_index = terrain_topology::pyramid_level_index_for_terrain_level(layout.level_count, coord.lod);
+        const std::int32_t n             = layout.cells_per_chunk_axis;
+        const double       cell_size     = layout.cell_size(coord.lod);
+        const glm::dvec3   chunk_origin  = terrain_coord::chunk_world_origin(coord.coord, cell_size, n);
+        const bool         wz_leaf       = coord.lod == layout.finest_level();
+        const int          pyramid_index = terrain_topology::pyramid_level_index_for_terrain_level(layout.level_count, coord.lod);
 
         // Only the coarsest (root) level ever needs a fresh junction-lattice/cylinder-edge query —
         // every other level derives its depth from its parent's already-resolved field plus exactly
@@ -463,9 +465,9 @@ auto terrain_world::submit_generation_job(terrain_chunk_coord coord, thread_pool
         // candidate sets — see resolve_topology_context's own comment for why.
         std::optional<terrain_topology::topology_context> root_context;
         if (wz_root) {
-            perf_zone_cpu resolve_zone("terrain_resolve_topology_context");
+            perf_zone_cpu    resolve_zone("terrain_resolve_topology_context");
             const glm::dvec3 chunk_max = chunk_origin + glm::dvec3{static_cast<double>(n) * cell_size};
-            root_context                = terrain_topology::resolve_topology_context(generation.topology, chunk_origin, chunk_max);
+            root_context               = terrain_topology::resolve_topology_context(generation.topology, chunk_origin, chunk_max);
         }
 
         terrain_chunk_grid grid;
@@ -477,11 +479,11 @@ auto terrain_world::submit_generation_job(terrain_chunk_coord coord, thread_pool
         for (std::int32_t z = 0; z < n; ++z) {
             for (std::int32_t y = 0; y < n; ++y) {
                 for (std::int32_t x = 0; x < n; ++x) {
-                    const glm::dvec3 cell_center = chunk_origin + glm::dvec3{
-                                                                       (static_cast<double>(x) + 0.5) * cell_size,
-                                                                       (static_cast<double>(y) + 0.5) * cell_size,
-                                                                       (static_cast<double>(z) + 0.5) * cell_size,
-                                                                   };
+                    const glm::dvec3                       cell_center = chunk_origin + glm::dvec3{
+                                                                                            (static_cast<double>(x) + 0.5) * cell_size,
+                                                                                            (static_cast<double>(y) + 0.5) * cell_size,
+                                                                                            (static_cast<double>(z) + 0.5) * cell_size,
+                                                                                        };
                     const terrain_topology::topology_depth parent_or_raw =
                         wz_root ? terrain_topology::sample_raw_topology_depth(*root_context, generation.topology, cell_center)
                                 : sample_parent_depth_field_trilinear(parent_halo, layout, parent_coord, coord.lod + 1, cell_center);
@@ -491,13 +493,13 @@ auto terrain_world::submit_generation_job(terrain_chunk_coord coord, thread_pool
                         depth_field.cells[terrain_chunk_grid::flat_index(x, y, z, n)] = {
                             .hub_depth      = static_cast<float>(resolved.hub_depth),
                             .cylinder_depth = static_cast<float>(resolved.cylinder_depth),
-                            .hub_center      = glm::vec3{resolved.hub_center},
+                            .hub_center     = glm::vec3{resolved.hub_center},
                         };
                     }
 
                     const terrain_topology::topology_sample sample = terrain_topology::topology_sample_from_depth(resolved);
-                    grid.at(x, y, z, n)                               = wz_leaf ? terrain_generation::classify_detail_material(generation, sample, cell_center)
-                                                                                 : terrain_generation::classify_macro_material(sample);
+                    grid.at(x, y, z, n)                            = wz_leaf ? terrain_generation::classify_detail_material(generation, sample, cell_center)
+                                                                             : terrain_generation::classify_macro_material(sample);
                 }
             }
         }
@@ -518,7 +520,7 @@ auto terrain_world::collect_resident_child_chunks(glm::i64vec3 parent_chunk_coor
     if (parent_level <= m_layout.finest_level())
         return result; // the leaf has no finer children
 
-    const terrain_lod child_level = parent_level - 1;
+    const terrain_lod  child_level = parent_level - 1;
     const std::int64_t r           = m_layout.level_ratio;
     result.reserve(static_cast<std::size_t>(r * r * r));
     // A parent chunk covers exactly r child chunks per axis. Enumerating that bounded coordinate
@@ -572,8 +574,8 @@ auto terrain_world::invalidate_chunk_mesh_and_dependents(terrain_chunk& chunk) -
 // have meshes of their own. Keeping readiness and mesh commitment distinct avoids both a cyclic
 // mesh dependency and scheduling-dependent guesses at chunk boundaries.
 auto terrain_world::build_halo(terrain_chunk_coord coord) const -> terrain_chunk_halo {
-    terrain_chunk_halo  halo;
-    const std::int32_t   n = m_layout.cells_per_chunk_axis;
+    terrain_chunk_halo halo;
+    const std::int32_t n = m_layout.cells_per_chunk_axis;
 
     // Resolves a same-level neighbor's rendered ("effective") grid — masked for resident children
     // exactly like build_effective_grid, since a coarse neighbor's raw grid isn't necessarily what
@@ -584,7 +586,7 @@ auto terrain_world::build_halo(terrain_chunk_coord coord) const -> terrain_chunk
     // handed out stay valid — unlike a vector, push_back never reallocates/invalidates existing
     // elements) until build_halo returns.
     std::deque<terrain_chunk_grid> masked_storage;
-    const auto                      resolve_effective_neighbor = [&](glm::i64vec3 neighbor_chunk_coord) noexcept -> const terrain_chunk_grid* {
+    const auto                     resolve_effective_neighbor = [&](glm::i64vec3 neighbor_chunk_coord) noexcept -> const terrain_chunk_grid* {
         const terrain_chunk* neighbor = find_chunk({.coord = neighbor_chunk_coord, .lod = coord.lod});
         if (!neighbor || neighbor->stage == terrain_chunk_stage::cells_pending || neighbor->stage == terrain_chunk_stage::cells_generating)
             return nullptr;
@@ -600,15 +602,15 @@ auto terrain_world::build_halo(terrain_chunk_coord coord) const -> terrain_chunk
     };
 
     for (int face_index = 0; face_index < 6; ++face_index) {
-        const glm::i64vec3          offset               = terrain_face_neighbor_offset(face_index);
+        const glm::i64vec3        offset               = terrain_face_neighbor_offset(face_index);
         const terrain_chunk_grid* p_effective_neighbor = resolve_effective_neighbor(coord.coord + offset);
         if (!p_effective_neighbor)
             continue;
 
-        const std::array<int, 2>  axes           = terrain_face_varying_axes(face_index);
-        const bool                 positive_face   = (face_index % 2) == 0;
-        const std::int32_t          boundary_index = positive_face ? 0 : n - 1;
-        const int                    normal_axis     = face_index / 2;
+        const std::array<int, 2> axes           = terrain_face_varying_axes(face_index);
+        const bool               positive_face  = (face_index % 2) == 0;
+        const std::int32_t       boundary_index = positive_face ? 0 : n - 1;
+        const int                normal_axis    = face_index / 2;
 
         std::vector<terrain_material> layer(static_cast<std::size_t>(n) * static_cast<std::size_t>(n));
         for (std::int32_t b = 0; b < n; ++b) {
@@ -617,7 +619,7 @@ auto terrain_world::build_halo(terrain_chunk_coord coord) const -> terrain_chunk
                 local[static_cast<std::size_t>(axes[0])]     = a;
                 local[static_cast<std::size_t>(axes[1])]     = b;
                 local[static_cast<std::size_t>(normal_axis)] = boundary_index;
-                layer[terrain_halo_local_index(a, b, n)]       = p_effective_neighbor->at(local[0], local[1], local[2], n);
+                layer[terrain_halo_local_index(a, b, n)]     = p_effective_neighbor->at(local[0], local[1], local[2], n);
             }
         }
         halo.faces[static_cast<std::size_t>(face_index)] = std::move(layer);
@@ -628,12 +630,12 @@ auto terrain_world::build_halo(terrain_chunk_coord coord) const -> terrain_chunk
     // terrain_chunk_halo's own comment for why only the marching-cubes/surface-nets mesher needs
     // this (the cube mesher's neighbor_material never looks at more than one face at a time).
     for (int edge_index = 0; edge_index < 12; ++edge_index) {
-        const glm::i64vec3          offset               = terrain_edge_neighbor_offset(edge_index);
+        const glm::i64vec3        offset               = terrain_edge_neighbor_offset(edge_index);
         const terrain_chunk_grid* p_effective_neighbor = resolve_effective_neighbor(coord.coord + offset);
         if (!p_effective_neighbor)
             continue;
 
-        const int                     varying_axis = terrain_edge_varying_axis(edge_index);
+        const int                   varying_axis = terrain_edge_varying_axis(edge_index);
         std::array<std::int32_t, 3> local{};
         for (int axis = 0; axis < 3; ++axis) {
             if (axis == varying_axis)
@@ -642,14 +644,14 @@ auto terrain_world::build_halo(terrain_chunk_coord coord) const -> terrain_chunk
             // cell closest to us is its own index 0; symmetric for -1 -> n-1 — same rule the face
             // loop's boundary_index applies, just picked per-axis here instead of once for the
             // whole face.
-            const std::int64_t offset_component = axis == 0 ? offset.x : (axis == 1 ? offset.y : offset.z);
+            const std::int64_t offset_component   = axis == 0 ? offset.x : (axis == 1 ? offset.y : offset.z);
             local[static_cast<std::size_t>(axis)] = offset_component > 0 ? 0 : n - 1;
         }
 
         std::vector<terrain_material> line(static_cast<std::size_t>(n));
         for (std::int32_t i = 0; i < n; ++i) {
             local[static_cast<std::size_t>(varying_axis)] = i;
-            line[static_cast<std::size_t>(i)]               = p_effective_neighbor->at(local[0], local[1], local[2], n);
+            line[static_cast<std::size_t>(i)]             = p_effective_neighbor->at(local[0], local[1], local[2], n);
         }
         halo.edges[static_cast<std::size_t>(edge_index)] = std::move(line);
     }
@@ -657,7 +659,7 @@ auto terrain_world::build_halo(terrain_chunk_coord coord) const -> terrain_chunk
     // Corners: a single cell, all 3 axes fixed to whichever of the neighbor's own boundary indices
     // (0 or n-1) offset's sign selects on that axis — no varying axis at all.
     for (int corner_index = 0; corner_index < 8; ++corner_index) {
-        const glm::i64vec3          offset               = terrain_corner_neighbor_offset(corner_index);
+        const glm::i64vec3        offset               = terrain_corner_neighbor_offset(corner_index);
         const terrain_chunk_grid* p_effective_neighbor = resolve_effective_neighbor(coord.coord + offset);
         if (!p_effective_neighbor)
             continue;
@@ -696,24 +698,23 @@ auto terrain_world::build_effective_grid(const terrain_chunk& chunk) const -> te
 }
 
 auto terrain_world::submit_mesh_job(terrain_chunk& chunk, thread_pool& pool, const terrain_material_bindings& bindings) -> void {
-    const std::uint64_t source_generation = chunk.cell_generation;
-    const handle_terrain_chunk handle      = m_index.at(chunk.coord);
-    terrain_chunk_grid    grid_copy         = build_effective_grid(chunk); // a worker must never touch the live grid directly
-    const terrain_chunk_halo halo = build_halo(chunk.coord);
+    const std::uint64_t        source_generation = chunk.cell_generation;
+    const handle_terrain_chunk handle            = m_index.at(chunk.coord);
+    terrain_chunk_grid         grid_copy         = build_effective_grid(chunk); // a worker must never touch the live grid directly
+    const terrain_chunk_halo   halo              = build_halo(chunk.coord);
 
-    const terrain_layout_params layout       = m_layout;
-    const terrain_chunk_coord    coord         = chunk.coord;
-    const glm::dvec3               chunk_origin = terrain_coord::chunk_world_origin(coord.coord, layout.cell_size(coord.lod), layout.cells_per_chunk_axis);
-    std::mutex*                     mutex         = &m_completion_mutex;
-    std::deque<stage_b_result>*     completions   = &m_stage_b_completions;
-    const bool                       wz_build_collision = coord.lod == layout.finest_level(); // only the leaf is collidable
-    const terrain_mesher_kind        mesher_kind         = m_streaming.mesher_kind;
-    const terrain_albedo_debug_mode albedo_debug_mode   = m_streaming.albedo_debug_mode;
+    const terrain_layout_params     layout             = m_layout;
+    const terrain_chunk_coord       coord              = chunk.coord;
+    const glm::dvec3                chunk_origin       = terrain_coord::chunk_world_origin(coord.coord, layout.cell_size(coord.lod), layout.cells_per_chunk_axis);
+    std::mutex*                     mutex              = &m_completion_mutex;
+    std::deque<stage_b_result>*     completions        = &m_stage_b_completions;
+    const bool                      wz_build_collision = coord.lod == layout.finest_level(); // only the leaf is collidable
+    const terrain_mesher_kind       mesher_kind        = m_streaming.mesher_kind;
+    const terrain_albedo_debug_mode albedo_debug_mode  = m_streaming.albedo_debug_mode;
 
     chunk.stage = terrain_chunk_stage::mesh_generating;
 
-    pool.submit([layout, handle, coord, chunk_origin, halo, bindings, grid = std::move(grid_copy), source_generation, mutex, completions,
-                 wz_build_collision, mesher_kind, albedo_debug_mode]() {
+    pool.submit([layout, handle, coord, chunk_origin, halo, bindings, grid = std::move(grid_copy), source_generation, mutex, completions, wz_build_collision, mesher_kind, albedo_debug_mode]() {
         perf_zone_cpu zone("terrain_mesh_chunk");
 
         // Only the render mesh depends on mesher_kind — collision below always uses the cube
@@ -722,8 +723,8 @@ auto terrain_world::submit_mesh_job(terrain_chunk& chunk, thread_pool& pool, con
         // boundaries either way, and the smooth mesher's cross-chunk seams/single-material
         // trade-offs have no business leaking into collision).
         terrain_mesh_build_result mesh = mesher_kind == terrain_mesher_kind::marching_cubes
-                                            ? mesh_terrain_chunk_marching_cubes(grid, layout, coord.lod, chunk_origin, halo, bindings, albedo_debug_mode)
-                                            : mesh_terrain_chunk(grid, layout, coord.lod, chunk_origin, halo, bindings, albedo_debug_mode);
+                                             ? mesh_terrain_chunk_marching_cubes(grid, layout, coord.lod, chunk_origin, halo, bindings, albedo_debug_mode)
+                                             : mesh_terrain_chunk(grid, layout, coord.lod, chunk_origin, halo, bindings, albedo_debug_mode);
 
         // Shares the grid/halo the render mesh just used — one worker pass builds both, rather
         // than a separate job re-deriving the same face list. Empty geometry (chunk is all air)
@@ -743,10 +744,10 @@ auto terrain_world::submit_mesh_job(terrain_chunk& chunk, thread_pool& pool, con
 
         std::scoped_lock lock{*mutex};
         completions->push_back({
-            .handle                  = handle,
-            .coord                   = coord,
-            .mesh                    = std::move(mesh),
-            .collider                = std::move(collider),
+            .handle                 = handle,
+            .coord                  = coord,
+            .mesh                   = std::move(mesh),
+            .collider               = std::move(collider),
             .source_cell_generation = source_generation,
         });
     });
@@ -801,7 +802,7 @@ auto terrain_world::update_streaming(glm::dvec3 focus, thread_pool& pool) -> voi
                 continue;
             chunk->grid        = std::move(result.grid);
             chunk->depth_field = std::move(result.depth_field);
-            chunk->stage        = terrain_chunk_stage::cells_ready;
+            chunk->stage       = terrain_chunk_stage::cells_ready;
             // This chunk's own data just became real for the first time. Invalidate every
             // same-level mesh whose halo depends on its boundary; this also rejects a neighbor job
             // that captured the previous generation while it was in flight.
@@ -810,11 +811,11 @@ auto terrain_world::update_streaming(glm::dvec3 focus, thread_pool& pool) -> voi
     }
 
     std::int32_t submitted_this_tick{0};
-    const auto    submit_if_needed = [&](terrain_chunk_coord coord) {
+    const auto   submit_if_needed = [&](terrain_chunk_coord coord) {
         if (submitted_this_tick >= m_streaming.max_generation_jobs_per_tick)
             return;
         terrain_chunk& chunk = find_or_create_chunk(coord);
-        chunk.wz_desired      = true;
+        chunk.wz_desired     = true;
         if (chunk.stage != terrain_chunk_stage::cells_pending)
             return;
 
@@ -855,14 +856,15 @@ auto terrain_world::update_streaming(glm::dvec3 focus, thread_pool& pool) -> voi
     std::vector<std::vector<glm::i64vec3>> render_desired_per_level(static_cast<std::size_t>(m_layout.level_count));
     std::vector<std::vector<glm::i64vec3>> generation_desired_per_level(static_cast<std::size_t>(m_layout.level_count));
     for (terrain_lod level = m_layout.coarsest_level(); level >= m_layout.finest_level(); --level) {
-        const double      cell_size   = m_layout.cell_size(level);
+        const double       cell_size   = m_layout.cell_size(level);
         const glm::i64vec3 focus_coord = terrain_coord::chunk_coord_of_cell_index(
-            terrain_coord::world_to_cell_index(focus, cell_size), m_layout.cells_per_chunk_axis);
+            terrain_coord::world_to_cell_index(focus, cell_size),
+            m_layout.cells_per_chunk_axis);
         const std::int32_t radius = m_streaming.radius_chunks_per_level[static_cast<std::size_t>(level)];
 
-        render_desired_per_level[static_cast<std::size_t>(level)]     = compute_desired_set(focus_coord, radius);
-        std::vector<glm::i64vec3>& generation_desired                   = generation_desired_per_level[static_cast<std::size_t>(level)];
-        generation_desired                                                = compute_desired_set(focus_coord, radius + 1);
+        render_desired_per_level[static_cast<std::size_t>(level)] = compute_desired_set(focus_coord, radius);
+        std::vector<glm::i64vec3>& generation_desired             = generation_desired_per_level[static_cast<std::size_t>(level)];
+        generation_desired                                        = compute_desired_set(focus_coord, radius + 1);
         for (const glm::i64vec3& coord : generation_desired)
             submit_if_needed({.coord = coord, .lod = level});
     }
@@ -879,12 +881,12 @@ auto terrain_world::update_streaming(glm::dvec3 focus, thread_pool& pool) -> voi
     // the same way as everything else.
     for (terrain_chunk& chunk : m_chunks.items()) {
         const std::vector<glm::i64vec3>& render_desired = render_desired_per_level[static_cast<std::size_t>(chunk.coord.lod)];
-        chunk.wz_render_desired                            = std::find(render_desired.begin(), render_desired.end(), chunk.coord.coord) != render_desired.end();
+        chunk.wz_render_desired                         = std::find(render_desired.begin(), render_desired.end(), chunk.coord.coord) != render_desired.end();
 
         if (chunk.coord.lod == m_layout.coarsest_level())
             continue;
         const std::vector<glm::i64vec3>& generation_desired = generation_desired_per_level[static_cast<std::size_t>(chunk.coord.lod)];
-        chunk.wz_desired = std::find(generation_desired.begin(), generation_desired.end(), chunk.coord.coord) != generation_desired.end();
+        chunk.wz_desired                                    = std::find(generation_desired.begin(), generation_desired.end(), chunk.coord.coord) != generation_desired.end();
     }
 }
 
@@ -927,7 +929,7 @@ auto terrain_world::pump_ready_chunks(glm::dvec3 focus, renderer& engine, render
                 object.world_anchor           = chunk_origin;
                 object.simple_mesh.mesh       = mesh_handle;
                 object.simple_mesh.mesh_state = render_asset_state::ready;
-                chunk->render_object           = scene.create_primary(object);
+                chunk->render_object          = scene.create_primary(object);
             }
             chunk->stage           = terrain_chunk_stage::mesh_ready;
             chunk->mesh_generation = result.source_cell_generation;
@@ -937,8 +939,8 @@ auto terrain_world::pump_ready_chunks(glm::dvec3 focus, renderer& engine, render
             // pump_ready_colliders (gameplay-tick-rate) — hand it off rather than dropping it here.
             if (result.coord.lod == m_layout.finest_level())
                 m_pending_collider_installs.push_back({
-                    .handle                  = result.handle,
-                    .collider                = std::move(result.collider),
+                    .handle                 = result.handle,
+                    .collider               = std::move(result.collider),
                     .source_cell_generation = result.source_cell_generation,
                 });
         }
@@ -1031,7 +1033,7 @@ auto terrain_world::pump_ready_chunks(glm::dvec3 focus, renderer& engine, render
     }
 
     const auto chunk_world_center = [&](const terrain_chunk& chunk) noexcept -> glm::dvec3 {
-        const double      cell_size = m_layout.cell_size(chunk.coord.lod);
+        const double     cell_size = m_layout.cell_size(chunk.coord.lod);
         const glm::dvec3 origin    = terrain_coord::chunk_world_origin(chunk.coord.coord, cell_size, m_layout.cells_per_chunk_axis);
         return origin + glm::dvec3{0.5 * cell_size * static_cast<double>(m_layout.cells_per_chunk_axis)};
     };

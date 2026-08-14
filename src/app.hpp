@@ -77,8 +77,8 @@ public:
 struct launch_options {
     std::optional<std::filesystem::path> load_game_path;
     std::optional<std::filesystem::path> create_saved_game_path;
-    std::optional<std::string>           multiplayer_join_target;  // raw "ip:port", unparsed — no networking yet
-    std::optional<std::string>           headless_server_port;     // raw, unparsed — no networking yet
+    std::optional<std::string>           multiplayer_join_target; // raw "ip:port", unparsed — no networking yet
+    std::optional<std::string>           headless_server_port;    // raw, unparsed — no networking yet
     std::optional<std::filesystem::path> headless_server_save_path;
 };
 

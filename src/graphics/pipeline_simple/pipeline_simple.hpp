@@ -147,8 +147,10 @@ public:
         if (m_descriptor_pool.wz_empty() || m_texture_set_layout.wz_empty())
             throw engine_exception(engine_error_code::vulkan_call_failed, "pipeline_simple::upload_texture_blocking");
 
-        simple_gpu_texture texture;
-        const std::array<texture_rgba8_desc, 1> mip{texture_rgba8_desc{.width = width, .height = height, .pixels = rgba}};
+        simple_gpu_texture                      texture;
+        const std::array<texture_rgba8_desc, 1> mip{
+            texture_rgba8_desc{.width = width, .height = height, .pixels = rgba}
+        };
         texture.texture.create_2d_rgba8_blocking(mip, upload_queue, filter);
 
         const VkDevice                    device     = device_context::instance().device();

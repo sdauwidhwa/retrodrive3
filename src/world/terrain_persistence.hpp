@@ -17,8 +17,8 @@
 namespace terrain_persistence {
 
 struct terrain_world_meta {
-    std::uint64_t          build_tag{0};
-    std::uint64_t          seed{0};
+    std::uint64_t         build_tag{0};
+    std::uint64_t         seed{0};
     terrain_layout_params layout;
 };
 

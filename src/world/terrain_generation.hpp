@@ -18,13 +18,13 @@
 namespace terrain_generation {
 
 struct terrain_generation_params {
-    std::uint64_t                   seed{0};
+    std::uint64_t                     seed{0};
     terrain_topology::topology_params topology{};
-    double                           cave_noise_frequency{0.06};
-    double                           cave_noise_threshold{0.55};
-    double                           ore_noise_frequency{0.11};
-    double                           ore_noise_threshold{0.82};
-    double                           surface_band_thickness{2.5};
+    double                            cave_noise_frequency{0.06};
+    double                            cave_noise_threshold{0.55};
+    double                            ore_noise_frequency{0.11};
+    double                            ore_noise_threshold{0.82};
+    double                            surface_band_thickness{2.5};
 
     // Fully seed-derived — nothing else needs to round-trip through persistence.
     static auto from_seed(std::uint64_t seed) -> terrain_generation_params;
@@ -34,7 +34,6 @@ struct terrain_generation_params {
 auto classify_macro_material(const terrain_topology::topology_sample& topology) noexcept -> terrain_material;
 
 // Topology plus the existing fbm cave/surface-band/ore texture.
-auto classify_detail_material(const terrain_generation_params& params, const terrain_topology::topology_sample& topology,
-                              glm::dvec3 world_position) noexcept -> terrain_material;
+auto classify_detail_material(const terrain_generation_params& params, const terrain_topology::topology_sample& topology, glm::dvec3 world_position) noexcept -> terrain_material;
 
 } // namespace terrain_generation

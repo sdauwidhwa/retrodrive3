@@ -16,25 +16,25 @@ namespace terrain_noise {
 
 // splitmix64-style mixing over a seed plus 3 integer lattice coordinates.
 constexpr auto hash_u64(std::uint64_t seed, std::int64_t x, std::int64_t y, std::int64_t z) noexcept -> std::uint64_t {
-    std::uint64_t h = seed;
-    h ^= static_cast<std::uint64_t>(x) * 0x9E3779B97F4A7C15ULL;
-    h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9ULL;
-    h ^= static_cast<std::uint64_t>(y) * 0x94D049BB133111EBULL;
-    h = (h ^ (h >> 27)) * 0x94D049BB133111EBULL;
-    h ^= static_cast<std::uint64_t>(z) * 0xD6E8FEB86659FD93ULL;
-    h ^= h >> 31;
+    std::uint64_t h  = seed;
+    h               ^= static_cast<std::uint64_t>(x) * 0x9E3779B97F4A7C15ULL;
+    h                = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    h               ^= static_cast<std::uint64_t>(y) * 0x94D049BB133111EBULL;
+    h                = (h ^ (h >> 27)) * 0x94D049BB133111EBULL;
+    h               ^= static_cast<std::uint64_t>(z) * 0xD6E8FEB86659FD93ULL;
+    h               ^= h >> 31;
     return h;
 }
 
 inline auto hash_to_signed_unit(std::uint64_t h) noexcept -> double {
-    constexpr double inverse_2_53 = 1.0 / 9007199254740992.0; // 2^53
+    constexpr double inverse_2_53 = 1.0 / 9007199254740992.0;       // 2^53
     return static_cast<double>(h >> 11) * inverse_2_53 * 2.0 - 1.0; // [-1, 1)
 }
 
 // Occupancy/jitter rolls (the junction lattice) want a plain [0,1) draw, not a signed one.
 inline auto hash_to_unit_interval(std::uint64_t h) noexcept -> double {
     constexpr double inverse_2_53 = 1.0 / 9007199254740992.0; // 2^53
-    return static_cast<double>(h >> 11) * inverse_2_53; // [0, 1)
+    return static_cast<double>(h >> 11) * inverse_2_53;       // [0, 1)
 }
 
 inline auto lattice_value(std::uint64_t seed, std::int64_t x, std::int64_t y, std::int64_t z) noexcept -> double {
@@ -50,9 +50,9 @@ inline auto value_noise3(std::uint64_t seed, glm::dvec3 p) noexcept -> double {
     const std::int64_t ix = static_cast<std::int64_t>(std::floor(p.x));
     const std::int64_t iy = static_cast<std::int64_t>(std::floor(p.y));
     const std::int64_t iz = static_cast<std::int64_t>(std::floor(p.z));
-    const double        u  = smootherstep(p.x - static_cast<double>(ix));
-    const double        v  = smootherstep(p.y - static_cast<double>(iy));
-    const double        w  = smootherstep(p.z - static_cast<double>(iz));
+    const double       u  = smootherstep(p.x - static_cast<double>(ix));
+    const double       v  = smootherstep(p.y - static_cast<double>(iy));
+    const double       w  = smootherstep(p.z - static_cast<double>(iz));
 
     const double c000 = lattice_value(seed, ix, iy, iz);
     const double c100 = lattice_value(seed, ix + 1, iy, iz);
@@ -76,10 +76,10 @@ inline auto value_noise3(std::uint64_t seed, glm::dvec3 p) noexcept -> double {
 inline auto fbm_value_noise3(std::uint64_t seed, glm::dvec3 p, int octaves) noexcept -> double {
     double amplitude{1.0}, frequency{1.0}, sum{0.0}, max_amplitude{0.0};
     for (int octave = 0; octave < octaves; ++octave) {
-        sum += value_noise3(seed + static_cast<std::uint64_t>(octave) * 0x1000193ULL, p * frequency) * amplitude;
+        sum           += value_noise3(seed + static_cast<std::uint64_t>(octave) * 0x1000193ULL, p * frequency) * amplitude;
         max_amplitude += amplitude;
-        amplitude *= 0.5;
-        frequency *= 2.0;
+        amplitude     *= 0.5;
+        frequency     *= 2.0;
     }
     return max_amplitude > 0.0 ? sum / max_amplitude : 0.0;
 }

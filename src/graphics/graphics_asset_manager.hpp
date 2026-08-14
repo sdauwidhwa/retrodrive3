@@ -1,7 +1,7 @@
 #pragma once
 
-#include "pch.hpp"
 #include "graphics/render_common.hpp"
+#include "pch.hpp"
 
 
 
@@ -32,8 +32,7 @@ public:
     // from its own luminance (see generate_normal_map_from_albedo) — for source photos that ship
     // with no dedicated normal/metallic-roughness maps at all. Metallic-roughness stays a flat 1x1
     // texture, scaled by the given factors, same as upload_solid_material.
-    auto upload_photo_material(const std::filesystem::path& albedo_path, float metallic_factor, float roughness_factor,
-                               float normal_strength = 6.0f) -> handle_primary_pbr_material;
+    auto upload_photo_material(const std::filesystem::path& albedo_path, float metallic_factor, float roughness_factor, float normal_strength = 6.0f) -> handle_primary_pbr_material;
 
 private:
     renderer* m_p_engine;

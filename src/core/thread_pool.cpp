@@ -4,8 +4,8 @@
 #include <stdexcept>
 
 namespace {
-thread_local thread_pool*  t_thread_pool{nullptr};
-thread_local std::size_t   t_worker_index{0};
+thread_local thread_pool* t_thread_pool{nullptr};
+thread_local std::size_t  t_worker_index{0};
 
 auto priority_count(std::int32_t min_priority, std::int32_t max_priority) -> std::size_t {
     if (min_priority > max_priority)
@@ -67,9 +67,9 @@ auto thread_pool::worker_loop(std::stop_token stop_token, std::size_t worker_ind
 
 
 thread_pool::thread_pool(std::size_t worker_count, std::int32_t min_priority, std::int32_t max_priority)
-    : m_min_priority(min_priority),
-      m_max_priority(max_priority),
-      m_external_source(worker_count) {
+    : m_min_priority(min_priority)
+    , m_max_priority(max_priority)
+    , m_external_source(worker_count) {
     const std::size_t priorities = priority_count(min_priority, max_priority);
     m_queue_sets.reserve(worker_count + 1);
     for (std::size_t i = 0; i <= worker_count; ++i)
@@ -105,13 +105,13 @@ auto thread_pool::submit(std::function<void()> task, std::int32_t priority) -> v
         if (priority < m_min_priority || priority > m_max_priority)
             throw std::out_of_range("thread_pool task priority is outside the configured range");
 
-        const std::size_t priority_index = static_cast<std::size_t>(static_cast<std::int64_t>(priority) - m_min_priority);
-        const std::size_t source_index   = t_thread_pool == this ? t_worker_index : m_external_source;
-        auto&             source         = m_queue_sets[source_index];
-        auto&             queue          = source.queues[priority_index];
-        const bool        was_empty      = queue.empty();
+        const std::size_t priority_index   = static_cast<std::size_t>(static_cast<std::int64_t>(priority) - m_min_priority);
+        const std::size_t source_index     = t_thread_pool == this ? t_worker_index : m_external_source;
+        auto&             source           = m_queue_sets[source_index];
+        auto&             queue            = source.queues[priority_index];
+        const bool        was_empty        = queue.empty();
         const bool        source_was_empty = source.active_priorities.empty();
-        const std::size_t old_top = source_was_empty ? 0 : source.active_priorities.front();
+        const std::size_t old_top          = source_was_empty ? 0 : source.active_priorities.front();
 
         queue.push_back(std::move(task));
         ++source.task_count;

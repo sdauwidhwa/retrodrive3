@@ -45,10 +45,10 @@ private:
     std::mutex                  m_mutex;
     std::condition_variable_any m_cv;
 
-    std::int32_t                                         m_min_priority;
-    std::int32_t                                         m_max_priority;
-    std::size_t                                          m_external_source;
-    std::vector<task_queue_set>                          m_queue_sets;
-    std::set<std::pair<std::size_t, std::size_t>>        m_ready_sources;
-    std::vector<std::jthread>                            m_workers;
+    std::int32_t                                  m_min_priority;
+    std::int32_t                                  m_max_priority;
+    std::size_t                                   m_external_source;
+    std::vector<task_queue_set>                   m_queue_sets;
+    std::set<std::pair<std::size_t, std::size_t>> m_ready_sources;
+    std::vector<std::jthread>                     m_workers;
 };

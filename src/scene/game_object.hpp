@@ -5,7 +5,16 @@
 #include "physics/physics_world.hpp"
 
 
+struct transform {
+    glm::vec3 translation{0.0f, 0.0f, 0.0f};
+    glm::quat rotation{1.0f, 0.0f, 0.0f, 0.0f};
+    glm::vec3 scale{1.0f, 1.0f, 1.0f};
 
+    auto matrix() const noexcept -> glm::mat4 {
+        auto result = glm::translate(glm::mat4{1.0f}, translation) * glm::mat4_cast(rotation);
+        return glm::scale(result, scale);
+    }
+};
 
 struct tag_game_object {};
 using handle_game_object = compact_handle<tag_game_object>;

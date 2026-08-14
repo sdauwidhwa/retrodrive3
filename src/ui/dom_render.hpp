@@ -31,12 +31,12 @@ public:
         return m_atlas;
     }
 
-    auto submit(const dom_tree& tree,
-                handle_dom_node root,
+    auto submit(const dom_tree&    tree,
+                handle_dom_node    root,
                 frame_upload_ring& ring,
-                render_scene& scene,
-                bool wz_entombed = false,
-                glm::vec2 viewport_size = {}) const -> void {
+                render_scene&      scene,
+                bool               wz_entombed   = false,
+                glm::vec2          viewport_size = {}) const -> void {
         scene.clear_dynamic_simple_draws();
 
         std::vector<rendered_object_simple_vertex> background_vertices;
@@ -54,8 +54,8 @@ public:
 
 private:
     static auto append_entombment_ring(std::vector<rendered_object_simple_vertex>& vertices,
-                                       std::vector<std::uint32_t>& indices,
-                                       glm::vec2 viewport_size) -> void {
+                                       std::vector<std::uint32_t>&                 indices,
+                                       glm::vec2                                   viewport_size) -> void {
         const float shortest_axis = std::min(viewport_size.x, viewport_size.y);
         if (shortest_axis <= 0.0f)
             return;
@@ -64,26 +64,26 @@ private:
         constexpr float         k_tau      = 6.28318530717958647692f;
         constexpr float         k_depth    = 1000.0f; // in front of ordinary DOM content
         constexpr glm::vec4     k_color{0.0f, 0.0f, 0.0f, 0.72f};
-        const glm::vec2 center       = viewport_size * 0.5f;
-        const float     outer_radius = shortest_axis * 0.42f;
-        const float     thickness    = std::clamp(shortest_axis * 0.04f, 18.0f, 36.0f);
-        const float     inner_radius = std::max(0.0f, outer_radius - thickness);
-        const auto      base         = static_cast<std::uint32_t>(vertices.size());
+        const glm::vec2         center       = viewport_size * 0.5f;
+        const float             outer_radius = shortest_axis * 0.42f;
+        const float             thickness    = std::clamp(shortest_axis * 0.04f, 18.0f, 36.0f);
+        const float             inner_radius = std::max(0.0f, outer_radius - thickness);
+        const auto              base         = static_cast<std::uint32_t>(vertices.size());
 
         vertices.reserve(vertices.size() + (k_segments + 1) * 2);
         indices.reserve(indices.size() + k_segments * 6);
         for (std::uint32_t i = 0; i <= k_segments; ++i) {
-            const float angle = k_tau * static_cast<float>(i) / static_cast<float>(k_segments);
+            const float     angle = k_tau * static_cast<float>(i) / static_cast<float>(k_segments);
             const glm::vec2 direction{std::cos(angle), std::sin(angle)};
             vertices.push_back({
                 .position = {center + direction * outer_radius, k_depth},
                 .color    = k_color,
-                .texcoord = {0.0f, 0.0f},
+                .texcoord = {0.0f,                              0.0f   },
             });
             vertices.push_back({
                 .position = {center + direction * inner_radius, k_depth},
                 .color    = k_color,
-                .texcoord = {0.0f, 0.0f},
+                .texcoord = {0.0f,                              0.0f   },
             });
         }
         for (std::uint32_t i = 0; i < k_segments; ++i) {

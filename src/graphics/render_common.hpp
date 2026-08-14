@@ -2,8 +2,8 @@
 
 #include "core/handle_pool.hpp"
 
-#include <cstddef>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <span>
@@ -161,10 +161,10 @@ inline constexpr std::size_t k_directional_shadow_cascade_count{3};
 struct fog_frame_data {
     glm::vec4 color{0.015f, 0.02f, 0.04f, 1.0f};
     // transmittance = max(min_transmittance, exp(-pow(distance * density, power))).
-    float density{1.0f / 100000.0f};
-    float power{1.35f};
-    float min_transmittance{0.05f};
-    float padding{0.0f};
+    float     density{1.0f / 100000.0f};
+    float     power{1.35f};
+    float     min_transmittance{0.05f};
+    float     padding{0.0f};
 };
 
 struct external_render_target {
@@ -179,13 +179,13 @@ struct render_view_resources {
     std::array<VkImageView, k_directional_shadow_cascade_count> shadow_depth{};
     // Only ids + raw interpolated surface attributes live in the G-buffer; material textures are
     // sampled bindlessly by material_id in the resolve pass instead of being pre-baked here.
-    VkImageView gbuffer_ids{VK_NULL_HANDLE};
-    VkImageView gbuffer_normal{VK_NULL_HANDLE};
-    VkImageView gbuffer_tangent{VK_NULL_HANDLE};
-    VkImageView gbuffer_texcoord{VK_NULL_HANDLE};
-    VkImageView gbuffer_color{VK_NULL_HANDLE};
-    VkImageView gbuffer_depth{VK_NULL_HANDLE};
-    VkImageView post_process_temporary{VK_NULL_HANDLE};
+    VkImageView                                                 gbuffer_ids{VK_NULL_HANDLE};
+    VkImageView                                                 gbuffer_normal{VK_NULL_HANDLE};
+    VkImageView                                                 gbuffer_tangent{VK_NULL_HANDLE};
+    VkImageView                                                 gbuffer_texcoord{VK_NULL_HANDLE};
+    VkImageView                                                 gbuffer_color{VK_NULL_HANDLE};
+    VkImageView                                                 gbuffer_depth{VK_NULL_HANDLE};
+    VkImageView                                                 post_process_temporary{VK_NULL_HANDLE};
 };
 
 struct render_view {

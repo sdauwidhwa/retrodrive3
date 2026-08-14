@@ -80,15 +80,15 @@ struct dom_node {
 
     // Filled by dom_layout::layout_tree() every frame (layout is never incremental — see that
     // file's own comment); read by dom_render/dom_hit_test.
-    glm::vec2                  computed_position{0.0f}; // top-left, in the same screen-pixel space as pipeline_simple
-    glm::vec2                  computed_size{0.0f};
+    glm::vec2                 computed_position{0.0f}; // top-left, in the same screen-pixel space as pipeline_simple
+    glm::vec2                 computed_size{0.0f};
     // Stacking order, not a screen-space coordinate: each tree level adds 1.0 on top of its
     // parent's own computed_depth, plus this node's own style.depth_offset — read by dom_render as
     // the quad's vertex Z so overlapping nodes are resolved by the GPU depth test rather than by
     // draw order (see dom_render.hpp's push_quad). A node's own depth is always greater than its
     // parent's, so e.g. a text node automatically renders in front of the box it's nested in
     // without needing its own explicit offset.
-    float                       computed_depth{0.0f};
+    float                     computed_depth{0.0f};
     // Text nodes only: each wrapped line's own [begin, end) codepoint range into `text` — lets
     // dom_render re-walk glyphs per line without re-running word-wrap. Storing the full range
     // (not just each line's begin, inferring end from the next line's begin) matters specifically

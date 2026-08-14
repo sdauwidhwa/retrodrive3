@@ -48,15 +48,14 @@ auto forward_from_yaw_pitch(float yaw, float pitch) noexcept -> glm::vec3 {
 // bracket. Returns nullopt if no transition was found in range (should not happen given the range
 // this is called with, but a one-time startup calculation should never be allowed to loop forever
 // or crash over a genuinely pathological seed/direction).
-auto find_topology_surface_distance(const terrain_topology::topology_params& topology, glm::dvec3 ray_direction, double near_distance,
-                                    double far_distance, double coarse_step) noexcept -> std::optional<double> {
+auto find_topology_surface_distance(const terrain_topology::topology_params& topology, glm::dvec3 ray_direction, double near_distance, double far_distance, double coarse_step) noexcept -> std::optional<double> {
     const int  level_count = static_cast<int>(topology.pyramid_levels.size());
-    const auto wz_solid_at  = [&](double distance) noexcept -> bool {
+    const auto wz_solid_at = [&](double distance) noexcept -> bool {
         return terrain_topology::sample_topology(topology, ray_direction * distance, level_count).depth > 0.0;
     };
 
     double previous_distance = far_distance;
-    bool     previous_solid    = wz_solid_at(previous_distance);
+    bool   previous_solid    = wz_solid_at(previous_distance);
     for (double distance = far_distance - coarse_step; distance >= near_distance; distance -= coarse_step) {
         const bool solid = wz_solid_at(distance);
         if (solid && !previous_solid) {
@@ -64,13 +63,13 @@ auto find_topology_surface_distance(const terrain_topology::topology_params& top
             // bisect a handful of times to refine it well below the coarse step size.
             double low = distance, high = previous_distance; // low: solid, high: air
             for (int iteration = 0; iteration < 24; ++iteration) {
-                const double mid = 0.5 * (low + high);
+                const double mid                = 0.5 * (low + high);
                 (wz_solid_at(mid) ? low : high) = mid;
             }
             return low;
         }
         previous_distance = distance;
-        previous_solid     = solid;
+        previous_solid    = solid;
     }
     return std::nullopt;
 }
@@ -85,21 +84,25 @@ auto initialize_client_state(client_state& client, const game_state& state) -> v
     // point's streaming radius. Spawn just outside the hub's real (pyramid-displaced) surface,
     // found by raymarching rather than assuming a fixed offset from junction_hub_radius, looking
     // back at it.
-    const terrain_topology::topology_params& topology       = state.terrain.generation().topology;
-    const double                                hub_radius     = topology.junction_hub_radius;
-    const glm::dvec3                            look_target{0.0, 0.0, 0.0};
+    const terrain_topology::topology_params& topology   = state.terrain.generation().topology;
+    const double                             hub_radius = topology.junction_hub_radius;
+    const glm::dvec3                         look_target{0.0, 0.0, 0.0};
 
     // Normalized *before* use as a ray direction — camera and look_target sit on the same radial
     // line through the hub center, so a distance measured along this direction is exactly the
     // radial distance from the hub. See find_topology_surface_distance's own comment for why the
     // search range extends more than 2km past the nominal hub_radius in both directions.
     const glm::dvec3 view_direction = glm::normalize(glm::dvec3{0.0, 0.2, 1.0});
-    constexpr double  k_search_margin{2500.0};
-    constexpr double  k_surface_clearance{5.0}; // meters of open air kept between the camera and the surface
-    constexpr double  k_fallback_view_distance{300.0}; // matches this file's previous fixed-offset behavior
+    constexpr double k_search_margin{2500.0};
+    constexpr double k_surface_clearance{5.0};        // meters of open air kept between the camera and the surface
+    constexpr double k_fallback_view_distance{300.0}; // matches this file's previous fixed-offset behavior
 
     const std::optional<double> surface_distance = find_topology_surface_distance(
-        topology, view_direction, std::max(0.0, hub_radius - k_search_margin), hub_radius + k_search_margin, 20.0);
+        topology,
+        view_direction,
+        std::max(0.0, hub_radius - k_search_margin),
+        hub_radius + k_search_margin,
+        20.0);
     const double view_distance =
         surface_distance ? *surface_distance + k_surface_clearance : hub_radius + k_fallback_view_distance;
 
