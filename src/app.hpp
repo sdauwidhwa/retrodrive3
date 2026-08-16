@@ -108,9 +108,8 @@ private:
 
     // General-purpose background worker pool (see thread_pool's own class comment) — an
     // application-wide resource rather than something owned per-game-session, since it has no
-    // opinion on what kind of work it runs. Nothing currently submits to it (the terrain generation
-    // system this was originally added for has been removed), but it's threaded through
-    // render_tick as a call site for whatever future gameplay content needs background work.
+    // opinion on what kind of work it runs. Nothing currently submits to it, but it remains
+    // available for future gameplay content that needs background work.
     // Because this outlives any individual game_state, run() must still call
     // background_thread_pool.shutdown() explicitly before its local `state` gets destroyed, in case
     // a future consumer submits tasks that capture pointers into it — see thread_pool's own

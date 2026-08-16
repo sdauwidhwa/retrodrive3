@@ -239,7 +239,7 @@ public:
         {
             // Create the sampler paired with this 2D RGBA texture. Anisotropic filtering is what
             // actually fixes grazing-angle minification (a large flat face viewed edge-on, common
-            // on a curved macro-scale terrain surface) — mipmapping alone only picks a coarser
+            // on a curved macro-scale surface) — mipmapping alone only picks a coarser
             // *isotropic* level, which still blurs/aliases when the sampled footprint is a long
             // thin ellipse rather than a square.
             const VkSamplerMipmapMode mipmap_mode =

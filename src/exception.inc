@@ -45,11 +45,3 @@ LINE(image_format_unresolved, "image_format_unresolved")
 LINE(image_write_failed, "image_write_failed")
 
 LINE(application_launch_mode_conflict, "application_launch_mode_conflict")
-
-LINE(saved_game_directory_create_failed, "saved_game_directory_create_failed")
-LINE(saved_game_open_failed, "saved_game_open_failed")
-LINE(saved_game_write_failed, "saved_game_write_failed")
-LINE(saved_game_read_failed, "saved_game_read_failed")
-LINE(saved_game_magic_mismatch, "saved_game_magic_mismatch")
-LINE(saved_game_version_unsupported, "saved_game_version_unsupported")
-LINE(saved_game_chunk_size_mismatch, "saved_game_chunk_size_mismatch")

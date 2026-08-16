@@ -13,10 +13,9 @@
 #include <glm/ext/vector_float3.hpp>
 #include <glm/ext/vector_float4.hpp>
 
-// Per-vertex terrain materials refer to the renderer's transient bindless atlas slot, never a
-// saved terrain material ID. This sentinel preserves the existing object-level material path for
-// ordinary meshes. Terrain extraction must duplicate vertices at categorical material boundaries
-// so every triangle's three material_slot values agree.
+// Per-vertex material slots refer to the renderer's transient bindless atlas. This sentinel
+// preserves the existing object-level material path for ordinary meshes. Extraction must duplicate
+// vertices at categorical material boundaries so every triangle's three material_slot values agree.
 inline constexpr std::uint16_t k_primary_material_from_object{0xFFFFu};
 inline constexpr std::uint32_t k_primary_material_slot_count{512u};
 

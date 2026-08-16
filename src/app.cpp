@@ -12,8 +12,6 @@
 #include "ui/dom_layout.hpp"
 #include "ui/dom_node.hpp"
 #include "ui/dom_render.hpp"
-#include "world/terrain_coord.hpp"
-#include "world/terrain_topology.hpp"
 
 
 namespace {
@@ -33,15 +31,6 @@ constexpr std::uint32_t smoke_window_height{720};
 // takes even longer to render, digging the delay deeper (the classic "spiral of death").
 constexpr float smoke_fixed_dt{1.0f / 60.0f};
 constexpr float smoke_max_frame_time{0.25f};
-
-// --path-saved-game is a folder that can hold multiple saves; there's no save-management UI yet
-// to list/pick among them, so the menu's New Game/Load Game buttons always resolve to this one
-// slot for now — a placeholder reserved for a future picker to replace, not a permanent design.
-constexpr std::string_view k_default_save_slot{"my_world"};
-
-auto resolve_save_slot_path(const path_config& paths, std::string_view slot_name) -> std::filesystem::path {
-    return paths.saved_game.front() / slot_name;
-}
 
 enum class app_mode : std::uint8_t { main_menu,
                                      in_game };
@@ -104,71 +93,22 @@ auto to_u32string(std::string_view text) -> std::u32string {
     return std::u32string(text.begin(), text.end());
 }
 
-auto root_biome_name(terrain_topology::root_biome biome) noexcept -> std::string_view {
-    switch (biome) {
-    case terrain_topology::root_biome::void_space:
-        return "void_space";
-    case terrain_topology::root_biome::cylinder:
-        return "cylinder";
-    case terrain_topology::root_biome::conjunction:
-        return "conjunction";
-    }
-    return "?";
-}
-
-// Minecraft-F3-styled debug readout: FPS, world position, chunk coordinates at the leaf and
-// coarsest LOD levels (with the in-chunk local cell), facing, current topology biome/depth, and
-// the spectator's current move speed. Built fresh every frame straight from live client/game_state
-// — no cached/smoothed state — since this is a debug aid, not real UI.
-auto build_debug_text(const client_state& client, const game_state& state, float frame_time) -> std::u32string {
-    const terrain_layout_params& layout   = state.terrain.layout();
-    const auto&                  topology = state.terrain.generation().topology;
-    const glm::dvec3             position = client.camera.position;
-
-    const auto chunk_and_local = [&](terrain_lod level) {
-        const glm::i64vec3 cell_index  = terrain_coord::world_to_cell_index(position, layout.cell_size(level));
-        const glm::i64vec3 chunk_coord = terrain_coord::chunk_coord_of_cell_index(cell_index, layout.cells_per_chunk_axis);
-        const glm::ivec3   local       = terrain_coord::local_cell_of_cell_index(cell_index, layout.cells_per_chunk_axis);
-        return std::pair{chunk_coord, local};
-    };
-    const auto [leaf_chunk, leaf_local]         = chunk_and_local(layout.finest_level());
-    const auto [coarsest_chunk, coarsest_local] = chunk_and_local(layout.coarsest_level());
-
-    // Full pyramid depth for an accurate on-screen readout — a one-off query, not the per-cell
-    // generation hot path, so there's no reason to settle for a cheaper partial walk here.
-    const int                               level_count = static_cast<int>(topology.pyramid_levels.size());
-    const terrain_topology::topology_sample sample      = terrain_topology::sample_topology(topology, position, level_count);
-
+// Lightweight client-local debug readout.
+auto build_debug_text(const client_state& client, float frame_time) -> std::u32string {
+    const glm::dvec3 position = client.camera.position;
     return to_u32string(fmt::format(
         "RetroDrive Debug (F3)\n"
         "FPS: {:.0f} ({:.1f} ms)\n"
         "XYZ: {:.2f} / {:.2f} / {:.2f}\n"
-        "Chunk (leaf): {} {} {}  local {} {} {}\n"
-        "Chunk (coarsest): {} {} {}  local {} {} {}\n"
         "Facing: yaw {:.1f}  pitch {:.1f}\n"
-        "Topology: {}  depth {:.2f} m\n"
         "Spectator speed: {:.2f} m/s",
         frame_time > 0.0f ? 1.0f / frame_time : 0.0f,
         frame_time * 1000.0f,
         position.x,
         position.y,
         position.z,
-        leaf_chunk.x,
-        leaf_chunk.y,
-        leaf_chunk.z,
-        leaf_local.x,
-        leaf_local.y,
-        leaf_local.z,
-        coarsest_chunk.x,
-        coarsest_chunk.y,
-        coarsest_chunk.z,
-        coarsest_local.x,
-        coarsest_local.y,
-        coarsest_local.z,
         glm::degrees(client.camera_yaw),
         glm::degrees(client.camera_pitch),
-        root_biome_name(sample.biome),
-        sample.depth,
         client.spectator_move_speed));
 }
 
@@ -287,14 +227,9 @@ void application::run() {
 
     const launch_mode mode = resolve_launch_mode(options);
 
-    // These three never reach a window/renderer at all — resolved and exited right here.
-    if (mode == launch_mode::create_saved_game) {
-        // create_new_game only touches the filesystem and terrain_world's own bookkeeping (no
-        // renderer/physics call in that path), so a bare, otherwise-unused game_state works fine
-        // here — no window/GPU needed just to write a save's metadata.
-        game_state state;
-        create_new_game(*options.create_saved_game_path, state);
-        log_info("Created saved game at {}", options.create_saved_game_path->string());
+    if (mode == launch_mode::create_saved_game || mode == launch_mode::load_game) {
+        const auto& path = mode == launch_mode::create_saved_game ? *options.create_saved_game_path : *options.load_game_path;
+        log_info("{} is not implemented yet ({}) - exiting.", mode == launch_mode::create_saved_game ? "--create-saved-game" : "--load-game", path.string());
         return;
     }
     if (mode == launch_mode::multiplayer_join) {
@@ -309,8 +244,7 @@ void application::run() {
         return;
     }
 
-    // Remaining cases (menu, load_game) both need a window/renderer/UI stack — menu mode renders
-    // DOM content too, it just never runs a gameplay tick.
+    // Menu mode renders DOM content but does not run gameplay ticks.
     rendered_window window;
     window.initialize(smoke_window_width, smoke_window_height, "RetroDrive - Smoke Test");
 
@@ -350,18 +284,6 @@ void application::run() {
 
         ui_renderer.initialize(engine, unifont_path);
     }
-
-    // Resolved once, reused at every initialize_game_state call site below — mirrors the
-    // unifont_path search just above.
-    std::filesystem::path flat_textures_dir;
-    for (const auto& candidate : paths.assets) {
-        if (std::filesystem::exists(candidate / "flat-textures")) {
-            flat_textures_dir = candidate / "flat-textures";
-            break;
-        }
-    }
-    if (flat_textures_dir.empty())
-        throw std::runtime_error("failed to find assets/flat-textures");
 
     // In-game demo UI content: a small focusable/clickable panel with a wrapped text label —
     // unchanged from before this app gained a menu.
@@ -464,15 +386,6 @@ void application::run() {
     std::optional<game_state>   state;
     std::optional<client_state> client;
 
-    if (mode == launch_mode::load_game) {
-        state.emplace();
-        initialize_game_state(*state, engine, flat_textures_dir);
-        load_game(*options.load_game_path, *state);
-        client.emplace();
-        initialize_client_state(*client, *state);
-        mode_state = app_mode::in_game;
-    }
-
     auto  last_time   = smoke_clock::now();
     float accumulator = 0.0f;
 
@@ -509,7 +422,7 @@ void application::run() {
             if (dom_node* p_debug_panel = ui_tree.get(debug_panel))
                 p_debug_panel->style.background_color = wz_debug_overlay_visible ? k_debug_panel_background : glm::vec4{0.0f};
             if (dom_node* p_debug_text = ui_tree.get(debug_text))
-                p_debug_text->text = wz_debug_overlay_visible ? build_debug_text(*client, *state, frame_time) : U"";
+                p_debug_text->text = wz_debug_overlay_visible ? build_debug_text(*client, frame_time) : U"";
         }
 
         const VkExtent2D window_extent = window.extent();
@@ -521,35 +434,15 @@ void application::run() {
         ui_interaction.update(active_tree, active_tree.root(), ui_input, ui_actions);
 
         if (mode_state == app_mode::main_menu) {
-            if (pending_menu_action == menu_action::new_game || pending_menu_action == menu_action::load_game) {
-                const bool wz_new_game = pending_menu_action == menu_action::new_game;
-                try {
-                    state.emplace();
-                    initialize_game_state(*state, engine, flat_textures_dir);
-
-                    const std::filesystem::path save_path = resolve_save_slot_path(paths, k_default_save_slot);
-                    if (wz_new_game)
-                        create_new_game(save_path, *state);
-                    else
-                        load_game(save_path, *state);
-
-                    client.emplace();
-                    initialize_client_state(*client, *state);
-
-                    mode_state  = app_mode::in_game;
-                    // initialize_game_state above uploads assets, which takes real wall-clock
-                    // time — reset the accumulator right at the transition so the first in-game
-                    // frame doesn't try to "catch up" that whole span as a burst of fixed ticks.
-                    last_time   = smoke_clock::now();
-                    accumulator = 0.0f;
-                } catch (const engine_exception& error) {
-                    // Menu-click failures (e.g. "Load Game" with nothing saved yet) log and stay
-                    // on the menu rather than crashing the process — unlike the CLI --load-game
-                    // path, which intentionally keeps the harder propagate-and-exit-1 behavior.
-                    log_error("Failed to {} game: {}", wz_new_game ? "start new" : "load", error.what());
-                    state.reset();
-                    client.reset();
-                }
+            if (pending_menu_action == menu_action::new_game) {
+                state.emplace();
+                client.emplace();
+                initialize_client_state(*client);
+                mode_state  = app_mode::in_game;
+                last_time   = smoke_clock::now();
+                accumulator = 0.0f;
+            } else if (pending_menu_action == menu_action::load_game) {
+                log_info("Load Game is not implemented yet.");
             } else if (pending_menu_action == menu_action::multiplayer) {
                 log_info("Multiplayer is not implemented yet.");
             }
@@ -558,7 +451,7 @@ void application::run() {
             render_menu_frame(engine, scene, active_tree, ui_renderer);
         } else {
             while (accumulator >= smoke_fixed_dt) {
-                gameplay_tick(*state, smoke_fixed_dt, background_thread_pool, client->camera.position);
+                gameplay_tick(*state, smoke_fixed_dt);
                 accumulator -= smoke_fixed_dt;
             }
 
@@ -566,62 +459,10 @@ void application::run() {
             // frame with real frame time — not per fixed gameplay tick, and never part of state.
             update_client_camera(*client, *state, ui_input, frame_time);
 
-            // Permanent debug binding (terrain phase 2): carves a 2 m sphere of air centered on
-            // the camera every time G is pressed — the exercise path for terraforming/edit-log
-            // reflection until real tool/interaction gameplay exists.
-            if (ui_input.wz_key_pressed(GLFW_KEY_G))
-                state->terrain.set_cells_sphere(client->camera.position, 2.0, terrain_material::air);
-
-            // Permanent debug binding: F4 cycles which grid-to-mesh conversion terrain uses (cube
-            // faces vs the smooth marching-cubes/surface-nets mesher — see terrain_mesher.hpp),
-            // F5 toggles overriding every terrain mesh's albedo with a color coding its LOD level
-            // (see terrain_lod_debug_color). Both trigger a full remesh of every resident chunk —
-            // see terrain_world::force_remesh_all — so the effect is visible within a few seconds,
-            // not just on newly-streamed-in chunks.
-            if (ui_input.wz_key_pressed(GLFW_KEY_F4)) {
-                const terrain_mesher_kind next =
-                    state->terrain.mesher_kind() == terrain_mesher_kind::cube ? terrain_mesher_kind::marching_cubes : terrain_mesher_kind::cube;
-                state->terrain.set_mesher_kind(next);
-            }
-            if (ui_input.wz_key_pressed(GLFW_KEY_F5)) {
-                const terrain_albedo_debug_mode next = state->terrain.albedo_debug_mode() == terrain_albedo_debug_mode::none
-                                                           ? terrain_albedo_debug_mode::lod_level
-                                                           : terrain_albedo_debug_mode::none;
-                state->terrain.set_albedo_debug_mode(next);
-            }
-
-            // Permanent debug binding (terrain phase 4): fires a small visible projectile forward
-            // from the camera on every T press — the exercise path for terrain collision (gravity
-            // stays zero, so an initial velocity is how it reaches anything at all) until real
-            // gameplay projectiles/tools exist. The shape must outlive every body created against
-            // it; `static` keeps it alive for the rest of the process after first use, which is
-            // fine here since it only backs this debug feature, never anything state/client own.
-            if (ui_input.wz_key_pressed(GLFW_KEY_T) && state->has_physics()) {
-                static const JPH::RefConst<JPH::Shape> debug_projectile_shape = make_cylinder_shape(0.25f, 0.25f);
-                const glm::vec3                        forward =
-                    glm::normalize(glm::vec3{client->camera.target - client->camera.position});
-
-                const handle_game_object projectile   = state->object_registry.create();
-                game_object*             p_projectile = state->object_registry.get(projectile);
-                p_projectile->physics_body            = state->request_physics().create_rigid_body_world(
-                    debug_projectile_shape.GetPtr(),
-                    1.0f,
-                    client->camera.position,
-                    glm::quat{1.0f, 0.0f, 0.0f, 0.0f},
-                    forward * 8.0f);
-
-                rendered_object_primary object;
-                object.simple_mesh.mesh           = state->debug_projectile_mesh;
-                object.simple_mesh.mesh_state     = render_asset_state::ready;
-                object.simple_pbr.material.handle = state->debug_projectile_material;
-                object.simple_pbr.material.state  = render_asset_state::ready;
-                p_projectile->render_primary      = scene.create_primary(object);
-            }
-
             // Fraction of a gameplay tick still left in the accumulator — how far between the
             // last completed tick and the next one this render frame falls.
             const float alpha = accumulator / smoke_fixed_dt;
-            render_tick(*state, *client, scene, engine, background_thread_pool, window, alpha, active_tree, ui_renderer);
+            render_tick(*state, *client, scene, engine, window, alpha, active_tree, ui_renderer);
         }
     }
 

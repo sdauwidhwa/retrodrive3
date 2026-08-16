@@ -1,26 +1,16 @@
 #include "gameplay/client_state.hpp"
 #include "gameplay/game_state.hpp"
 #include "input/input_state.hpp"
-#include "world/terrain_topology.hpp"
 
 namespace {
 
-// Ends inside the coarsest terrain tier's guaranteed rendered coverage (~786km minimum from an
-// arbitrary point in the focus chunk, now that radius_chunks_per_level's coarse tiers were raised
-// from 4 to 6 — see that field's own comment). This exposes the vastly farther low-LOD horizon
-// without letting the projection see past the last generated cubes into empty space. Reverse-Z
-// keeps the near field precise across this range regardless of how far this value reaches — see
-// camera_info::render_to_clip's own comment — so there's no precision cost to raising it alongside
-// the view radius increase above.
 constexpr float k_camera_far_z{750000.0f};
 constexpr float k_sprint_multiplier{3.0f};
 constexpr float k_look_sensitivity{0.0035f}; // radians per pixel of mouse delta
 constexpr float k_pitch_limit{1.5533f};      // ~89 degrees — stays just short of vertical, where
                                              // cross(forward, world_up) would degenerate
 
-// Mouse-wheel move-speed adjustment: multiplicative per scroll tick, not additive — the world
-// spans meters near the surface to kilometers at the coarser LOD tiers (see the terrain LOD
-// pyramid), so a fixed additive step would be unusable at one end or the other.
+// Mouse-wheel move-speed adjustment is multiplicative so it remains useful at different scales.
 constexpr float k_scroll_speed_step{1.12f};
 constexpr float k_min_move_speed{0.25f};
 constexpr float k_max_move_speed{200000.0f};
@@ -35,78 +25,11 @@ auto forward_from_yaw_pitch(float yaw, float pitch) noexcept -> glm::vec3 {
     };
 }
 
-// Finds the outermost air/solid transition along ray_direction from world origin, marching inward
-// from far_distance (must be far enough out to be unambiguously air) toward near_distance (must be
-// unambiguously solid). Used to place the spawn camera just outside the real, pyramid-displaced
-// hub surface instead of a fixed radius guess — the topology pyramid can displace the nominal
-// junction_hub_radius surface by as much as the sum of every pyramid level's amplitude (over 2km,
-// once the coarsest levels are included), and a union with a cylinder happening to launch along
-// this exact direction can push the true surface out further still, so a fixed offset can land
-// embedded in solid rock (what was observed) or floating in open space depending on seed/direction.
-// Pure topology depth only (classify_macro_material's cheap signal, no fbm cave carving) — caves
-// are small near-surface pockets that would make "where is the general ground level" unstable to
-// bracket. Returns nullopt if no transition was found in range (should not happen given the range
-// this is called with, but a one-time startup calculation should never be allowed to loop forever
-// or crash over a genuinely pathological seed/direction).
-auto find_topology_surface_distance(const terrain_topology::topology_params& topology, glm::dvec3 ray_direction, double near_distance, double far_distance, double coarse_step) noexcept -> std::optional<double> {
-    const int  level_count = static_cast<int>(topology.pyramid_levels.size());
-    const auto wz_solid_at = [&](double distance) noexcept -> bool {
-        return terrain_topology::sample_topology(topology, ray_direction * distance, level_count).depth > 0.0;
-    };
-
-    double previous_distance = far_distance;
-    bool   previous_solid    = wz_solid_at(previous_distance);
-    for (double distance = far_distance - coarse_step; distance >= near_distance; distance -= coarse_step) {
-        const bool solid = wz_solid_at(distance);
-        if (solid && !previous_solid) {
-            // Bracketed the outermost air(previous_distance) -> solid(distance) transition —
-            // bisect a handful of times to refine it well below the coarse step size.
-            double low = distance, high = previous_distance; // low: solid, high: air
-            for (int iteration = 0; iteration < 24; ++iteration) {
-                const double mid                = 0.5 * (low + high);
-                (wz_solid_at(mid) ? low : high) = mid;
-            }
-            return low;
-        }
-        previous_distance = distance;
-        previous_solid    = solid;
-    }
-    return std::nullopt;
-}
-
 } // namespace
 
-auto initialize_client_state(client_state& client, const game_state& state) -> void {
-    // Terrain's junction lattice guarantees a hub fixed exactly at world origin (see
-    // terrain_topology::junction_in_cell's special case for lattice cell {0,0,0}) specifically so
-    // there's always something to spawn next to — real junction spacing elsewhere in this "vast
-    // sponge/web" world is on the order of 100-400km, far outside any fixed, seed-independent spawn
-    // point's streaming radius. Spawn just outside the hub's real (pyramid-displaced) surface,
-    // found by raymarching rather than assuming a fixed offset from junction_hub_radius, looking
-    // back at it.
-    const terrain_topology::topology_params& topology   = state.terrain.generation().topology;
-    const double                             hub_radius = topology.junction_hub_radius;
-    const glm::dvec3                         look_target{0.0, 0.0, 0.0};
-
-    // Normalized *before* use as a ray direction — camera and look_target sit on the same radial
-    // line through the hub center, so a distance measured along this direction is exactly the
-    // radial distance from the hub. See find_topology_surface_distance's own comment for why the
-    // search range extends more than 2km past the nominal hub_radius in both directions.
-    const glm::dvec3 view_direction = glm::normalize(glm::dvec3{0.0, 0.2, 1.0});
-    constexpr double k_search_margin{2500.0};
-    constexpr double k_surface_clearance{5.0};        // meters of open air kept between the camera and the surface
-    constexpr double k_fallback_view_distance{300.0}; // matches this file's previous fixed-offset behavior
-
-    const std::optional<double> surface_distance = find_topology_surface_distance(
-        topology,
-        view_direction,
-        std::max(0.0, hub_radius - k_search_margin),
-        hub_radius + k_search_margin,
-        20.0);
-    const double view_distance =
-        surface_distance ? *surface_distance + k_surface_clearance : hub_radius + k_fallback_view_distance;
-
-    client.camera.position = look_target + view_direction * view_distance;
+auto initialize_client_state(client_state& client) -> void {
+    constexpr glm::dvec3 look_target{0.0, 0.0, 0.0};
+    client.camera.position = {0.0, 2.0, 5.0};
     client.camera.far_z    = k_camera_far_z;
 
     const glm::vec3 forward = glm::normalize(glm::vec3{look_target - client.camera.position});

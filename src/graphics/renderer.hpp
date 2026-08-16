@@ -511,7 +511,7 @@ private:
     }
 
     // Canceled queued work leaves a tiny key in std::priority_queue, which has no arbitrary erase.
-    // Rebuild only when tombstones materially outnumber useful records so cancel-heavy terrain
+    // Rebuild only when tombstones materially outnumber useful records so cancel-heavy workloads
     // churn stays metadata-bounded without paying O(n) for every cancellation.
     auto compact_primary_mesh_upload_queue_locked() -> void {
         constexpr std::size_t slack{64};

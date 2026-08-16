@@ -20,9 +20,9 @@ inline auto ensure_jolt_initialized() -> void {
     });
 }
 
-// Only two object layers exist: everything that never moves under simulation (terrain colliders,
+// Only two object layers exist: everything that never moves under simulation (static colliders,
 // mass == 0 rigid bodies) and everything that does (mass > 0 rigid bodies). Each gets its own
-// broadphase tree so the many static terrain colliders never need revisiting by a moving-object
+// broadphase tree so static colliders never need revisiting by a moving-object
 // broadphase update — the standard Jolt setup, see JoltPhysics/HelloWorld/HelloWorld.cpp.
 namespace physics_layers {
 inline constexpr JPH::ObjectLayer non_moving = 0;
@@ -74,7 +74,7 @@ using handle_rigid_body = compact_handle<tag_rigid_body>;
 struct tag_static_triangle_mesh_collision {};
 using handle_static_triangle_mesh_collision = compact_handle<tag_static_triangle_mesh_collision>;
 
-// Terrain meshes use chunk-local float vertices but an absolute double-precision placement. The
+// Static meshes use local float vertices but an absolute double-precision placement. The
 // spans are consumed synchronously: physics_world copies both arrays before this call returns, so
 // meshing-job output can be released immediately afterwards.
 struct static_triangle_mesh_collision_desc {
@@ -86,12 +86,12 @@ struct static_triangle_mesh_collision_desc {
 
 class physics_world;
 
-// The expensive, world-independent half of a static terrain collider: building a Jolt mesh shape
+// The expensive, world-independent half of a static mesh collider: building a Jolt mesh shape
 // from raw vertex/index data. Jolt's MeshShapeSettings::Create() copies and re-encodes the input
 // into the shape's own compact BVH storage, so (unlike the vertex/index arrays a Bullet BVH shape
 // used to keep pointers into) the resulting shape is entirely self-contained. It stays move-only
 // so a prepared collider is installed exactly once. Preparing one does not touch a
-// JPH::PhysicsSystem and may therefore run on a terrain worker thread; move it into physics_world
+// JPH::PhysicsSystem and may therefore run on a worker thread; move it into physics_world
 // only for the short install/replacement phase on the physics thread.
 class prepared_static_triangle_mesh_collision {
 public:
@@ -177,7 +177,7 @@ public:
         ensure_jolt_initialized();
         m_world_origin = world_origin;
 
-        // Bodies/pairs/contacts sized generously for terrain-collider churn plus a modest number
+        // Bodies/pairs/contacts sized generously for static-collider churn plus a modest number
         // of dynamic bodies; see JoltPhysics/HelloWorld/HelloWorld.cpp for the "real project"
         // guidance these follow.
         constexpr JPH::uint max_bodies              = 65536;
@@ -362,7 +362,7 @@ public:
     }
 
     // Copies and validates the source arrays, then builds the expensive Jolt mesh shape without
-    // touching this or any other physics system. This function is safe to run on a terrain worker
+    // touching this or any other physics system. This function is safe to run on a worker
     // provided each worker owns its input spans for the duration of the call.
     static auto prepare_static_triangle_mesh_collision(const static_triangle_mesh_collision_desc& desc)
         -> prepared_static_triangle_mesh_collision {

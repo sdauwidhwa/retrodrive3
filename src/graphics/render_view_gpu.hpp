@@ -14,10 +14,8 @@ struct render_view_formats {
     VkFormat gbuffer_ids{VK_FORMAT_R16G16_UINT};
     VkFormat gbuffer_normal{VK_FORMAT_R16G16B16A16_SFLOAT};
     VkFormat gbuffer_tangent{VK_FORMAT_R16G16B16A16_SFLOAT};
-    // Full float, not half: terrain UVs are now chunk-local plus a modulo tile phase, so their
-    // precision no longer degrades with distance from world origin. Coarse-LOD faces can still
-    // span many repeated tiles within one large chunk, however, and full float preserves smooth
-    // interpolation/derivatives across that local range before material sampling in resolve.
+    // Full float, not half: large or heavily tiled meshes can otherwise lose enough fractional
+    // precision to degrade interpolation and derivatives before material sampling in resolve.
     VkFormat gbuffer_texcoord{VK_FORMAT_R32G32_SFLOAT};
     VkFormat gbuffer_color{VK_FORMAT_R8G8B8A8_UNORM};
     VkFormat gbuffer_depth{VK_FORMAT_D32_SFLOAT};

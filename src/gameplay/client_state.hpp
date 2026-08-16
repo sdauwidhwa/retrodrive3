@@ -5,9 +5,6 @@
 
 #include <glm/ext/vector_float2.hpp>
 
-// Forward-declared rather than included in full — same discipline as game_state.hpp: this header
-// only needs reference parameters, never a complete type as a member. client_state.cpp, which
-// actually reads their fields/methods, includes the real headers.
 struct game_state;
 class input_state;
 
@@ -38,11 +35,8 @@ struct client_state {
     float spectator_move_speed{8.0f};
 };
 
-// Places the camera at a reasonable default starting viewpoint, and back-derives
-// camera_yaw/camera_pitch from that initial look direction so the first frame of navigation input
-// blends in smoothly instead of snapping. Call once, right after a game_state is constructed and
-// populated (mirrors initialize_game_state's role for game_state itself).
-auto initialize_client_state(client_state& client, const game_state& state) -> void;
+// Places the camera at a neutral default viewpoint and initializes its navigation basis.
+auto initialize_client_state(client_state& client) -> void;
 
 // Called once per *rendered* frame (not per fixed gameplay tick — this is presentation-local, not
 // simulated), before render_tick. Mouse history and the presentation render origin are maintained

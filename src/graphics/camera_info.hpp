@@ -23,8 +23,7 @@ struct camera_info {
 
     float fov_y{1.0471975512f}; // ~60 degrees
     float near_z{0.1f};
-    // Reverse-Z keeps depth precision stable across this large range. The terrain's coarsest LOD
-    // is responsible for filling the distant horizon; fog limits contrast rather than clipping it.
+    // Reverse-Z keeps depth precision stable across this large range.
     float far_z{500000.0f};
 
     // Right-handed reverse-Z projection composed with a standard lookAt view — viewport state
