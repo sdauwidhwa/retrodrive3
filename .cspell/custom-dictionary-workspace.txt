@@ -9,3 +9,4 @@ slerped
 spir
 swapchain
 terraforming
+lods

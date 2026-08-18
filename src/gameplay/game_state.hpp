@@ -1,11 +1,188 @@
 #pragma once
 
+#include "glm/ext/vector_float4.hpp"
 #include "graphics/render_scene.hpp"
 #include "physics/physics_world.hpp"
 #include "scene/game_object.hpp"
 
+#include <array>
+#include <bitset>
+#include <cstddef>
 #include <cstdint>
-#include <memory>
+
+
+
+namespace terrain_system {
+
+constexpr size_t k_chunk_size_in_cells = 32;
+
+struct chunk_id {
+    int lod;
+
+    // coords are always absolute world coord and does not scale with lod
+    // valid lod1 coord is x=0, x=2 or x=4
+    int64_t z;
+    int64_t y;
+    int64_t x;
+
+    constexpr auto operator==(const chunk_id&) const noexcept -> bool = default;
+
+    [[nodiscard]] constexpr auto operator+(const chunk_id& other) const noexcept -> chunk_id {
+        return {
+            .lod = lod,
+            .z   = z + other.z,
+            .y   = y + other.y,
+            .x   = x + other.x};
+    }
+
+    [[nodiscard]] constexpr auto get_childs() const noexcept -> std::array<chunk_id, 8> {
+        const int     child_lod  = lod - 1;
+        const int64_t child_span = int64_t{1} << child_lod;
+
+        return {
+            {{child_lod, z, y, x},
+             {child_lod, z, y, x + child_span},
+             {child_lod, z, y + child_span, x},
+             {child_lod, z, y + child_span, x + child_span},
+             {child_lod, z + child_span, y, x},
+             {child_lod, z + child_span, y, x + child_span},
+             {child_lod, z + child_span, y + child_span, x},
+             {child_lod, z + child_span, y + child_span, x + child_span}}
+        };
+    }
+
+    [[nodiscard]] constexpr auto get_parent() const noexcept -> chunk_id {
+        const int parent_lod = lod + 1;
+        return {.lod = parent_lod,
+                .z   = align_to_lod(z, parent_lod),
+                .y   = align_to_lod(y, parent_lod),
+                .x   = align_to_lod(x, parent_lod)};
+    }
+
+    [[nodiscard]] constexpr auto get_root() const noexcept -> chunk_id {
+        constexpr int root_lod = 15;
+        return {.lod = root_lod,
+                .z   = align_to_lod(z, root_lod),
+                .y   = align_to_lod(y, root_lod),
+                .x   = align_to_lod(x, root_lod)};
+    }
+
+    struct hasher {
+        [[nodiscard]] constexpr auto operator()(const chunk_id& id) const noexcept -> size_t {
+            uint64_t hash = mix(static_cast<uint64_t>(id.x));
+            hash          = mix(hash ^ static_cast<uint64_t>(id.y));
+            hash          = mix(hash ^ static_cast<uint64_t>(id.z));
+            hash          = mix(hash ^ static_cast<uint64_t>(id.lod));
+
+            if constexpr (sizeof(size_t) < sizeof(uint64_t)) {
+                hash ^= hash >> 32;
+            }
+            return static_cast<size_t>(hash);
+        }
+
+    private:
+        [[nodiscard]] static constexpr auto mix(uint64_t value) noexcept -> uint64_t {
+            value ^= value >> 30;
+            value *= 0xbf58476d1ce4e5b9ULL;
+            value ^= value >> 27;
+            value *= 0x94d049bb133111ebULL;
+            return value ^ (value >> 31);
+        }
+    };
+
+private:
+    [[nodiscard]] static constexpr auto align_to_lod(int64_t coordinate, int target_lod) noexcept -> int64_t {
+        const int64_t span = int64_t{1} << target_lod;
+        return coordinate & -span;
+    }
+};
+
+
+template <typename TCell, size_t k_size>
+struct array3d {
+    TCell data[k_size][k_size][k_size];
+
+    constexpr auto operator[](const chunk_id& coord) noexcept -> TCell& {
+        return data[coord.z][coord.y][coord.x];
+    }
+
+    constexpr auto operator[](const chunk_id& coord) const noexcept -> const TCell& {
+        return data[coord.z][coord.y][coord.x];
+    }
+};
+
+template <size_t k_size>
+struct array3d_bit {
+    static constexpr size_t k_cell_count = k_size * k_size * k_size;
+
+    std::bitset<k_cell_count> data;
+
+    constexpr auto operator[](const chunk_id& coord) noexcept -> typename std::bitset<k_cell_count>::reference {
+        return data[index(coord)];
+    }
+
+    constexpr auto operator[](const chunk_id& coord) const noexcept -> bool {
+        return data[index(coord)];
+    }
+
+private:
+    [[nodiscard]] static constexpr auto index(const chunk_id& coord) noexcept -> size_t {
+        return (static_cast<size_t>(coord.z) * k_size + static_cast<size_t>(coord.y)) * k_size + static_cast<size_t>(coord.x);
+    }
+};
+
+
+
+
+
+struct lod15_meta_list_junction {
+    std::vector<glm::vec<3, double>> junction_centers;
+
+    auto generate() -> lod15_meta_list_junction {
+    }
+};
+
+struct lod15_meta_list_links {
+    // contains all links, including those crossing chunk borders
+    // does not contains links that randomness decided not to spawn
+    // randomness by hash of junctions
+    std::vector<std::array<glm::vec<3, double>, 2>> links;
+};
+
+struct lod15_meta_gen {
+    array3d<uint8_t, k_chunk_size_in_cells> density_factor;
+};
+
+
+// 27x lod15_meta_list_junction                             -> lod15_meta_list_links
+// 27x lod15_meta_list_junction + 27x lod15_meta_list_links -> LOD15 gen meta
+// LOD15 gen meta -> LOD12 gen meta -> ... -> LOD3 gen meta -> LOD0 canonical
+
+
+struct chunk {
+    // used for canonical LOD0 and derived LOD1~15
+    array3d<uint8_t, k_chunk_size_in_cells> m_density;
+};
+
+struct root_chunk_area {
+    std::mutex m_lock;
+
+    std::unordered_map<chunk_id, chunk, chunk_id::hasher> m_chunks[16];
+    std::unordered_map<chunk_id, chunk, chunk_id::hasher> m_gen_meta[5];
+};
+
+// a dimension (like overworld, nether, end in Minecraft)
+struct world {
+    std::unordered_map<chunk_id, root_chunk_area, chunk_id::hasher> m_root_chunk_areas;
+};
+
+
+
+
+}
+
+
+
 
 // Forward-declared rather than included in full: game_state.hpp only needs reference parameters
 // to these, never a complete type as a member — keeps this header's compile-time coupling to
