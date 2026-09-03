@@ -1,6 +1,6 @@
 #pragma once
 
-#include "glm/ext/vector_float4.hpp"
+
 #include "graphics/render_scene.hpp"
 #include "physics/physics_world.hpp"
 #include "scene/game_object.hpp"
@@ -15,6 +15,7 @@
 namespace terrain_system {
 
 constexpr size_t k_chunk_size_in_cells = 32;
+constexpr double k_cell_size_in_meters = 0.25;
 
 struct chunk_id {
     int lod;
@@ -139,6 +140,7 @@ struct lod15_meta_list_junction {
     std::vector<glm::vec<3, double>> junction_centers;
 
     auto generate() -> lod15_meta_list_junction {
+        
     }
 };
 
