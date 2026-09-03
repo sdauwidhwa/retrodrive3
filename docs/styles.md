@@ -46,7 +46,9 @@ When a type is mostly used as a member of another type, nest it.
 
 
 ## Vulkan CreateInfo named as desc
-Variables of vulkan create info prefer names of `desc` or similar.  
+Variables of vulkan create info prefer names of `desc` or similar like `desc_texture`.  
 A convention borrowed from D3D.
 
-
+## goto is allowed
+And preferred over adding a method used only once. Equally preferred versus lambda.  
+However, 2 goto statements are not allowed to intersect. One wrapping another is still allowed.  
