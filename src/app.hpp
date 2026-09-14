@@ -108,11 +108,14 @@ private:
 
     // General-purpose background worker pool (see thread_pool's own class comment) — an
     // application-wide resource rather than something owned per-game-session, since it has no
-    // opinion on what kind of work it runs. Nothing currently submits to it, but it remains
-    // available for future gameplay content that needs background work.
+    // opinion on what kind of work it runs. terrain_render_manager submits high-priority visible
+    // mesh work to this, while terrain_system::world_partition submits bounded, independently
+    // generated chunks with coarse LODs first so a drawable fallback appears before refinement.
+    // Those policies use the 0-15 range below; more consumers may follow.
     // Because this outlives any individual game_state, run() must still call
-    // background_thread_pool.shutdown() explicitly before its local `state` gets destroyed, in case
-    // a future consumer submits tasks that capture pointers into it — see thread_pool's own
-    // lifetime-ordering comment for why relying on this member's destructor alone would be too late.
-    thread_pool background_thread_pool;
+    // background_thread_pool.shutdown() explicitly before its local `state` (and, since terrain
+    // meshing tasks capture a `terrain_render_manager*`, `terrain_renderer`) gets destroyed — see
+    // thread_pool's own lifetime-ordering comment for why relying on this member's destructor alone
+    // would be too late.
+    thread_pool background_thread_pool{0, 15};
 };

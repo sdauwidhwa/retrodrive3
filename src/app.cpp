@@ -3,6 +3,7 @@
 #include "gameplay/client_state.hpp"
 #include "gameplay/game_state.hpp"
 #include "graphics/renderer.hpp"
+#include "graphics/terrain_render_manager.hpp"
 #include "input/input_state.hpp"
 #include "input/ui_action_map.hpp"
 #include "log/log.hpp"
@@ -31,6 +32,10 @@ constexpr std::uint32_t smoke_window_height{720};
 // takes even longer to render, digging the delay deeper (the classic "spiral of death").
 constexpr float smoke_fixed_dt{1.0f / 60.0f};
 constexpr float smoke_max_frame_time{0.25f};
+
+// Fixed world seed for New Game until save creation picks/persists one. The procedural field is a
+// deterministic function of this seed; save data only needs to add the sparse terraform commands.
+constexpr std::uint64_t smoke_world_seed{0xC0FFEE1234ULL};
 
 enum class app_mode : std::uint8_t { main_menu,
                                      in_game };
@@ -382,9 +387,13 @@ void application::run() {
     // clears hover/press/focus safely (see its own class comment), so no second instance is needed.
     dom_interaction_state ui_interaction;
 
-    app_mode                    mode_state = app_mode::main_menu;
-    std::optional<game_state>   state;
-    std::optional<client_state> client;
+    app_mode                              mode_state = app_mode::main_menu;
+    std::optional<game_state>             state;
+    std::optional<client_state>           client;
+    // Rendering-side only (see terrain_render_manager's own doc comment on why it's kept separate
+    // from game_state/terrain_system) -- a top-level object here for the same reason `scene` is
+    // (see game_state.hpp's render_tick doc comment).
+    std::optional<terrain_render_manager> terrain_renderer;
 
     auto  last_time   = smoke_clock::now();
     float accumulator = 0.0f;
@@ -419,6 +428,10 @@ void application::run() {
         if (mode_state == app_mode::in_game) {
             if (ui_input.wz_key_pressed(GLFW_KEY_F3))
                 wz_debug_overlay_visible = !wz_debug_overlay_visible;
+            if (ui_input.wz_key_pressed(GLFW_KEY_F4)) {
+                const bool enabled = terrain_renderer->toggle_lod_coloring();
+                log_info("terrain LOD coloring {} (F4)", enabled ? "enabled" : "disabled");
+            }
             if (dom_node* p_debug_panel = ui_tree.get(debug_panel))
                 p_debug_panel->style.background_color = wz_debug_overlay_visible ? k_debug_panel_background : glm::vec4{0.0f};
             if (dom_node* p_debug_text = ui_tree.get(debug_text))
@@ -435,8 +448,9 @@ void application::run() {
 
         if (mode_state == app_mode::main_menu) {
             if (pending_menu_action == menu_action::new_game) {
-                state.emplace();
+                state.emplace(smoke_world_seed);
                 client.emplace();
+                terrain_renderer.emplace();
                 initialize_client_state(*client);
                 mode_state  = app_mode::in_game;
                 last_time   = smoke_clock::now();
@@ -450,19 +464,48 @@ void application::run() {
 
             render_menu_frame(engine, scene, active_tree, ui_renderer);
         } else {
-            while (accumulator >= smoke_fixed_dt) {
-                gameplay_tick(*state, smoke_fixed_dt);
-                accumulator -= smoke_fixed_dt;
+            // Camera navigation is presentation-local (client_state), updated once per rendered
+            // frame with real frame time. Updating it before terrain attention keeps streaming on
+            // this frame's viewpoint instead of trailing fast movement by one rendered frame.
+            update_client_camera(*client, *state, ui_input, frame_time);
+
+            constexpr double terraform_radius = 3.0;
+            constexpr double terraform_reach  = 8.0;
+            const glm::dvec3 view_direction   = glm::normalize(client->camera.target - client->camera.position);
+            const glm::dvec3 terraform_center = client->camera.position + view_direction * terraform_reach;
+            if (ui_input.wz_mouse_button_pressed(GLFW_MOUSE_BUTTON_LEFT)) {
+                const terrain_system::terrain_extraction_result extraction =
+                    state->terrain_world.extract_sphere(terraform_center, terraform_radius);
+                log_info("terrain extraction {} removed approximately {:.2f} m^3 "
+                         "(sample spacing {:.3f}m, {} brush samples)",
+                         extraction.edit_id,
+                         extraction.estimated_removed_volume_m3,
+                         extraction.sample_spacing_meters,
+                         extraction.samples_inside_brush);
+            }
+            if (ui_input.wz_mouse_button_pressed(GLFW_MOUSE_BUTTON_MIDDLE)) {
+                const terrain_system::terrain_edit_id edit = state->terrain_world.terraform_sphere(
+                    terraform_center,
+                    terraform_radius,
+                    terrain_system::terraform_operation::add_solid);
+                log_info("terrain deposit {} added a sphere at ({:.2f}, {:.2f}, {:.2f})",
+                         edit,
+                         terraform_center.x,
+                         terraform_center.y,
+                         terraform_center.z);
             }
 
-            // Camera navigation is presentation-local (client_state), updated once per rendered
-            // frame with real frame time — not per fixed gameplay tick, and never part of state.
-            update_client_camera(*client, *state, ui_input, frame_time);
+            while (accumulator >= smoke_fixed_dt) {
+                // The debug spectator camera stands in for a real player avatar's position (see
+                // gameplay_tick's doc comment).
+                gameplay_tick(*state, smoke_fixed_dt, client->camera.position, background_thread_pool);
+                accumulator -= smoke_fixed_dt;
+            }
 
             // Fraction of a gameplay tick still left in the accumulator — how far between the
             // last completed tick and the next one this render frame falls.
             const float alpha = accumulator / smoke_fixed_dt;
-            render_tick(*state, *client, scene, engine, window, alpha, active_tree, ui_renderer);
+            render_tick(*state, *client, scene, engine, window, *terrain_renderer, background_thread_pool, alpha, active_tree, ui_renderer);
         }
     }
 

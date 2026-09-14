@@ -1,5 +1,9 @@
 #include "app.hpp"
+#include "gameplay/game_state.hpp"
+#include "graphics/terrain_mesh.hpp"
 #include "utils/defer.hpp"
+
+#include <cstdlib>
 
 
 namespace {
@@ -39,6 +43,20 @@ auto main(int argc, const char** argv) -> int {
     // CPPTRACE_TRY/CATCH below additionally preserves the throw site for normally propagated
     // exceptions instead of reporting only this top-level handler.
     cpptrace::register_terminate_handler();
+
+    // Debug hook, not a real launch mode: exercises terrain_system's coarse-chunk cache/
+    // propagation/open-space-sampling machinery (see game_state.hpp) and logs the results, then
+    // exits before any window/renderer is touched so it works with no display. Temporary, for
+    // verifying that machinery while it has no other caller yet -- see run_debug_self_check's doc
+    // comment for exactly what it checks.
+    if (std::getenv("RETRODRIVE_TERRAIN_SELFCHECK") != nullptr) {
+        terrain_system::run_debug_self_check(0xC0FFEE1234ULL);
+        // build_terrain_mesh is pure CPU (no Vulkan calls), so this is just as safe to run with no
+        // display -- see its own doc comment for why it is a separate self-check from the one
+        // above rather than folded into it.
+        terrain_render::run_debug_self_check(0xC0FFEE1234ULL);
+        return 0;
+    }
 
     int exit_code = 0;
     CPPTRACE_TRY {

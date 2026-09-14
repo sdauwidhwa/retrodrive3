@@ -14,6 +14,10 @@
 class thread_pool {
 public:
     explicit thread_pool(std::size_t worker_count, std::int32_t min_priority = 0, std::int32_t max_priority = 0);
+    // Default worker count (hardware_concurrency), explicit priority range -- for a caller that
+    // wants prioritized scheduling (see submit's priority parameter) without picking its own
+    // worker count.
+    explicit thread_pool(std::int32_t min_priority, std::int32_t max_priority);
     thread_pool();
     ~thread_pool();
 

@@ -80,6 +80,9 @@ thread_pool::thread_pool(std::size_t worker_count, std::int32_t min_priority, st
         m_workers.emplace_back([this, i](std::stop_token stop_token) { worker_loop(stop_token, i); });
 }
 
+thread_pool::thread_pool(std::int32_t min_priority, std::int32_t max_priority)
+    : thread_pool(std::max<std::size_t>(1, std::thread::hardware_concurrency()), min_priority, max_priority) {}
+
 thread_pool::thread_pool()
     : thread_pool(std::max<std::size_t>(1, std::thread::hardware_concurrency()), 0, 0) {}
 

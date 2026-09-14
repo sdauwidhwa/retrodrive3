@@ -1,0 +1,11 @@
+Looks correct.
+
+It is indeed a good idea to have the world origin chunk generated with special rules and forms a static experience. Pin this.
+
+I noticed that new generation is not triggered by moving the player position. Should this be our next step?
+
+We need finer design on the world generation attention model. Gameplay requests terrain of certain levels to be generated then no longer needed explicitly. We need to design the update model as well as the game aims to have good performance.
+
+One core problem we need to handle is how a coarse level
+
+Since all data in the generation path is deterministic and never mutated, generation should be async. Also, the result should be preserved. Do not bother eviction yet.
