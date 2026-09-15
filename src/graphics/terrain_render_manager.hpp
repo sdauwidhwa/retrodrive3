@@ -19,7 +19,10 @@ class terrain_render_manager {
 public:
     // Debug visualization: F4 calls this to switch every terrain object between its normal
     // material and a two-cycle LOD rainbow. Returns the new state for logging/UI.
-    auto               toggle_lod_coloring() noexcept -> bool { return m_color_by_lod = !m_color_by_lod; }
+    auto toggle_lod_coloring() noexcept -> bool {
+        m_materials_dirty     = true;
+        return m_color_by_lod = !m_color_by_lod;
+    }
     [[nodiscard]] auto lod_coloring_enabled() const noexcept -> bool { return m_color_by_lod; }
 
     auto update(renderer&                              engine,
@@ -58,6 +61,12 @@ private:
     std::optional<handle_primary_pbr_material>                                                    m_default_material;
     std::array<std::optional<handle_primary_pbr_material>, 16>                                    m_lod_materials;
     bool                                                                                          m_color_by_lod{};
+    bool                                                                                          m_materials_dirty{true};
+    // Once a full scan finds every desired mesh active or in flight, unchanged frames only need
+    // to poll pending uploads; cover/edit revisions reopen the scan.
+    bool                                                                                          m_submission_scan_complete{};
+    uint64_t                                                                                      m_last_render_revision{};
+    uint64_t                                                                                      m_last_edit_revision{};
     std::unordered_map<terrain_system::chunk_id, tracked_chunk, terrain_system::chunk_id::hasher> m_tracked;
     std::unordered_set<terrain_system::chunk_id, terrain_system::chunk_id::hasher>                m_in_flight;
     std::mutex                                                                                    m_pending_mutex;

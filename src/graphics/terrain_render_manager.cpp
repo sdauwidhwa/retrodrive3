@@ -169,20 +169,45 @@ auto terrain_render_manager::update(renderer&                              engin
                                     thread_pool&                           workers,
                                     const terrain_system::world&           world,
                                     const terrain_system::world_partition& interest) -> void {
-    const auto& final_cover = interest.render_chunks();
-
     // Material changes do not invalidate or rebuild meshes. Staged meshes have no scene object and
     // pick up the current material only when their cover transaction commits.
-    for (auto& [id, tracked] : m_tracked) {
-        if (!tracked.has_render_object)
-            continue;
-        if (rendered_object_primary* object = scene.get(tracked.render_handle)) {
-            object->simple_pbr.material = {
-                .handle = material_for(engine, id.lod),
-                .state  = render_asset_state::ready,
-            };
+    if (std::exchange(m_materials_dirty, false)) {
+        for (auto& [id, tracked] : m_tracked) {
+            if (!tracked.has_render_object)
+                continue;
+            if (rendered_object_primary* object = scene.get(tracked.render_handle)) {
+                object->simple_pbr.material = {
+                    .handle = material_for(engine, id.lod),
+                    .state  = render_asset_state::ready,
+                };
+            }
         }
     }
+
+    std::vector<pending_result> completed;
+    {
+        std::scoped_lock lock(m_pending_mutex);
+        for (auto it = m_pending.begin(); it != m_pending.end();) {
+            const bool done = it->is_empty || [&] {
+                const primary_mesh_upload_result upload = engine.poll_primary_mesh_upload(it->ticket);
+                return upload.state == render_asset_state::ready || upload.state == render_asset_state::failed;
+            }();
+            if (done) {
+                completed.push_back(*it);
+                it = m_pending.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+
+    const uint64_t render_revision = interest.render_revision();
+    const uint64_t edit_revision   = world.edit_revision();
+    if (completed.empty() && m_submission_scan_complete && render_revision == m_last_render_revision &&
+        edit_revision == m_last_edit_revision)
+        return;
+
+    const auto& final_cover = interest.render_chunks();
 
     // Converge toward the partition's ready cover one octree level at a time. If generation gets
     // far ahead of meshing, jumping directly from an active LOD15 parent to thousands of final
@@ -303,30 +328,20 @@ auto terrain_render_manager::update(renderer&                              engin
             should_render.emplace(id, distance);
     }
 
-    std::vector<pending_result> completed;
-    {
-        std::scoped_lock lock(m_pending_mutex);
-        for (auto it = m_pending.begin(); it != m_pending.end();) {
-            const bool done = it->is_empty || [&] {
-                const primary_mesh_upload_result upload = engine.poll_primary_mesh_upload(it->ticket);
-                return upload.state == render_asset_state::ready || upload.state == render_asset_state::failed;
-            }();
-            if (done) {
-                completed.push_back(*it);
-                it = m_pending.erase(it);
-            } else {
-                ++it;
-            }
-        }
-    }
+    std::unordered_map<chunk_id, transition_description, chunk_id::hasher> transition_cache;
+    transition_cache.reserve(should_render.size());
+    const auto transitions_for = [&](chunk_id id) -> transition_description& {
+        if (const auto found = transition_cache.find(id); found != transition_cache.end())
+            return found->second;
+        return transition_cache.emplace(id, describe_transitions(id, should_render, world)).first->second;
+    };
 
     for (const pending_result& result : completed) {
         m_in_flight.erase(result.id);
         const std::optional<terrain_system::chunk> current     = world.try_get_chunk(result.id);
         const bool                                 is_desired  = should_render.contains(result.id);
         const bool                                 still_valid = is_desired && current && current->m_version == result.snapshot_version &&
-                                                                 describe_transitions(result.id, should_render, world).signature ==
-                                                                     result.transition_signature;
+                                                                 transitions_for(result.id).signature == result.transition_signature;
         if (!still_valid) {
             if (!result.is_empty) {
                 const primary_mesh_upload_result upload = engine.take_primary_mesh_upload_result(result.ticket);
@@ -442,195 +457,204 @@ auto terrain_render_manager::update(renderer&                              engin
         it = m_tracked.erase(it);
     }
 
-    struct replacement_group {
-        chunk_id              region;
-        std::vector<chunk_id> targets;
-        std::vector<chunk_id> removals;
-    };
-    std::unordered_map<chunk_id, replacement_group, chunk_id::hasher> groups;
-    groups.reserve(should_render.size());
+    const bool needs_transaction_planning = std::ranges::any_of(m_tracked, [&](const auto& entry) {
+        const tracked_chunk& tracked = entry.second;
+        return tracked.staged_ready || (tracked.active && !should_render.contains(entry.first));
+    });
+    if (needs_transaction_planning) {
+        struct replacement_group {
+            chunk_id              region;
+            std::vector<chunk_id> targets;
+            std::vector<chunk_id> removals;
+        };
+        std::unordered_map<chunk_id, replacement_group, chunk_id::hasher> groups;
+        groups.reserve(should_render.size());
 
-    const auto active_ancestor_of = [&](chunk_id id) -> std::optional<chunk_id> {
-        chunk_id ancestor = id;
-        for (;;) {
-            if (const auto tracked = m_tracked.find(ancestor);
-                tracked != m_tracked.end() && tracked->second.active)
-                return ancestor;
-            if (ancestor.lod == 15)
-                return std::nullopt;
-            ancestor = ancestor.get_parent();
-        }
-    };
-    for (const auto& [id, distance] : should_render) {
-        const chunk_id region  = active_ancestor_of(id).value_or(id);
-        auto [group, inserted] = groups.try_emplace(region, replacement_group{.region = region});
-        group->second.targets.push_back(id);
-    }
-
-    std::vector<chunk_id> retire_immediately;
-    for (const auto& [id, tracked] : m_tracked) {
-        if (!tracked.active || should_render.contains(id))
-            continue;
-        if (auto group = groups.find(id); group != groups.end()) {
-            group->second.removals.push_back(id);
-            continue;
-        }
-
-        std::optional<chunk_id> desired_ancestor;
-        chunk_id                ancestor = id;
-        while (ancestor.lod < 15) {
-            ancestor = ancestor.get_parent();
-            if (should_render.contains(ancestor)) {
-                desired_ancestor = ancestor;
-                break;
+        const auto active_ancestor_of = [&](chunk_id id) -> std::optional<chunk_id> {
+            chunk_id ancestor = id;
+            for (;;) {
+                if (const auto tracked = m_tracked.find(ancestor);
+                    tracked != m_tracked.end() && tracked->second.active)
+                    return ancestor;
+                if (ancestor.lod == 15)
+                    return std::nullopt;
+                ancestor = ancestor.get_parent();
             }
+        };
+        for (const auto& [id, distance] : should_render) {
+            const chunk_id region  = active_ancestor_of(id).value_or(id);
+            auto [group, inserted] = groups.try_emplace(region, replacement_group{.region = region});
+            group->second.targets.push_back(id);
         }
-        if (desired_ancestor) {
-            auto [group, inserted] = groups.try_emplace(
-                *desired_ancestor,
-                replacement_group{.region = *desired_ancestor});
-            group->second.removals.push_back(id);
-        } else {
-            retire_immediately.push_back(id);
-        }
-    }
-    for (chunk_id id : retire_immediately) {
-        if (auto tracked = m_tracked.find(id); tracked != m_tracked.end()) {
-            destroy_active(tracked->second);
-            destroy_staged(tracked->second);
-            m_tracked.erase(tracked);
-        }
-    }
 
-    struct desired_revision {
-        chunk_id id;
-        uint64_t version;
-        uint64_t transition_signature;
-    };
-    struct transaction_state {
-        replacement_group             group;
-        std::vector<desired_revision> revisions;
-        bool                          needs_change{};
-        bool                          changes_existing{};
-        bool                          ready{true};
-        bool                          commit{};
-    };
-    std::vector<chunk_id> replacement_regions;
-    replacement_regions.reserve(groups.size());
-    for (const auto& [region, group] : groups)
-        if (!group.removals.empty())
-            replacement_regions.push_back(region);
-
-    std::vector<transaction_state> transactions;
-    transactions.reserve(groups.size());
-    for (auto& [region, group] : groups) {
-        bool has_staged_target = false;
-        for (chunk_id id : group.targets) {
-            if (const auto tracked = m_tracked.find(id);
-                tracked != m_tracked.end() && tracked->second.staged_ready) {
-                has_staged_target = true;
-                break;
+        std::vector<chunk_id> retire_immediately;
+        for (const auto& [id, tracked] : m_tracked) {
+            if (!tracked.active || should_render.contains(id))
+                continue;
+            if (auto group = groups.find(id); group != groups.end()) {
+                group->second.removals.push_back(id);
+                continue;
             }
-        }
-        bool touches_replacement = false;
-        if (group.removals.empty()) {
-            for (chunk_id replacement_region : replacement_regions) {
-                if (chunks_touch(region, replacement_region)) {
-                    touches_replacement = true;
+
+            std::optional<chunk_id> desired_ancestor;
+            chunk_id                ancestor = id;
+            while (ancestor.lod < 15) {
+                ancestor = ancestor.get_parent();
+                if (should_render.contains(ancestor)) {
+                    desired_ancestor = ancestor;
                     break;
                 }
             }
-        }
-        // Stable active chunks need no transaction work. The submission pass below detects a
-        // changed world/transition revision; once its replacement is staged it enters this path.
-        if (group.removals.empty() && !has_staged_target && !touches_replacement)
-            continue;
-
-        transaction_state transaction{.group = std::move(group)};
-        transaction.needs_change     = !transaction.group.removals.empty();
-        transaction.changes_existing = !transaction.group.removals.empty();
-        transaction.revisions.reserve(transaction.group.targets.size());
-        for (chunk_id id : transaction.group.targets) {
-            const std::optional<terrain_system::chunk> current = world.try_get_chunk(id);
-            if (!current) {
-                transaction.needs_change = true;
-                transaction.ready        = false;
-                continue;
-            }
-            const uint64_t signature      = describe_transitions(id, should_render, world).signature;
-            const auto     tracked        = m_tracked.find(id);
-            const bool     active_ready   = tracked != m_tracked.end() && tracked->second.active &&
-                                            tracked->second.active_version == current->m_version &&
-                                            tracked->second.active_transition_signature == signature;
-            const bool     staged_ready   = tracked != m_tracked.end() && tracked->second.staged_ready &&
-                                            tracked->second.staged_version == current->m_version &&
-                                            tracked->second.staged_transition_signature == signature;
-            transaction.needs_change     |= !active_ready;
-            transaction.changes_existing |= tracked != m_tracked.end() && tracked->second.active;
-            transaction.ready            &= active_ready || staged_ready;
-            transaction.revisions.push_back({id, current->m_version, signature});
-        }
-        transaction.commit = transaction.needs_change && transaction.ready;
-        if (transaction.needs_change)
-            transactions.push_back(std::move(transaction));
-    }
-
-    // If a ready replacement touches an existing-boundary transaction that is not ready, keep
-    // both old contours for now. Once both are ready they commit in this same update, preserving
-    // the shared-face scalar invariant throughout streaming.
-    bool propagated_block = false;
-    do {
-        propagated_block = false;
-        for (transaction_state& transaction : transactions) {
-            if (!transaction.commit)
-                continue;
-            for (const transaction_state& neighbor : transactions) {
-                if (!neighbor.commit && neighbor.changes_existing &&
-                    chunks_touch(transaction.group.region, neighbor.group.region)) {
-                    transaction.commit = false;
-                    propagated_block   = true;
-                    break;
-                }
+            if (desired_ancestor) {
+                auto [group, inserted] = groups.try_emplace(
+                    *desired_ancestor,
+                    replacement_group{.region = *desired_ancestor});
+                group->second.removals.push_back(id);
+            } else {
+                retire_immediately.push_back(id);
             }
         }
-    } while (propagated_block);
-
-    for (transaction_state& transaction : transactions) {
-        if (!transaction.commit)
-            continue;
-        for (chunk_id id : transaction.group.removals) {
+        for (chunk_id id : retire_immediately) {
             if (auto tracked = m_tracked.find(id); tracked != m_tracked.end()) {
                 destroy_active(tracked->second);
                 destroy_staged(tracked->second);
                 m_tracked.erase(tracked);
             }
         }
-        for (const desired_revision& revision : transaction.revisions) {
-            tracked_chunk& tracked = m_tracked.at(revision.id);
-            if (tracked.staged_ready &&
-                tracked.staged_version == revision.version &&
-                tracked.staged_transition_signature == revision.transition_signature)
-                commit_staged(revision.id, tracked);
-            else if (tracked.staged_ready)
-                destroy_staged(tracked);
+
+        struct desired_revision {
+            chunk_id id;
+            uint64_t version;
+            uint64_t transition_signature;
+        };
+        struct transaction_state {
+            replacement_group             group;
+            std::vector<desired_revision> revisions;
+            bool                          needs_change{};
+            bool                          changes_existing{};
+            bool                          ready{true};
+            bool                          commit{};
+        };
+        std::vector<chunk_id> replacement_regions;
+        replacement_regions.reserve(groups.size());
+        for (const auto& [region, group] : groups)
+            if (!group.removals.empty())
+                replacement_regions.push_back(region);
+
+        std::vector<transaction_state> transactions;
+        transactions.reserve(groups.size());
+        for (auto& [region, group] : groups) {
+            bool has_staged_target = false;
+            for (chunk_id id : group.targets) {
+                if (const auto tracked = m_tracked.find(id);
+                    tracked != m_tracked.end() && tracked->second.staged_ready) {
+                    has_staged_target = true;
+                    break;
+                }
+            }
+            bool touches_replacement = false;
+            if (group.removals.empty()) {
+                for (chunk_id replacement_region : replacement_regions) {
+                    if (chunks_touch(region, replacement_region)) {
+                        touches_replacement = true;
+                        break;
+                    }
+                }
+            }
+            // Stable active chunks need no transaction work. The submission pass below detects a
+            // changed world/transition revision; once its replacement is staged it enters this path.
+            if (group.removals.empty() && !has_staged_target && !touches_replacement)
+                continue;
+
+            transaction_state transaction{.group = std::move(group)};
+            transaction.needs_change     = !transaction.group.removals.empty();
+            transaction.changes_existing = !transaction.group.removals.empty();
+            transaction.revisions.reserve(transaction.group.targets.size());
+            for (chunk_id id : transaction.group.targets) {
+                const std::optional<terrain_system::chunk> current = world.try_get_chunk(id);
+                if (!current) {
+                    transaction.needs_change = true;
+                    transaction.ready        = false;
+                    continue;
+                }
+                const uint64_t signature      = transitions_for(id).signature;
+                const auto     tracked        = m_tracked.find(id);
+                const bool     active_ready   = tracked != m_tracked.end() && tracked->second.active &&
+                                                tracked->second.active_version == current->m_version &&
+                                                tracked->second.active_transition_signature == signature;
+                const bool     staged_ready   = tracked != m_tracked.end() && tracked->second.staged_ready &&
+                                                tracked->second.staged_version == current->m_version &&
+                                                tracked->second.staged_transition_signature == signature;
+                transaction.needs_change     |= !active_ready;
+                transaction.changes_existing |= tracked != m_tracked.end() && tracked->second.active;
+                transaction.ready            &= active_ready || staged_ready;
+                transaction.revisions.push_back({id, current->m_version, signature});
+            }
+            transaction.commit = transaction.needs_change && transaction.ready;
+            if (transaction.needs_change)
+                transactions.push_back(std::move(transaction));
+        }
+
+        // If a ready replacement touches an existing-boundary transaction that is not ready, keep
+        // both old contours for now. Once both are ready they commit in this same update, preserving
+        // the shared-face scalar invariant throughout streaming.
+        bool propagated_block = false;
+        do {
+            propagated_block = false;
+            for (transaction_state& transaction : transactions) {
+                if (!transaction.commit)
+                    continue;
+                for (const transaction_state& neighbor : transactions) {
+                    if (!neighbor.commit && neighbor.changes_existing &&
+                        chunks_touch(transaction.group.region, neighbor.group.region)) {
+                        transaction.commit = false;
+                        propagated_block   = true;
+                        break;
+                    }
+                }
+            }
+        } while (propagated_block);
+
+        for (transaction_state& transaction : transactions) {
+            if (!transaction.commit)
+                continue;
+            for (chunk_id id : transaction.group.removals) {
+                if (auto tracked = m_tracked.find(id); tracked != m_tracked.end()) {
+                    destroy_active(tracked->second);
+                    destroy_staged(tracked->second);
+                    m_tracked.erase(tracked);
+                }
+            }
+            for (const desired_revision& revision : transaction.revisions) {
+                tracked_chunk& tracked = m_tracked.at(revision.id);
+                if (tracked.staged_ready &&
+                    tracked.staged_version == revision.version &&
+                    tracked.staged_transition_signature == revision.transition_signature)
+                    commit_staged(revision.id, tracked);
+                else if (tracked.staged_ready)
+                    destroy_staged(tracked);
+            }
         }
     }
 
     std::vector<std::pair<chunk_id, double>> ordered(should_render.begin(), should_render.end());
     std::sort(ordered.begin(), ordered.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
 
-    size_t submitted = 0;
+    size_t submitted     = 0;
+    bool   scan_complete = true;
     for (const auto& [id, distance] : ordered) {
-        if (submitted >= k_max_submissions_per_call || m_in_flight.size() >= k_max_mesh_in_flight)
+        if (submitted >= k_max_submissions_per_call || m_in_flight.size() >= k_max_mesh_in_flight) {
+            scan_complete = false;
             break;
+        }
         if (m_in_flight.contains(id))
             continue;
 
         const std::optional<terrain_system::chunk> source = world.try_get_chunk(id);
         if (!source)
             continue;
-        transition_description transitions = describe_transitions(id, should_render, world);
-        auto                   tracked     = m_tracked.find(id);
+        transition_description& transitions = transitions_for(id);
+        auto                    tracked     = m_tracked.find(id);
         if (tracked != m_tracked.end()) {
             const bool active_ready = tracked->second.active &&
                                       tracked->second.active_version == source->m_version &&
@@ -671,4 +695,7 @@ auto terrain_render_manager::update(renderer&                              engin
         },
                        15); // completed visible geometry outranks further refinement generation
     }
+    m_submission_scan_complete = scan_complete;
+    m_last_render_revision     = render_revision;
+    m_last_edit_revision       = edit_revision;
 }
