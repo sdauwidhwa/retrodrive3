@@ -254,6 +254,8 @@ public:
     [[nodiscard]] auto generation_root_is_ready(chunk_id id) const -> bool;
     [[nodiscard]] auto try_get_chunk(chunk_id id) const -> std::optional<chunk>;
     [[nodiscard]] auto chunk_is_current(chunk_id id) const -> bool;
+    [[nodiscard]] auto revision() const -> uint64_t;
+    [[nodiscard]] auto edit_revision() const -> uint64_t;
 
     [[nodiscard]] auto sample_signed_distance(glm::dvec3 world_position, int detail_lod = 0) const -> double;
 
@@ -344,8 +346,19 @@ inline auto select_octree_lod(chunk_id                                          
 
 class world_partition {
 public:
-    auto               set_poi(poi_id id, glm::dvec3 position) -> void { m_pois[id] = position; }
-    auto               remove_poi(poi_id id) -> void { m_pois.erase(id); }
+    auto set_poi(poi_id id, glm::dvec3 position) -> void {
+        const chunk_id   containing_chunk = locate(position, 0).id;
+        const glm::dvec3 centered_position =
+            chunk_origin_in_meters(containing_chunk) + glm::dvec3{k_lod0_chunk_size_in_meters * 0.5};
+        const auto found = m_pois.find(id);
+        if (found != m_pois.end() && found->second == centered_position)
+            return;
+        m_pois[id]   = centered_position;
+        m_pois_dirty = true;
+    }
+    auto remove_poi(poi_id id) -> void {
+        m_pois_dirty |= m_pois.erase(id) != 0;
+    }
     [[nodiscard]] auto pois() const noexcept -> const std::unordered_map<poi_id, glm::dvec3>& { return m_pois; }
 
     // Computes the logical leaf set, its small ancestor fallback closure, and submits a bounded
@@ -361,6 +374,7 @@ public:
     // a ready replacement. Renderer state follows this set, not the eventual leaf set above.
     [[nodiscard]] auto render_chunks() const noexcept
         -> const std::unordered_map<chunk_id, double, chunk_id::hasher>& { return m_render; }
+    [[nodiscard]] auto render_revision() const noexcept -> uint64_t { return m_render_revision; }
 
 private:
     enum class generation_job_phase : uint8_t {
@@ -378,6 +392,13 @@ private:
     std::unordered_map<chunk_id, double, chunk_id::hasher> m_requested;
     std::unordered_map<chunk_id, double, chunk_id::hasher> m_render;
     std::vector<chunk_id>                                  m_roots;
+    std::vector<std::pair<chunk_id, double>>               m_ordered_requested;
+    // The ready-cover revision tracks topology, not distance-only priority changes.
+    uint64_t                                               m_last_world_revision{};
+    uint64_t                                               m_last_edit_revision{};
+    uint64_t                                               m_render_revision{1};
+    bool                                                   m_pois_dirty{true};
+    bool                                                   m_generation_scan_complete{};
 
     std::mutex                                                           m_generation_lock;
     std::unordered_map<chunk_id, generation_job_state, chunk_id::hasher> m_generation_in_flight;
