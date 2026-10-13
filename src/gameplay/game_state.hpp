@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/deterministic_generation_cache.hpp"
 #include "graphics/render_scene.hpp"
 #include "physics/physics_world.hpp"
 #include "scene/game_object.hpp"
@@ -142,7 +143,7 @@ struct terrain_noise_layer {
 // without erasing its large-scale web, and LOD9 adds a smaller shape on top of that result.
 inline constexpr std::array<terrain_noise_layer, 5> k_terrain_noise_layers{
     {
-     {12, 32768.0, 3072.0, 0x12ULL},
+     {12, 32768.0, 6000, 0x12ULL},
      {9, 4096.0, 384.0, 0x09ULL},
      {6, 512.0, 48.0, 0x06ULL},
      {3, 64.0, 6.0, 0x03ULL},
@@ -247,6 +248,10 @@ public:
     // The expensive build occurs outside m_lock. The returned chunk is a cheap immutable snapshot
     // (its surface payload is shared), so render workers never retain pointers into a live map.
     [[nodiscard]] auto get_or_create_chunk(chunk_id id) -> chunk;
+    // Root topology is a prerequisite shared by every chunk inside one LOD15 root. Partition
+    // workers prepare it as its own job so chunk workers never block waiting for another worker.
+    auto               prepare_generation_root(chunk_id id) const -> void;
+    [[nodiscard]] auto generation_root_is_ready(chunk_id id) const -> bool;
     [[nodiscard]] auto try_get_chunk(chunk_id id) const -> std::optional<chunk>;
     [[nodiscard]] auto chunk_is_current(chunk_id id) const -> bool;
 
@@ -266,15 +271,31 @@ private:
         uint64_t                  revision;
     };
 
+    struct chunk_generation_key {
+        chunk_id id;
+        uint64_t revision;
+
+        auto operator==(const chunk_generation_key&) const noexcept -> bool = default;
+
+        struct hasher {
+            [[nodiscard]] auto operator()(const chunk_generation_key& key) const noexcept -> size_t {
+                const size_t a = chunk_id::hasher{}(key.id);
+                const size_t b = std::hash<uint64_t>{}(key.revision);
+                return a ^ (b + 0x9e3779b97f4a7c15ULL + (a << 6) + (a >> 2));
+            }
+        };
+    };
+
     [[nodiscard]] auto capture_generation_input_locked(chunk_id id) const -> generation_input;
 
-    uint64_t                                                                     m_seed;
-    mutable std::mutex                                                           m_lock;
-    std::unordered_map<chunk_id, chunk, chunk_id::hasher>                        m_chunks;
-    std::unordered_map<terrain_edit_id, terrain_edit>                            m_edits;
-    std::unordered_map<chunk_id, std::vector<terrain_edit_id>, chunk_id::hasher> m_edit_ids_by_root;
-    terrain_edit_id                                                              m_next_edit_id{1};
-    uint64_t                                                                     m_next_chunk_version{1};
+    uint64_t                                                                                  m_seed;
+    mutable std::mutex                                                                        m_lock;
+    deterministic_generation_cache<chunk_generation_key, chunk, chunk_generation_key::hasher> m_chunk_builds;
+    std::unordered_map<chunk_id, chunk, chunk_id::hasher>                                     m_chunks;
+    std::unordered_map<terrain_edit_id, terrain_edit>                                         m_edits;
+    std::unordered_map<chunk_id, std::vector<terrain_edit_id>, chunk_id::hasher>              m_edit_ids_by_root;
+    terrain_edit_id                                                                           m_next_edit_id{1};
+    uint64_t                                                                                  m_next_chunk_version{1};
 };
 
 [[nodiscard]] inline auto chunk_aabb_overlaps(chunk_id a, chunk_id b) noexcept -> bool {
@@ -290,13 +311,18 @@ private:
 [[nodiscard]] auto chunk_ids_in_range(glm::dvec3 position, int lod, int margin_chunks)
     -> std::vector<chunk_id>;
 
-[[nodiscard]] inline auto distance_point_to_chunk_aabb(glm::dvec3 point, chunk_id id) noexcept -> double {
+// Chebyshev distance produces axis-aligned cubic LOD bands. With a Euclidean radius, two
+// independently one-level transitions can meet diagonally and leave corner-touching chunks two
+// LODs apart; cubic bands keep the transition planes aligned across faces, edges, and corners.
+[[nodiscard]] inline auto cubic_distance_point_to_chunk_aabb(glm::dvec3 point, chunk_id id) noexcept -> double {
     const glm::dvec3 box_min = chunk_origin_in_meters(id);
     const glm::dvec3 box_max = box_min + glm::dvec3(chunk_span_in_meters(id.lod));
     const glm::dvec3 clamped{std::clamp(point.x, box_min.x, box_max.x),
                              std::clamp(point.y, box_min.y, box_max.y),
                              std::clamp(point.z, box_min.z, box_max.z)};
-    return glm::distance(point, clamped);
+    return std::max({std::abs(point.x - clamped.x),
+                     std::abs(point.y - clamped.y),
+                     std::abs(point.z - clamped.z)});
 }
 
 using poi_id                                = uint64_t;
@@ -305,7 +331,7 @@ inline constexpr int k_poi_lod_split_chunks = 1;
 inline auto select_octree_lod(chunk_id                                                node,
                               glm::dvec3                                              poi_position,
                               std::unordered_map<chunk_id, double, chunk_id::hasher>& desired) -> void {
-    const double distance = distance_point_to_chunk_aabb(poi_position, node);
+    const double distance = cubic_distance_point_to_chunk_aabb(poi_position, node);
     if (node.lod > 0 && distance <= static_cast<double>(k_poi_lod_split_chunks) * chunk_span_in_meters(node.lod)) {
         for (const chunk_id& child : node.get_childs())
             select_octree_lod(child, poi_position, desired);
@@ -337,16 +363,28 @@ public:
         -> const std::unordered_map<chunk_id, double, chunk_id::hasher>& { return m_render; }
 
 private:
+    enum class generation_job_phase : uint8_t {
+        queued,
+        running,
+    };
+
+    struct generation_job_state {
+        uint64_t             ticket;
+        generation_job_phase phase{generation_job_phase::queued};
+    };
+
     std::unordered_map<poi_id, glm::dvec3>                 m_pois;
     std::unordered_map<chunk_id, double, chunk_id::hasher> m_desired;
     std::unordered_map<chunk_id, double, chunk_id::hasher> m_requested;
     std::unordered_map<chunk_id, double, chunk_id::hasher> m_render;
     std::vector<chunk_id>                                  m_roots;
 
-    std::mutex                                               m_generation_lock;
-    std::unordered_map<chunk_id, uint64_t, chunk_id::hasher> m_generation_in_flight;
-    std::unordered_set<chunk_id, chunk_id::hasher>           m_requested_for_generation;
-    uint64_t                                                 m_next_generation_ticket{1};
+    std::mutex                                                           m_generation_lock;
+    std::unordered_map<chunk_id, generation_job_state, chunk_id::hasher> m_generation_in_flight;
+    std::unordered_map<chunk_id, generation_job_state, chunk_id::hasher> m_root_generation_in_flight;
+    std::unordered_set<chunk_id, chunk_id::hasher>                       m_requested_for_generation;
+    std::unordered_set<chunk_id, chunk_id::hasher>                       m_requested_roots_for_generation;
+    uint64_t                                                             m_next_generation_ticket{1};
 };
 
 enum class open_space_result : uint8_t { open,

@@ -117,7 +117,9 @@ Marching tetrahedra transforms signed-distance samples into a rendered mesh. Sam
 identical global lattice positions. At a mixed-LOD face, the fine mesh samples the coarse face's
 piecewise-linear field, so both sides agree on the boundary zero crossing. Edge and corner contacts
 choose the coarsest incident field canonically, removing the ambiguity where several LODs meet.
-The face constraint fades smoothly over four fine cells instead of producing a one-cell ridge.
+The face constraint fades smoothly over four fine cells instead of producing a one-cell ridge. Its
+coarse field is continued with the boundary cell's one-sided normal derivative, so the blend keeps
+the incoming surface slope instead of extruding a flat shelf that can form humps or closed holes.
 Transition geometry stays inside its owning chunk; there are no overlapping face skirts. LOD0 will
 also provide collision meshes.
 The gameplay will also interact with the non-canonical non-leaf chunks (check if game object is in large open space).  
@@ -136,15 +138,33 @@ commands are indexed by intersecting root but remain separate persistent state. 
 immutable snapshots, compute outside world locks, and publish only if their edit revision remains
 current.
 
-Terrain attention selects octree leaves around gameplay points of interest. It also requests their
+Deterministically generated terrain data use a common `generate_*` factory shape with immutable
+results. Keyed results use `deterministic_generation_cache`, which runs different keys concurrently
+but lets identical requests share one in-progress result. The reused data is:
+
+- root topology and its BVH, keyed by world seed and LOD15 root;
+- transient chunk builds, keyed by chunk id and captured edit revision, before publication to the
+  world's durable chunk cache;
+- chunk-local value-noise lattice blocks, generated once per active octave and reused across all
+  33x33x33 SDF samples without entering a global cache.
+
+Terrain attention schedules cold LOD15 root topology as independent prerequisite jobs and admits a
+chunk only after observing that its root data is ready without blocking. Root and chunk work use
+separate bounded admission windows sized from the worker count (with a 64-job minimum), and their
+queued and running phases are tracked separately so obsolete queued work can be discarded while
+active work continues to count against admission. There is no fixed per-update submission throttle.
+
+Terrain attention selects octree leaves in axis-aligned cubic distance bands around gameplay points
+of interest, keeping face-, edge-, and corner-touching leaves within one LOD. It also requests their
 small ancestor closure, coarsest first. A ready parent remains rendered until every child subtree
 can replace it. The renderer separately keeps the old GPU-ready cover until every replacement mesh
 is ready, then switches parent/child geometry in small atomic octree transactions. It advances only
 one octree level per transaction, so fine terrain does not wait for an entire LOD15 root. Replacement
 meshes remain off-scene while staging. Face-, edge-, and corner-touching transactions switch
-together, and retired scene records are hidden immediately even though their destruction is deferred
-for frames-in-flight safety. Generation work is bounded and retained across POI changes, so
-continuous spectator movement cannot starve fine LODs.
+together, and mixed-LOD meshes linked by a coarse-boundary dependency commit in the same frame.
+Retired scene records are hidden immediately even though their destruction is deferred for
+frames-in-flight safety. Generation work is bounded and retained across POI changes, so continuous
+spectator movement cannot starve fine LODs.
 
 
 

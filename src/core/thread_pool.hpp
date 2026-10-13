@@ -28,6 +28,7 @@ public:
 
     auto submit(std::function<void()> task, std::int32_t priority = 0) -> void;
 
+    [[nodiscard]] auto worker_count() const noexcept -> std::size_t { return m_workers.size(); }
 
     auto shutdown() -> void;
 

@@ -21,6 +21,17 @@ namespace {
     return value ^ (value >> 31);
 }
 
+[[nodiscard]] auto chunk_aabb_touches(chunk_id a, chunk_id b) noexcept -> bool {
+    const glm::dvec3 a_min          = chunk_origin_in_meters(a);
+    const glm::dvec3 a_max          = a_min + glm::dvec3(chunk_span_in_meters(a.lod));
+    const glm::dvec3 b_min          = chunk_origin_in_meters(b);
+    const glm::dvec3 b_max          = b_min + glm::dvec3(chunk_span_in_meters(b.lod));
+    const bool       closed_overlap = a_min.x <= b_max.x && b_min.x <= a_max.x &&
+                                      a_min.y <= b_max.y && b_min.y <= a_max.y &&
+                                      a_min.z <= b_max.z && b_min.z <= a_max.z;
+    return closed_overlap && !chunk_aabb_overlaps(a, b);
+}
+
 [[nodiscard]] auto junction_cell_of(glm::dvec3 position) noexcept -> glm::ivec3 {
     return {static_cast<int>(std::floor(position.x / k_junction_grid_cell_size)),
             static_cast<int>(std::floor(position.y / k_junction_grid_cell_size)),
@@ -221,17 +232,9 @@ struct web_gather_key {
     };
 };
 
-std::mutex                                                                    g_web_gather_mutex;
-std::unordered_map<web_gather_key, web_gather_result, web_gather_key::hasher> g_web_gather_cache;
+deterministic_generation_cache<web_gather_key, web_gather_result, web_gather_key::hasher> g_web_gather_cache;
 
-[[nodiscard]] auto gather_web_for_root(uint64_t seed, chunk_id root) -> const web_gather_result& {
-    const web_gather_key key{seed, root};
-    {
-        std::scoped_lock lock(g_web_gather_mutex);
-        if (const auto it = g_web_gather_cache.find(key); it != g_web_gather_cache.end())
-            return it->second;
-    }
-
+[[nodiscard]] auto generate_web_gather(uint64_t seed, chunk_id root) -> web_gather_result {
     const glm::dvec3  root_min = chunk_origin_in_meters(root);
     const glm::dvec3  root_max = root_min + glm::dvec3(chunk_span_in_meters(root.lod));
     web_gather_result result;
@@ -240,9 +243,12 @@ std::unordered_map<web_gather_key, web_gather_result, web_gather_key::hasher> g_
                                                root_max + glm::dvec3(k_link_max_length));
     result.links     = generate_links(seed, result.junctions);
     build_web_acceleration(result);
+    return result;
+}
 
-    std::scoped_lock lock(g_web_gather_mutex);
-    return g_web_gather_cache.try_emplace(key, std::move(result)).first->second;
+[[nodiscard]] auto gather_web_for_root(uint64_t seed, chunk_id root) -> std::shared_ptr<const web_gather_result> {
+    const web_gather_key key{seed, root};
+    return g_web_gather_cache.get_or_generate(key, [=] { return generate_web_gather(seed, root); });
 }
 
 [[nodiscard]] auto lattice_hash(uint64_t seed, int64_t x, int64_t y, int64_t z, uint64_t salt) noexcept -> uint64_t {
@@ -299,6 +305,133 @@ std::unordered_map<web_gather_key, web_gather_result, web_gather_key::hasher> g_
                               position,
                               layer.wavelength_meters * 0.5,
                               layer.salt ^ 0x9e3779b97f4a7c15ULL);
+}
+
+struct generated_noise_axis {
+    std::array<int64_t, k_chunk_size_in_vertices> lattice_base{};
+    std::array<double, k_chunk_size_in_vertices>  blend{};
+    int64_t                                       first_lattice{};
+    size_t                                        lattice_count{};
+};
+
+struct generated_value_noise_lattice {
+    // Axis order is X, Y, Z. Values use Z-major/Y/X indexing, matching array3d and the chunk loops.
+    std::array<generated_noise_axis, 3> axes;
+    std::vector<double>                 values;
+
+    [[nodiscard]] auto at(size_t z, size_t y, size_t x) const noexcept -> double {
+        const size_t size_x = axes[0].lattice_count;
+        const size_t size_y = axes[1].lattice_count;
+        return values[(z * size_y + y) * size_x + x];
+    }
+};
+
+[[nodiscard]] auto generate_value_noise_lattice(uint64_t   seed,
+                                                glm::dvec3 origin,
+                                                double     sample_spacing,
+                                                double     wavelength,
+                                                uint64_t   salt) -> generated_value_noise_lattice {
+    generated_value_noise_lattice result;
+    for (size_t axis_index = 0; axis_index < result.axes.size(); ++axis_index) {
+        generated_noise_axis& axis  = result.axes[axis_index];
+        int64_t               first = std::numeric_limits<int64_t>::max();
+        int64_t               last  = std::numeric_limits<int64_t>::lowest();
+        for (size_t sample = 0; sample < k_chunk_size_in_vertices; ++sample) {
+            const double  position    = origin[axis_index] + static_cast<double>(sample) * sample_spacing;
+            const double  scaled      = position / wavelength;
+            const int64_t base        = static_cast<int64_t>(std::floor(scaled));
+            axis.lattice_base[sample] = base;
+            axis.blend[sample]        = smoothstep5(scaled - static_cast<double>(base));
+            first                     = std::min(first, base);
+            last                      = std::max(last, base + 1);
+        }
+        axis.first_lattice = first;
+        axis.lattice_count = static_cast<size_t>(last - first + 1);
+    }
+
+    const size_t size_x = result.axes[0].lattice_count;
+    const size_t size_y = result.axes[1].lattice_count;
+    const size_t size_z = result.axes[2].lattice_count;
+    result.values.resize(size_x * size_y * size_z);
+    for (size_t z = 0; z < size_z; ++z)
+        for (size_t y = 0; y < size_y; ++y)
+            for (size_t x = 0; x < size_x; ++x)
+                result.values[(z * size_y + y) * size_x + x] =
+                    lattice_value(seed,
+                                  result.axes[0].first_lattice + static_cast<int64_t>(x),
+                                  result.axes[1].first_lattice + static_cast<int64_t>(y),
+                                  result.axes[2].first_lattice + static_cast<int64_t>(z),
+                                  salt);
+    return result;
+}
+
+[[nodiscard]] auto sample_generated_value_noise(const generated_value_noise_lattice& generated,
+                                                size_t                               z,
+                                                size_t                               y,
+                                                size_t                               x) noexcept -> double {
+    const size_t ix = static_cast<size_t>(generated.axes[0].lattice_base[x] - generated.axes[0].first_lattice);
+    const size_t iy = static_cast<size_t>(generated.axes[1].lattice_base[y] - generated.axes[1].first_lattice);
+    const size_t iz = static_cast<size_t>(generated.axes[2].lattice_base[z] - generated.axes[2].first_lattice);
+
+    std::array<double, 8> corner{};
+    for (size_t dz = 0; dz < 2; ++dz)
+        for (size_t dy = 0; dy < 2; ++dy)
+            for (size_t dx = 0; dx < 2; ++dx)
+                corner[dz * 4 + dy * 2 + dx] = generated.at(iz + dz, iy + dy, ix + dx);
+
+    const double fx   = generated.axes[0].blend[x];
+    const double fy   = generated.axes[1].blend[y];
+    const double fz   = generated.axes[2].blend[z];
+    const auto   lerp = [](double a, double b, double t) { return a + (b - a) * t; };
+    const double z0y0 = lerp(corner[0], corner[1], fx);
+    const double z0y1 = lerp(corner[2], corner[3], fx);
+    const double z1y0 = lerp(corner[4], corner[5], fx);
+    const double z1y1 = lerp(corner[6], corner[7], fx);
+    return lerp(lerp(z0y0, z0y1, fy), lerp(z1y0, z1y1, fy), fz);
+}
+
+struct generated_terrain_noise_layer {
+    double                        amplitude{};
+    generated_value_noise_lattice primary;
+    generated_value_noise_lattice detail;
+};
+
+using generated_terrain_noise = std::vector<generated_terrain_noise_layer>;
+
+[[nodiscard]] auto generate_terrain_noise(uint64_t seed, chunk_id id) -> generated_terrain_noise {
+    generated_terrain_noise result;
+    result.reserve(k_terrain_noise_layers.size());
+    const glm::dvec3 origin         = chunk_origin_in_meters(id);
+    const double     sample_spacing = cell_size_in_meters(id.lod);
+    for (const terrain_noise_layer& layer : k_terrain_noise_layers) {
+        if (id.lod > layer.lod)
+            continue;
+        result.push_back({.amplitude = layer.amplitude_meters,
+                          .primary   = generate_value_noise_lattice(seed,
+                                                                    origin,
+                                                                    sample_spacing,
+                                                                    layer.wavelength_meters,
+                                                                    layer.salt),
+                          .detail    = generate_value_noise_lattice(seed,
+                                                                    origin,
+                                                                    sample_spacing,
+                                                                    layer.wavelength_meters * 0.5,
+                                                                    layer.salt ^ 0x9e3779b97f4a7c15ULL)});
+    }
+    return result;
+}
+
+[[nodiscard]] auto apply_generated_terrain_noise(double                         sdf,
+                                                 const generated_terrain_noise& generated,
+                                                 size_t                         z,
+                                                 size_t                         y,
+                                                 size_t                         x) noexcept -> double {
+    for (const generated_terrain_noise_layer& layer : generated) {
+        const double noise  = 0.75 * sample_generated_value_noise(layer.primary, z, y, x) +
+                              0.25 * sample_generated_value_noise(layer.detail, z, y, x);
+        sdf                += layer.amplitude * noise;
+    }
+    return sdf;
 }
 
 [[nodiscard]] auto apply_terrain_edits(double                        sdf,
@@ -427,31 +560,34 @@ auto generate_terrain_chunk(uint64_t                      seed,
                             chunk_id                      id,
                             std::span<const terrain_edit> edits,
                             uint64_t                      source_revision) -> chunk {
-    const double             cell_size = cell_size_in_meters(id.lod);
-    const double             span      = chunk_span_in_meters(id.lod);
-    const glm::dvec3         origin    = chunk_origin_in_meters(id);
-    const web_gather_result& web       = gather_web_for_root(seed, id.get_root());
+    const double                                   cell_size = cell_size_in_meters(id.lod);
+    const double                                   span      = chunk_span_in_meters(id.lod);
+    const glm::dvec3                               origin    = chunk_origin_in_meters(id);
+    const std::shared_ptr<const web_gather_result> web       = gather_web_for_root(seed, id.get_root());
 
     // Value noise's bounded quintic derivative plus the exact SDF and CSG operators gives a
     // conservative global Lipschitz bound below 5.0. This test is therefore safe: it cannot throw
     // away a surface hidden inside the chunk.
     constexpr double field_lipschitz_bound = 5.0;
     const glm::dvec3 center                = origin + glm::dvec3(span * 0.5);
-    const double     center_sdf            = sample_cascade_sdf(seed, center, id.lod, web, edits);
+    const double     center_sdf            = sample_cascade_sdf(seed, center, id.lod, *web, edits);
     const double     radius                = std::sqrt(3.0) * span * 0.5;
     if (center_sdf - field_lipschitz_bound * radius > 0.0)
         return {.m_content = chunk_content::empty, .m_source_revision = source_revision};
     if (center_sdf + field_lipschitz_bound * radius < 0.0)
         return {.m_content = chunk_content::solid, .m_source_revision = source_revision};
 
-    auto surface = std::make_shared<chunk_surface_data>();
+    const generated_terrain_noise generated_noise = generate_terrain_noise(seed, id);
+    auto                          surface         = std::make_shared<chunk_surface_data>();
     for (size_t z = 0; z < k_chunk_size_in_vertices; ++z) {
         for (size_t y = 0; y < k_chunk_size_in_vertices; ++y) {
             for (size_t x = 0; x < k_chunk_size_in_vertices; ++x) {
                 const glm::dvec3 position              = origin + glm::dvec3(static_cast<double>(x) * cell_size,
                                                                              static_cast<double>(y) * cell_size,
                                                                              static_cast<double>(z) * cell_size);
-                const double     sdf                   = sample_cascade_sdf(seed, position, id.lod, web, edits);
+                double           sdf                   = accelerated_distance_to_web(position, *web);
+                sdf                                    = apply_generated_terrain_noise(sdf, generated_noise, z, y, x);
+                sdf                                    = apply_terrain_edits(sdf, position, edits);
                 surface->signed_distance.data[z][y][x] = encode_sdf(sdf, cell_size);
             }
         }
@@ -511,16 +647,51 @@ auto world::get_or_create_chunk(chunk_id id) -> chunk {
                 return it->second;
         }
 
-        chunk built = generate_terrain_chunk(m_seed, id, input.edits, input.revision);
+        const uint64_t                     revision = input.revision;
+        const chunk_generation_key         build_key{.id = id, .revision = revision};
+        const std::shared_ptr<const chunk> built = m_chunk_builds.get_or_generate(
+            build_key,
+            [this, id, input = std::move(input)] {
+                // The durable world cache may have been populated after this caller captured its
+                // inputs but before it won the transient single-flight entry.
+                {
+                    std::scoped_lock lock(m_lock);
+                    if (const auto found = m_chunks.find(id);
+                        found != m_chunks.end() && found->second.m_source_revision == input.revision)
+                        return found->second;
+                }
+                return generate_terrain_chunk(m_seed, id, input.edits, input.revision);
+            });
 
-        std::scoped_lock       lock(m_lock);
-        const generation_input current = capture_generation_input_locked(id);
-        if (current.revision != input.revision)
+        std::optional<chunk> result;
+        {
+            std::scoped_lock       lock(m_lock);
+            const generation_input current = capture_generation_input_locked(id);
+            if (current.revision == revision) {
+                if (const auto found = m_chunks.find(id);
+                    found != m_chunks.end() && found->second.m_source_revision == revision) {
+                    result = found->second;
+                } else {
+                    chunk published     = *built;
+                    published.m_version = m_next_chunk_version++;
+                    m_chunks.insert_or_assign(id, published);
+                    result = std::move(published);
+                }
+            }
+        }
+        m_chunk_builds.erase(build_key);
+        if (!result)
             continue;
-        built.m_version = m_next_chunk_version++;
-        m_chunks.insert_or_assign(id, built);
-        return built;
+        return *result;
     }
+}
+
+auto world::prepare_generation_root(chunk_id id) const -> void {
+    static_cast<void>(gather_web_for_root(m_seed, id.get_root()));
+}
+
+auto world::generation_root_is_ready(chunk_id id) const -> bool {
+    return static_cast<bool>(g_web_gather_cache.try_get({m_seed, id.get_root()}));
 }
 
 auto world::try_get_chunk(chunk_id id) const -> std::optional<chunk> {
@@ -548,7 +719,7 @@ auto world::sample_signed_distance(glm::dvec3 world_position, int detail_lod) co
     return sample_cascade_sdf(m_seed,
                               world_position,
                               std::clamp(detail_lod, 0, 15),
-                              gather_web_for_root(m_seed, root),
+                              *gather_web_for_root(m_seed, root),
                               edits);
 }
 
@@ -616,7 +787,7 @@ auto world::extract_sphere(glm::dvec3 center, double radius, uint32_t samples_pe
                 const double   sdf   = sample_cascade_sdf(m_seed,
                                                           position,
                                                           0,
-                                                          gather_web_for_root(m_seed, root),
+                                                          *gather_web_for_root(m_seed, root),
                                                           edits);
                 solid_samples       += sdf <= 0.0 ? 1u : 0u;
             }
@@ -664,7 +835,7 @@ auto world_partition::update(world& target_world, thread_pool& workers) -> void 
     std::function<void(chunk_id)>                          select_for_all_pois = [&](chunk_id node) {
         double distance = std::numeric_limits<double>::max();
         for (const auto& [poi, position] : m_pois)
-            distance = std::min(distance, distance_point_to_chunk_aabb(position, node));
+            distance = std::min(distance, cubic_distance_point_to_chunk_aabb(position, node));
         if (node.lod > 0 &&
             distance <= static_cast<double>(k_poi_lod_split_chunks) * chunk_span_in_meters(node.lod)) {
             for (const chunk_id child : node.get_childs())
@@ -694,13 +865,25 @@ auto world_partition::update(world& target_world, thread_pool& workers) -> void 
         std::scoped_lock lock(m_generation_lock);
         m_requested_for_generation.clear();
         m_requested_for_generation.reserve(m_requested.size());
-        for (const auto& [id, distance] : m_requested)
+        m_requested_roots_for_generation.clear();
+        m_requested_roots_for_generation.reserve(m_roots.size());
+        for (const auto& [id, distance] : m_requested) {
             m_requested_for_generation.insert(id);
+            m_requested_roots_for_generation.insert(id.get_root());
+        }
         for (auto it = m_generation_in_flight.begin(); it != m_generation_in_flight.end();) {
-            if (m_requested_for_generation.contains(it->first))
+            if (m_requested_for_generation.contains(it->first) ||
+                it->second.phase == generation_job_phase::running)
                 ++it;
             else
                 it = m_generation_in_flight.erase(it);
+        }
+        for (auto it = m_root_generation_in_flight.begin(); it != m_root_generation_in_flight.end();) {
+            if (m_requested_roots_for_generation.contains(it->first) ||
+                it->second.phase == generation_job_phase::running)
+                ++it;
+            else
+                it = m_root_generation_in_flight.erase(it);
         }
     }
 
@@ -754,12 +937,26 @@ auto world_partition::update(world& target_world, thread_pool& workers) -> void 
         return a.first.lod > b.first.lod; // establish its parent fallback before each child
     });
 
-    constexpr size_t max_in_flight              = 64;
-    constexpr size_t max_submissions_per_update = 16;
-    size_t           submitted                  = 0;
+    std::vector<chunk_id> ordered_roots;
+    ordered_roots.reserve(m_roots.size());
+    std::unordered_map<chunk_id, bool, chunk_id::hasher> root_ready;
+    root_ready.reserve(m_roots.size());
     for (const auto& [id, distance] : ordered) {
-        if (submitted >= max_submissions_per_update)
-            break;
+        const chunk_id root = id.get_root();
+        if (root_ready.contains(root))
+            continue;
+        const bool ready = target_world.generation_root_is_ready(root);
+        root_ready.emplace(root, ready);
+        ordered_roots.push_back(root);
+    }
+
+    // Keep enough independent chunk work queued to absorb short/cheap classifications without
+    // waiting for the next 60 Hz gameplay tick. The queue stays bounded relative to actual worker
+    // capacity instead of admitting a fixed number that under-fills wider machines.
+    const size_t max_in_flight = std::max<size_t>(64, workers.worker_count() * 2);
+    for (const auto& [id, distance] : ordered) {
+        if (!root_ready.at(id.get_root()))
+            continue;
         if (target_world.chunk_is_current(id))
             continue;
         uint64_t generation_ticket = 0;
@@ -770,26 +967,64 @@ auto world_partition::update(world& target_world, thread_pool& workers) -> void 
             if (m_generation_in_flight.contains(id))
                 continue;
             generation_ticket          = m_next_generation_ticket++;
-            m_generation_in_flight[id] = generation_ticket;
+            m_generation_in_flight[id] = {.ticket = generation_ticket};
         }
 
-        ++submitted;
         workers.submit([this, &target_world, id, generation_ticket] {
             {
                 std::scoped_lock lock(m_generation_lock);
                 const auto       in_flight = m_generation_in_flight.find(id);
                 if (in_flight == m_generation_in_flight.end() ||
-                    in_flight->second != generation_ticket ||
+                    in_flight->second.ticket != generation_ticket ||
                     !m_requested_for_generation.contains(id))
                     return;
+                in_flight->second.phase = generation_job_phase::running;
             }
             static_cast<void>(target_world.get_or_create_chunk(id));
             std::scoped_lock lock(m_generation_lock);
             if (const auto it = m_generation_in_flight.find(id);
-                it != m_generation_in_flight.end() && it->second == generation_ticket)
+                it != m_generation_in_flight.end() && it->second.ticket == generation_ticket)
                 m_generation_in_flight.erase(it);
         },
                        13); // FIFO admission order already preserves nearby parent-before-child progress
+    }
+
+    // Root topology jobs use their own capacity and the same FIFO priority as chunk generation.
+    // Existing prerequisites therefore run before newly admitted chunks without starving chunk
+    // work behind every distant root. Most importantly, no chunk job is submitted until its root
+    // is ready, so workers never sleep in deterministic_generation_cache waiting for one another.
+    const size_t max_roots_in_flight = max_in_flight;
+    for (chunk_id root : ordered_roots) {
+        if (root_ready.at(root))
+            continue;
+        uint64_t generation_ticket = 0;
+        {
+            std::scoped_lock lock(m_generation_lock);
+            if (m_root_generation_in_flight.size() >= max_roots_in_flight)
+                break;
+            if (m_root_generation_in_flight.contains(root))
+                continue;
+            generation_ticket                 = m_next_generation_ticket++;
+            m_root_generation_in_flight[root] = {.ticket = generation_ticket};
+        }
+
+        workers.submit([this, &target_world, root, generation_ticket] {
+            {
+                std::scoped_lock lock(m_generation_lock);
+                const auto       in_flight = m_root_generation_in_flight.find(root);
+                if (in_flight == m_root_generation_in_flight.end() ||
+                    in_flight->second.ticket != generation_ticket ||
+                    !m_requested_roots_for_generation.contains(root))
+                    return;
+                in_flight->second.phase = generation_job_phase::running;
+            }
+            target_world.prepare_generation_root(root);
+            std::scoped_lock lock(m_generation_lock);
+            if (const auto it = m_root_generation_in_flight.find(root);
+                it != m_root_generation_in_flight.end() && it->second.ticket == generation_ticket)
+                m_root_generation_in_flight.erase(it);
+        },
+                       13);
     }
 }
 
@@ -798,32 +1033,106 @@ auto run_debug_self_check(uint64_t seed) -> void {
     world sample_world(seed);
 
     {
-        const chunk_id           root{15, 0, 0, 0};
-        const web_gather_result& web           = gather_web_for_root(seed, root);
-        double                   max_bvh_error = 0.0;
+        deterministic_generation_cache<uint64_t, uint64_t> cache;
+        const bool                                         missing_not_ready = !cache.try_get(7);
+        std::atomic<uint32_t>                              generation_calls{0};
+        std::atomic<uint32_t>                              waiters_started{0};
+        std::atomic<bool>                                  producer_ready{false};
+        std::atomic<bool>                                  release_producer{false};
+        std::array<uint64_t, 8>                            results{};
+        std::vector<std::jthread>                          callers;
+        callers.emplace_back([&] {
+            results[0] = *cache.get_or_generate(7, [&] {
+                ++generation_calls;
+                producer_ready = true;
+                while (!release_producer.load())
+                    std::this_thread::yield();
+                return uint64_t{42};
+            });
+        });
+        while (!producer_ready.load())
+            std::this_thread::yield();
+        const bool in_progress_not_ready = !cache.try_get(7);
+        for (size_t i = 1; i < results.size(); ++i) {
+            callers.emplace_back([&, i] {
+                ++waiters_started;
+                results[i] = *cache.get_or_generate(7, [&] {
+                    ++generation_calls;
+                    return uint64_t{99};
+                });
+            });
+        }
+        while (waiters_started.load() != results.size() - 1)
+            std::this_thread::yield();
+        release_producer = true;
+        callers.clear(); // jthread destruction joins before inspecting results
+        const auto ready             = cache.try_get(7);
+        const bool shared_one_result = missing_not_ready && in_progress_not_ready && ready && *ready == 42 &&
+                                       generation_calls.load() == 1 &&
+                                       std::ranges::all_of(results, [](uint64_t value) { return value == 42; });
+        log_info("terrain self-check: deterministic non-blocking readiness and single-flight result={} (expect true)",
+                 shared_one_result);
+    }
+
+    {
+        const std::array<chunk_id, 4> ids{
+            {{0, -1, 2, -3}, {3, -8, 16, -24}, {9, -512, 1024, -1536}, {15, 0, 0, 0}}
+        };
+        bool   exact     = true;
+        double max_error = 0.0;
+        for (chunk_id id : ids) {
+            const generated_terrain_noise generated = generate_terrain_noise(seed, id);
+            const glm::dvec3              origin    = chunk_origin_in_meters(id);
+            const double                  cell      = cell_size_in_meters(id.lod);
+            for (size_t z = 0; z < k_chunk_size_in_vertices; ++z) {
+                for (size_t y = 0; y < k_chunk_size_in_vertices; ++y) {
+                    for (size_t x = 0; x < k_chunk_size_in_vertices; ++x) {
+                        const glm::dvec3 position = origin + glm::dvec3(static_cast<double>(x) * cell,
+                                                                        static_cast<double>(y) * cell,
+                                                                        static_cast<double>(z) * cell);
+                        double           expected = 0.0;
+                        for (const terrain_noise_layer& layer : k_terrain_noise_layers)
+                            if (id.lod <= layer.lod)
+                                expected += layer.amplitude_meters * terrain_layer_noise(seed, position, layer);
+                        const double actual  = apply_generated_terrain_noise(0.0, generated, z, y, x);
+                        exact               &= actual == expected;
+                        max_error            = std::max(max_error, std::abs(actual - expected));
+                    }
+                }
+            }
+        }
+        log_info("terrain self-check: cached noise matches complete scalar lattices exactly={}, max error={:.9f} (expect true, 0)",
+                 exact,
+                 max_error);
+    }
+
+    {
+        const chunk_id                                 root{15, 0, 0, 0};
+        const std::shared_ptr<const web_gather_result> web           = gather_web_for_root(seed, root);
+        double                                         max_bvh_error = 0.0;
         for (int sample = 0; sample < 256; ++sample) {
             const uint64_t   bits = hash_mix(seed + static_cast<uint64_t>(sample));
             const glm::dvec3 unit{static_cast<double>((bits >> 0) & 0xffff) / 65535.0,
                                   static_cast<double>((bits >> 16) & 0xffff) / 65535.0,
                                   static_cast<double>((bits >> 32) & 0xffff) / 65535.0};
             const glm::dvec3 point       = chunk_origin_in_meters(root) + unit * chunk_span_in_meters(root.lod);
-            const double     brute       = distance_to_web(point, web.junctions, web.links);
-            const double     accelerated = accelerated_distance_to_web(point, web);
+            const double     brute       = distance_to_web(point, web->junctions, web->links);
+            const double     accelerated = accelerated_distance_to_web(point, *web);
             max_bvh_error                = std::max(max_bvh_error, std::abs(brute - accelerated));
         }
         log_info("terrain self-check: topology BVH max error across 256 probes = {:.6f}m (expect 0)",
                  max_bvh_error);
 
-        const chunk_id           left_root{15, 0, 0, -(int64_t{1} << 15)};
-        const web_gather_result& left_web              = gather_web_for_root(seed, left_root);
-        double                   max_root_border_error = 0.0;
+        const chunk_id                                 left_root{15, 0, 0, -(int64_t{1} << 15)};
+        const std::shared_ptr<const web_gather_result> left_web              = gather_web_for_root(seed, left_root);
+        double                                         max_root_border_error = 0.0;
         for (int z = 0; z <= 32; ++z) {
             for (int y = 0; y <= 32; ++y) {
                 const glm::dvec3 point{0.0,
                                        static_cast<double>(y) * cell_size_in_meters(15),
                                        static_cast<double>(z) * cell_size_in_meters(15)};
-                const double     from_left  = accelerated_distance_to_web(point, left_web);
-                const double     from_right = accelerated_distance_to_web(point, web);
+                const double     from_left  = accelerated_distance_to_web(point, *left_web);
+                const double     from_right = accelerated_distance_to_web(point, *web);
                 max_root_border_error       = std::max(max_root_border_error, std::abs(from_left - from_right));
             }
         }
@@ -937,12 +1246,36 @@ auto run_debug_self_check(uint64_t seed) -> void {
         combined_leaves.reserve(partition.desired_chunks().size());
         for (const auto& [id, distance] : partition.desired_chunks())
             combined_leaves.push_back(id);
-        size_t overlaps = 0;
-        for (size_t i = 0; i < combined_leaves.size(); ++i)
-            for (size_t j = i + 1; j < combined_leaves.size(); ++j)
+        size_t overlaps                    = 0;
+        int    max_touching_lod_difference = 0;
+        for (size_t i = 0; i < combined_leaves.size(); ++i) {
+            for (size_t j = i + 1; j < combined_leaves.size(); ++j) {
                 overlaps += chunk_aabb_overlaps(combined_leaves[i], combined_leaves[j]) ? 1 : 0;
+                if (chunk_aabb_touches(combined_leaves[i], combined_leaves[j]))
+                    max_touching_lod_difference = std::max(
+                        max_touching_lod_difference,
+                        std::abs(combined_leaves[i].lod - combined_leaves[j].lod));
+            }
+        }
         log_info("terrain self-check: combined two-POI octree has {} overlapping leaf pairs (expect 0)",
                  overlaps);
+        log_info("terrain self-check: cubic LOD cover max face/edge/corner difference={} (expect <=1)",
+                 max_touching_lod_difference);
+
+        // desired_chunks() is a single top-down recursion and is non-overlapping by construction,
+        // so it can never catch a real overlap bug. render_chunks() is choose_ready_cover's actual
+        // partial-readiness fallback/rollback output -- the cover terrain_render_manager consumes
+        // -- so it is the one that actually needs checking here.
+        std::vector<chunk_id> combined_render;
+        combined_render.reserve(partition.render_chunks().size());
+        for (const auto& [id, distance] : partition.render_chunks())
+            combined_render.push_back(id);
+        size_t render_overlaps = 0;
+        for (size_t i = 0; i < combined_render.size(); ++i)
+            for (size_t j = i + 1; j < combined_render.size(); ++j)
+                render_overlaps += chunk_aabb_overlaps(combined_render[i], combined_render[j]) ? 1 : 0;
+        log_info("terrain self-check: combined two-POI ready cover has {} overlapping leaf pairs (expect 0)",
+                 render_overlaps);
         workers.shutdown();
     }
 

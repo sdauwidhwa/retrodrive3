@@ -1,6 +1,7 @@
 #include "app.hpp"
 #include "gameplay/game_state.hpp"
 #include "graphics/terrain_mesh.hpp"
+#include "graphics/terrain_render_manager.hpp"
 #include "utils/defer.hpp"
 
 #include <cstdlib>
@@ -55,6 +56,10 @@ auto main(int argc, const char** argv) -> int {
         // display -- see its own doc comment for why it is a separate self-check from the one
         // above rather than folded into it.
         terrain_render::run_debug_self_check(0xC0FFEE1234ULL);
+        // Same reasoning again: terrain_render_manager's streaming/dependency-gate logic is pure
+        // CPU data-plane code (chunk_id/world/should_render, no renderer), so it gets its own
+        // display-free self-check too rather than being folded into either of the above.
+        terrain_render::run_streaming_self_check(0xC0FFEE1234ULL);
         return 0;
     }
 

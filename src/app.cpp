@@ -432,6 +432,11 @@ void application::run() {
                 const bool enabled = terrain_renderer->toggle_lod_coloring();
                 log_info("terrain LOD coloring {} (F4)", enabled ? "enabled" : "disabled");
             }
+            if (ui_input.wz_key_pressed(GLFW_KEY_F5)) {
+                const terrain_render::terrain_mesh_algorithm algorithm = terrain_renderer->toggle_mesh_algorithm();
+                log_info("terrain mesh algorithm switched to {} (F5)",
+                         algorithm == terrain_render::terrain_mesh_algorithm::smooth ? "smooth" : "cubic");
+            }
             if (dom_node* p_debug_panel = ui_tree.get(debug_panel))
                 p_debug_panel->style.background_color = wz_debug_overlay_visible ? k_debug_panel_background : glm::vec4{0.0f};
             if (dom_node* p_debug_text = ui_tree.get(debug_text))

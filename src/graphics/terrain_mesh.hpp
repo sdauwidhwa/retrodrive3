@@ -6,25 +6,40 @@ class cpu_mesh;
 
 namespace terrain_render {
 
-struct terrain_transition_source {
+enum class terrain_mesh_algorithm : uint8_t {
+    // Blocky/voxel mesher: one axis-aligned quad per exposed cell face, built entirely from the
+    // chunk's own data. No neighbor is ever consulted, so a boundary can never crack or gap --
+    // adjacent chunks of differing LOD show a step, never a hole.
+    cubic,
+    // Smooth marching-tetrahedra mesher: interpolates the signed-distance field into a continuous
+    // surface. At a mixed-LOD boundary the fine mesh must sample the coarsest touching neighbor's
+    // field so both sides agree on the zero crossing -- see smooth_boundary_neighbor below.
+    smooth,
+};
+
+// A coarser chunk touching self_id's boundary, supplied so the smooth mesher can shape its own
+// edge to match. Direction is measured from self_id toward this neighbor: zero axes span the
+// contact (a face), one zero axis is an edge, none is a corner. This chunk never reads any other
+// chunk's data on its own -- every neighbor it needs is handed to it explicitly here, so the mesh
+// this produces is a pure function of its inputs and safe to build on a worker thread.
+struct smooth_boundary_neighbor {
     terrain_system::chunk_id id;
     terrain_system::chunk    snapshot;
-    // Direction from the owning chunk to this touching neighbor. Zero axes span the contact;
-    // non-zero axes identify whether it is a face, edge, or corner constraint.
     std::array<int8_t, 3>    contact_direction{};
 };
 
-// A chunk owns all 33^3 signed lattice samples needed for its 32^3 cells. At a fine/coarse LOD
-// boundary, the fine mesh borrows the canonical coarsest touching field. Face constraints close
-// the surface, while edge/corner constraints make every incident chunk choose the same scalar at
-// junctions where several LODs meet. No geometry crosses the owning chunk boundary.
+// A chunk owns all 33^3 signed lattice samples needed for its 32^3 cells. boundary_neighbors is
+// only meaningful for terrain_mesh_algorithm::smooth (the cubic mesher ignores it); it must list
+// the exact coarser neighbors this chunk's owner intends to be visible when this mesh commits --
+// see terrain_render_manager's revision/dependency commit design for why that matters.
 struct terrain_mesh_input {
-    terrain_system::chunk_id               self_id{};
-    terrain_system::chunk                  self;
-    std::vector<terrain_transition_source> coarse_boundary_sources;
+    terrain_system::chunk_id              self_id{};
+    terrain_system::chunk                 self;
+    std::vector<smooth_boundary_neighbor> boundary_neighbors;
 };
 
-[[nodiscard]] auto build_terrain_mesh(const terrain_mesh_input& input, int lod) -> cpu_mesh;
-auto               run_debug_self_check(uint64_t seed) -> void;
+[[nodiscard]] auto build_terrain_mesh(const terrain_mesh_input& input, int lod, terrain_mesh_algorithm algorithm)
+    -> cpu_mesh;
+auto run_debug_self_check(uint64_t seed) -> void;
 
 } // namespace terrain_render
