@@ -706,16 +706,6 @@ auto world::chunk_is_current(chunk_id id) const -> bool {
     return it != m_chunks.end() && it->second.m_source_revision == capture_generation_input_locked(id).revision;
 }
 
-auto world::revision() const -> uint64_t {
-    std::scoped_lock lock(m_lock);
-    return m_revision;
-}
-
-auto world::edit_revision() const -> uint64_t {
-    std::scoped_lock lock(m_lock);
-    return m_edit_revision;
-}
-
 auto world::sample_signed_distance(glm::dvec3 world_position, int detail_lod) const -> double {
     std::vector<terrain_edit> edits;
     {
@@ -755,8 +745,6 @@ auto world::terraform_sphere(glm::dvec3          center,
         for (int64_t y = min_root.y; y <= max_root.y; y += root_span)
             for (int64_t x = min_root.x; x <= max_root.x; x += root_span)
                 m_edit_ids_by_root[{15, z, y, x}].push_back(edit.id);
-    ++m_revision;
-    ++m_edit_revision;
     return edit.id;
 }
 
@@ -819,8 +807,6 @@ auto world::remove_terrain_edit(terrain_edit_id id) -> bool {
         return false;
     for (auto& [root, ids] : m_edit_ids_by_root)
         std::erase(ids, id);
-    ++m_revision;
-    ++m_edit_revision;
     return true;
 }
 
@@ -856,63 +842,19 @@ auto world_partition::update(world& target_world, thread_pool& workers) -> void 
                 select_for_all_pois(child);
             return;
         }
-        std::sort(roots.begin(), roots.end(), [](const chunk_id& a, const chunk_id& b) {
-            return std::tie(a.z, a.y, a.x) < std::tie(b.z, b.y, b.x);
-        });
-        roots.erase(std::unique(roots.begin(), roots.end()), roots.end());
+        desired.emplace(node, distance);
+    };
+    for (const chunk_id root : roots)
+        select_for_all_pois(root);
 
-        // Subdivide once against the union of all POIs. Merging independently selected leaf sets can
-        // place one POI's coarse leaf on top of another's fine descendants; using the minimum distance
-        // at each node produces one valid, non-overlapping octree for everybody.
-        std::unordered_map<chunk_id, double, chunk_id::hasher> desired;
-        std::function<void(chunk_id)>                          select_for_all_pois = [&](chunk_id node) {
-            double distance = std::numeric_limits<double>::max();
-            for (const auto& [poi, position] : m_pois)
-                distance = std::min(distance, distance_point_to_chunk_aabb(position, node));
-            if (node.lod > 0 &&
-                distance <= static_cast<double>(k_poi_lod_split_chunks) * chunk_span_in_meters(node.lod)) {
-                for (const chunk_id child : node.get_childs())
-                    select_for_all_pois(child);
-                return;
-            }
-            desired.emplace(node, distance);
-        };
-        for (const chunk_id root : roots)
-            select_for_all_pois(root);
-
-        std::unordered_map<chunk_id, double, chunk_id::hasher> requested = desired;
-        for (const auto& [leaf, distance] : desired) {
-            chunk_id ancestor = leaf;
-            while (ancestor.lod < 15) {
-                ancestor                  = ancestor.get_parent();
-                const auto [it, inserted] = requested.try_emplace(ancestor, distance);
-                if (!inserted)
-                    it->second = std::min(it->second, distance);
-            }
-        }
-
-        m_desired   = std::move(desired);
-        m_requested = std::move(requested);
-        m_roots     = std::move(roots);
-        m_ordered_requested.assign(m_requested.begin(), m_requested.end());
-        std::sort(m_ordered_requested.begin(), m_ordered_requested.end(), [](const auto& a, const auto& b) {
-            if (a.second != b.second)
-                return a.second < b.second;
-            return a.first.lod > b.first.lod;
-        });
-        m_generation_scan_complete = false;
-        {
-            std::scoped_lock lock(m_generation_lock);
-            m_requested_for_generation.clear();
-            m_requested_for_generation.reserve(m_requested.size());
-            for (const auto& [id, distance] : m_requested)
-                m_requested_for_generation.insert(id);
-            for (auto it = m_generation_in_flight.begin(); it != m_generation_in_flight.end();) {
-                if (m_requested_for_generation.contains(it->first))
-                    ++it;
-                else
-                    it = m_generation_in_flight.erase(it);
-            }
+    std::unordered_map<chunk_id, double, chunk_id::hasher> requested = desired;
+    for (const auto& [leaf, distance] : desired) {
+        chunk_id ancestor = leaf;
+        while (ancestor.lod < 15) {
+            ancestor                  = ancestor.get_parent();
+            const auto [it, inserted] = requested.try_emplace(ancestor, distance);
+            if (!inserted)
+                it->second = std::min(it->second, distance);
         }
     }
 
@@ -947,59 +889,53 @@ auto world_partition::update(world& target_world, thread_pool& workers) -> void 
 
     // Select a non-overlapping ready cover. A branch only replaces its parent when all eight child
     // subtrees can cover it, preventing the startup holes of the previous leaf-only renderer.
-    if (pois_changed || world_revision != m_last_world_revision) {
-        std::unordered_map<chunk_id, double, chunk_id::hasher> next_render;
-        next_render.reserve(m_render.size());
-        // Record successful insertions so a failed child branch can roll back only its own work
-        // instead of scanning the complete render cover for overlapping descendants.
-        std::vector<chunk_id> insertions;
-        insertions.reserve(m_render.size());
-        std::function<bool(chunk_id)> choose_ready_cover = [&](chunk_id node) {
-            const size_t rollback_size = insertions.size();
-            if (m_desired.contains(node)) {
-                if (target_world.try_get_chunk(node)) {
-                    const auto [it, inserted] = next_render.emplace(node, m_requested.at(node));
-                    if (inserted)
-                        insertions.push_back(node);
-                    return true;
-                }
-                return false;
-            }
-
-            bool children_ready = true;
-            for (const chunk_id child : node.get_childs()) {
-                if (!m_requested.contains(child) || !choose_ready_cover(child)) {
-                    children_ready = false;
-                    break;
-                }
-            }
-            if (children_ready)
-                return true;
-
-            while (insertions.size() > rollback_size) {
-                next_render.erase(insertions.back());
-                insertions.pop_back();
-            }
+    m_render.clear();
+    std::function<bool(chunk_id)> choose_ready_cover = [&](chunk_id node) {
+        const size_t rollback_size = m_render.size();
+        if (m_desired.contains(node)) {
             if (target_world.try_get_chunk(node)) {
-                const auto [it, inserted] = next_render.emplace(node, m_requested.at(node));
-                if (inserted)
-                    insertions.push_back(node);
+                m_render.emplace(node, m_requested.at(node));
                 return true;
             }
             return false;
-        };
-        for (chunk_id root : m_roots)
-            choose_ready_cover(root);
+        }
 
-        const bool topology_changed = next_render.size() != m_render.size() ||
-                                      std::ranges::any_of(next_render, [&](const auto& entry) { return !m_render.contains(entry.first); });
-        if (next_render != m_render)
-            m_render = std::move(next_render);
-        if (topology_changed)
-            ++m_render_revision;
-        m_last_world_revision = world_revision;
-    }
-    m_last_edit_revision = edit_revision;
+        bool children_ready = true;
+        for (const chunk_id child : node.get_childs()) {
+            if (!m_requested.contains(child) || !choose_ready_cover(child)) {
+                children_ready = false;
+                break;
+            }
+        }
+        if (children_ready)
+            return true;
+
+        // unordered_map has no resize-to-count operation; erase entries added by this attempted
+        // descent by remembering their ids explicitly on the second pass.
+        if (m_render.size() != rollback_size) {
+            std::vector<chunk_id> descendants;
+            descendants.reserve(m_render.size() - rollback_size);
+            for (const auto& [candidate, distance] : m_render)
+                if (candidate != node && chunk_aabb_overlaps(candidate, node))
+                    descendants.push_back(candidate);
+            for (chunk_id descendant : descendants)
+                m_render.erase(descendant);
+        }
+        if (target_world.try_get_chunk(node)) {
+            m_render.emplace(node, m_requested.at(node));
+            return true;
+        }
+        return false;
+    };
+    for (chunk_id root : m_roots)
+        choose_ready_cover(root);
+
+    std::vector<std::pair<chunk_id, double>> ordered(m_requested.begin(), m_requested.end());
+    std::sort(ordered.begin(), ordered.end(), [](const auto& a, const auto& b) {
+        if (a.second != b.second)
+            return a.second < b.second;   // drive the nearest branch to fine LOD before distant roots
+        return a.first.lod > b.first.lod; // establish its parent fallback before each child
+    });
 
     std::vector<chunk_id> ordered_roots;
     ordered_roots.reserve(m_roots.size());
@@ -1026,10 +962,8 @@ auto world_partition::update(world& target_world, thread_pool& workers) -> void 
         uint64_t generation_ticket = 0;
         {
             std::scoped_lock lock(m_generation_lock);
-            if (m_generation_in_flight.size() >= max_in_flight) {
-                scan_complete = false;
+            if (m_generation_in_flight.size() >= max_in_flight)
                 break;
-            }
             if (m_generation_in_flight.contains(id))
                 continue;
             generation_ticket          = m_next_generation_ticket++;
@@ -1306,15 +1240,7 @@ auto run_debug_self_check(uint64_t seed) -> void {
         log_info("terrain self-check: settled attention update averages {:.2f}ms",
                  static_cast<double>(settled_us) / 1000.0 / settled_updates);
 
-        partition.set_poi(1, glm::dvec3{7.5, 0.5, 0.5});
-        const glm::dvec3 centered_poi = partition.pois().at(1);
-        log_info("terrain self-check: POI snaps to LOD0 center ({:.1f}, {:.1f}, {:.1f}) "
-                 "(expect 4, 4, 4)",
-                 centered_poi.x,
-                 centered_poi.y,
-                 centered_poi.z);
-
-        partition.set_poi(2, glm::dvec3{12.0, 0.0, 0.0});
+        partition.set_poi(2, glm::dvec3{4.0, 0.0, 0.0});
         partition.update(sample_world, workers);
         std::vector<chunk_id> combined_leaves;
         combined_leaves.reserve(partition.desired_chunks().size());

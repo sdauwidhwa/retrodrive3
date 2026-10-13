@@ -33,10 +33,7 @@ class terrain_render_manager {
 public:
     // Debug visualization: F4 calls this to switch every terrain object between its normal
     // material and a two-cycle LOD rainbow. Returns the new state for logging/UI.
-    auto toggle_lod_coloring() noexcept -> bool {
-        m_materials_dirty     = true;
-        return m_color_by_lod = !m_color_by_lod;
-    }
+    auto               toggle_lod_coloring() noexcept -> bool { return m_color_by_lod = !m_color_by_lod; }
     [[nodiscard]] auto lod_coloring_enabled() const noexcept -> bool { return m_color_by_lod; }
 
     // F5 calls this to switch every terrain chunk between the cubic and smooth mesher. Returns the
