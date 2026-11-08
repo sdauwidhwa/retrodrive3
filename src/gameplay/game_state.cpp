@@ -2,6 +2,7 @@
 
 #include "core/thread_pool.hpp"
 #include "gameplay/client_state.hpp"
+#include "gameplay/terrain_cover.hpp"
 #include "graphics/renderer.hpp"
 #include "graphics/terrain_render_manager.hpp"
 #include "log/log.hpp"
@@ -307,6 +308,24 @@ deterministic_generation_cache<web_gather_key, web_gather_result, web_gather_key
                               layer.salt ^ 0x9e3779b97f4a7c15ULL);
 }
 
+// A detail band reaches full strength at its checkpoint LOD, but begins appearing three levels
+// earlier. Sampling the procedural band directly at each LOD keeps chunks independent while
+// distributing what used to be one large checkpoint discontinuity evenly across three borders.
+[[nodiscard]] constexpr auto terrain_noise_layer_weight(int detail_lod, int checkpoint_lod) noexcept -> double {
+    constexpr int transition_lods = 3;
+    const int     completed_steps = checkpoint_lod + transition_lods - detail_lod;
+    if (completed_steps <= 0)
+        return 0.0;
+    if (completed_steps >= transition_lods)
+        return 1.0;
+    return static_cast<double>(completed_steps) / static_cast<double>(transition_lods);
+}
+
+static_assert(terrain_noise_layer_weight(15, 12) == 0.0);
+static_assert(terrain_noise_layer_weight(14, 12) == 1.0 / 3.0);
+static_assert(terrain_noise_layer_weight(13, 12) == 2.0 / 3.0);
+static_assert(terrain_noise_layer_weight(12, 12) == 1.0);
+
 struct generated_noise_axis {
     std::array<int64_t, k_chunk_size_in_vertices> lattice_base{};
     std::array<double, k_chunk_size_in_vertices>  blend{};
@@ -404,9 +423,10 @@ using generated_terrain_noise = std::vector<generated_terrain_noise_layer>;
     const glm::dvec3 origin         = chunk_origin_in_meters(id);
     const double     sample_spacing = cell_size_in_meters(id.lod);
     for (const terrain_noise_layer& layer : k_terrain_noise_layers) {
-        if (id.lod > layer.lod)
+        const double weight = terrain_noise_layer_weight(id.lod, layer.lod);
+        if (weight == 0.0)
             continue;
-        result.push_back({.amplitude = layer.amplitude_meters,
+        result.push_back({.amplitude = layer.amplitude_meters * weight,
                           .primary   = generate_value_noise_lattice(seed,
                                                                     origin,
                                                                     sample_spacing,
@@ -454,8 +474,9 @@ using generated_terrain_noise = std::vector<generated_terrain_noise_layer>;
                                       std::span<const terrain_edit> edits) noexcept -> double {
     double sdf = accelerated_distance_to_web(position, web);
     for (const terrain_noise_layer& layer : k_terrain_noise_layers) {
-        if (detail_lod <= layer.lod)
-            sdf += layer.amplitude_meters * terrain_layer_noise(seed, position, layer);
+        const double weight = terrain_noise_layer_weight(detail_lod, layer.lod);
+        if (weight > 0.0)
+            sdf += layer.amplitude_meters * weight * terrain_layer_noise(seed, position, layer);
     }
     return apply_terrain_edits(sdf, position, edits);
 }
@@ -831,8 +852,8 @@ auto world_partition::update(world& target_world, thread_pool& workers) -> void 
     // Subdivide once against the union of all POIs. Merging independently selected leaf sets can
     // place one POI's coarse leaf on top of another's fine descendants; using the minimum distance
     // at each node produces one valid, non-overlapping octree for everybody.
-    std::unordered_map<chunk_id, double, chunk_id::hasher> desired;
-    std::function<void(chunk_id)>                          select_for_all_pois = [&](chunk_id node) {
+    chunk_distance_map            desired;
+    std::function<void(chunk_id)> select_for_all_pois = [&](chunk_id node) {
         double distance = std::numeric_limits<double>::max();
         for (const auto& [poi, position] : m_pois)
             distance = std::min(distance, cubic_distance_point_to_chunk_aabb(position, node));
@@ -847,16 +868,7 @@ auto world_partition::update(world& target_world, thread_pool& workers) -> void 
     for (const chunk_id root : roots)
         select_for_all_pois(root);
 
-    std::unordered_map<chunk_id, double, chunk_id::hasher> requested = desired;
-    for (const auto& [leaf, distance] : desired) {
-        chunk_id ancestor = leaf;
-        while (ancestor.lod < 15) {
-            ancestor                  = ancestor.get_parent();
-            const auto [it, inserted] = requested.try_emplace(ancestor, distance);
-            if (!inserted)
-                it->second = std::min(it->second, distance);
-        }
-    }
+    chunk_distance_map requested = make_ancestor_closure(desired);
 
     m_desired   = std::move(desired);
     m_requested = std::move(requested);
@@ -887,48 +899,9 @@ auto world_partition::update(world& target_world, thread_pool& workers) -> void 
         }
     }
 
-    // Select a non-overlapping ready cover. A branch only replaces its parent when all eight child
-    // subtrees can cover it, preventing the startup holes of the previous leaf-only renderer.
-    m_render.clear();
-    std::function<bool(chunk_id)> choose_ready_cover = [&](chunk_id node) {
-        const size_t rollback_size = m_render.size();
-        if (m_desired.contains(node)) {
-            if (target_world.try_get_chunk(node)) {
-                m_render.emplace(node, m_requested.at(node));
-                return true;
-            }
-            return false;
-        }
-
-        bool children_ready = true;
-        for (const chunk_id child : node.get_childs()) {
-            if (!m_requested.contains(child) || !choose_ready_cover(child)) {
-                children_ready = false;
-                break;
-            }
-        }
-        if (children_ready)
-            return true;
-
-        // unordered_map has no resize-to-count operation; erase entries added by this attempted
-        // descent by remembering their ids explicitly on the second pass.
-        if (m_render.size() != rollback_size) {
-            std::vector<chunk_id> descendants;
-            descendants.reserve(m_render.size() - rollback_size);
-            for (const auto& [candidate, distance] : m_render)
-                if (candidate != node && chunk_aabb_overlaps(candidate, node))
-                    descendants.push_back(candidate);
-            for (chunk_id descendant : descendants)
-                m_render.erase(descendant);
-        }
-        if (target_world.try_get_chunk(node)) {
-            m_render.emplace(node, m_requested.at(node));
-            return true;
-        }
-        return false;
-    };
-    for (chunk_id root : m_roots)
-        choose_ready_cover(root);
+    m_render = select_ready_cover(m_roots, m_desired, m_requested, [&](chunk_id id) {
+        return target_world.try_get_chunk(id).has_value();
+    });
 
     std::vector<std::pair<chunk_id, double>> ordered(m_requested.begin(), m_requested.end());
     std::sort(ordered.begin(), ordered.end(), [](const auto& a, const auto& b) {
@@ -1076,7 +1049,7 @@ auto run_debug_self_check(uint64_t seed) -> void {
 
     {
         const std::array<chunk_id, 4> ids{
-            {{0, -1, 2, -3}, {3, -8, 16, -24}, {9, -512, 1024, -1536}, {15, 0, 0, 0}}
+            {{0, -1, 2, -3}, {9, -512, 1024, -1536}, {13, -8192, 16384, -24576}, {14, -16384, 32768, -49152}}
         };
         bool   exact     = true;
         double max_error = 0.0;
@@ -1091,9 +1064,11 @@ auto run_debug_self_check(uint64_t seed) -> void {
                                                                         static_cast<double>(y) * cell,
                                                                         static_cast<double>(z) * cell);
                         double           expected = 0.0;
-                        for (const terrain_noise_layer& layer : k_terrain_noise_layers)
-                            if (id.lod <= layer.lod)
-                                expected += layer.amplitude_meters * terrain_layer_noise(seed, position, layer);
+                        for (const terrain_noise_layer& layer : k_terrain_noise_layers) {
+                            const double amplitude  = layer.amplitude_meters *
+                                                      terrain_noise_layer_weight(id.lod, layer.lod);
+                            expected               += amplitude * terrain_layer_noise(seed, position, layer);
+                        }
                         const double actual  = apply_generated_terrain_noise(0.0, generated, z, y, x);
                         exact               &= actual == expected;
                         max_error            = std::max(max_error, std::abs(actual - expected));
@@ -1101,7 +1076,7 @@ auto run_debug_self_check(uint64_t seed) -> void {
                 }
             }
         }
-        log_info("terrain self-check: cached noise matches complete scalar lattices exactly={}, max error={:.9f} (expect true, 0)",
+        log_info("terrain self-check: cached checkpoint/intermediate noise matches complete scalar lattices exactly={}, max error={:.9f} (expect true, 0)",
                  exact,
                  max_error);
     }
@@ -1160,11 +1135,13 @@ auto run_debug_self_check(uint64_t seed) -> void {
         const chunk_lookup surface_lookup = locate(surface_point, 12);
         const chunk        surface_chunk  = sample_world.get_or_create_chunk(surface_lookup.id);
         log_info("terrain self-check: cascade at a base surface -- LOD15={:.1f}, LOD12={:.1f}, "
-                 "LOD9={:.1f}m; direct LOD12 content={} (noise displacement bounds 3072m then 384m)",
+                 "LOD9={:.1f}m; direct LOD12 content={} (checkpoint amplitudes {:.0f}m then {:.0f}m)",
                  lod15_sdf,
                  lod12_sdf,
                  lod9_sdf,
-                 static_cast<int>(surface_chunk.m_content));
+                 static_cast<int>(surface_chunk.m_content),
+                 k_terrain_noise_layers[0].amplitude_meters,
+                 k_terrain_noise_layers[1].amplitude_meters);
 
         const double                    before                 = sample_world.sample_signed_distance(center);
         const chunk_id                  edited_chunk_id        = locate(center, 3).id;

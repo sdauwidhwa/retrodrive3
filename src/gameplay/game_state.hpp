@@ -95,6 +95,9 @@ private:
     }
 };
 
+using chunk_distance_map = std::unordered_map<chunk_id, double, chunk_id::hasher>;
+using chunk_id_set       = std::unordered_set<chunk_id, chunk_id::hasher>;
+
 template <typename TCell, size_t k_size>
 struct array3d {
     TCell data[k_size][k_size][k_size];
@@ -355,12 +358,12 @@ public:
     auto update(world& target_world, thread_pool& workers) -> void;
 
     [[nodiscard]] auto desired_chunks() const noexcept
-        -> const std::unordered_map<chunk_id, double, chunk_id::hasher>& { return m_desired; }
+        -> const chunk_distance_map& { return m_desired; }
 
     // Gap-free best-ready cover: a parent remains visible until every requested child subtree has
     // a ready replacement. Renderer state follows this set, not the eventual leaf set above.
     [[nodiscard]] auto render_chunks() const noexcept
-        -> const std::unordered_map<chunk_id, double, chunk_id::hasher>& { return m_render; }
+        -> const chunk_distance_map& { return m_render; }
 
 private:
     enum class generation_job_phase : uint8_t {
@@ -373,17 +376,17 @@ private:
         generation_job_phase phase{generation_job_phase::queued};
     };
 
-    std::unordered_map<poi_id, glm::dvec3>                 m_pois;
-    std::unordered_map<chunk_id, double, chunk_id::hasher> m_desired;
-    std::unordered_map<chunk_id, double, chunk_id::hasher> m_requested;
-    std::unordered_map<chunk_id, double, chunk_id::hasher> m_render;
-    std::vector<chunk_id>                                  m_roots;
+    std::unordered_map<poi_id, glm::dvec3> m_pois;
+    chunk_distance_map                     m_desired;
+    chunk_distance_map                     m_requested;
+    chunk_distance_map                     m_render;
+    std::vector<chunk_id>                  m_roots;
 
     std::mutex                                                           m_generation_lock;
     std::unordered_map<chunk_id, generation_job_state, chunk_id::hasher> m_generation_in_flight;
     std::unordered_map<chunk_id, generation_job_state, chunk_id::hasher> m_root_generation_in_flight;
-    std::unordered_set<chunk_id, chunk_id::hasher>                       m_requested_for_generation;
-    std::unordered_set<chunk_id, chunk_id::hasher>                       m_requested_roots_for_generation;
+    chunk_id_set                                                         m_requested_for_generation;
+    chunk_id_set                                                         m_requested_roots_for_generation;
     uint64_t                                                             m_next_generation_ticket{1};
 };
 

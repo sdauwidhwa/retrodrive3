@@ -103,10 +103,12 @@ set of terraform CSG commands. Generated chunks are disposable caches of that fi
 world state. A request for one LOD creates exactly that chunk and never materializes descendants.
 
 LOD15 contains the topology field. LOD12 adds a bounded continuous noise band, LOD9 adds a smaller
-band on top of LOD12, then LOD6, LOD3, and LOD0 repeat the pattern. Intermediate LODs resample the
-latest checkpoint field directly. Each checkpoint uses two continuous noise octaves and can
-displace the inherited surface by roughly three eighths of a preceding-checkpoint cell: visibly
-shaping the surface while retaining its large-scale silhouette.
+band on top of LOD12, then LOD6, LOD3, and LOD0 repeat the pattern. Each band is introduced linearly
+over the three LOD steps leading to its checkpoint: for example, LOD14 and LOD13 sample the LOD12
+band at one-third and two-thirds strength before LOD12 reaches full strength. Chunks evaluate these
+continuous bands directly at their own world-space lattice positions; intermediate chunks never
+depend on materialized checkpoint chunks. Each checkpoint uses two continuous noise octaves,
+visibly shaping the surface while retaining its large-scale silhouette.
 
 Each surface chunk stores a 33^3 signed-distance vertex lattice for its 32^3 mesh cells. Gameplay
 density is separate: a 32^3 cell-centred volume-fraction approximation derived from the eight

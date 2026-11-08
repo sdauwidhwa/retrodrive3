@@ -13,6 +13,16 @@ class renderer;
 class render_scene;
 
 namespace terrain_render {
+namespace detail {
+// Immutable inputs for one CPU mesh build plus the signature used to reject stale results. Smooth
+// plans carry the exact coarser snapshots their boundary samples depend on; cubic plans carry none.
+struct mesh_build_plan {
+    std::vector<smooth_boundary_neighbor> boundary_neighbors;
+    uint64_t                              signature{};
+    bool                                  inputs_available{true};
+};
+} // namespace detail
+
 // Exercises the streaming dependency discovery and initial-visibility invariants used by
 // terrain_render_manager::update. Pure logic over chunk_id/world/should_render data, so it needs no
 // renderer -- see terrain_render_manager.cpp for the scenarios it checks.
@@ -33,7 +43,11 @@ class terrain_render_manager {
 public:
     // Debug visualization: F4 calls this to switch every terrain object between its normal
     // material and a two-cycle LOD rainbow. Returns the new state for logging/UI.
-    auto               toggle_lod_coloring() noexcept -> bool { return m_color_by_lod = !m_color_by_lod; }
+    auto toggle_lod_coloring() noexcept -> bool {
+        m_color_by_lod    = !m_color_by_lod;
+        m_materials_dirty = true;
+        return m_color_by_lod;
+    }
     [[nodiscard]] auto lod_coloring_enabled() const noexcept -> bool { return m_color_by_lod; }
 
     // F5 calls this to switch every terrain chunk between the cubic and smooth mesher. Returns the
@@ -79,12 +93,24 @@ private:
         async_upload_ticket      ticket;
     };
 
+    struct cached_mesh_build_plan {
+        terrain_render::detail::mesh_build_plan plan;
+        terrain_render::terrain_mesh_algorithm  algorithm;
+        uint64_t                                self_version{};
+    };
+
     std::optional<handle_primary_pbr_material>                                                    m_default_material;
     std::array<std::optional<handle_primary_pbr_material>, 16>                                    m_lod_materials;
     bool                                                                                          m_color_by_lod{};
+    bool                                                                                          m_materials_dirty{};
     terrain_render::terrain_mesh_algorithm                                                        m_algorithm{terrain_render::terrain_mesh_algorithm::cubic};
     std::unordered_map<terrain_system::chunk_id, tracked_chunk, terrain_system::chunk_id::hasher> m_tracked;
     std::unordered_set<terrain_system::chunk_id, terrain_system::chunk_id::hasher>                m_in_flight;
-    std::mutex                                                                                    m_pending_mutex;
-    std::vector<pending_result>                                                                   m_pending;
+    terrain_system::chunk_id_set                                                                  m_mesh_plan_cover;
+    std::unordered_map<terrain_system::chunk_id,
+                       cached_mesh_build_plan,
+                       terrain_system::chunk_id::hasher>
+                                m_mesh_plan_cache;
+    std::mutex                  m_pending_mutex;
+    std::vector<pending_result> m_pending;
 };

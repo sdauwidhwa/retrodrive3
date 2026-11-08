@@ -1,5 +1,6 @@
 #include "graphics/terrain_render_manager.hpp"
 
+#include "gameplay/terrain_cover.hpp"
 #include "graphics/cpu/mesh.hpp"
 #include "graphics/graphics_asset_manager.hpp"
 #include "graphics/render_scene.hpp"
@@ -10,18 +11,31 @@
 namespace {
 
 using terrain_system::chunk_id;
-using should_render_map = std::unordered_map<chunk_id, double, chunk_id::hasher>;
+using should_render_map = terrain_system::chunk_distance_map;
+using mesh_build_plan   = terrain_render::detail::mesh_build_plan;
 
 constexpr size_t k_max_mesh_in_flight       = 64;
 constexpr size_t k_max_submissions_per_call = 16;
+
+// Renderer upload priorities are not constrained to the worker pool's 0-15 range. Quantizing
+// distance to metres keeps the value stable under tiny camera motion while preserving the same
+// nearest-first policy used for CPU admission; larger values execute first, so distance is negated.
+[[nodiscard]] auto terrain_upload_priority(double distance) noexcept -> int32_t {
+    if (!std::isfinite(distance))
+        return std::numeric_limits<int32_t>::min();
+    const double whole_metres = std::clamp(std::floor(std::max(0.0, distance)),
+                                           0.0,
+                                           static_cast<double>(std::numeric_limits<int32_t>::max()));
+    return -static_cast<int32_t>(whole_metres);
+}
 
 // An invalid ticket means the renderer rejected admission (normally because its CPU upload
 // backlog is full). Treat that as a finished, unsuccessful attempt so update() releases the
 // chunk's in-flight slot and may retry later. A missing record for a previously valid ticket is
 // terminal for the same reason: there is no upload left that could ever become ready.
-[[nodiscard]] constexpr auto mesh_upload_attempt_finished(bool                 is_empty,
-                                                          async_upload_ticket  ticket,
-                                                          render_asset_state   state) noexcept -> bool {
+[[nodiscard]] constexpr auto mesh_upload_attempt_finished(bool                is_empty,
+                                                          async_upload_ticket ticket,
+                                                          render_asset_state  state) noexcept -> bool {
     return is_empty || ticket.value == 0 || state == render_asset_state::missing ||
            state == render_asset_state::ready || state == render_asset_state::failed;
 }
@@ -99,18 +113,6 @@ static_assert(mesh_upload_attempt_finished(false, {.value = 1}, render_asset_sta
     }
     return std::nullopt;
 }
-
-// Everything a background worker needs to build one chunk's mesh, plus a signature identifying
-// exactly which inputs it was computed from. boundary_neighbors is only ever non-empty for
-// terrain_render::terrain_mesh_algorithm::smooth; the cubic mesher has no cross-chunk inputs at
-// all, so its signature is just the algorithm tag plus the chunk's own data version -- switching
-// *to* cubic mode makes every chunk's dependency list vanish and its commit gate (see
-// dependency checks trivially always pass, exactly like before this feature existed.
-struct mesh_build_plan {
-    std::vector<terrain_render::smooth_boundary_neighbor> boundary_neighbors;
-    uint64_t                                              signature{};
-    bool                                                  inputs_available{true};
-};
 
 // Probes all 26 exterior face/edge/corner directions around `id` and records every strictly
 // coarser should_render neighbor found. Face-only ownership would leave an ambiguous scalar where
@@ -333,35 +335,31 @@ auto terrain_render_manager::update(renderer&                              engin
                                     const terrain_system::world_partition& interest) -> void {
     const auto& final_cover = interest.render_chunks();
 
-    // Material changes do not invalidate or rebuild meshes. Staged meshes have no scene object and
-    // pick up the current material only when their cover transaction commits.
-    for (auto& [id, tracked] : m_tracked) {
-        if (!tracked.has_render_object)
-            continue;
-        if (rendered_object_primary* object = scene.get(tracked.render_handle)) {
-            object->simple_pbr.material = {
-                .handle = material_for(engine, id.lod),
-                .state  = render_asset_state::ready,
-            };
+    // Material changes do not invalidate or rebuild meshes. Existing objects only need rewriting
+    // after the visualization mode changes; newly committed objects select the current material in
+    // commit_staged below.
+    if (m_materials_dirty) {
+        for (auto& [id, tracked] : m_tracked) {
+            if (!tracked.has_render_object)
+                continue;
+            if (rendered_object_primary* object = scene.get(tracked.render_handle)) {
+                object->simple_pbr.material = {
+                    .handle = material_for(engine, id.lod),
+                    .state  = render_asset_state::ready,
+                };
+            }
         }
+        m_materials_dirty = false;
     }
 
     // Converge toward the partition's ready cover one octree level at a time. If generation gets
     // far ahead of meshing, jumping directly from an active LOD15 parent to thousands of final
     // descendants would make the atomic handoff wait for the whole root. Immediate children keep
     // each replacement transaction bounded to eight meshes while preserving a complete cover.
-    std::unordered_map<chunk_id, double, chunk_id::hasher> final_ancestors = final_cover;
-    for (const auto& [id, distance] : final_cover) {
-        chunk_id ancestor = id;
-        while (ancestor.lod < 15) {
-            ancestor                  = ancestor.get_parent();
-            const auto [it, inserted] = final_ancestors.try_emplace(ancestor, distance);
-            if (!inserted)
-                it->second = std::min(it->second, distance);
-        }
-    }
+    const terrain_system::chunk_distance_map final_ancestors =
+        terrain_system::make_ancestor_closure(final_cover);
 
-    std::unordered_map<chunk_id, double, chunk_id::hasher> should_render;
+    terrain_system::chunk_distance_map should_render;
     should_render.reserve(final_cover.size());
     for (const auto& [id, tracked] : m_tracked) {
         if (!tracked.active)
@@ -391,7 +389,7 @@ auto terrain_render_manager::update(renderer&                              engin
     // An in-flight or uploaded initial fallback is also an anchor. Without this, a faster density
     // selector can advance from a root to its descendants before the root mesh finishes, causing
     // each completed fallback to be rejected while the renderer chases a moving cover.
-    std::unordered_set<chunk_id, chunk_id::hasher> pending_anchors = m_in_flight;
+    terrain_system::chunk_id_set pending_anchors = m_in_flight;
     for (const auto& [id, tracked] : m_tracked)
         if (!tracked.active && tracked.staged_ready)
             pending_anchors.insert(id);
@@ -399,7 +397,7 @@ auto terrain_render_manager::update(renderer&                              engin
     // A pending fallback must never displace an already active overlapping cover. This occurs
     // when movement reverses while a coarsening mesh is still uploading: the old logic anchored
     // that coarse result on top of its active descendants and could commit both covers.
-    std::unordered_set<chunk_id, chunk_id::hasher> active_ancestors;
+    terrain_system::chunk_id_set active_ancestors;
     for (const auto& [id, tracked] : m_tracked) {
         if (!tracked.active)
             continue;
@@ -439,48 +437,67 @@ auto terrain_render_manager::update(renderer&                              engin
         }
     }
 
-    std::unordered_set<chunk_id, chunk_id::hasher> selected_ancestors;
-    for (const auto& [id, distance] : should_render) {
-        chunk_id ancestor = id;
-        selected_ancestors.insert(ancestor);
-        while (ancestor.lod < 15) {
-            ancestor = ancestor.get_parent();
-            selected_ancestors.insert(ancestor);
-        }
-    }
+    const terrain_system::chunk_id_set selected_ancestors =
+        terrain_system::make_ancestor_set(should_render);
     for (const auto& [id, distance] : final_cover) {
-        bool     has_selected_ancestor = false;
-        chunk_id ancestor              = id;
-        for (;;) {
-            if (should_render.contains(ancestor)) {
-                has_selected_ancestor = true;
-                break;
-            }
-            if (ancestor.lod == 15)
-                break;
-            ancestor = ancestor.get_parent();
-        }
+        const bool has_selected_ancestor   = terrain_system::contains_ancestor(should_render, id);
         const bool has_selected_descendant = selected_ancestors.contains(id);
         if (!has_selected_ancestor && !has_selected_descendant)
             should_render.emplace(id, distance);
     }
 
-    // Every call site below needs "what would id's mesh look like right now" -- the pending-result
-    // validity check, every transaction target's readiness, and the submission loop all ask the
-    // same question about the same should_render/world snapshot, so compute it once per id and
-    // reuse it instead of re-running the 26-direction probe three times per chunk per call.
-    std::unordered_map<chunk_id, std::optional<mesh_build_plan>, chunk_id::hasher> plan_cache;
-    const auto                                                                     get_plan =
-        [&](chunk_id id) -> const std::optional<mesh_build_plan>& {
-        auto [it, inserted] = plan_cache.try_emplace(id);
-        if (inserted) {
-            if (const std::optional<terrain_system::chunk> current = world.try_get_chunk(id)) {
-                mesh_build_plan plan = plan_mesh_build(id, *current, m_algorithm, should_render, world);
-                if (plan.inputs_available)
-                    it->second = std::move(plan);
-            }
+    // Neighbor ownership depends on cover membership, not continuously changing distance. Preserve
+    // complete plans while that membership is stable, then validate only their source versions.
+    // This avoids repeating 26 owner probes for every active smooth chunk on every rendered frame.
+    const bool plan_cover_changed = should_render.size() != m_mesh_plan_cover.size() ||
+                                    std::ranges::any_of(should_render, [&](const auto& entry) {
+                                        return !m_mesh_plan_cover.contains(entry.first);
+                                    });
+    if (plan_cover_changed) {
+        m_mesh_plan_cover.clear();
+        m_mesh_plan_cover.reserve(should_render.size());
+        for (const auto& [id, distance] : should_render)
+            m_mesh_plan_cover.insert(id);
+        m_mesh_plan_cache.clear();
+    }
+
+    terrain_system::chunk_id_set unavailable_plans;
+    const auto                   get_plan = [&](chunk_id id) -> const mesh_build_plan* {
+        if (unavailable_plans.contains(id))
+            return nullptr;
+
+        const std::optional<terrain_system::chunk> current = world.try_get_chunk(id);
+        if (!current) {
+            m_mesh_plan_cache.erase(id);
+            unavailable_plans.insert(id);
+            return nullptr;
         }
-        return it->second;
+
+        if (const auto cached = m_mesh_plan_cache.find(id); cached != m_mesh_plan_cache.end()) {
+            bool current_inputs = cached->second.algorithm == m_algorithm &&
+                                  cached->second.self_version == current->m_version;
+            for (const terrain_render::smooth_boundary_neighbor& neighbor : cached->second.plan.boundary_neighbors) {
+                const std::optional<terrain_system::chunk> neighbor_current  = world.try_get_chunk(neighbor.id);
+                current_inputs                                              &= neighbor_current && neighbor_current->m_version == neighbor.snapshot.m_version;
+                if (!current_inputs)
+                    break;
+            }
+            if (current_inputs)
+                return &cached->second.plan;
+            m_mesh_plan_cache.erase(cached);
+        }
+
+        mesh_build_plan plan = plan_mesh_build(id, *current, m_algorithm, should_render, world);
+        if (!plan.inputs_available) {
+            unavailable_plans.insert(id);
+            return nullptr;
+        }
+        const auto [cached, inserted] = m_mesh_plan_cache.emplace(
+            id,
+            cached_mesh_build_plan{.plan         = std::move(plan),
+                                   .algorithm    = m_algorithm,
+                                   .self_version = current->m_version});
+        return &cached->second.plan;
     };
 
     std::vector<pending_result> completed;
@@ -504,9 +521,9 @@ auto terrain_render_manager::update(renderer&                              engin
         m_in_flight.erase(result.id);
         if (!result.is_empty && !result.ticket)
             continue;
-        const bool  is_desired  = should_render.contains(result.id);
-        const auto& plan        = is_desired ? get_plan(result.id) : std::optional<mesh_build_plan>{};
-        const bool  still_valid = plan.has_value() && plan->signature == result.signature;
+        const bool             is_desired  = should_render.contains(result.id);
+        const mesh_build_plan* plan        = is_desired ? get_plan(result.id) : nullptr;
+        const bool             still_valid = plan && plan->signature == result.signature;
         if (!still_valid) {
             if (!result.is_empty) {
                 const primary_mesh_upload_result upload = engine.take_primary_mesh_upload_result(result.ticket);
@@ -699,7 +716,7 @@ auto terrain_render_manager::update(renderer&                              engin
         transaction.needs_change = !transaction.group.removals.empty();
         transaction.revisions.reserve(transaction.group.targets.size());
         for (chunk_id id : transaction.group.targets) {
-            const auto& plan = get_plan(id);
+            const mesh_build_plan* plan = get_plan(id);
             if (!plan) {
                 transaction.needs_change = true;
                 transaction.ready        = false;
@@ -753,17 +770,17 @@ auto terrain_render_manager::update(renderer&                              engin
     for (size_t transaction_index = 0; transaction_index < transactions.size(); ++transaction_index) {
         transaction_state& transaction = transactions[transaction_index];
         for (const desired_revision& revision : transaction.revisions) {
-            const auto& plan = get_plan(revision.id);
+            const mesh_build_plan* plan = get_plan(revision.id);
             if (!plan) {
                 transaction.ready = false;
                 continue;
             }
             for (const terrain_render::smooth_boundary_neighbor& neighbor : plan->boundary_neighbors) {
-                const auto& neighbor_plan  = get_plan(neighbor.id);
-                const auto  tracked        = m_tracked.find(neighbor.id);
-                const bool  active_current = neighbor_plan && tracked != m_tracked.end() &&
-                                             tracked->second.active &&
-                                             tracked->second.active_signature == neighbor_plan->signature;
+                const mesh_build_plan* neighbor_plan  = get_plan(neighbor.id);
+                const auto             tracked        = m_tracked.find(neighbor.id);
+                const bool             active_current = neighbor_plan && tracked != m_tracked.end() &&
+                                                        tracked->second.active &&
+                                                        tracked->second.active_signature == neighbor_plan->signature;
                 if (active_current)
                     continue;
 
@@ -814,7 +831,7 @@ auto terrain_render_manager::update(renderer&                              engin
         if (m_in_flight.contains(id))
             continue;
 
-        const auto& plan = get_plan(id);
+        const mesh_build_plan* plan = get_plan(id);
         if (!plan)
             continue;
         const std::optional<terrain_system::chunk> source = world.try_get_chunk(id);
@@ -836,12 +853,13 @@ auto terrain_render_manager::update(renderer&                              engin
 
         m_in_flight.insert(id);
         ++submitted;
-        const uint64_t                               signature = plan->signature;
-        const terrain_render::terrain_mesh_algorithm algorithm = m_algorithm;
+        const uint64_t                               signature       = plan->signature;
+        const terrain_render::terrain_mesh_algorithm algorithm       = m_algorithm;
+        const int32_t                                upload_priority = terrain_upload_priority(distance);
         terrain_render::terrain_mesh_input           input{.self_id            = id,
                                                            .self               = *source,
                                                            .boundary_neighbors = plan->boundary_neighbors};
-        workers.submit([this, &engine, id, signature, algorithm, input = std::move(input)]() mutable {
+        workers.submit([this, &engine, id, signature, algorithm, upload_priority, input = std::move(input)]() mutable {
             cpu_mesh       mesh = terrain_render::build_terrain_mesh(input, id.lod, algorithm);
             pending_result result{.id        = id,
                                   .signature = signature,
@@ -850,7 +868,9 @@ auto terrain_render_manager::update(renderer&                              engin
                 auto                  vertices     = to_primary_vertices(mesh);
                 const auto            mesh_indices = mesh.indices().indices();
                 std::vector<uint32_t> indices(mesh_indices.begin(), mesh_indices.end());
-                result.ticket = engine.queue_primary_mesh_upload(std::move(vertices), std::move(indices));
+                result.ticket = engine.queue_primary_mesh_upload(std::move(vertices),
+                                                                 std::move(indices),
+                                                                 upload_priority);
             }
             std::scoped_lock lock(m_pending_mutex);
             m_pending.push_back(std::move(result));
