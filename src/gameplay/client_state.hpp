@@ -1,8 +1,10 @@
 #pragma once
 
 #include "core/large_world.hpp"
+#include "gameplay/game_commands.hpp"
 #include "graphics/camera_info.hpp"
 #include "graphics/terrain_render_manager.hpp"
+#include "scene/client_game_object.hpp"
 
 #include <glm/ext/vector_float2.hpp>
 
@@ -19,10 +21,13 @@ class ui_canvas;
 // same way docs/main.md's "## Multiplayer" section requires of any other client-local
 // presentation data. One per local client; not meaningful in the main menu (no 3D scene to view).
 struct client_state {
-    camera_info     camera;
+    player_id                   player{}; // assigned by the server
+    uint64_t                    next_request_sequence{1};
+    client_game_object_registry object_registry;
+    camera_info                 camera;
     // Presentation-local only. Physics owns a distinct simulation origin: a headless server has
     // no camera, and two distant clients cannot drive one shared Jolt origin.
-    floating_origin render_origin;
+    floating_origin             render_origin;
 
     // The request handle refers to game-owned loading data. Mesh jobs, GPU staging, and the
     // visible cover belong exclusively to this client and never feed back into game state.
@@ -46,7 +51,7 @@ struct client_state {
 };
 
 // Places the camera at a neutral default viewpoint and initializes its navigation basis.
-auto initialize_client_state(client_state& client, game_state& state) -> void;
+auto initialize_client_state(client_state& client, game_state& state, player_id player) -> void;
 
 // Publishes the viewpoint as an explicit game-owned request, independently of fixed ticks.
 auto update_client_terrain_interest(client_state& client, game_state& state) -> void;
@@ -72,3 +77,7 @@ auto render_tick(const game_state& state,
                  const dom_tree&   ui_tree,
                  const dom_render& ui_renderer,
                  const ui_canvas*  p_canvas = nullptr) -> void;
+
+// Local single-player ingress uses the server command queue, exactly as an authenticated peer will.
+auto submit_client_command(client_state& client, game_state& server, game_command command) -> command_receipt;
+auto client_fixed_tick(client_state& client, const game_state& state) -> void;

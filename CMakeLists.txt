@@ -14,6 +14,15 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # dependencies
 include(FetchContent)
+option(RETRODRIVE_BUILD_CLIENT "Build the combined gameplay/client executable" ON)
+option(RETRODRIVE_BUILD_SERVER "Build the dedicated headless executable" ON)
+option(RETRODRIVE_BUILD_TESTS "Build test executables from tagged sources" ON)
+set(RETRODRIVE_TERRAIN_CHUNK_CELLS "32" CACHE STRING "Terrain chunk cells per axis (16 or 32)")
+set_property(CACHE RETRODRIVE_TERRAIN_CHUNK_CELLS PROPERTY STRINGS 16 32)
+if(NOT RETRODRIVE_TERRAIN_CHUNK_CELLS MATCHES "^(16|32)$")
+  message(FATAL_ERROR "RETRODRIVE_TERRAIN_CHUNK_CELLS must be 16 or 32")
+endif()
+find_package(Threads REQUIRED)
 
 
 # GLFW
@@ -99,25 +108,15 @@ FetchContent_Declare(
   SOURCE_SUBDIR  Build
 )
 
-FetchContent_MakeAvailable(
-  glfw
-  glm
-  fmt
-  cpptrace
-  stb
-  cgltf
-  JoltPhysics
-)
-add_library(stb_headers INTERFACE)
-target_include_directories(stb_headers INTERFACE "${stb_SOURCE_DIR}")
-
-add_library(cgltf_headers INTERFACE)
-target_include_directories(cgltf_headers INTERFACE "${cgltf_SOURCE_DIR}")
-
-# Vulkan remains a system dependency. RetroDrive deliberately targets 1.4.
-find_package(Vulkan 1.4 REQUIRED)
-
-
+FetchContent_MakeAvailable(glm fmt cpptrace JoltPhysics)
+if(RETRODRIVE_BUILD_CLIENT)
+  FetchContent_MakeAvailable(glfw stb cgltf)
+  add_library(stb_headers INTERFACE)
+  target_include_directories(stb_headers INTERFACE "${stb_SOURCE_DIR}")
+  add_library(cgltf_headers INTERFACE)
+  target_include_directories(cgltf_headers INTERFACE "${cgltf_SOURCE_DIR}")
+  find_package(Vulkan 1.4 REQUIRED)
+endif()
 
 # Helpers
 function(require_found var_name error_message)
@@ -126,35 +125,7 @@ function(require_found var_name error_message)
   endif()
 endfunction()
 
-function(target_sources_search target)
-  file(GLOB_RECURSE matched_sources CONFIGURE_DEPENDS ${ARGN})
-  if(matched_sources)
-    target_sources(${target} PRIVATE ${matched_sources})
-  endif()
-endfunction()
-
-
-
-
-# Executable
-add_executable(client)
-set(RETRODRIVE_TERRAIN_CHUNK_CELLS "32" CACHE STRING "Terrain chunk cells per axis (16 or 32)")
-set_property(CACHE RETRODRIVE_TERRAIN_CHUNK_CELLS PROPERTY STRINGS 16 32)
-if(NOT RETRODRIVE_TERRAIN_CHUNK_CELLS MATCHES "^(16|32)$")
-  message(FATAL_ERROR "RETRODRIVE_TERRAIN_CHUNK_CELLS must be 16 or 32")
-endif()
-target_compile_definitions(client PRIVATE RETRODRIVE_TERRAIN_CHUNK_CELLS=${RETRODRIVE_TERRAIN_CHUNK_CELLS})
-target_sources_search(client "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
-target_include_directories(client PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src "${CMAKE_CURRENT_BINARY_DIR}/generated")
-
-find_package(Threads REQUIRED)
-target_link_libraries(client PRIVATE Vulkan::Vulkan glfw glm::glm fmt::fmt cpptrace::cpptrace stb_headers cgltf_headers Jolt Threads::Threads)
-target_compile_definitions(client PRIVATE GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
-target_precompile_headers(client PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/pch.hpp")
-
-
-
-
+if(RETRODRIVE_BUILD_CLIENT)
 find_path(DXC_INCLUDE_DIR
   NAMES dxc/dxcapi.h dxcapi.h
   HINTS "$ENV{VULKAN_SDK}/Include"
@@ -165,8 +136,6 @@ find_library(DXC_LIBRARY
   HINTS "$ENV{VULKAN_SDK}/Lib"
 )
 require_found(DXC_LIBRARY "DXC library not found")
-target_include_directories(client PRIVATE "${DXC_INCLUDE_DIR}")
-target_link_libraries(client PRIVATE "${DXC_LIBRARY}")
 
 
 # Copy DXC runtime
@@ -196,42 +165,72 @@ else()
 endif()
 
 
-# Shader copy
-set(CLIENT_SHADER_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/graphics/shaders")
-file(GLOB_RECURSE CLIENT_SHADER_FILES CONFIGURE_DEPENDS "${CLIENT_SHADER_SOURCE_DIR}/*")
-set(CLIENT_SHADER_COPY_STAMP "${CMAKE_CURRENT_BINARY_DIR}/client_shaders.stamp")
-add_custom_command(
-  OUTPUT "${CLIENT_SHADER_COPY_STAMP}"
-  COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:client>/shaders"
-  COMMAND ${CMAKE_COMMAND} -E copy_directory
-    "${CLIENT_SHADER_SOURCE_DIR}"
-    "$<TARGET_FILE_DIR:client>/shaders"
-  COMMAND ${CMAKE_COMMAND} -E touch "${CLIENT_SHADER_COPY_STAMP}"
-  DEPENDS ${CLIENT_SHADER_FILES}
-  VERBATIM
-)
-add_custom_target(client_shaders DEPENDS "${CLIENT_SHADER_COPY_STAMP}")
-add_dependencies(client client_shaders)
-
-add_custom_command(TARGET client POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    "${DXC_RUNTIME_SHARED}"
-    "$<TARGET_FILE_DIR:client>"
-  VERBATIM
-)
-
-if(DXIL_RUNTIME_SHARED)
-  add_custom_command(TARGET client POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-      "${DXIL_RUNTIME_SHARED}"
-      "$<TARGET_FILE_DIR:client>"
-    VERBATIM
-  )
 endif()
 
-if(UNIX AND NOT APPLE)
-  set_target_properties(client PROPERTIES
-    BUILD_RPATH "\$ORIGIN"
-    INSTALL_RPATH "\$ORIGIN"
+include(cmake/source_tags.cmake)
+
+# A platform/target-independent content ID. Normalize line endings so the same checkout can
+# interoperate across Windows/Linux; include the common chunk layout and all production sources.
+file(GLOB_RECURSE identity_files CONFIGURE_DEPENDS
+  "${PROJECT_SOURCE_DIR}/src/*.cpp" "${PROJECT_SOURCE_DIR}/src/*.hpp"
+  "${PROJECT_SOURCE_DIR}/src/*.inc" "${PROJECT_SOURCE_DIR}/src/*.hlsl"
+  "${PROJECT_SOURCE_DIR}/cmake/*.cmake" "${PROJECT_SOURCE_DIR}/cmake/*.in")
+list(APPEND identity_files "${PROJECT_SOURCE_DIR}/CMakeLists.txt")
+list(SORT identity_files)
+set(identity_content "retrodrive-world-v1\nchunk_cells=${RETRODRIVE_TERRAIN_CHUNK_CELLS}\n")
+foreach(path IN LISTS identity_files)
+  file(RELATIVE_PATH relative "${PROJECT_SOURCE_DIR}" "${path}")
+  file(READ "${path}" content)
+  string(REPLACE "\r\n" "\n" content "${content}")
+  string(SHA256 digest "${content}")
+  string(APPEND identity_content "${relative}:${digest}\n")
+endforeach()
+string(SHA256 RETRODRIVE_CONTENT_BUILD_ID "${identity_content}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${identity_files})
+file(MAKE_DIRECTORY "${PROJECT_BINARY_DIR}/generated")
+configure_file(cmake/build_identity.hpp.in "${PROJECT_BINARY_DIR}/generated/build_identity.hpp" @ONLY)
+message(STATUS "RetroDrive build ID: ${RETRODRIVE_CONTENT_BUILD_ID}")
+
+# Every translation unit must be assigned tags. Entry points are selected explicitly.
+file(GLOB_RECURSE project_sources CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/src/*.cpp" "${PROJECT_SOURCE_DIR}/tests/*.cpp")
+foreach(path IN LISTS project_sources)
+  get_source_file_property(tags "${path}" RETRODRIVE_TAGS)
+  if(NOT tags)
+    message(FATAL_ERROR "Untagged source: ${path}; add it to cmake/source_tags.cmake")
+  endif()
+endforeach()
+if(RETRODRIVE_BUILD_SERVER)
+  retrodrive_add_executable(server TAGS shared server ENTRY src/server_main.cpp)
+endif()
+if(RETRODRIVE_BUILD_TESTS)
+  enable_testing()
+  retrodrive_add_executable(retrodrive_tests TAGS shared server TESTS ENTRY tests/test_main.cpp)
+  add_test(NAME session_commands_and_jobs COMMAND retrodrive_tests --session)
+  add_test(NAME profiler_capture COMMAND retrodrive_tests --profiler)
+  set_tests_properties(session_commands_and_jobs profiler_capture PROPERTIES TIMEOUT 30)
+endif()
+if(RETRODRIVE_BUILD_CLIENT)
+  retrodrive_add_executable(client TAGS shared server client ENTRY src/main.cpp)
+  if(RETRODRIVE_BUILD_TESTS)
+    retrodrive_add_executable(retrodrive_client_tests TAGS shared server client TESTS ENTRY tests/test_main.cpp)
+    add_test(NAME native_profiler_timeline COMMAND retrodrive_client_tests --timeline)
+    set_tests_properties(native_profiler_timeline PROPERTIES TIMEOUT 30)
+  endif()
+  # Shader copy
+  set(CLIENT_SHADER_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/graphics/shaders")
+  file(GLOB_RECURSE CLIENT_SHADER_FILES CONFIGURE_DEPENDS "${CLIENT_SHADER_SOURCE_DIR}/*")
+  set(CLIENT_SHADER_COPY_STAMP "${CMAKE_CURRENT_BINARY_DIR}/client_shaders.stamp")
+  add_custom_command(
+    OUTPUT "${CLIENT_SHADER_COPY_STAMP}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:client>/shaders"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+      "${CLIENT_SHADER_SOURCE_DIR}"
+      "$<TARGET_FILE_DIR:client>/shaders"
+    COMMAND ${CMAKE_COMMAND} -E touch "${CLIENT_SHADER_COPY_STAMP}"
+    DEPENDS ${CLIENT_SHADER_FILES}
+    VERBATIM
   )
+  add_custom_target(client_shaders DEPENDS "${CLIENT_SHADER_COPY_STAMP}")
+  add_dependencies(client client_shaders)
+
 endif()

@@ -133,7 +133,7 @@ inline auto layout_node(dom_tree& tree, handle_dom_node handle, glm::vec2 origin
 // v_computed_line_starts) against available_size (the root's content area — typically the
 // window's current extent). Always a full top-down/bottom-up pass over every node, never
 // incremental — this engine's UI scale (a handful to a few dozen nodes) doesn't justify
-// dirty-flagging yet, the same reasoning game_object_registry::tick() gives for always
+// dirty-flagging yet, the same reasoning client_game_object_registry::tick() gives for always
 // recomputing every object's object_to_anchor transform from scratch rather than dirty-tracking.
 inline auto layout_tree(dom_tree& tree, handle_dom_node root, glm::vec2 available_size, const unifont_atlas& atlas) -> void {
     const dom_node* p_root = tree.get(root);

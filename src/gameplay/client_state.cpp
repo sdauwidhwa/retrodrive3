@@ -32,7 +32,9 @@ auto forward_from_yaw_pitch(float yaw, float pitch) noexcept -> glm::vec3 {
 
 } // namespace
 
-auto initialize_client_state(client_state& client, game_state& state) -> void {
+auto initialize_client_state(client_state& client, game_state& state, player_id player) -> void {
+    client.player = player;
+    state.attach_client_jobs(client.terrain_renderer.background_work());
     constexpr glm::dvec3 look_target{0.0, 0.0, 0.0};
     client.camera.position = {0.0, 2.0, 5.0};
     client.camera.far_z    = k_camera_far_z;
@@ -60,69 +62,9 @@ auto release_client_terrain_interest(client_state& client, game_state& state) ->
     client.terrain_interest = {};
 }
 
-auto run_client_state_self_check(std::uint64_t seed) -> void {
-    game_state   state(seed);
-    client_state first;
-    client_state second;
-    // No workers run here: request selection must be testable without graphics or generation.
-    // Destroy the pool before the state that queued callbacks reference, including on failure.
-    thread_pool  workers{std::size_t{0}, 0, 15};
-    const auto   require = [](bool condition, const char* message) {
-        if (!condition)
-            throw std::runtime_error(message);
-    };
-    initialize_client_state(first, state);
-    initialize_client_state(second, state);
-    const auto first_id  = first.terrain_interest;
-    const auto second_id = second.terrain_interest;
-    require(first_id != second_id, "clients shared a terrain interest handle");
-    for (int tick = 0; tick < 3; ++tick)
-        gameplay_tick(state, 1.0f / 60.0f);
-    require(state.terrain_loading.requested_chunks().empty(), "fixed ticks serviced visual terrain loading");
-
-    update_terrain_loading(state, workers);
-    const auto&    first_view      = *state.terrain_loading.find_interest(first_id);
-    const auto     first_desired   = first_view.desired_chunks();
-    const auto     first_requests  = state.terrain_loading.requested_chunks();
-    const uint64_t first_selection = first_view.selection_revision();
-    require(!first_requests.empty(), "terrain loading requires a fixed tick to service requests");
-    require(first_desired == state.terrain_loading.find_interest(second_id)->desired_chunks(),
-            "identical client interests selected different terrain");
-
-    release_client_terrain_interest(second, state);
-    update_terrain_loading(state, workers);
-    require(state.terrain_loading.requested_chunks() == first_requests,
-            "removing one client discarded shared terrain demand");
-    require(!state.terrain_loading.find_interest(second_id), "removed client interest remained registered");
-
-    second.camera.position = {4000000.0, 2.0, 5.0};
-    update_client_terrain_interest(second, state);
-    require(second.terrain_interest != second_id, "terrain interest ids were reused");
-    update_terrain_loading(state, workers);
-    const auto* p_second = state.terrain_loading.find_interest(second.terrain_interest);
-    require(p_second->desired_chunks() != first_desired, "distant clients shared one visual cover");
-    require(first_view.desired_chunks() == first_desired && first_view.selection_revision() == first_selection,
-            "moving another client rebuilt or changed the first client's terrain selection");
-    for (const auto& [id, distance] : p_second->desired_chunks())
-        require(state.terrain_loading.requested_chunks().contains(id), "client demand missing from shared generation");
-    for (const auto& [id, distance] : first_desired)
-        require(state.terrain_loading.requested_chunks().contains(id), "shared generation lost the first client's demand");
-
-    const auto simulation = state.terrain_loading.register_interest();
-    state.terrain_loading.set_poi(simulation, 0, first.camera.position);
-    release_client_terrain_interest(first, state);
-    release_client_terrain_interest(second, state);
-    update_terrain_loading(state, workers);
-    require(state.terrain_loading.requested_chunks() == first_requests,
-            "client release discarded simulation terrain demand");
-    state.terrain_loading.remove_poi(simulation, 0);
-    update_terrain_loading(state, workers);
-    require(state.terrain_loading.requested_chunks().empty(), "removing the final POI retained generation demand");
-    state.terrain_loading.remove_interest(simulation);
-    update_terrain_loading(state, workers);
-    require(!state.terrain_loading.find_interest(simulation), "simulation terrain interest was not released");
-    log_info("client terrain self-check: independent views, shared generation demand, release, and fixed-tick separation passed");
-}
+#if RETRODRIVE_INCLUDE_TESTS
+#include "client_state_self_check.inc"
+#endif
 
 auto update_client_camera(client_state& client, const game_state& state, const input_state& input, float dt) -> void {
     const glm::vec2 mouse_position = input.mouse_position();
@@ -190,9 +132,9 @@ auto render_tick(const game_state& state,
                  const dom_render& ui_renderer,
                  const ui_canvas*  p_canvas) -> void {
     perf_zone_cpu zone("render_tick");
-    state.object_registry.sync_render_transforms(scene, alpha);
+    client.object_registry.sync_render_transforms(scene, alpha);
     if (const auto* p_interest = state.terrain_loading.find_interest(client.terrain_interest))
-        client.terrain_renderer.update(engine, scene, workers, state.terrain_world, *p_interest);
+        client.terrain_renderer.update(engine, scene, workers, state.terrain_world(), *p_interest);
 
     const VkExtent2D extent = window.extent();
     ui_renderer.submit(ui_tree, ui_tree.root(), engine.begin_frame_uploads(), scene, p_canvas);
@@ -213,4 +155,16 @@ auto render_tick(const game_state& state,
         .camera_far_z           = client.camera.far_z,
     };
     engine.render_submit(submit);
+}
+
+auto submit_client_command(client_state& client, game_state& server, game_command command) -> command_receipt {
+    const auto result = server.submit_command(client.player, {.sequence = client.next_request_sequence, .payload = std::move(command)});
+    if (result.status == command_status::queued)
+        ++client.next_request_sequence;
+    return result;
+}
+auto client_fixed_tick(client_state& client, const game_state& state) -> void {
+    if (const auto* physics = state.physics())
+        client.object_registry.sync_physics_transforms(*physics);
+    client.object_registry.tick();
 }

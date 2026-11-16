@@ -1,7 +1,8 @@
-param([string]$ClientPath = (Join-Path $PSScriptRoot '../build/client.exe'))
+param([string]$ClientPath = (Join-Path $PSScriptRoot '../build/retrodrive_client_tests.exe'))
 
 $ErrorActionPreference = 'Stop'
 $client = (Resolve-Path -LiteralPath $ClientPath).Path
+if ((Split-Path -Leaf $client) -eq 'client.exe') { throw 'Tests are excluded from client.exe; use build/retrodrive_client_tests.exe.' }
 $testDirectory = Join-Path (Split-Path -Parent $client) 'profiler_checks'
 New-Item -ItemType Directory -Force -Path $testDirectory | Out-Null
 $previousMode = $env:RETRODRIVE_PROFILE_SELFCHECK

@@ -421,13 +421,18 @@ void application::run() {
     std::optional<game_state>   state;
     std::optional<client_state> client;
 
-    // Tasks reference game-owned chunks and this client's mesh manager. Join them before either
-    // state unwinds, including when a render or loading update throws. shutdown() is idempotent;
-    // the normal exit also joins before waiting for the GPU below.
-    defer shutdown_background_work([&] {
-        background_thread_pool.shutdown();
-        finish_perf_capture();
-    });
+    const auto close_session = [&] {
+        if (client) {
+            client->terrain_renderer.close(engine, scene);
+            if (state) {
+                release_client_terrain_interest(*client, *state);
+                state->disconnect_player(client->player);
+            }
+        }
+        if (state)
+            state->close();
+    };
+    defer close_session_on_exit([&] { close_session(); finish_perf_capture(); });
 
     set_perf_thread_name("main");
     log_info("profiling: F6 records, F7 stops and opens the native timeline, F8 toggles the timeline");
@@ -523,7 +528,7 @@ void application::run() {
             if (pending_menu_action == menu_action::new_game) {
                 state.emplace(smoke_world_seed);
                 client.emplace();
-                initialize_client_state(*client, *state);
+                initialize_client_state(*client, *state, state->register_player());
                 mode_state  = app_mode::in_game;
                 last_time   = smoke_clock::now();
                 accumulator = 0.0f;
@@ -549,31 +554,23 @@ void application::run() {
             constexpr double terraform_reach  = 8.0;
             const glm::dvec3 view_direction   = glm::normalize(client->camera.target - client->camera.position);
             const glm::dvec3 terraform_center = client->camera.position + view_direction * terraform_reach;
-            if (!timeline_consumed_input && ui_input.wz_mouse_button_pressed(GLFW_MOUSE_BUTTON_LEFT)) {
-                const terrain_system::terrain_extraction_result extraction =
-                    state->terrain_world.extract_sphere(terraform_center, terraform_radius);
-                log_info("terrain extraction {} removed approximately {:.2f} m^3 "
-                         "(sample spacing {:.3f}m, {} brush samples)",
-                         extraction.edit_id,
-                         extraction.estimated_removed_volume_m3,
-                         extraction.sample_spacing_meters,
-                         extraction.samples_inside_brush);
-            }
-            if (!timeline_consumed_input && ui_input.wz_mouse_button_pressed(GLFW_MOUSE_BUTTON_MIDDLE)) {
-                const terrain_system::terrain_edit_id edit = state->terrain_world.terraform_sphere(
-                    terraform_center,
-                    terraform_radius,
-                    terrain_system::terraform_operation::add_solid);
-                log_info("terrain deposit {} added a sphere at ({:.2f}, {:.2f}, {:.2f})",
-                         edit,
-                         terraform_center.x,
-                         terraform_center.y,
-                         terraform_center.z);
-            }
+            if (!timeline_consumed_input && ui_input.wz_mouse_button_pressed(GLFW_MOUSE_BUTTON_LEFT))
+                static_cast<void>(submit_client_command(*client, *state, extract_terrain_command{.center = terraform_center, .radius = terraform_radius}));
+            if (!timeline_consumed_input && ui_input.wz_mouse_button_pressed(GLFW_MOUSE_BUTTON_MIDDLE))
+                static_cast<void>(submit_client_command(*client, *state, terraform_command{.center = terraform_center, .radius = terraform_radius, .operation = terrain_system::terraform_operation::add_solid}));
 
             while (accumulator >= smoke_fixed_dt) {
+                client->object_registry.snapshot_previous_transforms();
                 gameplay_tick(*state, smoke_fixed_dt);
+                client_fixed_tick(*client, *state);
                 accumulator -= smoke_fixed_dt;
+            }
+
+            for (const auto& result : state->take_command_results(client->player)) {
+                if (result.extraction)
+                    log_info("terrain extraction {} applied on tick {}: {:.2f} m^3", result.edit, result.tick, result.extraction->estimated_removed_volume_m3);
+                else
+                    log_info("terrain edit {} applied on tick {}", result.edit, result.tick);
             }
 
             // Fraction of a gameplay tick still left in the accumulator — how far between the
@@ -584,15 +581,8 @@ void application::run() {
         }
     }
 
-    // Must happen before `state` is destroyed below/at function return — background_thread_pool
-    // outlives state as an application member, so any task a future consumer submits that captures
-    // a pointer into `state` needs to actually finish first. See thread_pool's own lifetime-ordering
-    // comment; relying on ~thread_pool alone would run far too late (after application::shutdown(),
-    // well after `state` is gone).
-    background_thread_pool.shutdown();
+    close_session();
     finish_perf_capture();
-    if (client && state)
-        release_client_terrain_interest(*client, *state);
 
     engine.wait_idle();
 

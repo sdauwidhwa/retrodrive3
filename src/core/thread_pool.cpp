@@ -99,9 +99,18 @@ thread_pool::~thread_pool() {
 }
 
 auto thread_pool::shutdown() -> void {
-    // discards jobs yet not started
+    std::scoped_lock            shutdown_lock(m_shutdown_mutex);
+    std::vector<task_queue_set> discarded;
+    {
+        std::scoped_lock lock(m_mutex);
+        m_accepting = false;
+        discarded.swap(m_queue_sets);
+        m_ready_sources.clear();
+    }
     for (std::jthread& worker : m_workers)
         worker.request_stop();
+    // Drop callback captures outside the queue lock (task-group tickets notify their owners).
+    discarded.clear();
     m_cv.notify_all();
     for (std::jthread& worker : m_workers) {
         if (worker.joinable())
@@ -114,6 +123,8 @@ auto thread_pool::submit(std::function<void()> task, std::int32_t priority, cons
     bool        notify_worker{true};
     {
         std::lock_guard lock(m_mutex);
+        if (!m_accepting)
+            throw std::logic_error("thread_pool no longer accepts tasks");
         if (priority < m_min_priority || priority > m_max_priority)
             throw std::out_of_range("thread_pool task priority is outside the configured range");
 

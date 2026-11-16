@@ -1,25 +1,30 @@
 #pragma once
 
-#include "gameplay/terrain.hpp"
-#include "scene/game_object.hpp"
+#include "gameplay/game_commands.hpp"
+#include "physics/physics_world.hpp"
+#include "runtime/build_compatibility.hpp"
 
 enum class camera_mode : std::uint8_t { fixed,
                                         spectator };
-
 struct camera_policy {
     camera_mode mode{camera_mode::spectator};
 };
 
+// Server-owned simulation. The combined executable calls it directly through the same command
+// ingress that a future authenticated remote connection will use. Clients receive read-only data.
 struct game_state {
-    explicit game_state(std::uint64_t world_seed = 0) noexcept
-        : terrain_world(world_seed) {}
+    explicit game_state(uint64_t seed = 0)
+        : m_terrain_world(seed) { terrain_loading.attach_jobs(m_session_jobs); }
+    ~game_state() { close(); }
+    auto attach_client_jobs(task_group& jobs) -> void { jobs.attach_to(m_session_jobs); }
 
-    game_object_registry            object_registry;
-    camera_policy                   camera;
-    terrain_system::world           terrain_world;
-    // Simulation and clients register independent interest handles here. Generated terrain is
-    // shared game-owned data; no CPU/GPU mesh or visibility state is stored in this loader.
-    terrain_system::world_partition terrain_loading;
+    auto               register_player(peer_build peer = local_peer_build()) -> player_id;
+    auto               disconnect_player(player_id player) -> void;
+    auto               submit_command(player_id authenticated_player, command_request request) -> command_receipt;
+    auto               take_command_results(player_id player) -> std::vector<command_result>;
+    [[nodiscard]] auto tick_number() const -> uint64_t;
+    [[nodiscard]] auto terrain_world() const noexcept -> const terrain_system::world& { return m_terrain_world; }
+    auto               close() noexcept -> void;
 
     auto request_physics() -> physics_world& {
         if (!m_physics) {
@@ -28,14 +33,36 @@ struct game_state {
         }
         return *m_physics;
     }
-
-    auto has_physics() const noexcept -> bool { return static_cast<bool>(m_physics); }
+    [[nodiscard]] auto physics() const noexcept -> const physics_world* { return m_physics.get(); }
+    [[nodiscard]] auto has_physics() const noexcept -> bool { return bool(m_physics); }
 
 private:
+    friend auto                    gameplay_tick(game_state&, float) -> void;
+    friend auto                    update_terrain_loading(game_state&, thread_pool&) -> void;
+    auto                           apply_tick_commands() -> bool;
+    terrain_system::world          m_terrain_world;
+    task_group                     m_session_jobs;
     std::unique_ptr<physics_world> m_physics;
+    struct pending_command {
+        server_command_id id;
+        player_id         player;
+        command_request   request;
+    };
+    mutable std::mutex                      m_command_mutex;
+    std::unordered_map<player_id, uint64_t> m_players;
+    std::vector<pending_command>            m_pending_commands;
+    std::vector<command_result>             m_results;
+    player_id                               m_next_player{1};
+    server_command_id                       m_next_command{1};
+    uint64_t                                m_tick{};
+    bool                                    m_closed{};
+
+public:
+    camera_policy                   camera;
+    // Loading requests are transient scheduling data, independent of authoritative world edits.
+    // Declared after the world so its task group also closes before world destruction.
+    terrain_system::world_partition terrain_loading;
 };
 
 auto gameplay_tick(game_state& state, float fixed_dt) -> void;
-
-// Services shared terrain demand once per application iteration, independently of fixed ticks.
 auto update_terrain_loading(game_state& state, thread_pool& workers) -> void;

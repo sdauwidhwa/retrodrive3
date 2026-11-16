@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/handle_pool.hpp"
+#include "core/task_group.hpp"
 #include "core/thread_pool.hpp"
 #include "gameplay/terrain.hpp"
 #include "graphics/render_common.hpp"
@@ -45,6 +46,8 @@ auto run_streaming_self_check(uint64_t seed) -> void;
 // atomically with its fine dependents; otherwise the mismatch reads as a crack or overlap.
 class terrain_render_manager {
 public:
+    auto close(renderer& engine, render_scene& scene) noexcept -> void;
+    auto background_work() noexcept -> task_group& { return m_jobs; }
     struct work_limits {
         std::chrono::microseconds main_thread_time{2000};
         size_t                    completions{16};
@@ -192,4 +195,5 @@ private:
     terrain_render::terrain_mesh_algorithm                                                            m_seen_algorithm{};
     bool                                                                                              m_preparing{};
     bool                                                                                              m_replan_requested{true};
+    task_group                                                                                        m_jobs;
 };

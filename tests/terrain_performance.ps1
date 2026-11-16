@@ -3,7 +3,7 @@ param([string]$BuildDirectory = (Join-Path $PSScriptRoot '../build'))
 $ErrorActionPreference = 'Stop'
 $workspace = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $build = (Resolve-Path -LiteralPath $BuildDirectory).Path
-$client = Join-Path $build 'client.exe'
+$client = Join-Path $build 'retrodrive_client_tests.exe'
 $cache = Get-Content -LiteralPath (Join-Path $build 'CMakeCache.txt')
 $originalSize = 32
 foreach ($line in $cache) {
@@ -21,9 +21,9 @@ $output = Join-Path $build 'terrain_comparison'
 New-Item -ItemType Directory -Force -Path $output | Out-Null
 $configuredSize = $originalSize
 function Build-ChunkSize([int]$size) {
-    & cmake -S $workspace -B $build '-DFETCHCONTENT_UPDATES_DISCONNECTED=ON' "-DRETRODRIVE_TERRAIN_CHUNK_CELLS=$size" *> (Join-Path $output "configure_$size.log")
+    & cmake -S $workspace -B $build '-DFETCHCONTENT_UPDATES_DISCONNECTED=ON' '-DRETRODRIVE_BUILD_TESTS=ON' '-DRETRODRIVE_BUILD_CLIENT=ON' "-DRETRODRIVE_TERRAIN_CHUNK_CELLS=$size" *> (Join-Path $output "configure_$size.log")
     if ($LASTEXITCODE -ne 0) { throw "Configure failed; see terrain_comparison/configure_$size.log" }
-    & cmake --build $build --target client -j 4 *> (Join-Path $output "build_$size.log")
+    & cmake --build $build --target client retrodrive_client_tests -j 4 *> (Join-Path $output "build_$size.log")
     if ($LASTEXITCODE -ne 0) { throw "Build failed; see terrain_comparison/build_$size.log" }
 }
 try {

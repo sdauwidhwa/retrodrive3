@@ -34,7 +34,9 @@
 
 #include <fmt/format.h>
 
+#if RETRODRIVE_CLIENT
 #include <vulkan/vulkan.h>
+#endif
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -46,8 +48,10 @@
 #include <windows.h>
 #endif
 
+#if RETRODRIVE_CLIENT
 #define GLFW_INCLUDE_VULKAN
 #include <GLFW/glfw3.h>
+#endif
 
 #include <glm/common.hpp>
 #include <glm/ext/matrix_float4x4.hpp>

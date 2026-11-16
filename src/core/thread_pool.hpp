@@ -62,6 +62,8 @@ private:
     auto pop_task(std::size_t worker_index) -> queued_task;
 
     std::mutex                  m_mutex;
+    std::mutex                  m_shutdown_mutex;
+    bool                        m_accepting{true};
     std::condition_variable_any m_cv;
 
     std::int32_t                                  m_min_priority;

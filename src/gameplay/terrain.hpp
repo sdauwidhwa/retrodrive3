@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/deterministic_generation_cache.hpp"
+#include "core/task_group.hpp"
 
 #include <algorithm>
 #include <array>
@@ -435,6 +436,8 @@ public:
     // Register/update/remove interests and call update on the owning game thread only; workers
     // touch only the generation bookkeeping below and world's synchronized cache.
     auto update(world& target_world, thread_pool& workers) -> void;
+    auto close() noexcept -> void { m_jobs.cancel_and_wait(); }
+    auto attach_jobs(task_group& session) -> void { m_jobs.attach_to(session); }
 
 private:
     enum class generation_job_phase : uint8_t {
@@ -465,6 +468,7 @@ private:
     chunk_id_set                                                         m_requested_for_generation;
     chunk_id_set                                                         m_requested_roots_for_generation;
     uint64_t                                                             m_next_generation_ticket{1};
+    task_group                                                           m_jobs;
 };
 
 enum class open_space_result : uint8_t { open,

@@ -10,6 +10,50 @@ Game targeting Linux and Windows, built natively on each system.
 - web assembly engine (not planned)
 - web assembly peripheral for player building wasm artifact (not planned)
 
+## Executable source tags
+
+Gameplay and presentation compile directly into the combined `client` executable. Project code is
+not split into libraries. `cmake/source_tags.cmake` assigns `shared`, `client`, `server`, `test`, and
+`entry` tags; each executable selects its source files from that catalog. An untagged translation
+unit is a configure error. The build switches are CMake options, not executable arguments:
+
+- `RETRODRIVE_BUILD_CLIENT=ON`: combined simulation/client executable and its graphics dependencies.
+- `RETRODRIVE_BUILD_SERVER=ON`: dedicated `server` executable using shared/server sources.
+- `RETRODRIVE_BUILD_TESTS=ON`: `retrodrive_tests`, plus `retrodrive_client_tests` when the client is enabled.
+
+All default to ON. Production executables exclude test translation units and legacy self-check
+includes. Test targets compile their selected project sources directly, with test support enabled.
+Headless sources/PCH contain no Vulkan/GLFW includes; a configuration with the client disabled does
+not fetch graphics dependencies or find Vulkan/DXC.
+
+```powershell
+cmake -S . -B build
+cmake --build build --target client server retrodrive_tests retrodrive_client_tests -j 4
+ctest --test-dir build --output-on-failure
+```
+
+For a dedicated build without graphics dependencies:
+
+```powershell
+cmake -S . -B build-server -DRETRODRIVE_BUILD_CLIENT=OFF -DRETRODRIVE_BUILD_TESTS=OFF
+cmake --build build-server --target server -j 4
+```
+
+`client --build-id` and `server --build-id` print the same compatibility ID for the same source/configuration.
+The SHA-256 content ID normalizes source line endings and includes the common chunk layout; it is
+independent of executable bytes, OS, client/headless target, and test selection. Matching Windows and
+Linux builds can therefore identify the same release. Server player registration rejects a mismatched
+build ID or chunk size before allocating an identity. Every peer must use the same chunk size; it is
+one CMake setting for all targets, not a per-client rendering option. Network transport remains future work.
+
+Both executables support `--headless-simulate <ticks>` for a finite simulation smoke run without a
+window/device. This does not listen on a network socket. For example:
+
+```powershell
+.\build\client.exe --headless-simulate 60
+.\build\server.exe --headless-simulate 60
+```
+
 ## Process arguments
 
 Each `--path-*` option may be supplied more than once; candidates are searched in the order
@@ -82,6 +126,34 @@ New Game from the menu.
 ### Headless
 Not implemented yet. `--multiplayer-join`/`--headless-server` are recognized by the CLI parser (so they don't error as unknown options) — both log "not implemented yet" and exit before any window/renderer is created. Real networking is future work.
 
+
+## Simulation commands and session ownership
+
+`game_state` owns authoritative terrain and optional physics. Its terrain accessor is read-only to
+clients. `client_game_object` / `client_game_object_registry` are the client component/transform tree
+and live in `client_state`, including interpolation and render/physics bindings. Their pool handles
+are local presentation references, not server/network entity IDs.
+
+The server designates player, accepted-command, and terrain-edit IDs. A client request contains its
+connection-local sequence and a typed payload, with no proposed world/command identity. The caller
+supplies the authenticated server-assigned player identity separately. Local play submits directly
+through this same ingress in the combined process. Ingress validates membership, sequence, payload,
+and queue capacity without mutating terrain. The next fixed simulation tick applies the accepted
+batch in server receipt order, before physics, and returns server IDs and the actual applied tick.
+Clients collect only their own results. Disconnect removes queued requests/results; reconnect gets
+a new player ID. IDs and sequences are scoped to a game session. A closed session rejects commands.
+
+`task_group` owns callback lifetimes on the shared application worker pool. Each terrain loader and
+client mesh manager has a group; they attach to the owning game session's parent group. A client can
+cancel independently, while closing the game closes/joins every dependent group before world storage
+is destroyed. Closing releases unstarted callback captures immediately, cooperatively signals running
+jobs, and waits for those callbacks/captures to finish. Pool shutdown drops queued tickets and rejects
+new submissions. Exceptions from scoped jobs are reported back to the owner instead of escaping a
+worker. The application no longer shuts down the whole pool when a session ends.
+
+The mesh manager's explicit close also cancels pending uploads, hides/removes render objects, and
+retires active/staged GPU meshes on the render thread. Call it before releasing the client/renderer;
+RAII task-group cancellation remains the fallback on all destruction paths.
 
 ## Gameplay world and terrain
 The world is generated by a seed.  
@@ -192,7 +264,7 @@ Ancestor closures, unaffected mesh plans, and replacement groups are cached acro
 unchanged frames do no cover reconstruction. Completed meshes wake only their affected connected
 transaction. Preparations from a slightly older camera revision remain useful for the same consumer,
 so moving every frame does not starve streaming. Old prepared maps are also released on workers.
-Workers finish before the client/game state is destroyed.
+Session task groups finish callbacks before the client/game state is destroyed.
 
 `terrain_render_manager::set_work_limits` controls a cooperative main-thread deadline (2 ms by
 default), completions (16), mesh submissions (16), atomic commits (64), and uniform empty stages (256)
@@ -227,6 +299,7 @@ Cell spacing at each LOD stays unchanged; 16-cell chunks have half the
 physical width. LOD transition distances use the 32-cell reference width, and smaller roots tile the
 same world-space root box, including negative-coordinate boundaries. Smaller chunks therefore do
 not gain performance by reducing requested coverage. The F3 overlay shows the active chunk size.
+Client and server builds must choose the same value; incompatible layouts are rejected at player admission.
 
 
 
@@ -414,14 +487,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests/profiler_capture.ps1
 This also checks native timeline navigation, stable GPU row layout, clipping, modal input reset,
 snapshot isolation, UTF-8 labels, and the real atlas/UI batch path without a Vulkan device. It writes
 `build/profiler_checks/perf_timeline_preview.ppm`, a software layout preview from those same batches.
-`RETRODRIVE_PROFILE_TIMELINE_SELFCHECK=1` runs the timeline checks directly.
+`build/retrodrive_client_tests.exe --timeline` runs the timeline checks directly. Test environment
+variables are supported by the test executable, not the production client.
 
-For a real terrain/meshing self-check capture without opening a window, run `build/client.exe` with
+For a real terrain/meshing self-check capture without opening a window, run `build/retrodrive_client_tests.exe` with
 `RETRODRIVE_PROFILE_TERRAIN_SELFCHECK=1`. This enables 65,536 events per thread for 32-cell chunks
 or 262,144 for 16-cell chunks, and prints the three report paths. `RETRODRIVE_TERRAIN_SELFCHECK=1` continues to run without enabling
 recording. Profiling overhead is included in timings measured while recording.
 
-For a focused CPU mesh benchmark, run `build/client.exe` with
+For a focused CPU mesh benchmark, run `build/retrodrive_client_tests.exe` with
 `RETRODRIVE_TERRAIN_MESH_BENCHMARK=1`. It generates fixed LOD11?14 world regions before timing,
 then repeats cubic/smooth conversion, including mixed-LOD contacts. A 16-cell build tiles each
 32-cell reference region with eight chunks at identical cell spacing. CSV output separates per-job

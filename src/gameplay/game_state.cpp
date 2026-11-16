@@ -1,18 +1,138 @@
 #include "gameplay/game_state.hpp"
 #include "perf/zone_marker.hpp"
 
+namespace {
+auto valid_command(const game_command& command) -> bool {
+    return std::visit([](const auto& value) {
+        if (!std::isfinite(value.center.x) || !std::isfinite(value.center.y) || !std::isfinite(value.center.z) || !std::isfinite(value.radius) || value.radius <= 0)
+            return false;
+        // Bound edits to a finite root neighborhood and the topology grid's integer domain.
+        const double coordinate_limit = (static_cast<double>(std::numeric_limits<int32_t>::max()) - 16.0) * terrain_system::k_junction_grid_cell_size;
+        if (value.radius > terrain_system::chunk_span_in_meters(15) ||
+            std::abs(value.center.x) + value.radius > coordinate_limit ||
+            std::abs(value.center.y) + value.radius > coordinate_limit ||
+            std::abs(value.center.z) + value.radius > coordinate_limit)
+            return false;
+        if constexpr (std::is_same_v<std::decay_t<decltype(value)>, extract_terrain_command>)
+            return value.samples_per_axis >= 1 && value.samples_per_axis <= 64;
+        else
+            return value.operation == terrain_system::terraform_operation::add_solid || value.operation == terrain_system::terraform_operation::remove_solid;
+    },
+                      command);
+}
+}
+
+auto game_state::register_player(peer_build peer) -> player_id {
+    const auto compatibility = check_peer_build(peer);
+    if (compatibility == peer_compatibility::chunk_size_mismatch)
+        throw std::invalid_argument("peer chunk size does not match");
+    if (compatibility != peer_compatibility::compatible)
+        throw std::invalid_argument("peer build ID does not match");
+    std::scoped_lock lock(m_command_mutex);
+    if (m_closed)
+        throw std::logic_error("game session is closed");
+    if (!m_next_player)
+        throw std::overflow_error("server player identities exhausted");
+    const auto id = m_next_player;
+    m_players.emplace(id, 0);
+    ++m_next_player;
+    return id;
+}
+auto game_state::disconnect_player(player_id player) -> void {
+    std::scoped_lock lock(m_command_mutex);
+    m_players.erase(player);
+    std::erase_if(m_pending_commands, [=](const auto& value) { return value.player == player; });
+    std::erase_if(m_results, [=](const auto& value) { return value.player == player; });
+}
+auto game_state::submit_command(player_id player, command_request request) -> command_receipt {
+    std::scoped_lock lock(m_command_mutex);
+    if (m_closed)
+        return {.status = command_status::session_closed};
+    const auto found = m_players.find(player);
+    if (found == m_players.end())
+        return {.status = command_status::unknown_player};
+    if (!request.sequence || found->second == std::numeric_limits<uint64_t>::max() || request.sequence != found->second + 1)
+        return {.status = command_status::invalid_sequence};
+    if (!valid_command(request.payload))
+        return {.status = command_status::invalid_payload};
+    if (m_pending_commands.size() >= 4096)
+        return {.status = command_status::queue_full};
+    if (!m_next_command)
+        throw std::overflow_error("server command identities exhausted");
+    const auto id = m_next_command;
+    m_pending_commands.push_back({.id = id, .player = player, .request = std::move(request)});
+    ++m_next_command;
+    found->second = m_pending_commands.back().request.sequence;
+    return {.status = command_status::queued, .id = id};
+}
+auto game_state::take_command_results(player_id player) -> std::vector<command_result> {
+    std::scoped_lock            lock(m_command_mutex);
+    std::vector<command_result> results;
+    for (auto it = m_results.begin(); it != m_results.end();) {
+        if (it->player == player) {
+            results.push_back(std::move(*it));
+            it = m_results.erase(it);
+        } else
+            ++it;
+    }
+    return results;
+}
+auto game_state::tick_number() const -> uint64_t {
+    std::scoped_lock lock(m_command_mutex);
+    return m_tick;
+}
+auto game_state::apply_tick_commands() -> bool {
+    std::vector<pending_command> commands;
+    uint64_t                     tick;
+    {
+        std::scoped_lock lock(m_command_mutex);
+        if (m_closed)
+            return false;
+        tick = ++m_tick;
+        commands.swap(m_pending_commands);
+    }
+    perf_zone_cpu zone("game:apply_commands");
+    for (const auto& command : commands) {
+        {
+            std::scoped_lock lock(m_command_mutex);
+            if (!m_players.contains(command.player))
+                continue;
+        }
+        command_result result{.id = command.id, .player = command.player, .request_sequence = command.request.sequence, .tick = tick, .status = command_status::applied};
+        std::visit([&](const auto& value) {
+            if constexpr (std::is_same_v<std::decay_t<decltype(value)>, extract_terrain_command>) {
+                result.extraction = m_terrain_world.extract_sphere(value.center, value.radius, value.samples_per_axis);
+                result.edit       = result.extraction->edit_id;
+            } else
+                result.edit = m_terrain_world.terraform_sphere(value.center, value.radius, value.operation, value.material);
+        },
+                   command.request.payload);
+        std::scoped_lock lock(m_command_mutex);
+        if (m_players.contains(command.player))
+            m_results.push_back(std::move(result));
+    }
+    return true;
+}
+auto game_state::close() noexcept -> void {
+    {
+        std::scoped_lock lock(m_command_mutex);
+        m_closed = true;
+        m_pending_commands.clear();
+        m_results.clear();
+        m_players.clear();
+    }
+    m_session_jobs.cancel_and_wait();
+    terrain_loading.close();
+}
 auto gameplay_tick(game_state& state, float fixed_dt) -> void {
     perf_execution_scope execution(perf_execution_kind::tick);
     perf_zone_cpu        zone("gameplay_tick");
-    state.object_registry.snapshot_previous_transforms();
-    if (state.has_physics()) {
-        state.request_physics().step(fixed_dt);
-        state.object_registry.sync_physics_transforms(state.request_physics());
-    }
-    state.object_registry.tick();
+    if (!state.apply_tick_commands())
+        return;
+    if (state.m_physics)
+        state.m_physics->step(fixed_dt);
 }
-
 auto update_terrain_loading(game_state& state, thread_pool& workers) -> void {
     perf_zone_cpu zone("terrain_loading");
-    state.terrain_loading.update(state.terrain_world, workers);
+    state.terrain_loading.update(state.m_terrain_world, workers);
 }

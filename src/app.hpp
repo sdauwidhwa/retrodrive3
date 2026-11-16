@@ -41,11 +41,11 @@ public:
 
         if (shaders.empty()) {
             const std::array candidates{
-                pwd / "src" / "engine" / "graphics" / "shaders",
+                pwd / "src" / "graphics" / "shaders",
                 pwd / "shaders",
-                pwd.parent_path() / "src" / "engine" / "graphics" / "shaders",
+                pwd.parent_path() / "src" / "graphics" / "shaders",
                 pwd.parent_path() / "shaders",
-                pwd.parent_path().parent_path() / "src" / "engine" / "graphics" / "shaders",
+                pwd.parent_path().parent_path() / "src" / "graphics" / "shaders",
                 pwd.parent_path().parent_path() / "shaders",
             };
             shaders.push_back(first_existing(candidates, pwd / "shaders"));
@@ -112,9 +112,7 @@ private:
     // mesh work to this, while terrain_system::world_partition submits bounded, independently
     // generated chunks with coarse LODs first so a drawable fallback appears before refinement.
     // Those policies use the 0-15 range below; more consumers may follow.
-    // Because this outlives any individual game_state, run() must still call
-    // background_thread_pool.shutdown() before its local game/client states are destroyed.
-    // run() has an unwind guard as well: mesh jobs capture the client's terrain_render_manager,
-    // while generation jobs capture game-owned loading state.
+    // Session-owned task groups close callbacks before their game/client state is destroyed;
+    // the application-wide pool remains available when a session ends or disconnects.
     thread_pool background_thread_pool{0, 15};
 };
