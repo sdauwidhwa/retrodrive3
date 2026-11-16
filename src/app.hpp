@@ -113,9 +113,8 @@ private:
     // generated chunks with coarse LODs first so a drawable fallback appears before refinement.
     // Those policies use the 0-15 range below; more consumers may follow.
     // Because this outlives any individual game_state, run() must still call
-    // background_thread_pool.shutdown() explicitly before its local `state` (and, since terrain
-    // meshing tasks capture a `terrain_render_manager*`, `terrain_renderer`) gets destroyed — see
-    // thread_pool's own lifetime-ordering comment for why relying on this member's destructor alone
-    // would be too late.
+    // background_thread_pool.shutdown() before its local game/client states are destroyed.
+    // run() has an unwind guard as well: mesh jobs capture the client's terrain_render_manager,
+    // while generation jobs capture game-owned loading state.
     thread_pool background_thread_pool{0, 15};
 };

@@ -2,7 +2,10 @@
 
 #include "graphics/cpu/mesh.hpp"
 #include "log/log.hpp"
+#include "perf/zone_marker.hpp"
 
+#include <bit>
+#include <limits>
 #include <map>
 
 namespace terrain_render {
@@ -151,6 +154,7 @@ constexpr std::array<std::array<int, 4>, 6> k_cube_tetrahedra{
 struct tet_vertex {
     glm::vec3 position;
     float     signed_distance;
+    uint32_t  sample{};
 };
 
 [[nodiscard]] auto interpolate_edge(const tet_vertex& a, const tet_vertex& b) noexcept -> glm::vec3 {
@@ -549,22 +553,45 @@ struct weld_key {
     result.normals.reserve(raw_normals.size() / 2);
     result.indices.reserve(raw_positions.size());
 
-    std::unordered_map<weld_key, uint32_t, weld_key::hasher> lookup;
-    lookup.reserve(raw_positions.size() / 2);
+    // Store vertex indices in a contiguous open-addressed table. A node-based map allocates
+    // separately for every welded vertex, multiplying allocator work across meshing workers.
+    // Keys and output order retain the existing quantization and first-occurrence semantics.
+    constexpr uint32_t    empty = std::numeric_limits<uint32_t>::max();
+    std::vector<weld_key> keys;
+    keys.reserve(raw_positions.size() / 2);
+    std::vector<uint32_t> lookup(std::bit_ceil(std::max(size_t{16}, raw_positions.size() / 2)), empty);
+    const auto            find_slot = [&](const weld_key& key) {
+        const size_t mask = lookup.size() - 1;
+        size_t       slot = weld_key::hasher{}(key)&mask;
+        while (lookup[slot] != empty && keys[lookup[slot]] != key)
+            slot = (slot + 1) & mask;
+        return slot;
+    };
     const double quantization = 1000000.0 / static_cast<double>(cell_size);
     for (size_t i = 0; i < raw_positions.size(); ++i) {
         const glm::vec3 position = raw_positions[i];
         const weld_key  key{std::llround(static_cast<double>(position.x) * quantization),
                             std::llround(static_cast<double>(position.y) * quantization),
                             std::llround(static_cast<double>(position.z) * quantization)};
-        const auto [it, inserted] = lookup.try_emplace(key, static_cast<uint32_t>(result.positions.size()));
-        if (inserted) {
+        size_t          slot  = find_slot(key);
+        uint32_t        index = lookup[slot];
+        if (index == empty) {
+            // Keep at least half the slots empty, including fields with almost no shared vertices.
+            if ((keys.size() + 1) * 2 > lookup.size()) {
+                lookup.assign(lookup.size() * 2, empty);
+                for (size_t vertex = 0; vertex < keys.size(); ++vertex)
+                    lookup[find_slot(keys[vertex])] = static_cast<uint32_t>(vertex);
+                slot = find_slot(key);
+            }
+            index = static_cast<uint32_t>(result.positions.size());
+            keys.push_back(key);
+            lookup[slot] = index;
             result.positions.push_back(position);
             result.normals.push_back(raw_normals[i]);
         } else {
-            result.normals[it->second] += raw_normals[i];
+            result.normals[index] += raw_normals[i];
         }
-        result.indices.push_back(it->second);
+        result.indices.push_back(index);
     }
     for (glm::vec3& normal : result.normals) {
         const float length = glm::length(normal);
@@ -573,7 +600,120 @@ struct weld_key {
     return result;
 }
 
-[[nodiscard]] auto build_smooth_terrain_mesh(const terrain_mesh_input& input, int lod) -> cpu_mesh {
+// A tetrahedral lattice has seven positively directed edge types. Two rolling vertex planes
+// retain every edge shared with the next Z slice, using O(side^2) scratch rather than a hash
+// lookup and triangle soup. Exact zero samples share one vertex across all incident edge types.
+struct indexed_surface {
+    static constexpr size_t   side  = k_chunk_size_in_cells + 1;
+    static constexpr size_t   plane = side * side;
+    static constexpr uint32_t empty = std::numeric_limits<uint32_t>::max();
+    welded_mesh_data          mesh;
+    std::vector<uint32_t>     edges = std::vector<uint32_t>(2 * plane * 7, empty);
+    std::vector<uint32_t>     zeros = std::vector<uint32_t>(2 * plane, empty);
+    std::vector<uint8_t>      used;
+
+    auto begin_slice(int z) -> void {
+        if (z == 0)
+            return;
+        const size_t first = static_cast<size_t>((z + 1) % 2) * plane;
+        std::fill_n(edges.begin() + first * 7, plane * 7, empty);
+        std::fill_n(zeros.begin() + first, plane, empty);
+    }
+    auto edge(const tet_vertex& first, const tet_vertex& second) -> uint32_t {
+        const auto&  a         = first.sample < second.sample ? first : second;
+        const auto&  b         = first.sample < second.sample ? second : first;
+        const size_t delta     = b.sample - a.sample;
+        const size_t direction = delta % side + 2 * ((delta / side) % side) + 4 * (delta / plane);
+        auto&        cached    = edges[(a.sample % (2 * plane)) * 7 + direction - 1];
+        if (cached != empty)
+            return cached;
+        uint32_t* zero = a.signed_distance == 0 ? &zeros[a.sample % (2 * plane)] : b.signed_distance == 0 ? &zeros[b.sample % (2 * plane)]
+                                                                                                          : nullptr;
+        if (zero && *zero != empty)
+            return cached = *zero;
+        cached = static_cast<uint32_t>(mesh.positions.size());
+        mesh.positions.push_back(interpolate_edge(a, b));
+        mesh.normals.push_back({0, 0, 0});
+        used.push_back(0);
+        if (zero)
+            *zero = cached;
+        return cached;
+    }
+    auto triangle(uint32_t a, uint32_t b, uint32_t c, glm::vec3 outward) -> void {
+        glm::vec3 normal = glm::cross(mesh.positions[b] - mesh.positions[a], mesh.positions[c] - mesh.positions[a]);
+        if (glm::dot(normal, outward) < 0) {
+            std::swap(b, c);
+            normal = -normal;
+        }
+        const float length = glm::length(normal);
+        if (length <= 1e-8f)
+            return;
+        normal /= length;
+        for (const auto index : {a, b, c}) {
+            mesh.normals[index] += normal;
+            used[index]          = 1;
+            mesh.indices.push_back(index);
+        }
+    }
+    auto finish() -> void {
+        // Degenerate cuts may have requested vertices without emitting a triangle.
+        if (std::ranges::find(used, uint8_t{0}) != used.end()) {
+            std::vector<uint32_t> remap(used.size());
+            size_t                next = 0;
+            for (size_t i = 0; i < used.size(); ++i) {
+                if (!used[i])
+                    continue;
+                remap[i]             = static_cast<uint32_t>(next);
+                mesh.positions[next] = mesh.positions[i];
+                mesh.normals[next++] = mesh.normals[i];
+            }
+            mesh.positions.resize(next);
+            mesh.normals.resize(next);
+            for (auto& index : mesh.indices)
+                index = remap[index];
+        }
+        for (auto& normal : mesh.normals) {
+            const float length = glm::length(normal);
+            normal             = length > 1e-8f ? normal / length : glm::vec3{0, 0, 1};
+        }
+    }
+};
+
+auto polygonize_indexed_tetrahedron(const std::array<tet_vertex, 4>& vertices, indexed_surface& surface) -> void {
+    std::array<int, 4> inside{}, outside{};
+    int                solid_count = 0, open_count = 0;
+    glm::vec3          solid_sum{0}, open_sum{0};
+    for (int i = 0; i < 4; ++i) {
+        if (vertices[i].signed_distance <= 0) {
+            inside[solid_count++]  = i;
+            solid_sum             += vertices[i].position;
+        } else {
+            outside[open_count++]  = i;
+            open_sum              += vertices[i].position;
+        }
+    }
+    if (!solid_count || !open_count)
+        return;
+    const auto outward = open_sum / static_cast<float>(open_count) - solid_sum / static_cast<float>(solid_count);
+    if (solid_count == 1 || solid_count == 3) {
+        const int               lone = solid_count == 1 ? inside[0] : outside[0];
+        std::array<uint32_t, 3> cut{};
+        size_t                  next = 0;
+        for (int i = 0; i < 4; ++i)
+            if (i != lone)
+                cut[next++] = surface.edge(vertices[lone], vertices[i]);
+        surface.triangle(cut[0], cut[1], cut[2], outward);
+    } else {
+        const auto ac = surface.edge(vertices[inside[0]], vertices[outside[0]]);
+        const auto bc = surface.edge(vertices[inside[1]], vertices[outside[0]]);
+        const auto bd = surface.edge(vertices[inside[1]], vertices[outside[1]]);
+        const auto ad = surface.edge(vertices[inside[0]], vertices[outside[1]]);
+        surface.triangle(ac, bc, bd, outward);
+        surface.triangle(ac, bd, ad, outward);
+    }
+}
+
+[[nodiscard]] auto build_smooth_terrain_mesh(const terrain_mesh_input& input, int lod, bool reference = false) -> cpu_mesh {
     cpu_mesh mesh;
     if (input.self.m_content != terrain_system::chunk_content::surface || !input.self.m_surface)
         return mesh;
@@ -581,8 +721,15 @@ struct weld_key {
     const float            cell_size = static_cast<float>(terrain_system::cell_size_in_meters(lod));
     std::vector<glm::vec3> positions;
     std::vector<glm::vec3> normals;
-    positions.reserve(32768);
-    normals.reserve(32768);
+    indexed_surface        surface;
+    const size_t           reserve = k_chunk_size_in_cells * k_chunk_size_in_cells * 16;
+    surface.mesh.positions.reserve(reserve);
+    surface.mesh.normals.reserve(reserve);
+    surface.mesh.indices.reserve(reserve * 6);
+    if (reference) {
+        positions.reserve(reserve * 6);
+        normals.reserve(reserve * 6);
+    }
 
     constexpr size_t vertex_side  = k_chunk_size_in_cells + 1;
     const auto       sample_index = [](int z, int y, int x) {
@@ -590,56 +737,75 @@ struct weld_key {
                static_cast<size_t>(x);
     };
     std::vector<float> field(vertex_side * vertex_side * vertex_side);
-    for (int z = 0; z <= static_cast<int>(k_chunk_size_in_cells); ++z)
-        for (int y = 0; y <= static_cast<int>(k_chunk_size_in_cells); ++y)
-            for (int x = 0; x <= static_cast<int>(k_chunk_size_in_cells); ++x)
-                field[sample_index(z, y, x)] = sample_smooth_sdf(input, lod, z, y, x);
+    {
+        perf_zone_cpu zone("terrain:mesh_sample_field");
+        for (int z = 0; z <= static_cast<int>(k_chunk_size_in_cells); ++z)
+            for (int y = 0; y <= static_cast<int>(k_chunk_size_in_cells); ++y)
+                for (int x = 0; x <= static_cast<int>(k_chunk_size_in_cells); ++x)
+                    field[sample_index(z, y, x)] = sample_smooth_sdf(input, lod, z, y, x);
+    }
 
-    for (int z = 0; z < static_cast<int>(k_chunk_size_in_cells); ++z) {
-        for (int y = 0; y < static_cast<int>(k_chunk_size_in_cells); ++y) {
-            for (int x = 0; x < static_cast<int>(k_chunk_size_in_cells); ++x) {
-                std::array<float, 8> sdf{};
-                uint8_t              solid_mask = 0;
-                for (int corner = 0; corner < 8; ++corner) {
-                    const auto offset = corner_offset(corner);
-                    sdf[static_cast<size_t>(corner)] =
-                        field[sample_index(z + offset[2], y + offset[1], x + offset[0])];
-                    if (sdf[static_cast<size_t>(corner)] <= 0.0f)
-                        solid_mask |= static_cast<uint8_t>(1u << corner);
-                }
-                if (solid_mask == 0 || solid_mask == 0xff)
-                    continue;
+    {
+        perf_zone_cpu zone("terrain:mesh_polygonize");
+        for (int z = 0; z < static_cast<int>(k_chunk_size_in_cells); ++z) {
+            surface.begin_slice(z);
+            for (int y = 0; y < static_cast<int>(k_chunk_size_in_cells); ++y) {
+                for (int x = 0; x < static_cast<int>(k_chunk_size_in_cells); ++x) {
+                    std::array<float, 8> sdf{};
+                    uint8_t              solid_mask = 0;
+                    for (int corner = 0; corner < 8; ++corner) {
+                        const auto offset = corner_offset(corner);
+                        sdf[static_cast<size_t>(corner)] =
+                            field[sample_index(z + offset[2], y + offset[1], x + offset[0])];
+                        if (sdf[static_cast<size_t>(corner)] <= 0.0f)
+                            solid_mask |= static_cast<uint8_t>(1u << corner);
+                    }
+                    if (solid_mask == 0 || solid_mask == 0xff)
+                        continue;
 
-                std::array<tet_vertex, 8> corners{};
-                for (int corner = 0; corner < 8; ++corner) {
-                    const auto offset                    = corner_offset(corner);
-                    corners[static_cast<size_t>(corner)] = {
-                        .position        = glm::vec3{static_cast<float>(x + offset[0]),
-                                                     static_cast<float>(y + offset[1]),
-                                                     static_cast<float>(z + offset[2])}
-                                 *
-                                           cell_size,
-                        .signed_distance = sdf[static_cast<size_t>(corner)],
-                    };
-                }
-                for (const auto& tetrahedron : k_cube_tetrahedra) {
-                    const std::array<tet_vertex, 4> vertices{
-                        corners[static_cast<size_t>(tetrahedron[0])],
-                        corners[static_cast<size_t>(tetrahedron[1])],
-                        corners[static_cast<size_t>(tetrahedron[2])],
-                        corners[static_cast<size_t>(tetrahedron[3])],
-                    };
-                    polygonize_tetrahedron(vertices, positions, normals);
+                    std::array<tet_vertex, 8> corners{};
+                    for (int corner = 0; corner < 8; ++corner) {
+                        const auto offset                    = corner_offset(corner);
+                        corners[static_cast<size_t>(corner)] = {
+                            .position        = glm::vec3{static_cast<float>(x + offset[0]),
+                                                         static_cast<float>(y + offset[1]),
+                                                         static_cast<float>(z + offset[2])}
+                                     *
+                                               cell_size,
+                            .signed_distance = sdf[static_cast<size_t>(corner)],
+                            .sample          = static_cast<uint32_t>(sample_index(z + offset[2], y + offset[1], x + offset[0])),
+                        };
+                    }
+                    for (const auto& tetrahedron : k_cube_tetrahedra) {
+                        const std::array<tet_vertex, 4> vertices{
+                            corners[static_cast<size_t>(tetrahedron[0])],
+                            corners[static_cast<size_t>(tetrahedron[1])],
+                            corners[static_cast<size_t>(tetrahedron[2])],
+                            corners[static_cast<size_t>(tetrahedron[3])],
+                        };
+                        if (reference)
+                            polygonize_tetrahedron(vertices, positions, normals);
+                        else
+                            polygonize_indexed_tetrahedron(vertices, surface);
+                    }
                 }
             }
         }
     }
 
-    if (positions.empty())
+    welded_mesh_data welded;
+    if (reference) {
+        perf_zone_cpu zone("terrain:mesh_weld_reference");
+        welded = weld_vertices(positions, normals, cell_size);
+    } else {
+        perf_zone_cpu zone("terrain:mesh_finalize");
+        surface.finish();
+        welded = std::move(surface.mesh);
+    }
+    if (welded.positions.empty())
         return mesh;
-
-    welded_mesh_data welded       = weld_vertices(positions, normals, cell_size);
-    const size_t     vertex_count = welded.positions.size();
+    perf_zone_cpu zone("terrain:mesh_pack");
+    const size_t  vertex_count = welded.positions.size();
     mesh.vertices().set_positions(std::move(welded.positions));
     mesh.vertices().set_normals(std::move(welded.normals));
     mesh.vertices().set_tangents(std::vector<glm::vec4>(vertex_count, {1.0f, 0.0f, 0.0f, 1.0f}));
@@ -651,6 +817,9 @@ struct weld_key {
 } // namespace
 
 auto build_terrain_mesh(const terrain_mesh_input& input, int lod, terrain_mesh_algorithm algorithm) -> cpu_mesh {
+    perf_zone_cpu zone(algorithm == terrain_mesh_algorithm::cubic ? "terrain:mesh_cubic" : "terrain:mesh_smooth",
+                       std::source_location::current(),
+                       {.lod = lod, .chunk_x = input.self_id.x, .chunk_y = input.self_id.y, .chunk_z = input.self_id.z, .revision = input.self.m_version});
     switch (algorithm) {
     case terrain_mesh_algorithm::cubic:
         return build_cubic_terrain_mesh(input, lod);
@@ -664,9 +833,55 @@ auto run_debug_self_check(uint64_t seed) -> void {
     using namespace terrain_system;
     log_info("terrain mesh self-check: starting (seed={})", seed);
 
+    // Compare the accelerated weld against an independent ordered-map reference, including
+    // negative coordinates, quantization ties, repeated positions, cancellation, and table growth.
+    const auto check_weld = [](std::span<const glm::vec3> positions, std::span<const glm::vec3> normals, float cell_size) {
+        welded_mesh_data                           expected;
+        std::map<std::array<int64_t, 3>, uint32_t> reference;
+        const double                               quantization = 1000000.0 / static_cast<double>(cell_size);
+        for (size_t i = 0; i < positions.size(); ++i) {
+            const auto                   position = positions[i];
+            const std::array<int64_t, 3> key{
+                std::llround(static_cast<double>(position.x) * quantization),
+                std::llround(static_cast<double>(position.y) * quantization),
+                std::llround(static_cast<double>(position.z) * quantization)};
+            const auto [it, inserted] = reference.try_emplace(key, static_cast<uint32_t>(expected.positions.size()));
+            if (inserted) {
+                expected.positions.push_back(position);
+                expected.normals.push_back(normals[i]);
+            } else
+                expected.normals[it->second] += normals[i];
+            expected.indices.push_back(it->second);
+        }
+        for (auto& normal : expected.normals) {
+            const auto length = glm::length(normal);
+            normal            = length > 1e-8f ? normal / length : glm::vec3{0, 0, 1};
+        }
+        const auto actual = weld_vertices(positions, normals, cell_size);
+        if (actual.positions != expected.positions || actual.normals != expected.normals || actual.indices != expected.indices)
+            throw std::runtime_error("terrain vertex welding differs from reference");
+    };
+    check_weld({}, {}, 0.25f);
+    std::vector<glm::vec3> weld_positions, weld_normals;
+    for (int i = 0; i < 4096; ++i) {
+        weld_positions.push_back({static_cast<float>(i - 2048), static_cast<float>(i % 17), static_cast<float>(i % 31)});
+        weld_normals.push_back({1, 0, 0});
+    }
+    check_weld(weld_positions, weld_normals, 0.25f);
+    for (int i = 0; i < 4096; ++i) {
+        weld_positions.push_back(weld_positions[static_cast<size_t>(i)]);
+        weld_normals.push_back({-1, 0, 0});
+    }
+    for (const float offset : {-1.0f, -0.5f, -0.25f, 0.0f, 0.25f, 0.5f, 1.0f}) {
+        weld_positions.push_back({offset * 0.25e-6f, 0, 0});
+        weld_normals.push_back({0, 1, 0});
+    }
+    check_weld(weld_positions, weld_normals, 0.25f);
+    check_weld(weld_positions, weld_normals, 4096.0f);
+
     auto            payload = std::make_shared<chunk_surface_data>();
-    constexpr float center  = 16.0f;
-    constexpr float radius  = 10.0f;
+    constexpr float center  = static_cast<float>(k_chunk_size_in_cells) * 0.5f;
+    constexpr float radius  = static_cast<float>(k_chunk_size_in_cells) * 0.3125f;
     for (int z = 0; z <= static_cast<int>(k_chunk_size_in_cells); ++z)
         for (int y = 0; y <= static_cast<int>(k_chunk_size_in_cells); ++y)
             for (int x = 0; x <= static_cast<int>(k_chunk_size_in_cells); ++x) {
@@ -691,6 +906,39 @@ auto run_debug_self_check(uint64_t seed) -> void {
     log_info("terrain mesh self-check: cubic sphere -> {} triangles, {} non-manifold edges (expect >0, 0)",
              cubic_stats.triangles,
              cubic_stats.non_manifold_edges);
+
+    const auto check_indexed = [](const terrain_mesh_input& input, int lod) {
+        const auto indexed          = build_smooth_terrain_mesh(input, lod);
+        const auto reference        = build_smooth_terrain_mesh(input, lod, true);
+        const auto actual_indices   = indexed.indices().indices();
+        const auto expected_indices = reference.indices().indices();
+        if (actual_indices.size() != expected_indices.size())
+            throw std::runtime_error("indexed terrain changed triangle count");
+        const float tolerance = static_cast<float>(cell_size_in_meters(lod)) * 8e-6f;
+        for (size_t i = 0; i < actual_indices.size(); ++i) {
+            const auto actual   = indexed.vertices().positions()[actual_indices[i]];
+            const auto expected = reference.vertices().positions()[expected_indices[i]];
+            if (glm::length(actual - expected) > tolerance)
+                throw std::runtime_error("indexed terrain changed surface geometry");
+        }
+        for (const auto normal : indexed.vertices().normals())
+            if (!std::isfinite(normal.x) || !std::isfinite(normal.y) || !std::isfinite(normal.z) || std::abs(glm::length(normal) - 1) > 1e-4f)
+                throw std::runtime_error("indexed terrain produced an invalid normal");
+    };
+    check_indexed({.self = sphere}, 0);
+    auto plane = std::make_shared<chunk_surface_data>();
+    for (size_t z = 0; z < k_chunk_size_in_vertices; ++z)
+        for (size_t y = 0; y < k_chunk_size_in_vertices; ++y)
+            for (size_t x = 0; x < k_chunk_size_in_vertices; ++x)
+                plane->signed_distance.data[z][y][x] = static_cast<int16_t>((static_cast<int>(x) - static_cast<int>(k_chunk_size_in_cells / 2)) * 256);
+    check_indexed({
+                      .self = {.m_content = chunk_content::surface, .m_surface = plane}
+    },
+                  0);
+    check_indexed({
+                      .self = {.m_content = chunk_content::surface, .m_surface = plane}
+    },
+                  14);
 
     const cpu_mesh       smooth_sphere_mesh = build_terrain_mesh({.self = sphere}, 0, terrain_mesh_algorithm::smooth);
     const manifold_stats smooth_stats       = compute_manifold_stats(smooth_sphere_mesh);
@@ -905,6 +1153,7 @@ auto run_debug_self_check(uint64_t seed) -> void {
     log_info("terrain mesh self-check: mixed-LOD canonical corner scalar error = {:.6f}m (expect 0)",
              std::abs(static_cast<double>(corner_expected - corner_actual)));
 
+    check_indexed(transition_input, fine_id.lod);
     const cpu_mesh transition_mesh        = build_terrain_mesh(transition_input, fine_id.lod, terrain_mesh_algorithm::smooth);
     size_t         vertices_outside_owner = 0;
     const float    fine_span              = static_cast<float>(chunk_span_in_meters(fine_id.lod));
@@ -915,7 +1164,9 @@ auto run_debug_self_check(uint64_t seed) -> void {
     }
     log_info("terrain mesh self-check: mixed-LOD vertices outside owning chunk = {} (expect 0)",
              vertices_outside_owner);
-    log_info("terrain mesh self-check: done");
+    if (smooth_stats.triangles == 0 || smooth_stats.non_manifold_edges || cubic_stats.triangles == 0 || cubic_stats.non_manifold_edges || single_cell_stats.triangles != 12 || single_cell_stats.non_manifold_edges || vertices_outside_owner)
+        throw std::runtime_error("terrain mesh topology self-check failed");
+    log_info("terrain mesh self-check: indexed geometry, normals, and topology passed");
 }
 
 } // namespace terrain_render

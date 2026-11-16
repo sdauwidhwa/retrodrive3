@@ -1,6 +1,6 @@
 #pragma once
 
-#include "gameplay/game_state.hpp"
+#include "gameplay/terrain.hpp"
 
 class cpu_mesh;
 
@@ -28,7 +28,7 @@ struct smooth_boundary_neighbor {
     std::array<int8_t, 3>    contact_direction{};
 };
 
-// A chunk owns all 33^3 signed lattice samples needed for its 32^3 cells. boundary_neighbors is
+// A chunk owns all (N+1)^3 signed lattice samples needed for its N^3 cells. boundary_neighbors is
 // only meaningful for terrain_mesh_algorithm::smooth (the cubic mesher ignores it); it must list
 // the exact coarser neighbors this chunk's owner intends to be visible when this mesh commits --
 // see terrain_render_manager's revision/dependency commit design for why that matters.
@@ -41,5 +41,7 @@ struct terrain_mesh_input {
 [[nodiscard]] auto build_terrain_mesh(const terrain_mesh_input& input, int lod, terrain_mesh_algorithm algorithm)
     -> cpu_mesh;
 auto run_debug_self_check(uint64_t seed) -> void;
+// Repeats CPU meshing of fixed procedural snapshots; generation and Vulkan are excluded from timing.
+auto run_mesh_benchmark(uint64_t seed) -> void;
 
 } // namespace terrain_render

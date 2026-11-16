@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/vk_obj_raii.hpp"
+#include "perf/context.hpp"
 
 
 
@@ -16,10 +17,11 @@ enum class gpu_zone_id : std::uint32_t {
 // Vulkan-timestamp-query-backed GPU zone recorder: one VkQueryPool per frame-in-flight slot (each
 // sized for every gpu_zone_id's begin+end pair), reset and written to from within
 // renderer::record_commands(), and read back in renderer::draw_frame() at the exact point that
-// slot's fence wait already proves its last submission (which wrote these same timestamps,
+// slot's fence wait in begin_frame_uploads() already proves its last submission (which wrote these same timestamps,
 // max_frames_in_flight frames ago) is complete — no new synchronization needed beyond what
-// draw_frame() already does. Completed zones are pushed as zone_kind::gpu events into the
-// *calling* thread's own zone_ring (see zone_ring.hpp) — there is no separate GPU-only store.
+// the renderer already does. Completed zones are pushed as zone_kind::gpu events into the
+// calling thread's capture buffer, exported on separate GPU tracks. Query recording is disabled
+// outside a global capture; session/frame ids prevent delayed results leaking into a later capture.
 //
 // Not fail-safe, same as the rest of the perf system: some (rare) devices don't support
 // timestamps on the graphics queue at all (timestampValidBits == 0) — initialize() detects this
@@ -51,7 +53,7 @@ public:
     auto write_end(VkCommandBuffer command_buffer, std::uint32_t frame_in_flight_index, gpu_zone_id zone) const noexcept -> void;
 
     // Reads back whichever zones were written last time this frame-in-flight slot was used, and
-    // pushes them into the calling thread's zone_ring. Call only once that slot's fence has
+    // records them in the active global capture. Call only once that slot's fence has
     // already been waited on (see the class comment). A no-op on a slot's first-ever use: at that
     // point reset() has never run for it (record_commands() — which calls reset() — hasn't been
     // reached yet for this slot the very first time draw_frame() visits it, since fences start
@@ -68,6 +70,8 @@ private:
 
     std::vector<vk_query_pool> m_v_query_pool;
     std::vector<bool>          m_v_primed;
+    std::vector<std::uint64_t> m_v_capture_ids;
+    std::vector<perf_context>  m_v_contexts;
     double                     m_timestamp_period_ns{1.0};
     bool                       m_wz_supported{false};
 };

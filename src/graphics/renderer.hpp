@@ -10,6 +10,7 @@
 #include <windows.h>
 #endif
 
+#include "core/frame_work_budget.hpp"
 #include "exception.hpp"
 #include "graphics/command_list.hpp"
 #include "graphics/device_context.hpp"
@@ -323,6 +324,15 @@ public:
         return m_primary_mesh_upload_budget;
     }
 
+    auto set_primary_mesh_upload_time_budget(std::chrono::microseconds time) -> void {
+        std::scoped_lock lock{m_primary_mesh_upload_mutex};
+        m_primary_mesh_upload_time_budget = time;
+    }
+    auto primary_mesh_upload_time_budget() const -> std::chrono::microseconds {
+        std::scoped_lock lock{m_primary_mesh_upload_mutex};
+        return m_primary_mesh_upload_time_budget;
+    }
+
     auto set_primary_mesh_upload_backlog_limit(std::size_t bytes) -> void {
         std::scoped_lock lock{m_primary_mesh_upload_mutex};
         m_primary_mesh_upload_backlog_limit = bytes;
@@ -364,11 +374,18 @@ public:
     // render_submit() — render_submit() itself no longer resets the ring, since anything written
     // into it has to land before record_commands() runs. Indexed by m_current_frame_in_flight,
     // which draw_frame() only advances at the very end of its call, so this always resets the
-    // same slot record_commands()/draw_frame() are about to use this frame, not a slot whose
-    // previous submission might still be executing on the GPU. Must be called at most once per
+    // same slot record_commands()/draw_frame() are about to use this frame. Wait for that slot's
+    // fence BEFORE returning writable memory: draw_frame() runs after UI writes and is too late
+    // to protect them from the previous submission. Must be called at most once per
     // frame, before render_submit(); a debug build catches a missed call rather than silently
     // recording whatever was left over from last frame.
-    auto begin_frame_uploads() noexcept -> frame_upload_ring& {
+    auto begin_frame_uploads() -> frame_upload_ring& {
+        const VkDevice device         = device_context::instance().device();
+        const VkFence  frame_finished = m_v_frame_finished[m_current_frame_in_flight].get();
+        {
+            perf_zone_cpu wait_zone("frame_fence_wait", std::source_location::current(), {}, zone_kind::cpu_wait);
+            throw_if_vk_fail(vkWaitForFences(device, 1, &frame_finished, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+        }
 #ifndef NDEBUG
         m_wz_frame_uploads_begun = true;
 #endif
@@ -475,6 +492,7 @@ private:
     std::vector<primary_mesh_retirement>                          m_primary_mesh_retirements;
     std::uint64_t                                                 m_next_primary_mesh_upload_ticket{1};
     std::size_t                                                   m_primary_mesh_upload_budget{k_default_primary_mesh_upload_budget};
+    std::chrono::microseconds                                     m_primary_mesh_upload_time_budget{1000};
     std::size_t                                                   m_primary_mesh_upload_backlog_limit{k_default_primary_mesh_backlog_limit};
     std::size_t                                                   m_primary_mesh_queued_bytes{0};
     std::size_t                                                   m_primary_mesh_stale_queue_entries{0};
@@ -562,17 +580,23 @@ private:
     }
 
     auto process_primary_mesh_uploads() -> void {
-        std::size_t upload_budget{0};
+        perf_zone_cpu             zone("mesh_upload_processing");
+        std::size_t               upload_budget{0};
+        std::chrono::microseconds time_budget;
         {
             std::scoped_lock lock{m_primary_mesh_upload_mutex};
             upload_budget = m_primary_mesh_upload_budget;
+            time_budget   = m_primary_mesh_upload_time_budget;
         }
-        if (upload_budget == 0)
+        if (upload_budget == 0 || time_budget <= std::chrono::microseconds::zero())
             return;
 
-        std::size_t used_budget{0};
-        bool        wz_processed_any{false};
+        const frame_work_budget deadline(time_budget);
+        std::size_t             used_budget{0};
+        bool                    wz_processed_any{false};
         for (;;) {
+            if (wz_processed_any && deadline.wz_expired())
+                break;
             primary_mesh_upload_work work;
             {
                 std::scoped_lock lock{m_primary_mesh_upload_mutex};
@@ -950,7 +974,6 @@ private:
         const uint32_t current = m_current_frame_in_flight;
 
         const VkFence frame_finished = m_v_frame_finished[current].get();
-        throw_if_vk_fail(vkWaitForFences(device, 1, &frame_finished, VK_TRUE, UINT64_MAX), "vkWaitForFences");
 
         // Every graphics submission uses one queue, so completion of serial S also proves every
         // earlier serial complete. Consume this slot's association now; it gets a new serial only
@@ -960,12 +983,13 @@ private:
             m_completed_submission_serial = std::max(m_completed_submission_serial, completed_serial);
         m_v_frame_submission_serial[current] = 0;
 
-        // Safe exactly here, and only here: the wait above just proved slot `current`'s last
+        // begin_frame_uploads() already waited for slot `current` before writing its UI data. That
+        // proves this slot's last
         // submission — which wrote these same timestamps, m_max_frames_in_flight frames ago — is
         // complete, so reading them back now can't race the GPU still writing them.
         m_gpu_zones.readback(device, current);
 
-        // The wait above just proved this frame-in-flight slot's most recent submission is
+        // The upload-ring wait already proved this frame-in-flight slot's most recent submission is
         // complete; render_scene::flush_pending_destructions() itself accounts for the fact that
         // proves only one of the m_max_frames_in_flight slots, not all of them (see its comment).
         scene.flush_pending_destructions(m_max_frames_in_flight);
@@ -978,8 +1002,11 @@ private:
 
         uint32_t          image_index{0};
         const VkSemaphore image_available = m_v_image_available[current].get();
-        const auto        acquire_result =
-            vkAcquireNextImageKHR(device, window().swapchain(), UINT64_MAX, image_available, VK_NULL_HANDLE, &image_index);
+        VkResult          acquire_result;
+        {
+            perf_zone_cpu wait_zone("swapchain_acquire", std::source_location::current(), {}, zone_kind::cpu_wait);
+            acquire_result = vkAcquireNextImageKHR(device, window().swapchain(), UINT64_MAX, image_available, VK_NULL_HANDLE, &image_index);
+        }
         if (acquire_result == VK_ERROR_OUT_OF_DATE_KHR) {
             recreate_swapchain();
             return;
@@ -1030,7 +1057,11 @@ private:
             .pSwapchains        = &swapchain,
             .pImageIndices      = &image_index,
         };
-        const auto present_result         = vkQueuePresentKHR(m_render_queue.handle, &present_info);
+        VkResult present_result;
+        {
+            perf_zone_cpu wait_zone("present", std::source_location::current(), {}, zone_kind::cpu_wait);
+            present_result = vkQueuePresentKHR(m_render_queue.handle, &present_info);
+        }
         const bool wz_framebuffer_resized = window().consume_framebuffer_resized();
 
         m_current_frame_in_flight = (current + 1) % m_max_frames_in_flight;

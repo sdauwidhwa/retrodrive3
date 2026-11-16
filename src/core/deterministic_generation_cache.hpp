@@ -1,5 +1,7 @@
 #pragma once
 
+#include "perf/zone_marker.hpp"
+
 #include <condition_variable>
 #include <exception>
 #include <functional>
@@ -64,7 +66,10 @@ public:
             }
         } else {
             std::unique_lock lock(selected->mutex);
-            selected->cv.wait(lock, [&] { return selected->complete; });
+            if (!selected->complete) {
+                perf_zone_cpu wait_zone("generation_cache_wait", std::source_location::current(), {}, zone_kind::cpu_wait);
+                selected->cv.wait(lock, [&] { return selected->complete; });
+            }
         }
 
         if (selected->failure)

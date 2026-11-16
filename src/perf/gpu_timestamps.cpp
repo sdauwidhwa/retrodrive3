@@ -1,7 +1,7 @@
 #include "perf/gpu_timestamps.hpp"
 #include "graphics/device_context.hpp"
 #include "graphics/vk_util.hpp"
-#include "perf/zone_ring.hpp"
+#include "perf/capture.hpp"
 
 
 namespace {
@@ -54,6 +54,8 @@ auto gpu_zone_recorder::initialize(VkPhysicalDevice physical_device, std::uint32
         throw_if_vk_fail(vkCreateQueryPool(device, &pool_info, nullptr, pool.put(device)), "vkCreateQueryPool");
     }
     m_v_primed.assign(frame_in_flight_count, false);
+    m_v_capture_ids.assign(frame_in_flight_count, 0);
+    m_v_contexts.resize(frame_in_flight_count);
 
     m_wz_supported = true;
 }
@@ -61,19 +63,26 @@ auto gpu_zone_recorder::initialize(VkPhysicalDevice physical_device, std::uint32
 auto gpu_zone_recorder::shutdown() noexcept -> void {
     m_v_query_pool.clear(); // each vk_query_pool's own destructor calls vkDestroyQueryPool while the device is still alive
     m_v_primed.clear();
+    m_v_capture_ids.clear();
+    m_v_contexts.clear();
     m_wz_supported = false;
 }
 
 auto gpu_zone_recorder::reset(VkCommandBuffer command_buffer, std::uint32_t frame_in_flight_index) noexcept -> void {
     if (!m_wz_supported)
         return;
+    const auto capture                     = active_perf_capture_id();
+    m_v_capture_ids[frame_in_flight_index] = capture;
+    m_v_contexts[frame_in_flight_index]    = t_perf_context;
+    m_v_primed[frame_in_flight_index]      = capture != 0;
+    if (!capture)
+        return;
     vkCmdResetQueryPool(command_buffer, m_v_query_pool[frame_in_flight_index].get(), 0, k_query_count);
-    m_v_primed[frame_in_flight_index] = true;
 }
 
 auto gpu_zone_recorder::write_begin(VkCommandBuffer command_buffer, std::uint32_t frame_in_flight_index, gpu_zone_id zone) const noexcept
     -> void {
-    if (!m_wz_supported)
+    if (!m_wz_supported || !m_v_primed[frame_in_flight_index])
         return;
     vkCmdWriteTimestamp(
         command_buffer,
@@ -84,7 +93,7 @@ auto gpu_zone_recorder::write_begin(VkCommandBuffer command_buffer, std::uint32_
 
 auto gpu_zone_recorder::write_end(VkCommandBuffer command_buffer, std::uint32_t frame_in_flight_index, gpu_zone_id zone) const noexcept
     -> void {
-    if (!m_wz_supported)
+    if (!m_wz_supported || !m_v_primed[frame_in_flight_index])
         return;
     vkCmdWriteTimestamp(
         command_buffer,
@@ -95,6 +104,10 @@ auto gpu_zone_recorder::write_end(VkCommandBuffer command_buffer, std::uint32_t 
 
 auto gpu_zone_recorder::readback(VkDevice device, std::uint32_t frame_in_flight_index) const noexcept -> void {
     if (!m_wz_supported || !m_v_primed[frame_in_flight_index])
+        return;
+
+    const auto capture = m_v_capture_ids[frame_in_flight_index];
+    if (!capture || capture != active_perf_capture_id())
         return;
 
     std::array<std::uint64_t, k_query_count> ticks{};
@@ -130,12 +143,13 @@ auto gpu_zone_recorder::readback(VkDevice device, std::uint32_t frame_in_flight_
         const auto begin_ns = static_cast<std::int64_t>(static_cast<double>(begin_ticks) * m_timestamp_period_ns + offset_ns);
         const auto end_ns   = static_cast<std::int64_t>(static_cast<double>(end_ticks) * m_timestamp_period_ns + offset_ns);
 
-        zone_ring::instance().push({
-            .name  = zone_name(zone),
-            .start = std::chrono::steady_clock::time_point{std::chrono::nanoseconds{begin_ns}},
-            .end   = std::chrono::steady_clock::time_point{std::chrono::nanoseconds{end_ns}},
-            .depth = 0,
-            .kind  = zone_kind::gpu,
-        });
+        record_perf_event({
+                              .name    = zone_name(zone),
+                              .start   = std::chrono::steady_clock::time_point{std::chrono::nanoseconds{begin_ns}},
+                              .end     = std::chrono::steady_clock::time_point{std::chrono::nanoseconds{end_ns}},
+                              .kind    = zone_kind::gpu,
+                              .context = m_v_contexts[frame_in_flight_index],
+                          },
+                          capture);
     }
 }

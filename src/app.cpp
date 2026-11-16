@@ -3,16 +3,17 @@
 #include "gameplay/client_state.hpp"
 #include "gameplay/game_state.hpp"
 #include "graphics/renderer.hpp"
-#include "graphics/terrain_render_manager.hpp"
 #include "input/input_state.hpp"
 #include "input/ui_action_map.hpp"
 #include "log/log.hpp"
 #include "log/log_sink.hpp"
-#include "perf/zone_ring.hpp"
+#include "perf/timeline.hpp"
+#include "perf/zone_marker.hpp"
 #include "ui/dom_interaction.hpp"
 #include "ui/dom_layout.hpp"
 #include "ui/dom_node.hpp"
 #include "ui/dom_render.hpp"
+#include "utils/defer.hpp"
 
 
 namespace {
@@ -85,8 +86,8 @@ enum class menu_action : std::uint8_t { none,
 
 // Menu-mode's counterpart to render_tick: submits the UI tree and an otherwise-empty render_scene
 // (no 3D camera math — there's nothing to project in 3D while on the menu).
-auto render_menu_frame(renderer& engine, render_scene& scene, const dom_tree& ui_tree, const dom_render& ui_renderer) -> void {
-    ui_renderer.submit(ui_tree, ui_tree.root(), engine.begin_frame_uploads(), scene);
+auto render_menu_frame(renderer& engine, render_scene& scene, const dom_tree& ui_tree, const dom_render& ui_renderer, const ui_canvas* p_canvas = nullptr) -> void {
+    ui_renderer.submit(ui_tree, ui_tree.root(), engine.begin_frame_uploads(), scene, p_canvas);
     const render_submit_desc submit{.p_scene = &scene};
     engine.render_submit(submit);
 }
@@ -98,6 +99,30 @@ auto to_u32string(std::string_view text) -> std::u32string {
     return std::u32string(text.begin(), text.end());
 }
 
+auto finish_perf_capture() -> bool {
+    const auto result = stop_perf_capture();
+    if (!result.was_running)
+        return false;
+    if (result.success)
+        log_info("profiling stopped: {} events, {} dropped; timeline: {}; accumulated table: {}; per-thread table: {}",
+                 result.event_count,
+                 result.dropped_events,
+                 result.trace_path.string(),
+                 result.table_path.string(),
+                 result.thread_table_path.string());
+    else
+        log_info("profiling stopped, but writing the capture failed");
+    return true;
+}
+
+auto begin_perf_capture(perf_timeline& timeline) -> void {
+    if (start_perf_capture()) {
+        timeline.hide();
+        log_info("global profiling started (F7 to stop)");
+    } else
+        log_info("profiling start ignored or failed (recording={})", active_perf_capture_id() != 0);
+}
+
 // Lightweight client-local debug readout.
 auto build_debug_text(const client_state& client, float frame_time) -> std::u32string {
     const glm::dvec3 position = client.camera.position;
@@ -106,7 +131,9 @@ auto build_debug_text(const client_state& client, float frame_time) -> std::u32s
         "FPS: {:.0f} ({:.1f} ms)\n"
         "XYZ: {:.2f} / {:.2f} / {:.2f}\n"
         "Facing: yaw {:.1f}  pitch {:.1f}\n"
-        "Spectator speed: {:.2f} m/s",
+        "Spectator speed: {:.2f} m/s\n"
+        "Terrain chunks: {} cells per axis\n"
+        "Profiling: {} (F6 start / F7 stop / F8 timeline)",
         frame_time > 0.0f ? 1.0f / frame_time : 0.0f,
         frame_time * 1000.0f,
         position.x,
@@ -114,7 +141,9 @@ auto build_debug_text(const client_state& client, float frame_time) -> std::u32s
         position.z,
         glm::degrees(client.camera_yaw),
         glm::degrees(client.camera_pitch),
-        client.spectator_move_speed));
+        client.spectator_move_speed,
+        terrain_system::k_chunk_size_in_cells,
+        active_perf_capture_id() ? "recording" : "off"));
 }
 
 } // namespace
@@ -386,24 +415,59 @@ void application::run() {
     // Shared across both trees: its update() already detects the active dom_tree* changing and
     // clears hover/press/focus safely (see its own class comment), so no second instance is needed.
     dom_interaction_state ui_interaction;
+    perf_timeline         timeline;
 
-    app_mode                              mode_state = app_mode::main_menu;
-    std::optional<game_state>             state;
-    std::optional<client_state>           client;
-    // Rendering-side only (see terrain_render_manager's own doc comment on why it's kept separate
-    // from game_state/terrain_system) -- a top-level object here for the same reason `scene` is
-    // (see game_state.hpp's render_tick doc comment).
-    std::optional<terrain_render_manager> terrain_renderer;
+    app_mode                    mode_state = app_mode::main_menu;
+    std::optional<game_state>   state;
+    std::optional<client_state> client;
+
+    // Tasks reference game-owned chunks and this client's mesh manager. Join them before either
+    // state unwinds, including when a render or loading update throws. shutdown() is idempotent;
+    // the normal exit also joins before waiting for the GPU below.
+    defer shutdown_background_work([&] {
+        background_thread_pool.shutdown();
+        finish_perf_capture();
+    });
+
+    set_perf_thread_name("main");
+    log_info("profiling: F6 records, F7 stops and opens the native timeline, F8 toggles the timeline");
 
     auto  last_time   = smoke_clock::now();
     float accumulator = 0.0f;
 
     while (!window.wz_should_close()) {
+        perf_execution_scope frame_execution(perf_execution_kind::frame);
+        perf_zone_cpu        frame_zone("frame");
         // Must run before poll_events() so callbacks firing during that poll populate this
         // frame's press/release edges rather than being cleared again before anything reads them
         // (see input_state::new_frame's own comment).
         ui_input.new_frame();
         rendered_window::poll_events();
+
+        // Global controls work in both modes. The open frame is clipped to start/stop boundaries.
+        bool timeline_consumed_input = timeline.wz_visible();
+        if (ui_input.wz_key_pressed(GLFW_KEY_F8))
+            timeline.toggle();
+        if (ui_input.wz_key_pressed(GLFW_KEY_F6))
+            begin_perf_capture(timeline);
+        if (ui_input.wz_key_pressed(GLFW_KEY_F7) && finish_perf_capture())
+            timeline.show_latest();
+        timeline_consumed_input         |= timeline.wz_visible();
+        const VkExtent2D window_extent   = window.extent();
+        input_state      timeline_input  = ui_input;
+        int              window_width = 0, window_height = 0;
+        glfwGetWindowSize(window.native(), &window_width, &window_height);
+        if (window_width > 0 && window_height > 0)
+            timeline_input.set_mouse_position(ui_input.mouse_position() * glm::vec2{
+                                                                              static_cast<float>(window_extent.width) / window_width,
+                                                                              static_cast<float>(window_extent.height) / window_height});
+        const auto timeline_action = timeline.update(timeline_input, {window_extent.width, window_extent.height});
+        if (timeline_action == perf_timeline::action::start_capture)
+            begin_perf_capture(timeline);
+        if (timeline_action == perf_timeline::action::stop_capture && finish_perf_capture())
+            timeline.show_latest();
+        timeline_consumed_input       |= timeline.wz_visible() || timeline_action != perf_timeline::action::none;
+        const auto* p_timeline_canvas  = timeline.wz_visible() ? &timeline.canvas() : nullptr;
 
         const auto  now         = smoke_clock::now();
         const float frame_time  = std::min(std::chrono::duration<float>(now - last_time).count(), smoke_max_frame_time);
@@ -426,14 +490,14 @@ void application::run() {
         // start of the next, or (whenever the text length happened not to change) correctly not
         // at all.
         if (mode_state == app_mode::in_game) {
-            if (ui_input.wz_key_pressed(GLFW_KEY_F3))
+            if (!timeline_consumed_input && ui_input.wz_key_pressed(GLFW_KEY_F3))
                 wz_debug_overlay_visible = !wz_debug_overlay_visible;
-            if (ui_input.wz_key_pressed(GLFW_KEY_F4)) {
-                const bool enabled = terrain_renderer->toggle_lod_coloring();
+            if (!timeline_consumed_input && ui_input.wz_key_pressed(GLFW_KEY_F4)) {
+                const bool enabled = client->terrain_renderer.toggle_lod_coloring();
                 log_info("terrain LOD coloring {} (F4)", enabled ? "enabled" : "disabled");
             }
-            if (ui_input.wz_key_pressed(GLFW_KEY_F5)) {
-                const terrain_render::terrain_mesh_algorithm algorithm = terrain_renderer->toggle_mesh_algorithm();
+            if (!timeline_consumed_input && ui_input.wz_key_pressed(GLFW_KEY_F5)) {
+                const terrain_render::terrain_mesh_algorithm algorithm = client->terrain_renderer.toggle_mesh_algorithm();
                 log_info("terrain mesh algorithm switched to {} (F5)",
                          algorithm == terrain_render::terrain_mesh_algorithm::smooth ? "smooth" : "cubic");
             }
@@ -443,20 +507,23 @@ void application::run() {
                 p_debug_text->text = wz_debug_overlay_visible ? build_debug_text(*client, frame_time) : U"";
         }
 
-        const VkExtent2D window_extent = window.extent();
-        layout_tree(
-            active_tree,
-            active_tree.root(),
-            glm::vec2{static_cast<float>(window_extent.width), static_cast<float>(window_extent.height)},
-            ui_renderer.atlas());
-        ui_interaction.update(active_tree, active_tree.root(), ui_input, ui_actions);
+        if (!timeline.wz_visible()) {
+            layout_tree(
+                active_tree,
+                active_tree.root(),
+                glm::vec2{static_cast<float>(window_extent.width), static_cast<float>(window_extent.height)},
+                ui_renderer.atlas());
+        }
+        if (!timeline_consumed_input)
+            ui_interaction.update(active_tree, active_tree.root(), ui_input, ui_actions);
+        else
+            ui_interaction.reset(active_tree);
 
         if (mode_state == app_mode::main_menu) {
             if (pending_menu_action == menu_action::new_game) {
                 state.emplace(smoke_world_seed);
                 client.emplace();
-                terrain_renderer.emplace();
-                initialize_client_state(*client);
+                initialize_client_state(*client, *state);
                 mode_state  = app_mode::in_game;
                 last_time   = smoke_clock::now();
                 accumulator = 0.0f;
@@ -467,18 +534,22 @@ void application::run() {
             }
             pending_menu_action = menu_action::none;
 
-            render_menu_frame(engine, scene, active_tree, ui_renderer);
+            render_menu_frame(engine, scene, active_tree, ui_renderer, p_timeline_canvas);
         } else {
             // Camera navigation is presentation-local (client_state), updated once per rendered
             // frame with real frame time. Updating it before terrain attention keeps streaming on
             // this frame's viewpoint instead of trailing fast movement by one rendered frame.
-            update_client_camera(*client, *state, ui_input, frame_time);
+            if (!timeline_consumed_input)
+                update_client_camera(*client, *state, ui_input, frame_time);
+            else
+                client->previous_mouse_position = ui_input.mouse_position();
+            update_client_terrain_interest(*client, *state);
 
             constexpr double terraform_radius = 3.0;
             constexpr double terraform_reach  = 8.0;
             const glm::dvec3 view_direction   = glm::normalize(client->camera.target - client->camera.position);
             const glm::dvec3 terraform_center = client->camera.position + view_direction * terraform_reach;
-            if (ui_input.wz_mouse_button_pressed(GLFW_MOUSE_BUTTON_LEFT)) {
+            if (!timeline_consumed_input && ui_input.wz_mouse_button_pressed(GLFW_MOUSE_BUTTON_LEFT)) {
                 const terrain_system::terrain_extraction_result extraction =
                     state->terrain_world.extract_sphere(terraform_center, terraform_radius);
                 log_info("terrain extraction {} removed approximately {:.2f} m^3 "
@@ -488,7 +559,7 @@ void application::run() {
                          extraction.sample_spacing_meters,
                          extraction.samples_inside_brush);
             }
-            if (ui_input.wz_mouse_button_pressed(GLFW_MOUSE_BUTTON_MIDDLE)) {
+            if (!timeline_consumed_input && ui_input.wz_mouse_button_pressed(GLFW_MOUSE_BUTTON_MIDDLE)) {
                 const terrain_system::terrain_edit_id edit = state->terrain_world.terraform_sphere(
                     terraform_center,
                     terraform_radius,
@@ -501,16 +572,15 @@ void application::run() {
             }
 
             while (accumulator >= smoke_fixed_dt) {
-                // The debug spectator camera stands in for a real player avatar's position (see
-                // gameplay_tick's doc comment).
-                gameplay_tick(*state, smoke_fixed_dt, client->camera.position, background_thread_pool);
+                gameplay_tick(*state, smoke_fixed_dt);
                 accumulator -= smoke_fixed_dt;
             }
 
             // Fraction of a gameplay tick still left in the accumulator — how far between the
             // last completed tick and the next one this render frame falls.
             const float alpha = accumulator / smoke_fixed_dt;
-            render_tick(*state, *client, scene, engine, window, *terrain_renderer, background_thread_pool, alpha, active_tree, ui_renderer);
+            update_terrain_loading(*state, background_thread_pool);
+            render_tick(*state, *client, scene, engine, window, background_thread_pool, alpha, active_tree, ui_renderer, p_timeline_canvas);
         }
     }
 
@@ -520,12 +590,11 @@ void application::run() {
     // comment; relying on ~thread_pool alone would run far too late (after application::shutdown(),
     // well after `state` is gone).
     background_thread_pool.shutdown();
+    finish_perf_capture();
+    if (client && state)
+        release_client_terrain_interest(*client, *state);
 
     engine.wait_idle();
 
     log_info("RetroDrive shutting down");
-    // Explicit dump on the main thread, in addition to the automatic one zone_ring's destructor
-    // already does at thread exit — this one runs while the process is still definitely healthy,
-    // rather than racing whatever else happens during static/thread_local teardown order at exit.
-    zone_ring::instance().dump_to_json();
 }

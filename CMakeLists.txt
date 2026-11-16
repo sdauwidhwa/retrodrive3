@@ -83,6 +83,14 @@ FetchContent_Declare(
 set(OVERRIDE_CXX_FLAGS OFF CACHE BOOL "" FORCE)
 set(DOUBLE_PRECISION OFF CACHE BOOL "" FORCE)
 set(INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "" FORCE)
+# RetroDrive uses Jolt's CPU rigid-body library, not its optional compute/hair backends. Leaving
+# these enabled makes Jolt attach generated DXIL/SPIR-V/Metal shader outputs to the library target;
+# in a FetchContent sub-build their relative include path is wrong and, more importantly, none of
+# that renderer-side work is needed by this client.
+set(JPH_USE_DX12 OFF CACHE BOOL "" FORCE)
+set(JPH_USE_VK OFF CACHE BOOL "" FORCE)
+set(JPH_USE_MTL OFF CACHE BOOL "" FORCE)
+set(JPH_USE_CPU_COMPUTE OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(
   JoltPhysics
   GIT_REPOSITORY https://github.com/jrouwe/JoltPhysics.git
@@ -130,6 +138,12 @@ endfunction()
 
 # Executable
 add_executable(client)
+set(RETRODRIVE_TERRAIN_CHUNK_CELLS "32" CACHE STRING "Terrain chunk cells per axis (16 or 32)")
+set_property(CACHE RETRODRIVE_TERRAIN_CHUNK_CELLS PROPERTY STRINGS 16 32)
+if(NOT RETRODRIVE_TERRAIN_CHUNK_CELLS MATCHES "^(16|32)$")
+  message(FATAL_ERROR "RETRODRIVE_TERRAIN_CHUNK_CELLS must be 16 or 32")
+endif()
+target_compile_definitions(client PRIVATE RETRODRIVE_TERRAIN_CHUNK_CELLS=${RETRODRIVE_TERRAIN_CHUNK_CELLS})
 target_sources_search(client "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
 target_include_directories(client PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src "${CMAKE_CURRENT_BINARY_DIR}/generated")
 

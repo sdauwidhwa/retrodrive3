@@ -1,4 +1,6 @@
 #include "core/thread_pool.hpp"
+#include "core/thread_index.hpp"
+#include "perf/zone_marker.hpp"
 
 #include <algorithm>
 #include <stdexcept>
@@ -14,7 +16,7 @@ auto priority_count(std::int32_t min_priority, std::int32_t max_priority) -> std
 }
 } // namespace
 
-auto thread_pool::pop_task(std::size_t worker_index) -> std::function<void()> {
+auto thread_pool::pop_task(std::size_t worker_index) -> queued_task {
     const auto highest_ready = *m_ready_sources.rbegin();
     auto&      local         = m_queue_sets[worker_index];
 
@@ -26,7 +28,7 @@ auto thread_pool::pop_task(std::size_t worker_index) -> std::function<void()> {
     const std::size_t priority_index = source.active_priorities.front();
     auto&             queue          = source.queues[priority_index];
 
-    std::function<void()> task;
+    queued_task task;
     if (source_index == worker_index) {
         task = std::move(queue.back());
         queue.pop_back();
@@ -49,9 +51,10 @@ auto thread_pool::pop_task(std::size_t worker_index) -> std::function<void()> {
 auto thread_pool::worker_loop(std::stop_token stop_token, std::size_t worker_index) -> void {
     t_thread_pool  = this;
     t_worker_index = worker_index;
+    set_perf_thread_name("worker");
 
     while (true) {
-        std::function<void()> task;
+        queued_task task;
         {
             std::unique_lock lock(m_mutex);
             m_cv.wait(lock, stop_token, [this] { return !m_ready_sources.empty(); });
@@ -61,7 +64,12 @@ auto thread_pool::worker_loop(std::stop_token stop_token, std::size_t worker_ind
             }
             task = pop_task(worker_index);
         }
-        task();
+        perf_execution_scope  execution(perf_execution_kind::async_task, task.id, task.origin);
+        const zone_attributes attributes{.task_id = task.id, .submit_thread = task.submit_thread, .priority = task.priority};
+        const auto            started = std::chrono::steady_clock::now();
+        record_perf_event({.name = task.name, .start = task.submitted, .end = started, .kind = zone_kind::task_queue, .location = task.location, .context = t_perf_context, .attributes = attributes}, active_perf_capture_id());
+        perf_zone_cpu task_zone(task.name, task.location, attributes);
+        task.function();
     }
 }
 
@@ -101,8 +109,9 @@ auto thread_pool::shutdown() -> void {
     }
 }
 
-auto thread_pool::submit(std::function<void()> task, std::int32_t priority) -> void {
-    bool notify_worker{true};
+auto thread_pool::submit(std::function<void()> task, std::int32_t priority, const char* name, std::source_location location) -> void {
+    queued_task work{.function = std::move(task), .name = name ? name : "task", .location = location, .origin = t_perf_context, .submitted = std::chrono::steady_clock::now(), .id = next_perf_unit_id(), .submit_thread = this_thread_index(), .priority = priority};
+    bool        notify_worker{true};
     {
         std::lock_guard lock(m_mutex);
         if (priority < m_min_priority || priority > m_max_priority)
@@ -116,7 +125,7 @@ auto thread_pool::submit(std::function<void()> task, std::int32_t priority) -> v
         const bool        source_was_empty = source.active_priorities.empty();
         const std::size_t old_top          = source_was_empty ? 0 : source.active_priorities.front();
 
-        queue.push_back(std::move(task));
+        queue.push_back(std::move(work));
         ++source.task_count;
         if (was_empty) {
             source.active_priorities.push_back(priority_index);

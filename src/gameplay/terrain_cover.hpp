@@ -1,6 +1,6 @@
 #pragma once
 
-#include "gameplay/game_state.hpp"
+#include "gameplay/terrain.hpp"
 
 #include <functional>
 #include <span>

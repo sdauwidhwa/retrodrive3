@@ -65,12 +65,6 @@
 #include <glm/trigonometric.hpp>
 
 
-#include <cpptrace/cpptrace.hpp>
-#include <cpptrace/formatting.hpp>
-#include <cpptrace/from_current.hpp>
-
-
-
 #pragma region Jolt
 #include <Jolt/Jolt.h>
 

@@ -3,6 +3,7 @@
 #include "graphics/cpu/text.hpp"
 #include "graphics/render_scene.hpp"
 #include "graphics/renderer.hpp"
+#include "ui/canvas.hpp"
 #include "ui/dom_node.hpp"
 #include "ui/dom_text_layout.hpp"
 
@@ -34,7 +35,8 @@ public:
     auto submit(const dom_tree&    tree,
                 handle_dom_node    root,
                 frame_upload_ring& ring,
-                render_scene&      scene) const -> void {
+                render_scene&      scene,
+                const ui_canvas*   p_canvas = nullptr) const -> void {
         scene.clear_dynamic_simple_draws();
 
         std::vector<rendered_object_simple_vertex> background_vertices;
@@ -42,13 +44,54 @@ public:
         std::vector<rendered_object_simple_vertex> glyph_vertices;
         std::vector<std::uint32_t>                 glyph_indices;
 
-        collect(tree, root, background_vertices, background_indices, glyph_vertices, glyph_indices);
+        if (!p_canvas || !p_canvas->wz_replace_dom)
+            collect(tree, root, background_vertices, background_indices, glyph_vertices, glyph_indices);
+        if (p_canvas)
+            collect_canvas(*p_canvas, ring, background_vertices, background_indices, glyph_vertices, glyph_indices);
 
         queue_batch(scene, ring, background_vertices, background_indices, m_white_texture);
         queue_batch(scene, ring, glyph_vertices, glyph_indices, m_atlas_texture);
     }
 
 private:
+    friend auto run_perf_timeline_self_check() -> void;
+    auto        collect_canvas(const ui_canvas& canvas, const frame_upload_ring& ring, std::vector<rendered_object_simple_vertex>& background_vertices, std::vector<std::uint32_t>& background_indices, std::vector<rendered_object_simple_vertex>& glyph_vertices, std::vector<std::uint32_t>& glyph_indices) const -> void {
+        constexpr auto quad_bytes       = 4 * sizeof(rendered_object_simple_vertex) + 6 * sizeof(std::uint32_t);
+        const auto     available        = ring.capacity() - ring.used();
+        const auto     quad_budget      = available > 128 ? static_cast<std::size_t>((available - 128) / quad_bytes) : 0;
+        std::size_t    quads            = (background_vertices.size() + glyph_vertices.size()) / 4;
+        // Reserve room for readable labels even on a dense timeline. Normal UI uses no canvas.
+        const auto     background_limit = quad_budget / 2;
+        for (const auto& rectangle : canvas.rectangles) {
+            if (quads >= background_limit)
+                break;
+            push_quad(background_vertices, background_indices, rectangle.bounds.position, rectangle.bounds.size, rectangle.depth, rectangle.color, {0, 0}, {1, 1});
+            ++quads;
+        }
+        for (const auto& label : canvas.labels) {
+            float cursor = label.bounds.position.x;
+            for (const char32_t codepoint : label.text) {
+                if (quads >= quad_budget || cursor >= label.bounds.position.x + label.bounds.size.x)
+                    break;
+                const auto&   glyph = m_atlas.glyph(codepoint);
+                const float   width = label.height * glyph.advance;
+                const ui_rect full{
+                    {cursor, label.bounds.position.y},
+                    {width,  label.height           }
+                };
+                const auto clipped = full.intersect(label.bounds);
+                if (width > 0 && clipped.size.x > 0 && clipped.size.y > 0) {
+                    const glm::vec2 uv_span = glyph.uv_max - glyph.uv_min;
+                    const glm::vec2 first   = (clipped.position - full.position) / full.size;
+                    const glm::vec2 last    = (clipped.position + clipped.size - full.position) / full.size;
+                    push_quad(glyph_vertices, glyph_indices, clipped.position, clipped.size, label.depth, label.color, glyph.uv_min + first * uv_span, glyph.uv_min + last * uv_span);
+                    ++quads;
+                }
+                cursor += width;
+            }
+        }
+    }
+
     auto collect(const dom_tree&                             tree,
                  handle_dom_node                             handle,
                  std::vector<rendered_object_simple_vertex>& background_vertices,

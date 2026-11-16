@@ -15,6 +15,7 @@
 #include "graphics/vk_obj_raii.hpp"
 #include "graphics/vk_util.hpp"
 #include "perf/gpu_timestamps.hpp"
+#include "perf/zone_marker.hpp"
 
 #include <algorithm>
 #include <array>
@@ -353,6 +354,7 @@ public:
     auto upload_mesh_blocking(std::span<const primary_meshing_simple_vertex> vertices,
                               std::span<const std::uint32_t>                 indices               = {},
                               std::span<const handle_primary_pbr_material>   material_dependencies = {}) -> handle_mesh_asset {
+        perf_zone_cpu zone("primary_mesh_allocate_and_copy");
         if (validate_primary_mesh_cpu(vertices, indices, material_dependencies) != primary_mesh_validation_error::none)
             throw engine_exception(engine_error_code::vulkan_call_failed, "pipeline_primary::upload_mesh_blocking (invalid mesh)");
         for (handle_primary_pbr_material dependency : material_dependencies) {

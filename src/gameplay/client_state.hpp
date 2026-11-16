@@ -2,11 +2,16 @@
 
 #include "core/large_world.hpp"
 #include "graphics/camera_info.hpp"
+#include "graphics/terrain_render_manager.hpp"
 
 #include <glm/ext/vector_float2.hpp>
 
 struct game_state;
 class input_state;
+class rendered_window;
+class dom_tree;
+class dom_render;
+class ui_canvas;
 
 // The client-local counterpart to game_state's camera_policy (see game_state.hpp): where
 // game_state says what camera behavior is currently *allowed*, client_state holds the actual,
@@ -18,6 +23,11 @@ struct client_state {
     // Presentation-local only. Physics owns a distinct simulation origin: a headless server has
     // no camera, and two distant clients cannot drive one shared Jolt origin.
     floating_origin render_origin;
+
+    // The request handle refers to game-owned loading data. Mesh jobs, GPU staging, and the
+    // visible cover belong exclusively to this client and never feed back into game state.
+    terrain_system::interest_id terrain_interest{};
+    terrain_render_manager      terrain_renderer;
 
     // Spectator navigation basis, kept here rather than re-derived from camera.target every frame
     // (which would need an atan2/asin round-trip and can't disambiguate roll) — yaw/pitch are the
@@ -36,7 +46,14 @@ struct client_state {
 };
 
 // Places the camera at a neutral default viewpoint and initializes its navigation basis.
-auto initialize_client_state(client_state& client) -> void;
+auto initialize_client_state(client_state& client, game_state& state) -> void;
+
+// Publishes the viewpoint as an explicit game-owned request, independently of fixed ticks.
+auto update_client_terrain_interest(client_state& client, game_state& state) -> void;
+auto release_client_terrain_interest(client_state& client, game_state& state) -> void;
+
+// Display-free regression checks for request ownership, client isolation, and tick independence.
+auto run_client_state_self_check(std::uint64_t seed) -> void;
 
 // Called once per *rendered* frame (not per fixed gameplay tick — this is presentation-local, not
 // simulated), before render_tick. Mouse history and the presentation render origin are maintained
@@ -44,3 +61,14 @@ auto initialize_client_state(client_state& client) -> void;
 // spectator. Right-mouse-button-held + mouse delta adjusts look direction; WASD/Space/Left Ctrl
 // move; Left Shift sprints; mouse wheel adjusts move speed.
 auto update_client_camera(client_state& client, const game_state& state, const input_state& input, float dt) -> void;
+
+auto render_tick(const game_state& state,
+                 client_state&     client,
+                 render_scene&     scene,
+                 renderer&         engine,
+                 rendered_window&  window,
+                 thread_pool&      workers,
+                 float             alpha,
+                 const dom_tree&   ui_tree,
+                 const dom_render& ui_renderer,
+                 const ui_canvas*  p_canvas = nullptr) -> void;

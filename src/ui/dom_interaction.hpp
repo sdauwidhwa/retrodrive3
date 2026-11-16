@@ -31,6 +31,27 @@ using dom_capture_listener = std::function<void(const dom_capture_event&)>;
 // hover/press/focus survive layout churn without the UI code rebuilding the tree every frame.
 class dom_interaction_state {
 public:
+    // A modal inspector consumes input independently of the normal DOM. Disarm any old press or
+    // drag so closing it cannot release a previously armed button in the game/menu below it.
+    auto reset(dom_tree& tree) -> void {
+        if (m_p_last_tree == &tree) {
+            if (auto* node = tree.get(m_hovered))
+                node->wz_hovered = false;
+            if (auto* node = tree.get(m_pressed))
+                node->wz_pressed = false;
+            if (auto* node = tree.get(m_focused))
+                node->wz_focused = false;
+        }
+        m_v_focus_order.clear();
+        m_hovered            = {};
+        m_hover_event_target = {};
+        m_pressed            = {};
+        m_drag_target        = {};
+        m_focused            = {};
+        m_p_last_tree        = nullptr;
+        m_capture_listener   = nullptr;
+    }
+
     auto update(dom_tree& tree, handle_dom_node root, const input_state& input, const ui_action_map& actions) -> void {
         // Every handle this object remembers (hover/press/focus/drag) is only meaningful for the
         // exact dom_tree instance that minted it — a *different* tree has its own, unrelated
