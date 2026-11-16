@@ -1,0 +1,46 @@
+"""Exercise the actual combined/headless executables without opening a window."""
+import argparse
+import pathlib
+import subprocess
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--build-directory", type=pathlib.Path, default=pathlib.Path(__file__).resolve().parents[1] / "build")
+options = parser.parse_args()
+build = options.build_directory.resolve()
+suffix = ".exe" if (build / "client.exe").exists() else ""
+cases = [
+    (["--help"], 0),
+    (["--build-id", "--path-logs", "utility-logs"], 0),
+    (["--path-logs", "output", "--headless-simulate=0"], 0),
+    (["--headless-simulate", "3", "--path-logs", "output", "--path-assets", "assets", "--path-shaders", "shaders", "--path-config", "config", "--path-saved-game", "slots"], 0),
+    (["--headless-server", "7777", "save with spaces", "--path-logs", "output"], 0),
+    (["--headless-server=7777", "slot", "--path-assets=assets", "--path-logs=output"], 0),
+    (["--load-game", "slot", "--path-logs=output"], 0),
+    (["--create-saved-game=slot", "--path-logs=output"], 0),
+    (["--multiplayer-join", "127.0.0.1:7777", "--path-logs=output"], 0),
+    (["--build-id", "--unknown"], 1),
+    (["--headless-simulate", "3", "--build-id"], 1),
+    (["--headless-server", "7777"], 1),
+    (["--headless-server", "7777", "--path-logs", "output"], 1),
+    (["--headless-simulate", "-1"], 1),
+    (["--headless-simulate", "3junk"], 1),
+    (["--path-logs", "--build-id"], 1),
+    (["--help=1"], 1),
+]
+for index, (arguments, expected) in enumerate(cases):
+    results = []
+    for name in ("client", "server"):
+        cwd = build / "launch_checks" / f"{index:02d}_{name}"
+        cwd.mkdir(parents=True, exist_ok=True)
+        result = subprocess.run([str(build / (name + suffix)), *arguments], cwd=cwd,
+                                text=True, capture_output=True, timeout=20)
+        (cwd / "stdout.txt").write_text(result.stdout, encoding="utf-8")
+        (cwd / "stderr.txt").write_text(result.stderr, encoding="utf-8")
+        assert result.returncode == expected, (name, arguments, result.returncode, result.stderr)
+        # Crash addresses/source offsets differ between targets; the actionable diagnostic must match.
+        diagnostic = result.stderr.splitlines()[0] if result.stderr else ""
+        results.append((result.returncode, result.stdout, diagnostic))
+        if "--build-id" in arguments and expected == 0:
+            assert not (cwd / "utility-logs").exists(), "build-ID query created logging state"
+    assert results[0] == results[1], (arguments, results)
+print(f"PASS: {len(cases)} client/headless argument cases have matching output, errors, and exit status")

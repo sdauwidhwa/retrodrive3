@@ -14,7 +14,8 @@ Game targeting Linux and Windows, built natively on each system.
 
 Gameplay and presentation compile directly into the combined `client` executable. Project code is
 not split into libraries. `cmake/source_tags.cmake` assigns `shared`, `client`, `server`, `test`, and
-`entry` tags; each executable selects its source files from that catalog. An untagged translation
+`entry` tags; each executable selects its source files from that catalog. Both production targets
+compile the same `src/main.cpp`; the headless source set is a subset of the combined executable. An untagged translation
 unit is a configure error. The build switches are CMake options, not executable arguments:
 
 - `RETRODRIVE_BUILD_CLIENT=ON`: combined simulation/client executable and its graphics dependencies.
@@ -31,6 +32,9 @@ cmake -S . -B build
 cmake --build build --target client server retrodrive_tests retrodrive_client_tests -j 4
 ctest --test-dir build --output-on-failure
 ```
+
+When Python is available, CTest also runs the actual client/headless executables through matching
+launch cases (`tests/launch_parity.py`), including errors and path flags, without opening a window.
 
 For a dedicated build without graphics dependencies:
 
@@ -56,12 +60,42 @@ window/device. This does not listen on a network socket. For example:
 
 ## Process arguments
 
+The combined and headless binaries use one parser (`runtime/launch.cpp`) and the same non-graphical
+mode dispatcher (`runtime/headless.cpp`). Every option below has identical syntax, validation,
+ordering rules, and meaning in both binaries. Only opening presentation requires a client-enabled
+build; `server` with no mode explains that requirement rather than attempting graphics startup.
+`--help` lists the common interface. Host/join and save/load remain explicit placeholders until
+their shared implementations are added; accepting those arguments does not start a network listener.
+
+For example, either executable accepts the same host invocation:
+
+```powershell
+.\build\client.exe --headless-server 7777 .\saved_game\default --path-logs .\logs\host
+.\build\server.exe --headless-server 7777 .\saved_game\default --path-logs .\logs\host
+```
+
+The runnable simulation smoke mode also accepts global paths before or after its mode argument:
+
+```powershell
+.\build\server.exe --path-logs .\logs\server --headless-simulate 60
+.\build\client.exe --headless-simulate=60 --path-logs .\logs\client
+```
+
+All arguments are validated before dispatch. Build-ID/help queries do not initialize logging or
+create directories; adding an unknown flag to either query is still an error. Launch modes, including
+queries and finite simulation, are mutually exclusive. Values support both `--name value` and
+`--name=value`; `--headless-server=7777 save_path` supplies its second value as a separate argument.
+A separate option is not consumed as a missing value. To use a value beginning with `--`, use the
+explicit equals form (or a relative path such as `./--folder`).
+
 Each `--path-*` option may be supplied more than once; candidates are searched in the order
 provided where that subsystem supports searching.
 
 ### Global
 
 ```
+--help
+--build-id
 --path-assets     <path>
 --path-shaders    <path>
 --path-logs       <path>
@@ -126,6 +160,22 @@ New Game from the menu.
 ### Headless
 Not implemented yet. `--multiplayer-join`/`--headless-server` are recognized by the CLI parser (so they don't error as unknown options) — both log "not implemented yet" and exit before any window/renderer is created. Real networking is future work.
 
+
+## Next multiplayer milestone
+
+There should be one shared server runtime, selected by arguments in the combined or headless build.
+The immediate missing gameplay interface is authoritative replication: `take_command_results(player)`
+currently returns a private acknowledgement, including IDs and an extraction estimate, but not the
+terrain edit payload another client needs. Add an ordered server edit stream and a tick-boundary
+snapshot (seed, event watermark, and edits). Client replay must preserve supplied server IDs rather
+than allocate new IDs or rerun requests as an authority. Late join applies a snapshot and then events
+after its watermark.
+
+Put a portable, bounded message codec around that model, then connect it to the shared transport.
+Do not transmit C++/GLM/variant memory layouts across Windows/Linux. The first live check is one
+headless host and two clients: build/chunk handshake before player allocation, one brush operation
+visible on both clients, late-join catch-up, duplicate-request rejection, and disconnect during
+terrain work. Transport and save persistence are not implemented by CLI unification.
 
 ## Simulation commands and session ownership
 

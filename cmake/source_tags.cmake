@@ -11,7 +11,8 @@ endfunction()
 retrodrive_tag_sources(TAGS shared FILES
   src/core/thread_pool.cpp src/core/task_group.cpp
   src/gameplay/game_state.cpp src/gameplay/terrain.cpp src/gameplay/terrain_cover.cpp
-  src/log/log_sink.cpp src/perf/capture.cpp src/utils/platform_specific.cpp)
+  src/log/log_sink.cpp src/perf/capture.cpp src/utils/platform_specific.cpp
+  src/runtime/launch.cpp src/runtime/headless.cpp)
 
 retrodrive_tag_sources(TAGS client FILES
   src/app.cpp src/gameplay/client_state.cpp
@@ -21,11 +22,9 @@ retrodrive_tag_sources(TAGS client FILES
   src/graphics/terrain_mesh.cpp src/graphics/terrain_render_manager.cpp
   src/input/input_events.cpp src/input/input_state.cpp src/input/ui_action_map.cpp
   src/perf/gpu_timestamps.cpp src/perf/timeline.cpp)
-retrodrive_tag_sources(TAGS server FILES src/runtime/headless.cpp)
-retrodrive_tag_sources(TAGS entry client FILES src/main.cpp)
-retrodrive_tag_sources(TAGS entry server FILES src/server_main.cpp)
+retrodrive_tag_sources(TAGS entry shared FILES src/main.cpp)
 retrodrive_tag_sources(TAGS entry test FILES tests/test_main.cpp)
-retrodrive_tag_sources(TAGS shared test FILES src/perf/capture_self_check.cpp tests/session_self_check.cpp)
+retrodrive_tag_sources(TAGS shared test FILES src/perf/capture_self_check.cpp tests/session_self_check.cpp tests/launch_self_check.cpp)
 retrodrive_tag_sources(TAGS client test FILES src/perf/timeline_self_check.cpp src/graphics/terrain_mesh_benchmark.cpp)
 
 function(retrodrive_add_executable target)

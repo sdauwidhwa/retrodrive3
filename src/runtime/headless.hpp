@@ -1,4 +1,5 @@
 #pragma once
+#include "runtime/launch.hpp"
 #include <optional>
-// The combined binary and the dedicated headless target share this implementation.
-auto handle_headless_cli(int argc, const char** argv) -> std::optional<int>;
+// Shared non-graphical startup/dispatch. A missing result asks the caller to open presentation.
+auto run_shared_launch(launch_configuration& configuration) -> std::optional<int>;

@@ -1,4 +1,6 @@
+#if RETRODRIVE_CLIENT
 #include "app.hpp"
+#endif
 #include "exception.hpp"
 #include "runtime/headless.hpp"
 #include "utils/defer.hpp"
@@ -53,12 +55,17 @@ auto main(int argc, const char** argv) -> int {
 
     int exit_code = 0;
     CPPTRACE_TRY {
-        if (const auto result = handle_headless_cli(argc, argv)) {
+        auto configuration = parse_launch_arguments(argc, argv);
+        if (const auto result = run_shared_launch(configuration)) {
             exit_code = *result;
         } else {
-            application& app = application::initialize(argc, argv);
+#if RETRODRIVE_CLIENT
+            application& app = application::initialize(std::move(configuration));
             defer        defer1([] { application::shutdown(); });
             app.run();
+#else
+            throw engine_exception(engine_error_code::application_client_unavailable, "menu presentation is excluded from this build; use --help or a headless launch mode");
+#endif
         }
     }
     CPPTRACE_CATCH(...) {

@@ -6,7 +6,6 @@
 #include "input/input_state.hpp"
 #include "input/ui_action_map.hpp"
 #include "log/log.hpp"
-#include "log/log_sink.hpp"
 #include "perf/timeline.hpp"
 #include "perf/zone_marker.hpp"
 #include "ui/dom_interaction.hpp"
@@ -40,41 +39,6 @@ constexpr std::uint64_t smoke_world_seed{0xC0FFEE1234ULL};
 
 enum class app_mode : std::uint8_t { main_menu,
                                      in_game };
-
-// What a CLI invocation resolved to — distinct from app_mode, since three of these five
-// possibilities (create_saved_game, multiplayer_join, headless_server) never reach the main loop
-// at all; they're handled and exited before any window/renderer exists.
-enum class launch_mode : std::uint8_t { menu,
-                                        load_game,
-                                        create_saved_game,
-                                        multiplayer_join,
-                                        headless_server };
-
-auto resolve_launch_mode(const launch_options& options) -> launch_mode {
-    int         count = 0;
-    launch_mode mode  = launch_mode::menu;
-
-    if (options.load_game_path) {
-        ++count;
-        mode = launch_mode::load_game;
-    }
-    if (options.create_saved_game_path) {
-        ++count;
-        mode = launch_mode::create_saved_game;
-    }
-    if (options.multiplayer_join_target) {
-        ++count;
-        mode = launch_mode::multiplayer_join;
-    }
-    if (options.headless_server_port) {
-        ++count;
-        mode = launch_mode::headless_server;
-    }
-
-    if (count > 1)
-        throw engine_exception(engine_error_code::application_launch_mode_conflict);
-    return mode;
-}
 
 // Set by a menu button's on_click (captured by reference), checked once per frame — a small flag
 // rather than a generic event bus, since there are exactly three buttons that need one (Quit is
@@ -148,12 +112,13 @@ auto build_debug_text(const client_state& client, float frame_time) -> std::u32s
 
 } // namespace
 
-auto application::initialize(int argc, const char** argv) -> application& {
+auto application::initialize(launch_configuration configuration) -> application& {
     if (g_application)
         throw std::logic_error("application is already initialized");
 
     g_application.reset(new application);
-    g_application->parse_and_save_process_args(argc, argv);
+    g_application->paths   = std::move(configuration.paths);
+    g_application->options = std::move(configuration.options);
     return *g_application;
 }
 
@@ -171,113 +136,8 @@ auto application::shutdown() noexcept -> void {
     g_application.reset();
 }
 
-void application::parse_and_save_process_args(int argc, const char** argv) {
-    args.clear();
-    args.reserve(argc);
-    for (int i = 0; i < argc; i++)
-        args.push_back(argv[i]);
-
-    struct option_spec {
-        std::string_view name;
-        bool             takes_value{false};
-        bool             takes_second_value{false}; // only --headless-server sets this
-        void             (*apply)(application&, std::string_view value, std::string_view value2);
-    };
-
-    // apply's lambdas are lexically defined inside this member function, so they already have
-    // access to application's private members through the `app` parameter — same access-control
-    // mechanism this table already relied on before (just widened from a path_config& parameter).
-    static constexpr std::array option_specs{
-        option_spec{"--path-assets",       true, false, [](application& app, std::string_view v, std::string_view) { app.paths.assets.emplace_back(v); }      },
-        option_spec{"--path-shaders",      true, false, [](application& app, std::string_view v, std::string_view) { app.paths.shaders.emplace_back(v); }     },
-        option_spec{"--path-logs",         true, false, [](application& app, std::string_view v, std::string_view) { app.paths.logs.emplace_back(v); }        },
-        option_spec{"--path-config",       true, false, [](application& app, std::string_view v, std::string_view) { app.paths.config.emplace_back(v); }      },
-        option_spec{"--path-saved-game",   true, false, [](application& app, std::string_view v, std::string_view) { app.paths.saved_game.emplace_back(v); }  },
-        option_spec{"--load-game",         true, false, [](application& app, std::string_view v, std::string_view) { app.options.load_game_path = v; }        },
-        option_spec{"--create-saved-game", true, false, [](application& app, std::string_view v, std::string_view) { app.options.create_saved_game_path = v; }},
-        option_spec{"--multiplayer-join",  true, false, [](application& app, std::string_view v, std::string_view) {
-                        app.options.multiplayer_join_target = std::string(v);
-                    }                                         },
-        option_spec{"--headless-server",   true, true,  [](application& app, std::string_view v, std::string_view v2) {
-                        app.options.headless_server_port      = std::string(v);
-                        app.options.headless_server_save_path = v2;
-                    }                                         },
-    };
-
-    paths   = {};
-    options = {};
-    for (int next = 1; next < argc; ++next) {
-        std::string_view argument  = args[next];
-        const auto       separator = argument.find('=');
-        const auto       option    = argument.substr(0, separator);
-
-        const option_spec* spec = nullptr;
-        for (const auto& candidate : option_specs) {
-            if (candidate.name == option) {
-                spec = &candidate;
-                break;
-            }
-        }
-        if (spec == nullptr)
-            throw engine_exception(engine_error_code::unknown_application_option, args[next]);
-
-        std::string_view value;
-        if (spec->takes_value) {
-            if (separator != std::string_view::npos) {
-                value = argument.substr(separator + 1);
-            } else if (++next < argc) {
-                value = args[next];
-            }
-            if (value.empty())
-                throw engine_exception(engine_error_code::application_option_value_missing, std::string(option));
-        } else if (separator != std::string_view::npos) {
-            throw engine_exception(engine_error_code::application_option_value_unexpected, std::string(option));
-        }
-
-        std::string_view value2;
-        if (spec->takes_second_value) {
-            // The `=` form only ever supplies the first value — the second is always the next
-            // bare token, same as every other value this parser consumes.
-            if (++next >= argc || args[next].empty())
-                throw engine_exception(engine_error_code::application_option_value_missing, std::string(option));
-            value2 = args[next];
-        }
-
-        spec->apply(*this, value, value2);
-    }
-
-    paths.fill_default();
-}
 
 void application::run() {
-    paths.fill_default();
-
-    // Both the log and perf systems write per-thread files under the same logs directory (see
-    // path_config::fill_default) — the one deliberate point of overlap between two otherwise
-    // separate components. Must happen before anything else could plausibly log/record a zone.
-    set_log_directory(paths.logs.front());
-    set_perf_dump_directory(paths.logs.front());
-    log_info("RetroDrive starting up (logs/perf directory: {})", paths.logs.front().string());
-
-    const launch_mode mode = resolve_launch_mode(options);
-
-    if (mode == launch_mode::create_saved_game || mode == launch_mode::load_game) {
-        const auto& path = mode == launch_mode::create_saved_game ? *options.create_saved_game_path : *options.load_game_path;
-        log_info("{} is not implemented yet ({}) - exiting.", mode == launch_mode::create_saved_game ? "--create-saved-game" : "--load-game", path.string());
-        return;
-    }
-    if (mode == launch_mode::multiplayer_join) {
-        log_info("--multiplayer-join is not implemented yet ({}) - exiting.", *options.multiplayer_join_target);
-        return;
-    }
-    if (mode == launch_mode::headless_server) {
-        log_info(
-            "--headless-server is not implemented yet (port {}, save {}) - exiting.",
-            *options.headless_server_port,
-            options.headless_server_save_path->string());
-        return;
-    }
-
     // Menu mode renders DOM content but does not run gameplay ticks.
     rendered_window window;
     window.initialize(smoke_window_width, smoke_window_height, "RetroDrive - Smoke Test");

@@ -11,11 +11,15 @@
 #include <fmt/format.h>
 
 auto run_session_self_check() -> void;
+auto run_launch_self_check() -> void;
 
 auto main(int argc, const char** argv) -> int {
     try {
-        if (const auto result = handle_headless_cli(argc, argv))
-            return *result;
+        if (argc > 1 && (std::string_view{argv[1]} == "--build-id" || std::string_view{argv[1]} == "--headless-simulate" || std::string_view{argv[1]} == "--help")) {
+            auto configuration = parse_launch_arguments(argc, argv);
+            if (const auto result = run_shared_launch(configuration))
+                return *result;
+        }
         const std::string_view mode = argc > 1 ? argv[1] : "--session";
 #if RETRODRIVE_CLIENT
         if (mode == "--mesh-benchmark" || std::getenv("RETRODRIVE_TERRAIN_MESH_BENCHMARK")) {
@@ -49,6 +53,10 @@ auto main(int argc, const char** argv) -> int {
                     throw std::runtime_error("terrain capture failed to write");
                 fmt::print("Terrain capture: {}\nAccumulated table: {}\nPer-thread table: {}\nDropped events: {}\n", result.trace_path.string(), result.table_path.string(), result.thread_table_path.string(), result.dropped_events);
             }
+            return 0;
+        }
+        if (mode == "--launch") {
+            run_launch_self_check();
             return 0;
         }
         if (mode == "--session") {

@@ -45,3 +45,6 @@ LINE(image_format_unresolved, "image_format_unresolved")
 LINE(image_write_failed, "image_write_failed")
 
 LINE(application_launch_mode_conflict, "application_launch_mode_conflict")
+
+LINE(application_option_value_invalid, "application_option_value_invalid")
+LINE(application_client_unavailable, "application_client_unavailable")
