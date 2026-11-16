@@ -5,7 +5,7 @@ auto run_debug_self_check(uint64_t seed) -> void {
              glm::dvec3{-262144, 262144, -524288}
     }) {
         const auto       roots            = interest_roots(position);
-        const double     reference_span   = k_lod_reference_chunk_cells * cell_size_in_meters(15);
+        const double     reference_span   = chunk_span_in_meters(15);
         const glm::dvec3 reference_origin = glm::floor(position / reference_span) * reference_span;
         constexpr int    margin           = k_poi_lod_split_chunks + 1;
         const auto       expected_min     = reference_origin - glm::dvec3{margin * reference_span};
@@ -13,7 +13,7 @@ auto run_debug_self_check(uint64_t seed) -> void {
         const auto       actual_min       = chunk_origin_in_meters(roots.front());
         const auto       actual_max       = chunk_origin_in_meters(roots.back()) + glm::dvec3{chunk_span_in_meters(15)};
         if (actual_min != expected_min || actual_max != expected_max || lod_split_distance_in_meters(0) != 8.0)
-            throw std::runtime_error("chunk-size experiment changed physical interest coverage");
+            throw std::runtime_error("terrain interest coverage or LOD distance changed");
     }
 
     log_info("terrain self-check: starting (seed={})", seed);
@@ -265,8 +265,7 @@ auto run_debug_self_check(uint64_t seed) -> void {
         combined_leaves.reserve(view.desired_chunks().size());
         for (const auto& [id, distance] : view.desired_chunks())
             combined_leaves.push_back(id);
-        // Octree-aligned overlap and neighbor checks stay linear in leaf count. An all-pairs
-        // check would make a matched-coverage 16-cell experiment quadratic in its larger cover.
+        // Octree-aligned overlap and neighbor checks avoid an all-pairs scan of the leaf cover.
         const auto inspect_cover = [](std::span<const chunk_id> cover) {
             const chunk_id_set ids(cover.begin(), cover.end());
             size_t             overlaps   = 0;

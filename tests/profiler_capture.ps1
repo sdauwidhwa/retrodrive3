@@ -1,18 +1,19 @@
-param([string]$ClientPath = (Join-Path $PSScriptRoot '../build/retrodrive_client_tests.exe'))
+param([string]$ClientPath = (Join-Path $PSScriptRoot '../build/artifacts/retrodrive_client_tests.exe'))
 
 $ErrorActionPreference = 'Stop'
 $client = (Resolve-Path -LiteralPath $ClientPath).Path
-if ((Split-Path -Leaf $client) -eq 'client.exe') { throw 'Tests are excluded from client.exe; use build/retrodrive_client_tests.exe.' }
-$testDirectory = Join-Path (Split-Path -Parent $client) 'profiler_checks'
+if ((Split-Path -Leaf $client) -eq 'client.exe') { throw 'Tests are excluded from client.exe; use build/artifacts/retrodrive_client_tests.exe.' }
+$testDirectory = Join-Path (Split-Path -Parent $client) 'test-output/profiler_checks'
 New-Item -ItemType Directory -Force -Path $testDirectory | Out-Null
 $previousMode = $env:RETRODRIVE_PROFILE_SELFCHECK
 $previousTimelineMode = $env:RETRODRIVE_PROFILE_TIMELINE_SELFCHECK
-Push-Location -LiteralPath $testDirectory
+Push-Location -LiteralPath (Split-Path -Parent $client)
 try {
+    $paths = @('--output-directory', $testDirectory, '--path-logs', (Join-Path $PSScriptRoot '../logs/profiler-checks'))
     $env:RETRODRIVE_PROFILE_SELFCHECK = '1'
-    & $client
+    & $client --profiler @paths
     if ($LASTEXITCODE -ne 0) { throw "Profiler self-check exited with $LASTEXITCODE" }
-    $cases = @(Import-Csv 'perf_selfcheck/manifest.csv')
+    $cases = @(Import-Csv (Join-Path $testDirectory 'perf_selfcheck/manifest.csv'))
     foreach ($case in $cases) {
         $trace = Get-Content -LiteralPath $case.trace -Raw | ConvertFrom-Json
         if ($trace.capture.event_count -ne [int]$case.events -or $trace.capture.dropped_events -ne [int]$case.dropped) {
@@ -94,7 +95,7 @@ try {
         if ($row.truncated -ne 'true') { throw 'Partial aggregate was not labeled' }
     }
     $env:RETRODRIVE_PROFILE_TIMELINE_SELFCHECK = '1'
-    & $client
+    & $client --timeline @paths
     if ($LASTEXITCODE -ne 0) { throw "Native timeline self-check exited with $LASTEXITCODE" }
     Write-Output 'PASS: capture controls, serialization, snapshots, native timeline navigation, clipping, modal input, and UI batches.'
 } finally {

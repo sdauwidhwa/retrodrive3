@@ -663,12 +663,116 @@ auto world::capture_generation_input_locked(chunk_id id) const -> generation_inp
     return result;
 }
 
+auto world::edits_snapshot() const -> std::vector<terrain_edit> {
+    std::scoped_lock          lock(m_lock);
+    std::vector<terrain_edit> result;
+    for (const auto& [id, edit] : m_edits)
+        result.push_back(edit);
+    std::sort(result.begin(), result.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
+    return result;
+}
+
+auto world::required_revision_locked(chunk_id id) const -> uint64_t {
+    uint64_t   revision = 0;
+    const auto found    = m_regions_by_root.find(id.get_root());
+    if (found == m_regions_by_root.end())
+        return 0;
+    const auto minimum = chunk_origin_in_meters(id);
+    const auto maximum = minimum + glm::dvec3{chunk_span_in_meters(id.lod)};
+    for (const auto index : found->second) {
+        const auto& region = m_regions[index];
+        if (region.minimum.x <= maximum.x && minimum.x <= region.maximum.x && region.minimum.y <= maximum.y && minimum.y <= region.maximum.y && region.minimum.z <= maximum.z && minimum.z <= region.maximum.z)
+            revision = std::max(revision, region.revision);
+    }
+    return revision;
+}
+auto world::required_authoritative_revision(chunk_id id) const -> uint64_t {
+    std::scoped_lock lock(m_lock);
+    return required_revision_locked(id);
+}
+auto world::can_generate_locally(chunk_id id) const -> bool {
+    std::scoped_lock lock(m_lock);
+    return !m_replica || required_revision_locked(id) == 0;
+}
+
+auto world::missing_authoritative_chunks(const chunk_distance_map& requested) const -> std::vector<std::pair<chunk_id, double>> {
+    std::scoped_lock                         lock(m_lock);
+    std::vector<std::pair<chunk_id, double>> result;
+    if (!m_replica || m_regions.empty())
+        return result;
+    for (auto [id, distance] : requested) {
+        const auto required = required_revision_locked(id);
+        if (!required)
+            continue;
+        const auto found = m_received_revisions.find(id);
+        if (found == m_received_revisions.end() || found->second < required)
+            result.emplace_back(id, distance);
+    }
+    return result;
+}
+auto world::apply_authoritative_region(const authoritative_region& value) -> void {
+    const double limit = (static_cast<double>(INT32_MAX) - 16) * k_junction_grid_cell_size;
+    for (int axis = 0; axis < 3; ++axis)
+        if (!std::isfinite(value.minimum[axis]) || !std::isfinite(value.maximum[axis]) || value.minimum[axis] > value.maximum[axis] || std::abs(value.minimum[axis]) > limit || std::abs(value.maximum[axis]) > limit || value.maximum[axis] - value.minimum[axis] > 2 * chunk_span_in_meters(15))
+            throw std::invalid_argument("invalid authoritative bounds");
+    std::scoped_lock lock(m_lock);
+    if (!m_replica)
+        throw std::logic_error("region metadata belongs to a replica");
+    if (value.revision <= m_edit_revision.load())
+        return;
+    if (value.revision != m_edit_revision.load() + 1)
+        throw std::runtime_error("terrain revision gap");
+    const auto index = m_regions.size();
+    m_regions.push_back(value);
+    const auto        low  = locate(glm::dvec3{std::nextafter(value.minimum.x, -INFINITY), std::nextafter(value.minimum.y, -INFINITY), std::nextafter(value.minimum.z, -INFINITY)}, 15).id;
+    const auto        high = locate(value.maximum, 15).id;
+    constexpr int64_t span = int64_t{1} << 15;
+    for (int64_t z = low.z; z <= high.z; z += span)
+        for (int64_t y = low.y; y <= high.y; y += span)
+            for (int64_t x = low.x; x <= high.x; x += span)
+                m_regions_by_root[{15, z, y, x}].push_back(index);
+    m_edit_revision.store(value.revision, std::memory_order_release);
+}
+auto world::apply_authoritative_chunk(const authoritative_chunk& value) -> bool {
+    if (value.id.lod < 0 || value.id.lod > 15)
+        throw std::invalid_argument("invalid snapshot LOD");
+    const int64_t span = int64_t{1} << value.id.lod;
+    for (auto coordinate : {value.id.x, value.id.y, value.id.z})
+        if (coordinate % span != 0)
+            throw std::invalid_argument("unaligned snapshot address");
+    if (value.value.m_content > chunk_content::surface || (value.value.m_content == chunk_content::surface && !value.value.m_surface))
+        throw std::invalid_argument("invalid snapshot payload");
+    std::scoped_lock lock(m_lock);
+    if (!m_replica)
+        throw std::logic_error("snapshots belong to a replica");
+    if (value.revision > m_edit_revision.load())
+        throw std::runtime_error("snapshot precedes its terrain metadata");
+    if (value.revision < required_revision_locked(value.id))
+        return false;
+    const auto previous = m_received_revisions.find(value.id);
+    if (previous != m_received_revisions.end() && previous->second > value.revision)
+        return false;
+    if (!value.value.m_version || (value.value.m_version >> 63))
+        throw std::runtime_error("invalid server chunk version");
+    m_chunks.insert_or_assign(value.id, value.value);
+    m_received_revisions[value.id] = value.revision;
+    m_data_revision.fetch_add(1, std::memory_order_release);
+    return true;
+}
+
 auto world::get_or_create_chunk(chunk_id id) -> chunk {
     perf_zone_cpu zone("terrain:chunk_request", std::source_location::current(), {.lod = id.lod, .chunk_x = id.x, .chunk_y = id.y, .chunk_z = id.z});
     for (;;) {
         generation_input input;
         {
             std::scoped_lock lock(m_lock);
+            if (m_replica && required_revision_locked(id)) {
+                const auto existing = m_chunks.find(id);
+                const auto received = m_received_revisions.find(id);
+                if (existing != m_chunks.end() && received != m_received_revisions.end() && received->second >= required_revision_locked(id))
+                    return existing->second;
+                throw authoritative_chunk_pending{};
+            }
             input = capture_generation_input_locked(id);
             if (const auto it = m_chunks.find(id);
                 it != m_chunks.end() && it->second.m_source_revision == input.revision)
@@ -692,16 +796,18 @@ auto world::get_or_create_chunk(chunk_id id) -> chunk {
             });
 
         std::optional<chunk> result;
+        bool                 blocked = false;
         {
             std::scoped_lock       lock(m_lock);
             const generation_input current = capture_generation_input_locked(id);
-            if (current.revision == revision) {
+            blocked                        = m_replica && required_revision_locked(id) != 0;
+            if (!blocked && current.revision == revision) {
                 if (const auto found = m_chunks.find(id);
                     found != m_chunks.end() && found->second.m_source_revision == revision) {
                     result = found->second;
                 } else {
                     chunk published     = *built;
-                    published.m_version = m_next_chunk_version++;
+                    published.m_version = m_next_chunk_version++ | (m_replica ? uint64_t{1} << 63 : 0);
                     m_chunks.insert_or_assign(id, published);
                     m_data_revision.fetch_add(1, std::memory_order_release);
                     result = std::move(published);
@@ -709,6 +815,8 @@ auto world::get_or_create_chunk(chunk_id id) -> chunk {
             }
         }
         m_chunk_builds.erase(build_key);
+        if (blocked)
+            throw authoritative_chunk_pending{};
         if (!result)
             continue;
         return *result;
@@ -732,10 +840,38 @@ auto world::try_get_chunk(chunk_id id) const -> std::optional<chunk> {
 auto world::chunk_is_current(chunk_id id) const -> bool {
     std::scoped_lock lock(m_lock);
     const auto       it = m_chunks.find(id);
-    return it != m_chunks.end() && it->second.m_source_revision == capture_generation_input_locked(id).revision;
+    if (it == m_chunks.end())
+        return false;
+    if (m_replica) {
+        const auto required = required_revision_locked(id);
+        if (!required)
+            return true;
+        const auto received = m_received_revisions.find(id);
+        return received != m_received_revisions.end() && received->second >= required;
+    }
+    return it->second.m_source_revision == capture_generation_input_locked(id).revision;
 }
 
 auto world::sample_signed_distance(glm::dvec3 world_position, int detail_lod) const -> double {
+    if (m_replica) {
+        const auto address = locate(world_position, std::clamp(detail_lod, 0, 15)).id;
+        if (required_authoritative_revision(address)) {
+            if (!chunk_is_current(address))
+                throw authoritative_chunk_pending{};
+            const auto value = *try_get_chunk(address);
+            const auto point = (world_position - chunk_origin_in_meters(address)) / cell_size_in_meters(address.lod);
+            const int  x     = std::clamp(static_cast<int>(point.x), 0, static_cast<int>(k_chunk_size_in_cells) - 1);
+            const int  y     = std::clamp(static_cast<int>(point.y), 0, static_cast<int>(k_chunk_size_in_cells) - 1);
+            const int  z     = std::clamp(static_cast<int>(point.z), 0, static_cast<int>(k_chunk_size_in_cells) - 1);
+            const auto f     = point - glm::dvec3{x, y, z};
+            double     sum   = 0;
+            for (int dz = 0; dz < 2; ++dz)
+                for (int dy = 0; dy < 2; ++dy)
+                    for (int dx = 0; dx < 2; ++dx)
+                        sum += value.signed_distance_at(z + dz, y + dy, x + dx, address.lod) * (dx ? f.x : 1 - f.x) * (dy ? f.y : 1 - f.y) * (dz ? f.z : 1 - f.z);
+            return sum;
+        }
+    }
     std::vector<terrain_edit> edits;
     {
         std::scoped_lock lock(m_lock);
@@ -756,6 +892,8 @@ auto world::terraform_sphere(glm::dvec3          center,
                              double              radius,
                              terraform_operation operation,
                              uint8_t             material) -> terrain_edit_id {
+    if (m_replica)
+        throw std::logic_error("only the server executes terrain edits");
     if (!(radius > 0.0) || !std::isfinite(radius))
         throw std::invalid_argument("terraform sphere radius must be finite and positive");
 
@@ -767,7 +905,8 @@ auto world::terraform_sphere(glm::dvec3          center,
                             .material  = material};
     m_edits.emplace(edit.id, edit);
 
-    const chunk_id min_root  = locate(center - glm::dvec3(radius), 15).id;
+    const auto     minimum   = center - glm::dvec3{radius};
+    const chunk_id min_root  = locate(glm::dvec3{std::nextafter(minimum.x, -INFINITY), std::nextafter(minimum.y, -INFINITY), std::nextafter(minimum.z, -INFINITY)}, 15).id;
     const chunk_id max_root  = locate(center + glm::dvec3(radius), 15).id;
     const int64_t  root_span = int64_t{1} << 15;
     for (int64_t z = min_root.z; z <= max_root.z; z += root_span)
@@ -780,6 +919,8 @@ auto world::terraform_sphere(glm::dvec3          center,
 
 auto world::extract_sphere(glm::dvec3 center, double radius, uint32_t samples_per_axis)
     -> terrain_extraction_result {
+    if (m_replica)
+        throw std::logic_error("only the server calculates extraction");
     if (!(radius > 0.0) || !std::isfinite(radius))
         throw std::invalid_argument("terrain extraction radius must be finite and positive");
     if (samples_per_axis < 2 || samples_per_axis > 128)
@@ -832,6 +973,8 @@ auto world::extract_sphere(glm::dvec3 center, double radius, uint32_t samples_pe
 }
 
 auto world::remove_terrain_edit(terrain_edit_id id) -> bool {
+    if (m_replica)
+        throw std::logic_error("only the server removes edits");
     std::scoped_lock lock(m_lock);
     if (!m_edits.erase(id))
         return false;
@@ -849,18 +992,17 @@ auto sample_open_space(world& target_world, glm::dvec3 world_position, double ra
 
 auto interest_roots(glm::dvec3 position) -> std::vector<chunk_id> {
     constexpr int         margin         = k_poi_lod_split_chunks + 1;
-    constexpr int         ratio          = static_cast<int>(k_lod_reference_chunk_cells) / static_cast<int>(k_chunk_size_in_cells);
-    const double          reference_span = k_lod_reference_chunk_cells * cell_size_in_meters(15);
+    const double          reference_span = chunk_span_in_meters(15);
     const int64_t         x              = static_cast<int64_t>(std::floor(position.x / reference_span));
     const int64_t         y              = static_cast<int64_t>(std::floor(position.y / reference_span));
     const int64_t         z              = static_cast<int64_t>(std::floor(position.z / reference_span));
     std::vector<chunk_id> roots;
-    constexpr int         side = (2 * margin + 1) * ratio;
+    constexpr int         side = 2 * margin + 1;
     roots.reserve(side * side * side);
-    for (int dz = -margin * ratio; dz < (margin + 1) * ratio; ++dz)
-        for (int dy = -margin * ratio; dy < (margin + 1) * ratio; ++dy)
-            for (int dx = -margin * ratio; dx < (margin + 1) * ratio; ++dx)
-                roots.push_back({.lod = 15, .z = (z * ratio + dz) * (int64_t{1} << 15), .y = (y * ratio + dy) * (int64_t{1} << 15), .x = (x * ratio + dx) * (int64_t{1} << 15)});
+    for (int dz = -margin; dz <= margin; ++dz)
+        for (int dy = -margin; dy <= margin; ++dy)
+            for (int dx = -margin; dx <= margin; ++dx)
+                roots.push_back({.lod = 15, .z = (z + dz) * (int64_t{1} << 15), .y = (y + dy) * (int64_t{1} << 15), .x = (x + dx) * (int64_t{1} << 15)});
     return roots;
 }
 
@@ -924,6 +1066,7 @@ auto world_partition::update(world& target_world, thread_pool& workers) -> void 
 
     if (requests_changed) {
         perf_zone_cpu request_zone("terrain:request_union");
+        ++m_request_revision;
         m_requested.clear();
         for (const auto& [interest, view] : m_interests) {
             for (const auto& [id, distance] : view.m_requested) {
@@ -984,6 +1127,8 @@ auto world_partition::update(world& target_world, thread_pool& workers) -> void 
     // capacity instead of admitting a fixed number that under-fills wider machines.
     const size_t max_in_flight = std::max<size_t>(64, workers.worker_count() * 2);
     for (const auto& [id, distance] : m_generation_candidates) {
+        if (!target_world.can_generate_locally(id))
+            continue;
         if (!root_ready.at(id.get_root()))
             continue;
         uint64_t generation_ticket = 0;
@@ -1007,7 +1152,8 @@ auto world_partition::update(world& target_world, thread_pool& workers) -> void 
                     return;
                 in_flight->second.phase = generation_job_phase::running;
             }
-            static_cast<void>(target_world.get_or_create_chunk(id));
+            try { static_cast<void>(target_world.get_or_create_chunk(id)); }
+            catch (const authoritative_chunk_pending&) { /* A notice arrived during base generation. */ }
             std::scoped_lock lock(m_generation_lock);
             if (const auto it = m_generation_in_flight.find(id);
                 it != m_generation_in_flight.end() && it->second.ticket == generation_ticket)

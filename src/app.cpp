@@ -6,6 +6,7 @@
 #include "input/input_state.hpp"
 #include "input/ui_action_map.hpp"
 #include "log/log.hpp"
+#include "network/session.hpp"
 #include "perf/timeline.hpp"
 #include "perf/zone_marker.hpp"
 #include "ui/dom_interaction.hpp"
@@ -88,7 +89,7 @@ auto begin_perf_capture(perf_timeline& timeline) -> void {
 }
 
 // Lightweight client-local debug readout.
-auto build_debug_text(const client_state& client, float frame_time) -> std::u32string {
+auto build_debug_text(const client_state& client, const game_state& state, float frame_time) -> std::u32string {
     const glm::dvec3 position = client.camera.position;
     return to_u32string(fmt::format(
         "RetroDrive Debug (F3)\n"
@@ -97,6 +98,7 @@ auto build_debug_text(const client_state& client, float frame_time) -> std::u32s
         "Facing: yaw {:.1f}  pitch {:.1f}\n"
         "Spectator speed: {:.2f} m/s\n"
         "Terrain chunks: {} cells per axis\n"
+        "Server player: {}  Terrain revision: {}\n"
         "Profiling: {} (F6 start / F7 stop / F8 timeline)",
         frame_time > 0.0f ? 1.0f / frame_time : 0.0f,
         frame_time * 1000.0f,
@@ -107,6 +109,8 @@ auto build_debug_text(const client_state& client, float frame_time) -> std::u32s
         glm::degrees(client.camera_pitch),
         client.spectator_move_speed,
         terrain_system::k_chunk_size_in_cells,
+        client.player,
+        state.terrain_world().edit_revision(),
         active_perf_capture_id() ? "recording" : "off"));
 }
 
@@ -277,22 +281,42 @@ void application::run() {
     dom_interaction_state ui_interaction;
     perf_timeline         timeline;
 
-    app_mode                    mode_state = app_mode::main_menu;
-    std::optional<game_state>   state;
-    std::optional<client_state> client;
+    app_mode                             mode_state = app_mode::main_menu;
+    std::unique_ptr<net::client_session> session;
+    game_state*                          state{}; // presentation reads only the replica owned by this connection
+    std::optional<client_state>          client;
 
     const auto close_session = [&] {
         if (client) {
             client->terrain_renderer.close(engine, scene);
             if (state) {
                 release_client_terrain_interest(*client, *state);
-                state->disconnect_player(client->player);
             }
         }
         if (state)
             state->close();
     };
     defer close_session_on_exit([&] { close_session(); finish_perf_capture(); });
+
+    const auto enter_session = [&] {
+        while (!session->ready()) {
+            rendered_window::poll_events();
+            if (window.wz_should_close())
+                return;
+            session->pump(background_thread_pool);
+            if (!session->ready())
+                std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+        state = &session->state();
+        client.emplace();
+        initialize_client_state(*client, *state, session->player());
+        mode_state = app_mode::in_game;
+        log_info("connected as server player {}, {}-cell chunks", session->player(), terrain_system::k_chunk_size_in_cells);
+    };
+    if (options.multiplayer_join_target) {
+        session = net::client_session::connect(*options.multiplayer_join_target);
+        enter_session();
+    }
 
     set_perf_thread_name("main");
     log_info("profiling: F6 records, F7 stops and opens the native timeline, F8 toggles the timeline");
@@ -317,16 +341,10 @@ void application::run() {
             begin_perf_capture(timeline);
         if (ui_input.wz_key_pressed(GLFW_KEY_F7) && finish_perf_capture())
             timeline.show_latest();
-        timeline_consumed_input         |= timeline.wz_visible();
-        const VkExtent2D window_extent   = window.extent();
-        input_state      timeline_input  = ui_input;
-        int              window_width = 0, window_height = 0;
-        glfwGetWindowSize(window.native(), &window_width, &window_height);
-        if (window_width > 0 && window_height > 0)
-            timeline_input.set_mouse_position(ui_input.mouse_position() * glm::vec2{
-                                                                              static_cast<float>(window_extent.width) / window_width,
-                                                                              static_cast<float>(window_extent.height) / window_height});
-        const auto timeline_action = timeline.update(timeline_input, {window_extent.width, window_extent.height});
+        timeline_consumed_input          |= timeline.wz_visible();
+        const VkExtent2D window_extent    = window.extent();
+        // Input callbacks already convert cursor coordinates to framebuffer pixels.
+        const auto       timeline_action  = timeline.update(ui_input, {window_extent.width, window_extent.height});
         if (timeline_action == perf_timeline::action::start_capture)
             begin_perf_capture(timeline);
         if (timeline_action == perf_timeline::action::stop_capture && finish_perf_capture())
@@ -369,7 +387,7 @@ void application::run() {
             if (dom_node* p_debug_panel = ui_tree.get(debug_panel))
                 p_debug_panel->style.background_color = wz_debug_overlay_visible ? k_debug_panel_background : glm::vec4{0.0f};
             if (dom_node* p_debug_text = ui_tree.get(debug_text))
-                p_debug_text->text = wz_debug_overlay_visible ? build_debug_text(*client, frame_time) : U"";
+                p_debug_text->text = wz_debug_overlay_visible ? build_debug_text(*client, *state, frame_time) : U"";
         }
 
         if (!timeline.wz_visible()) {
@@ -386,21 +404,20 @@ void application::run() {
 
         if (mode_state == app_mode::main_menu) {
             if (pending_menu_action == menu_action::new_game) {
-                state.emplace(smoke_world_seed);
-                client.emplace();
-                initialize_client_state(*client, *state, state->register_player());
-                mode_state  = app_mode::in_game;
+                session = net::client_session::local(smoke_world_seed);
+                enter_session();
                 last_time   = smoke_clock::now();
                 accumulator = 0.0f;
             } else if (pending_menu_action == menu_action::load_game) {
                 log_info("Load Game is not implemented yet.");
             } else if (pending_menu_action == menu_action::multiplayer) {
-                log_info("Multiplayer is not implemented yet.");
+                log_info("Join with --multiplayer-join host:port.");
             }
             pending_menu_action = menu_action::none;
 
             render_menu_frame(engine, scene, active_tree, ui_renderer, p_timeline_canvas);
         } else {
+            session->pump(background_thread_pool);
             // Camera navigation is presentation-local (client_state), updated once per rendered
             // frame with real frame time. Updating it before terrain attention keeps streaming on
             // this frame's viewpoint instead of trailing fast movement by one rendered frame.
@@ -415,18 +432,22 @@ void application::run() {
             const glm::dvec3 view_direction   = glm::normalize(client->camera.target - client->camera.position);
             const glm::dvec3 terraform_center = client->camera.position + view_direction * terraform_reach;
             if (!timeline_consumed_input && ui_input.wz_mouse_button_pressed(GLFW_MOUSE_BUTTON_LEFT))
-                static_cast<void>(submit_client_command(*client, *state, extract_terrain_command{.center = terraform_center, .radius = terraform_radius}));
+                session->submit(extract_terrain_command{.center = terraform_center, .radius = terraform_radius});
             if (!timeline_consumed_input && ui_input.wz_mouse_button_pressed(GLFW_MOUSE_BUTTON_MIDDLE))
-                static_cast<void>(submit_client_command(*client, *state, terraform_command{.center = terraform_center, .radius = terraform_radius, .operation = terrain_system::terraform_operation::add_solid}));
+                session->submit(terraform_command{.center = terraform_center, .radius = terraform_radius, .operation = terrain_system::terraform_operation::add_solid});
 
             while (accumulator >= smoke_fixed_dt) {
                 client->object_registry.snapshot_previous_transforms();
-                gameplay_tick(*state, smoke_fixed_dt);
+                session->tick_local(smoke_fixed_dt);
                 client_fixed_tick(*client, *state);
                 accumulator -= smoke_fixed_dt;
             }
 
-            for (const auto& result : state->take_command_results(client->player)) {
+            session->pump(background_thread_pool);
+            for (const auto& receipt : session->take_receipts())
+                if (receipt.value.status != command_status::queued)
+                    log_info("terrain command {} rejected (status {})", receipt.sequence, static_cast<int>(receipt.value.status));
+            for (const auto& result : session->take_results()) {
                 if (result.extraction)
                     log_info("terrain extraction {} applied on tick {}: {:.2f} m^3", result.edit, result.tick, result.extraction->estimated_removed_volume_m3);
                 else

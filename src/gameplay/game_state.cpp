@@ -7,14 +7,14 @@ auto valid_command(const game_command& command) -> bool {
         if (!std::isfinite(value.center.x) || !std::isfinite(value.center.y) || !std::isfinite(value.center.z) || !std::isfinite(value.radius) || value.radius <= 0)
             return false;
         // Bound edits to a finite root neighborhood and the topology grid's integer domain.
-        const double coordinate_limit = (static_cast<double>(std::numeric_limits<int32_t>::max()) - 16.0) * terrain_system::k_junction_grid_cell_size;
+        const double coordinate_limit = (static_cast<double>(std::numeric_limits<int32_t>::max()) - 32.0) * terrain_system::k_junction_grid_cell_size;
         if (value.radius > terrain_system::chunk_span_in_meters(15) ||
             std::abs(value.center.x) + value.radius > coordinate_limit ||
             std::abs(value.center.y) + value.radius > coordinate_limit ||
             std::abs(value.center.z) + value.radius > coordinate_limit)
             return false;
         if constexpr (std::is_same_v<std::decay_t<decltype(value)>, extract_terrain_command>)
-            return value.samples_per_axis >= 1 && value.samples_per_axis <= 64;
+            return value.samples_per_axis >= 2 && value.samples_per_axis <= 64;
         else
             return value.operation == terrain_system::terraform_operation::add_solid || value.operation == terrain_system::terraform_operation::remove_solid;
     },
@@ -23,6 +23,8 @@ auto valid_command(const game_command& command) -> bool {
 }
 
 auto game_state::register_player(peer_build peer) -> player_id {
+    if (m_replica)
+        throw std::logic_error("replica cannot designate player identities");
     const auto compatibility = check_peer_build(peer);
     if (compatibility == peer_compatibility::chunk_size_mismatch)
         throw std::invalid_argument("peer chunk size does not match");
@@ -46,6 +48,8 @@ auto game_state::disconnect_player(player_id player) -> void {
 }
 auto game_state::submit_command(player_id player, command_request request) -> command_receipt {
     std::scoped_lock lock(m_command_mutex);
+    if (m_replica)
+        throw std::logic_error("replica cannot execute a gameplay command");
     if (m_closed)
         return {.status = command_status::session_closed};
     const auto found = m_players.find(player);
@@ -55,7 +59,7 @@ auto game_state::submit_command(player_id player, command_request request) -> co
         return {.status = command_status::invalid_sequence};
     if (!valid_command(request.payload))
         return {.status = command_status::invalid_payload};
-    if (m_pending_commands.size() >= 4096)
+    if (m_pending_commands.size() >= 4096 || m_regions.size() + m_pending_commands.size() >= 65536)
         return {.status = command_status::queue_full};
     if (!m_next_command)
         throw std::overflow_error("server command identities exhausted");
@@ -107,7 +111,9 @@ auto game_state::apply_tick_commands() -> bool {
                 result.edit = m_terrain_world.terraform_sphere(value.center, value.radius, value.operation, value.material);
         },
                    command.request.payload);
+        const auto       region = std::visit([&](const auto& value) { return terrain_system::authoritative_region{.revision = m_terrain_world.edit_revision(), .tick = tick, .minimum = value.center - glm::dvec3{value.radius}, .maximum = value.center + glm::dvec3{value.radius}}; }, command.request.payload);
         std::scoped_lock lock(m_command_mutex);
+        m_regions.push_back(region);
         if (m_players.contains(command.player))
             m_results.push_back(std::move(result));
     }
@@ -127,6 +133,8 @@ auto game_state::close() noexcept -> void {
 auto gameplay_tick(game_state& state, float fixed_dt) -> void {
     perf_execution_scope execution(perf_execution_kind::tick);
     perf_zone_cpu        zone("gameplay_tick");
+    if (state.is_replica())
+        throw std::logic_error("a client replica is not a simulation authority");
     if (!state.apply_tick_commands())
         return;
     if (state.m_physics)
@@ -135,4 +143,11 @@ auto gameplay_tick(game_state& state, float fixed_dt) -> void {
 auto update_terrain_loading(game_state& state, thread_pool& workers) -> void {
     perf_zone_cpu zone("terrain_loading");
     state.terrain_loading.update(state.m_terrain_world, workers);
+}
+
+auto game_state::regions_since(size_t index) const -> std::vector<terrain_system::authoritative_region> {
+    std::scoped_lock lock(m_command_mutex);
+    if (index > m_regions.size())
+        throw std::out_of_range("terrain region cursor");
+    return {m_regions.begin() + static_cast<ptrdiff_t>(index), m_regions.end()};
 }

@@ -157,12 +157,6 @@ auto render_tick(const game_state& state,
     engine.render_submit(submit);
 }
 
-auto submit_client_command(client_state& client, game_state& server, game_command command) -> command_receipt {
-    const auto result = server.submit_command(client.player, {.sequence = client.next_request_sequence, .payload = std::move(command)});
-    if (result.status == command_status::queued)
-        ++client.next_request_sequence;
-    return result;
-}
 auto client_fixed_tick(client_state& client, const game_state& state) -> void {
     if (const auto* physics = state.physics())
         client.object_registry.sync_physics_transforms(*physics);

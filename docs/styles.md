@@ -1,5 +1,9 @@
 # Styles
 
+These are preferred conventions for project-owned code, not a claim that every existing file
+conforms. Existing code mixes some naming styles, especially newer networking/session APIs and
+third-party interface overrides. This documentation audit does not rename those APIs or reformat
+the source tree. See [the audit](audit.md) for the implementation/design distinctions.
 
 ## Symbols
 snake case for member variable, member methods, local variables  
@@ -25,16 +29,22 @@ auto method(int a) -> int;
 
 for methods that returns and variables that represents a bool, add prefix wz (for whether)  
 ```
-auto wz_empty() const -> bool; // return if it is empty  
-void wz_empty();               // make it empty  
+auto wz_empty() const -> bool; // report whether it is empty
+auto clear() -> void;         // mutate it; no predicate prefix
 ```
 
-## Implementations in header
-For current stage put implementation in headers.  
-Except when second hand packaging libraries, included library symbols should stay in cpp files so usage does not get full library include.
+## Implementation placement
+The current codebase puts substantive terrain generation, meshing, networking, task scheduling,
+diagnostics, and application implementations in `.cpp` files. Headers contain declarations,
+templates, and inline wrappers/helpers. Some large wrappers, including physics and rendering,
+remain implemented in headers; this guide does not imply they have been moved.
 
-## POD struct initialization
-Use designated initializer syntax on POD structs, mostly vulkan create info.
+Prefer keeping heavyweight third-party implementation details behind `.cpp` boundaries where
+practical. The current PCH still includes Jolt and platform headers, plus Vulkan/GLFW in client
+builds. Reducing that exposure is a separate design change, not something performed by this audit.
+
+## Aggregate struct initialization
+Use designated initializer syntax on aggregate structs, especially Vulkan create info structures.
 
 
 ## Avoid method used only once

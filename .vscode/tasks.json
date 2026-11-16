@@ -6,10 +6,15 @@
             "type": "shell",
             "command": "cmake",
             "args": [
-                "-S", ".",
-                "-B", "build",
-                "-G", "Ninja",
+                "-S",
+                ".",
+                "-B",
+                "build/cmake",
+                "-G",
+                "Ninja",
                 "-DCMAKE_BUILD_TYPE=RelWithDebInfo",
+                "-DRETRODRIVE_BUILD_CLIENT=ON",
+                "-DRETRODRIVE_BUILD_SERVER=ON",
                 "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
                 "-DCMAKE_C_COMPILER=clang",
                 "-DCMAKE_CXX_COMPILER=clang++"
@@ -24,7 +29,7 @@
             "command": "cmake",
             "args": [
                 "--build",
-                "build",
+                "build/cmake",
                 "--target",
                 "client"
             ],
@@ -35,12 +40,17 @@
                 "kind": "build",
                 "isDefault": true
             },
-            "dependsOn":["configure-client"],
+            "dependsOn": [
+                "configure-client"
+            ],
             "problemMatcher": [
                 "$msCompile",
                 {
                     "owner": "clang",
-                    "fileLocation": ["autoDetect", "${workspaceFolder}"],
+                    "fileLocation": [
+                        "autoDetect",
+                        "${workspaceFolder}"
+                    ],
                     "pattern": {
                         "regexp": "^(.*?):(\\d+):(\\d+):\\s+(error|warning|note):\\s+(.*)$",
                         "file": 1,
@@ -50,6 +60,28 @@
                         "message": 5
                     }
                 }
+            ]
+        },
+        {
+            "label": "build-multiplayer",
+            "type": "process",
+            "command": "cmake",
+            "args": [
+                "--build",
+                "${workspaceFolder}/build/cmake",
+                "--target",
+                "client",
+                "server"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "dependsOn": [
+                "configure-client"
+            ],
+            "problemMatcher": [
+                "$msCompile",
+                "$gcc"
             ]
         }
     ]

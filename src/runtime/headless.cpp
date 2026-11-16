@@ -1,12 +1,77 @@
 #include "runtime/headless.hpp"
+#include "core/thread_pool.hpp"
 #include "gameplay/game_state.hpp"
 #include "log/log.hpp"
 #include "log/log_sink.hpp"
+#include "network/session.hpp"
 #include "perf/capture.hpp"
 #include "runtime/build_compatibility.hpp"
+#include "utils/defer.hpp"
+#include <charconv>
+#include <csignal>
 #include <fmt/format.h>
 
 static_assert(terrain_system::k_chunk_size_in_cells == build_identity::chunk_cells);
+
+namespace {
+volatile std::sig_atomic_t stop_requested{};
+void                       request_stop(int) { stop_requested = 1; }
+auto                       run_network_loop(const launch_options& options, bool host) -> int {
+    stop_requested                                    = 0;
+    const auto                           previous_int = std::signal(SIGINT, request_stop), previous_term = std::signal(SIGTERM, request_stop);
+    defer                                restore_signals([&] {
+        std::signal(SIGINT, previous_int);
+        std::signal(SIGTERM, previous_term);
+    });
+    thread_pool                          workers;
+    std::unique_ptr<net::server_session> server;
+    std::unique_ptr<net::client_session> client;
+    if (host) {
+        server = net::server_session::load_terrain(*options.headless_server_save_path, 0xC0FFEE1234ULL);
+        unsigned    port{};
+        const auto& text = *options.headless_server_port;
+        std::from_chars(text.data(), text.data() + text.size(), port);
+        server->listen(static_cast<uint16_t>(port));
+        server->save_terrain(*options.headless_server_save_path);
+        fmt::print("Server listening on IPv4 TCP port {}, build {}. Ctrl+C stops and saves terrain.\n", server->port(), build_identity::id);
+        std::fflush(stdout);
+    } else
+        client = net::client_session::connect(*options.multiplayer_join_target);
+    auto     previous = std::chrono::steady_clock::now(), last_save = previous;
+    double   accumulated    = 0;
+    uint64_t saved_revision = server ? server->state().terrain_world().edit_revision() : 0;
+    bool     announced      = false;
+    while (!stop_requested) {
+        const auto now  = std::chrono::steady_clock::now();
+        accumulated    += std::min(std::chrono::duration<double>(now - previous).count(), 0.25);
+        previous        = now;
+        if (server) {
+            server->pump(workers);
+            while (accumulated >= 1.0 / 60) {
+                server->tick(1.0f / 60);
+                accumulated -= 1.0 / 60;
+            }
+            const auto revision = server->state().terrain_world().edit_revision();
+            if (revision != saved_revision && now - last_save >= std::chrono::seconds{1}) {
+                server->save_terrain(*options.headless_server_save_path);
+                saved_revision = revision;
+                last_save      = now;
+            }
+        } else {
+            client->pump(workers);
+            if (client->ready() && !announced) {
+                fmt::print("Connected as server player {} (headless observer). Ctrl+C stops.\n", client->player());
+                std::fflush(stdout);
+                announced = true;
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    if (server)
+        server->save_terrain(*options.headless_server_save_path);
+    return 0;
+}
+}
 
 auto run_shared_launch(launch_configuration& configuration) -> std::optional<int> {
     if (configuration.mode == launch_mode::build_id) {
@@ -40,11 +105,13 @@ auto run_shared_launch(launch_configuration& configuration) -> std::optional<int
         notice(fmt::format("{} is not implemented yet ({}) - exiting.", configuration.mode == launch_mode::load_game ? "--load-game" : "--create-saved-game", configuration.mode == launch_mode::load_game ? options.load_game_path->string() : options.create_saved_game_path->string()));
         return 0;
     case launch_mode::multiplayer_join:
-        notice(fmt::format("--multiplayer-join is not implemented yet ({}) - exiting.", *options.multiplayer_join_target));
-        return 0;
+#if RETRODRIVE_CLIENT
+        return std::nullopt;
+#else
+        return run_network_loop(options, false);
+#endif
     case launch_mode::headless_server:
-        notice(fmt::format("--headless-server is not implemented yet (port {}, save {}) - exiting.", *options.headless_server_port, options.headless_server_save_path->string()));
-        return 0;
+        return run_network_loop(options, true);
     case launch_mode::build_id:
     case launch_mode::help:
         break;

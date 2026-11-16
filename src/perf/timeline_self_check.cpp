@@ -1,6 +1,7 @@
 #include "input/input_state.hpp"
 #include "log/log.hpp"
 #include "perf/timeline.hpp"
+#include "test_paths.hpp"
 #include "ui/dom_interaction.hpp"
 #include "ui/dom_render.hpp"
 
@@ -156,7 +157,7 @@ auto run_perf_timeline_self_check() -> void {
     };
     raster(backgrounds, false);
     raster(glyphs, true);
-    std::ofstream preview("perf_timeline_preview.ppm", std::ios::binary | std::ios::trunc);
+    std::ofstream preview(test_output_path("perf_timeline_preview.ppm"), std::ios::binary | std::ios::trunc);
     preview << "P6\n1280 720\n255\n";
     preview.write(reinterpret_cast<const char*>(pixels.data()), static_cast<std::streamsize>(pixels.size() * 3));
     preview.close();

@@ -10,11 +10,12 @@ struct camera_policy {
     camera_mode mode{camera_mode::spectator};
 };
 
-// Server-owned simulation. The combined executable calls it directly through the same command
-// ingress that a future authenticated remote connection will use. Clients receive read-only data.
+// Server simulation, or a terrain replica with command execution and player allocation disabled.
+// Presentation reads the replica; only the connection may import authoritative region/chunk data.
 struct game_state {
-    explicit game_state(uint64_t seed = 0)
-        : m_terrain_world(seed) { terrain_loading.attach_jobs(m_session_jobs); }
+    explicit game_state(uint64_t seed = 0, bool replica = false)
+        : m_terrain_world(seed, replica)
+        , m_replica(replica) { terrain_loading.attach_jobs(m_session_jobs); }
     ~game_state() { close(); }
     auto attach_client_jobs(task_group& jobs) -> void { jobs.attach_to(m_session_jobs); }
 
@@ -25,6 +26,16 @@ struct game_state {
     [[nodiscard]] auto tick_number() const -> uint64_t;
     [[nodiscard]] auto terrain_world() const noexcept -> const terrain_system::world& { return m_terrain_world; }
     auto               close() noexcept -> void;
+
+    [[nodiscard]] auto is_replica() const noexcept -> bool { return m_replica; }
+    auto               apply_server_region(const terrain_system::authoritative_region& value) -> void { m_terrain_world.apply_authoritative_region(value); }
+    auto               apply_server_chunk(const terrain_system::authoritative_chunk& value) -> bool { return m_terrain_world.apply_authoritative_chunk(value); }
+    auto               regions_since(size_t index) const -> std::vector<terrain_system::authoritative_region>;
+    auto               calculate_chunk(terrain_system::chunk_id id) -> terrain_system::chunk {
+        if (m_replica)
+            throw std::logic_error("replica cannot calculate edited terrain");
+        return m_terrain_world.get_or_create_chunk(id);
+    }
 
     auto request_physics() -> physics_world& {
         if (!m_physics) {
@@ -37,12 +48,14 @@ struct game_state {
     [[nodiscard]] auto has_physics() const noexcept -> bool { return bool(m_physics); }
 
 private:
-    friend auto                    gameplay_tick(game_state&, float) -> void;
-    friend auto                    update_terrain_loading(game_state&, thread_pool&) -> void;
-    auto                           apply_tick_commands() -> bool;
-    terrain_system::world          m_terrain_world;
-    task_group                     m_session_jobs;
-    std::unique_ptr<physics_world> m_physics;
+    friend auto                                       gameplay_tick(game_state&, float) -> void;
+    friend auto                                       update_terrain_loading(game_state&, thread_pool&) -> void;
+    auto                                              apply_tick_commands() -> bool;
+    terrain_system::world                             m_terrain_world;
+    task_group                                        m_session_jobs;
+    std::unique_ptr<physics_world>                    m_physics;
+    bool                                              m_replica{};
+    std::vector<terrain_system::authoritative_region> m_regions;
     struct pending_command {
         server_command_id id;
         player_id         player;

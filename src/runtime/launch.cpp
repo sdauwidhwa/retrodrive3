@@ -4,6 +4,12 @@
 #include <charconv>
 
 namespace {
+auto validate_port(std::string_view text) -> void {
+    unsigned   value{};
+    const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (result.ec != std::errc{} || result.ptr != text.data() + text.size() || !value || value > 65535)
+        throw engine_exception(engine_error_code::application_option_value_invalid, "expected TCP port 1..65535");
+}
 auto resolve_launch_mode(const launch_options& options) -> launch_mode {
     int         count  = 0;
     launch_mode result = launch_mode::menu;
@@ -48,9 +54,14 @@ auto parse_launch_arguments(int argc, const char* const* argv) -> launch_configu
         option_spec{"--load-game",         true,  false, [](launch_configuration& app, std::string_view v,     std::string_view) { app.options.load_game_path = v; }        },
         option_spec{"--create-saved-game", true,  false, [](launch_configuration& app, std::string_view v,     std::string_view) { app.options.create_saved_game_path = v; }},
         option_spec{"--multiplayer-join",  true,  false, [](launch_configuration& app, std::string_view v,     std::string_view) {
+                        const auto separator = v.rfind(':');
+                        if (separator == std::string_view::npos || !separator)
+                            throw engine_exception(engine_error_code::application_option_value_invalid, "--multiplayer-join: expected host:port (IPv4 or DNS)");
+                        validate_port(v.substr(separator + 1));
                         app.options.multiplayer_join_target = std::string(v);
                     }                                             },
         option_spec{"--headless-server",   true,  true,  [](launch_configuration& app, std::string_view v,     std::string_view v2) {
+                        validate_port(v);
                         app.options.headless_server_port      = std::string(v);
                         app.options.headless_server_save_path = v2;
                     }                                             },
@@ -112,12 +123,12 @@ auto launch_help() noexcept -> std::string_view {
   --path-saved-game <path>                 Root for save slots
   --load-game <path>                       Load a save (not implemented)
   --create-saved-game <path>               Create a save (not implemented)
-  --multiplayer-join <ip:port>             Join a server (not implemented)
-  --headless-server <port> <save_path>     Host a server (not implemented)
+  --multiplayer-join <host:port>           Join over IPv4 TCP (headless: observer)
+  --headless-server <port> <save_path>     Host, autosave terrain; Ctrl+C stops
   --headless-simulate <ticks>              Run finite simulation without graphics
 With no mode, open the menu (requires client presentation support).
 Modes are mutually exclusive. Values support --option=value; the second
---headless-server value is a separate argument. Build settings such as chunk
-size belong to CMake, not this argument list.
+--headless-server value is a separate argument. Terrain chunks are fixed at
+32 cells per axis as part of the world format; there is no chunk-size option.
 )";
 }

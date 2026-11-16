@@ -1,5 +1,27 @@
 #include "platform_specific.hpp"
 #include "exception.hpp"
+#include <chrono>
+#include <fmt/format.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
+
+namespace {
+const auto process_started = std::chrono::system_clock::now();
+}
+
+auto process_run_id() -> const std::string& {
+    static const std::string id = [] {
+#ifdef _WIN32
+        const auto pid = GetCurrentProcessId();
+#else
+        const auto pid = getpid();
+#endif
+        const auto started_us = std::chrono::duration_cast<std::chrono::microseconds>(process_started.time_since_epoch()).count();
+        return fmt::format("{}_{}", pid, started_us);
+    }();
+    return id;
+}
 
 auto executable_directory() -> std::filesystem::path {
 #ifdef _WIN32

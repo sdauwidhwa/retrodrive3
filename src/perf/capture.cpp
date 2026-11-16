@@ -1,5 +1,6 @@
 #include "perf/capture.hpp"
 #include "core/thread_index.hpp"
+#include "utils/platform_specific.hpp"
 
 #include <atomic>
 #include <map>
@@ -456,7 +457,7 @@ auto start_perf_capture(perf_capture_options options) noexcept -> bool {
         auto session        = std::make_unique<capture_session>();
         session->id         = state.next_id++;
         const auto epoch_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-        session->base_path  = state.directory / fmt::format("perf_capture_{}_{}", epoch_ms, session->id);
+        session->base_path  = state.directory / fmt::format("perf_capture_{}_{}_{}", process_run_id(), epoch_ms, session->id);
         std::erase_if(state.registry, [](const auto& entry) { return entry.expired(); });
         for (const auto& entry : state.registry)
             if (auto buffer = entry.lock())

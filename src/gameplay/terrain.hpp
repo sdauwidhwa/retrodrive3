@@ -24,11 +24,8 @@ class thread_pool;
 
 namespace terrain_system {
 
-#ifndef RETRODRIVE_TERRAIN_CHUNK_CELLS
-#define RETRODRIVE_TERRAIN_CHUNK_CELLS 32
-#endif
-constexpr size_t k_chunk_size_in_cells = RETRODRIVE_TERRAIN_CHUNK_CELLS;
-static_assert(k_chunk_size_in_cells == 16 || k_chunk_size_in_cells == 32);
+// Part of the world format: generation detail, chunk addresses, and peer compatibility use this.
+constexpr size_t        k_chunk_size_in_cells    = 32;
 constexpr size_t        k_chunk_size_in_vertices = k_chunk_size_in_cells + 1;
 constexpr double        k_cell_size_in_meters    = 0.25;
 inline constexpr double k_lod0_chunk_size_in_meters =
@@ -251,10 +248,35 @@ struct chunk {
                                           std::span<const terrain_edit> edits,
                                           uint64_t                      source_revision) -> chunk;
 
+// Result metadata only: replicas use these boxes to request data, never to execute a brush/CSG.
+struct authoritative_region {
+    uint64_t   revision{};
+    uint64_t   tick{};
+    glm::dvec3 minimum{0};
+    glm::dvec3 maximum{0};
+};
+struct authoritative_chunk {
+    chunk_id id;
+    uint64_t revision{};
+    chunk    value;
+};
+class authoritative_chunk_pending : public std::exception {
+public:
+    auto what() const noexcept -> const char* override { return "authoritative terrain snapshot pending"; }
+};
+
 class world {
 public:
-    explicit world(uint64_t seed = 0) noexcept
-        : m_seed(seed) {}
+    explicit world(uint64_t seed = 0, bool replica = false) noexcept
+        : m_seed(seed)
+        , m_replica(replica) {}
+    [[nodiscard]] auto seed() const noexcept -> uint64_t { return m_seed; }
+    [[nodiscard]] auto edits_snapshot() const -> std::vector<terrain_edit>;
+    [[nodiscard]] auto can_generate_locally(chunk_id id) const -> bool;
+    [[nodiscard]] auto required_authoritative_revision(chunk_id id) const -> uint64_t;
+    [[nodiscard]] auto missing_authoritative_chunks(const chunk_distance_map& requested) const -> std::vector<std::pair<chunk_id, double>>;
+    auto               apply_authoritative_region(const authoritative_region& value) -> void;
+    auto               apply_authoritative_chunk(const authoritative_chunk& value) -> bool;
 
     // The expensive build occurs outside m_lock. The returned chunk is a cheap immutable snapshot
     // (its surface payload is shared), so render workers never retain pointers into a live map.
@@ -303,6 +325,7 @@ private:
     };
 
     [[nodiscard]] auto capture_generation_input_locked(chunk_id id) const -> generation_input;
+    [[nodiscard]] auto required_revision_locked(chunk_id id) const -> uint64_t;
 
     uint64_t                                                                                  m_seed;
     mutable std::mutex                                                                        m_lock;
@@ -314,6 +337,10 @@ private:
     uint64_t                                                                                  m_next_chunk_version{1};
     std::atomic<uint64_t>                                                                     m_data_revision{0};
     std::atomic<uint64_t>                                                                     m_edit_revision{0};
+    bool                                                                                      m_replica{};
+    std::vector<authoritative_region>                                                         m_regions;
+    std::unordered_map<chunk_id, std::vector<size_t>, chunk_id::hasher>                       m_regions_by_root;
+    std::unordered_map<chunk_id, uint64_t, chunk_id::hasher>                                  m_received_revisions;
 };
 
 [[nodiscard]] inline auto chunk_aabb_overlaps(chunk_id a, chunk_id b) noexcept -> bool {
@@ -343,16 +370,14 @@ private:
                      std::abs(point.z - clamped.z)});
 }
 
-using poi_id                                             = uint64_t;
-using interest_id                                        = uint64_t; // zero is unregistered; ids are never reused
-inline constexpr int         k_poi_lod_split_chunks      = 1;
-// Keep detail transition distances fixed in metres when testing smaller storage chunks.
-inline constexpr double      k_lod_reference_chunk_cells = 32.0;
+using poi_id                                        = uint64_t;
+using interest_id                                   = uint64_t; // zero is unregistered; ids are never reused
+inline constexpr int         k_poi_lod_split_chunks = 1;
 [[nodiscard]] constexpr auto lod_split_distance_in_meters(int lod) noexcept -> double {
-    return k_poi_lod_split_chunks * k_lod_reference_chunk_cells * cell_size_in_meters(lod);
+    return k_poi_lod_split_chunks * chunk_span_in_meters(lod);
 }
 
-// Same world-space root box for both chunk sizes, including POIs on negative boundaries.
+// Root neighborhood around the POI, including POIs on negative boundaries.
 [[nodiscard]] auto interest_roots(glm::dvec3 position) -> std::vector<chunk_id>;
 
 inline auto select_octree_lod(chunk_id                                                node,
@@ -430,6 +455,7 @@ public:
     // The union is generation demand, not a visual cover: different consumers may request
     // overlapping LODs. Every chunk id is admitted once, at its nearest requested distance.
     [[nodiscard]] auto requested_chunks() const noexcept -> const chunk_distance_map& { return m_requested; }
+    [[nodiscard]] auto request_revision() const noexcept -> uint64_t { return m_request_revision; }
 
     // Called once per application iteration, after fixed ticks. Only changed interests rebuild
     // their selections. Completions and edits wake admission independently of camera movement.
@@ -454,6 +480,7 @@ private:
     interest_id                                    m_next_interest_id{1};
     bool                                           m_requests_dirty{true};
     chunk_distance_map                             m_requested;
+    uint64_t                                       m_request_revision{};
     std::vector<std::pair<chunk_id, double>>       m_ordered_requests;
     std::vector<std::pair<chunk_id, double>>       m_generation_candidates;
     std::vector<chunk_id>                          m_ordered_roots;

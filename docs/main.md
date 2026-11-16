@@ -10,11 +10,18 @@ Game targeting Linux and Windows, built natively on each system.
 - web assembly engine (not planned)
 - web assembly peripheral for player building wasm artifact (not planned)
 
+This file describes the current implementation, with future work labeled explicitly.
+[Documentation audit](audit.md) records discrepancies, source evidence, and intended designs that
+remain unimplemented. [Styles](styles.md) contains coding preferences; it does not claim uniform
+conformance. [Narratives](narratives.md) is fictional worldbuilding, not a list of shipped gameplay
+systems. `prompt.txt` preserves earlier design discussion rather than current implementation status.
+
 ## Executable source tags
 
 Gameplay and presentation compile directly into the combined `client` executable. Project code is
-not split into libraries. `cmake/source_tags.cmake` assigns `shared`, `client`, `server`, `test`, and
-`entry` tags; each executable selects its source files from that catalog. Both production targets
+not split into libraries. `cmake/source_tags.cmake` supports `shared`, `client`, `server`, `test`, and
+`entry` tags. All server implementation sources currently use `shared`; there are no server-only
+source files. Each executable selects its sources from that catalog. Both production targets
 compile the same `src/main.cpp`; the headless source set is a subset of the combined executable. An untagged translation
 unit is a configure error. The build switches are CMake options, not executable arguments:
 
@@ -28,34 +35,61 @@ Headless sources/PCH contain no Vulkan/GLFW includes; a configuration with the c
 not fetch graphics dependencies or find Vulkan/DXC.
 
 ```powershell
-cmake -S . -B build
-cmake --build build --target client server retrodrive_tests retrodrive_client_tests -j 4
-ctest --test-dir build --output-on-failure
+cmake -S . -B build/cmake -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DRETRODRIVE_BUILD_CLIENT=ON -DRETRODRIVE_BUILD_SERVER=ON -DRETRODRIVE_BUILD_TESTS=ON
+cmake --build build/cmake --target client server retrodrive_tests retrodrive_client_tests -j 4
+ctest --test-dir build/cmake --output-on-failure
 ```
 
-When Python is available, CTest also runs the actual client/headless executables through matching
-launch cases (`tests/launch_parity.py`), including errors and path flags, without opening a window.
+The standard workflow uses two directories: `build/cmake` contains CMake state and intermediates;
+`build/artifacts` contains all executables, runtime DLLs, debug symbols, and copied shader sources.
+VS Code launches and CTest use `build/artifacts` as their working directory. Asset, shader, log, and
+save locations are passed explicitly by the relevant launch configurations. The program itself
+does not change cwd: manual launches must select it, and relative arguments/defaults resolve against
+the caller's cwd. Artifacts always go to the source workspace's `build/artifacts`, even when a
+different CMake binary directory is selected. Multiple configurations/build trees share those
+filenames; they do not provide separate runnable installations.
+
+Test diagnostics live under `build/artifacts/test-output`. For test modes such as `--terrain` or
+`--profiler`, put the mode first, followed by `--output-directory <path>` and any common `--path-*`
+arguments. Production executables and shared utility modes such as `--build-id` do not accept the
+test output option.
+
+With client, server, and tests enabled and Python found, CTest adds two process checks:
+`tests/launch_parity.py` exercises matching arguments/errors without opening a window;
+`tests/network_process_smoke.py` checks each actual host executable with one network peer at a time.
+Python is optional for these checks and is not used by production connection retries or VS Code
+launch synchronization. VS Code's configured toolchain is Clang plus Ninja; CMake requires C++23,
+CMake 3.24 or newer, and the client build requires Vulkan 1.4 development files and DXC.
+The CMake options are cached; the normal configure command above explicitly restores all three
+target groups after a headless-only configuration.
 
 For a dedicated build without graphics dependencies:
 
 ```powershell
-cmake -S . -B build-server -DRETRODRIVE_BUILD_CLIENT=OFF -DRETRODRIVE_BUILD_TESTS=OFF
-cmake --build build-server --target server -j 4
+cmake -S . -B build/cmake -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DRETRODRIVE_BUILD_CLIENT=OFF -DRETRODRIVE_BUILD_SERVER=ON -DRETRODRIVE_BUILD_TESTS=OFF
+cmake --build build/cmake --target server -j 4
 ```
 
 `client --build-id` and `server --build-id` print the same compatibility ID for the same source/configuration.
-The SHA-256 content ID normalizes source line endings and includes the common chunk layout; it is
-independent of executable bytes, OS, client/headless target, and test selection. Matching Windows and
-Linux builds can therefore identify the same release. Server player registration rejects a mismatched
+The SHA-256 content ID normalizes line endings and hashes the common chunk layout, matching
+`.cpp`/`.hpp`/`.inc`/`.hlsl` files under `src`, CMake scripts/templates, and `CMakeLists.txt`. This
+includes test-only files located under `src`, but not documentation or files under `tests`.
+It is independent of executable bytes, OS, selected targets, build type, and compiler flags. It
+does not hash the actual compiler, SDK, or fetched dependency contents. Windows/Linux checkouts
+can therefore have the same project fingerprint; that alone does not verify bitwise identical
+floating-point generation across toolchains. Server player registration rejects a mismatched
 build ID or chunk size before allocating an identity. Every peer must use the same chunk size; it is
-one CMake setting for all targets, not a per-client rendering option. Network transport remains future work.
+fixed at 32 cells in the world format, not a build or per-client rendering option. The TCP handshake enforces these checks before assigning a player ID.
 
 Both executables support `--headless-simulate <ticks>` for a finite simulation smoke run without a
-window/device. This does not listen on a network socket. For example:
+window/device. This does not listen on a network socket, request terrain, or enable physics: with
+no commands it advances an otherwise empty game state. Game executable examples below use
+`build/artifacts` as the shell working directory. Run CMake and PowerShell test scripts from the
+repository root:
 
 ```powershell
-.\build\client.exe --headless-simulate 60
-.\build\server.exe --headless-simulate 60
+.\client.exe --headless-simulate 60
+.\server.exe --headless-simulate 60
 ```
 
 ## Process arguments
@@ -64,32 +98,45 @@ The combined and headless binaries use one parser (`runtime/launch.cpp`) and the
 mode dispatcher (`runtime/headless.cpp`). Every option below has identical syntax, validation,
 ordering rules, and meaning in both binaries. Only opening presentation requires a client-enabled
 build; `server` with no mode explains that requirement rather than attempting graphics startup.
-`--help` lists the common interface. Host/join and save/load remain explicit placeholders until
-their shared implementations are added; accepting those arguments does not start a network listener.
+`--help` lists the common interface. Both executables can host the same IPv4 TCP server.
+Joining opens presentation in the combined build; the headless build joins as a console observer.
+Standalone `--load-game`/`--create-saved-game` remain placeholders.
 
 For example, either executable accepts the same host invocation:
 
 ```powershell
-.\build\client.exe --headless-server 7777 .\saved_game\default --path-logs .\logs\host
-.\build\server.exe --headless-server 7777 .\saved_game\default --path-logs .\logs\host
+.\client.exe --headless-server 7777 ..\..\saved_game\default --path-logs ..\..\logs\host
+.\server.exe --headless-server 7777 ..\..\saved_game\default --path-logs ..\..\logs\host
 ```
 
 The runnable simulation smoke mode also accepts global paths before or after its mode argument:
 
 ```powershell
-.\build\server.exe --path-logs .\logs\server --headless-simulate 60
-.\build\client.exe --headless-simulate=60 --path-logs .\logs\client
+.\server.exe --path-logs ..\..\logs\server --headless-simulate 60
+.\client.exe --headless-simulate=60 --path-logs ..\..\logs\client
 ```
 
-All arguments are validated before dispatch. Build-ID/help queries do not initialize logging or
+Argument syntax, values, and mode conflicts are checked before dispatch; resources and connections
+are resolved later. Build-ID/help queries do not initialize logging or
 create directories; adding an unknown flag to either query is still an error. Launch modes, including
 queries and finite simulation, are mutually exclusive. Values support both `--name value` and
 `--name=value`; `--headless-server=7777 save_path` supplies its second value as a separate argument.
 A separate option is not consumed as a missing value. To use a value beginning with `--`, use the
 explicit equals form (or a relative path such as `./--folder`).
 
-Each `--path-*` option may be supplied more than once; candidates are searched in the order
-provided where that subsystem supports searching.
+Each `--path-*` option may be repeated, with these current consumers:
+
+| Option | Current behavior |
+| --- | --- |
+| `--path-assets` | The client searches the supplied directories for its required font atlas. Without an override, startup picks the first existing `assets` directory at cwd or up to two parents. |
+| `--path-shaders` | The client searches supplied directories for `simple_object.vert.hlsl`, then uses that source directory for its pipelines. Without an override, startup chooses from cwd/ancestor source and `shaders` directories. |
+| `--path-logs` | Only the first supplied path is used for logs and production profiler reports. The default is `cwd/logs`. |
+| `--path-config` | Parsed and retained; there is no active configuration-file loader or default config directory yet. |
+| `--path-saved-game` | Parsed as a save-slot root and defaults to `cwd/saved_game`; the menu has no save-slot implementation. Host checkpoints use the separate explicit `--headless-server` path. |
+
+`--path-shaders` is active: the renderer reads HLSL sources and compiles them with DXC at startup.
+CMake copies those sources to `build/artifacts/shaders`; VS Code passes that directory explicitly.
+Headless modes accept the common resource flags but do not create a renderer or load those assets.
 
 ### Global
 
@@ -103,8 +150,8 @@ provided where that subsystem supports searching.
 --path-saved-game <path>
 ```
 
-`--path-saved-game` reserves a root folder for the future save system. Saving and loading are not
-currently implemented.
+`--path-saved-game` reserves a root folder for save slots. The host uses the explicit path supplied
+to `--headless-server`; its terrain checkpoint is separate from the future full gameplay save system.
 
 ### Launch game and enter main menu
 
@@ -129,10 +176,17 @@ Recognized but not implemented; logs and exits.
 ### Launch game and join server
 
 ```
---multiplayer-join <ip>:<port>
+--multiplayer-join <host>:<port>
 ```
 
-Recognized but not implemented; logs and exits.
+Connects using IPv4 or a DNS name, validates the build/chunk handshake, and enters the game.
+The headless executable performs the same handshake and stays connected as a console observer.
+DNS resolution is synchronous, outside the retry deadline, and a DNS error fails immediately.
+After resolution, transient initial TCP failures (such as refusal, timeout, or an unreachable host)
+are retried after a 250 ms delay, for up to 30 seconds, rotating through the resolved IPv4 addresses.
+Other socket/setup errors fail immediately. Each pending attempt has a three-second
+limit. Once TCP connects, a separate ten-second build-handshake timeout starts. Established-session
+disconnects are reported without automatic reconnect or command replay.
 
 ### Launch headless server
 
@@ -140,42 +194,107 @@ Recognized but not implemented; logs and exits.
 --headless-server <port> <save_game_path>
 ```
 
-Recognized but not implemented; logs and exits. Launch-mode options are mutually exclusive.
-
+Listens on all IPv4 interfaces at TCP port 1..65535; runs fixed 60 Hz authority ticks.
+Both executables use the same server code and worker snapshot generation. Ctrl+C stops and saves.
+Launch-mode options are mutually exclusive.
 
 ## Application flow
 ### Menu
 
 `app_mode::main_menu` is a real DOM tree (New Game / Load Game / Multiplayer / Quit), laid out and
 interacted with every render frame, with no gameplay tick running beneath it. New Game constructs
-an empty `game_state` and enters `in_game` in-process. Load Game logs that it is not implemented and
-remains on the menu. The fixed-timestep accumulator is reset at the transition. Multiplayer logs
-"not implemented yet" and stays on the menu. Quit calls `rendered_window::request_close()`.
+an in-process server and a separate terrain replica, connected through the same encoded messages
+as TCP play. Load Game logs that it is not implemented and remains on the menu. The accumulator
+is reset at the transition. This local New Game session is unsaved and opens no TCP listener;
+network hosting and terrain checkpointing use `--headless-server`. Multiplayer points to
+`--multiplayer-join host:port`; there is no address entry UI yet. Quit calls
+`rendered_window::request_close()`.
 
 ### In game
-`app_mode::in_game` — fixed simulation ticks (`gameplay/game_state.hpp`), shared terrain loading once
-per application iteration, and client rendering (`gameplay/client_state.hpp`), reached by choosing
-New Game from the menu.
+The client pumps its session each frame. New Game advances the local server on fixed ticks; a
+remote client never ticks an authority. Terrain loading generates the replica's unedited base from
+the agreed seed. Client mesh workers and GPU uploads consume the resulting cached terrain data.
+F3 displays the server-assigned player and latest received terrain revision. The spectator uses
+Y-up navigation with no physical gravity. `game_state::camera` is read from the local replica;
+camera policy is not present in the network protocol and is not currently replicated from a host.
 
-### Headless
-Not implemented yet. `--multiplayer-join`/`--headless-server` are recognized by the CLI parser (so they don't error as unknown options) — both log "not implemented yet" and exit before any window/renderer is created. Real networking is future work.
+## Multiplayer
+`network/session.cpp` owns both local and TCP sessions. The route is always:
 
+```text
+client intent -> connection-bound player -> server command queue -> fixed gameplay tick
+             -> edit bounds + command result -> requested authoritative chunks -> client mesh
+```
 
-## Next multiplayer milestone
+The client never runs a brush, CSG edit, or extraction estimate. Bounds are result metadata, not
+brushes. A replica rejects command execution and local generation for any chunk intersecting an
+edited region. It requests complete chunk snapshots (content, vertex SDF, density, server version,
+source revision, edit watermark) at each required LOD. Unedited chunks remain deterministic local
+generation. The server retains its CSG privately for gameplay and lazy generation of requested chunks.
 
-There should be one shared server runtime, selected by arguments in the combined or headless build.
-The immediate missing gameplay interface is authoritative replication: `take_command_results(player)`
-currently returns a private acknowledgement, including IDs and an extraction estimate, but not the
-terrain edit payload another client needs. Add an ordered server edit stream and a tick-boundary
-snapshot (seed, event watermark, and edits). Client replay must preserve supplied server IDs rather
-than allocate new IDs or rerun requests as an authority. Late join applies a snapshot and then events
-after its watermark.
+Initial join receives the seed, server player ID, and ordered historical edit bounds before ready.
+Only then can local base loading start. Later notices invalidate intersecting data; old drawable
+terrain remains until replacements arrive. Stale snapshots cannot clear a newer invalidation.
+Server jobs whose edit watermark changed are retried. Reconnect receives the same metadata and
+requests current data again, with a new player ID. Receipts and extraction/command results travel
+separately from geometry. Client commands are sent serially through their receipt, preserving sequence
+semantics even when a command is rejected.
 
-Put a portable, bounded message codec around that model, then connect it to the shared transport.
-Do not transmit C++/GLM/variant memory layouts across Windows/Linux. The first live check is one
-headless host and two clients: build/chunk handshake before player allocation, one brush operation
-visible on both clients, late-join catch-up, duplicate-request rejection, and disconnect during
-terrain work. Transport and save persistence are not implemented by CLI unification.
+The wire format uses explicit little-endian integers and IEEE double bits; no C++/GLM object layouts.
+Transport handles partial sends/receives, bounded framing/backlogs, and handshake timeouts. There are
+at most 16 connections, eight outstanding chunk requests per peer, two running snapshot jobs per peer,
+and 65,536 terrain edits per server session, plus a 4,096-command ingress queue. In the combined
+application pool, snapshot jobs use priority 14 and local base generation uses 13. The headless
+pool has one priority level and no camera-driven base loader.
+This first transport is IPv4 TCP; account authentication, entity replication, compression/deltas, and
+terrain history compaction are future work. Build compatibility binds a connection to a server-assigned
+player; it is not an account login.
+
+The host checkpoints the seed and private terrain CSG to `<save_path>/terrain.bin` when changed,
+at most once per second, and on Ctrl+C. It writes a temporary file and keeps the prior checkpoint
+as `.bak`; startup recovers the backup if the main file is absent. Checkpoints require the original
+build ID/chunk size, so even a project-source/CMake change unrelated to terrain can make an old
+checkpoint inadmissible. Startup does not fall back to `.bak` when an existing main file is corrupt
+or incompatible.
+
+This persists terrain only. Loading recreates a temporary server player and replays each saved CSG
+edit as one internal command/tick, then disconnects that player. The restored tick count therefore
+starts at the number of replayed edits; original live ticks, player/command histories, and original
+application times are not restored. Player IDs remain scoped to the new session. File flush/close
+and backup rotation are not an OS-level durable transaction or an acknowledged-command durability
+guarantee. Debugger Stop/forced termination does not run the Ctrl+C save path.
+
+### Manual first multiplayer check
+
+In VS Code, select **multiplayer: 1 server + 2 clients** in Run and Debug and press F5.
+The compound builds both targets and launches the host on port 7777 alongside two joining clients.
+Clients retry until the listener starts; no Python launch helper is required. It uses the existing
+CodeLLDB debugger. Each process has its own `logs/vscode-*` directory; terrain saves to
+`saved_game/vscode-multiplayer`. All three use `build/artifacts` as cwd and receive explicit paths
+for resources, logs, and saves. Stopping one compound debug session stops all three.
+
+Run these in separate terminals with `build/artifacts` as cwd:
+
+```powershell
+.\server.exe --headless-server 7777 ..\..\saved_game\network-test --path-logs ..\..\logs\server
+.\client.exe --multiplayer-join 127.0.0.1:7777 --path-assets ..\..\assets --path-shaders .\shaders --path-logs ..\..\logs\client
+```
+
+1. Use the same build ID and chunk size. Fly to terrain (right mouse look, WASD/Space/Ctrl, wheel for speed).
+2. Left click extracts, middle click adds solid, eight metres ahead with a three metre radius. Check the
+   applied tick/extraction log and eventual mesh update; F3 should show an advancing terrain revision.
+3. Close and reconnect the client to the still-running server. Revisit the same coordinates: the edit
+   should remain. Optionally stop/restart the host with the same save path and check it again.
+4. Optional two-client manual check: launch a second client with a separate log path, move both to
+   the same coordinates, edit from either client, and verify both converge. Close one during loading
+   and verify the other continues. This two-client integration check is deliberately not automated yet.
+
+CTest's `authoritative_terrain_network` covers one peer at a time: codec/truncation, fragmented TCP,
+replica guards/stale revisions, local play, remote edits/extraction, cache invalidation, reconnect,
+build rejection, and terrain checkpoint restore. GUI mesh appearance and mixed Windows/Linux runtime
+behavior still require the manual check.
+`single_client_host_process` additionally launches the actual combined and dedicated hosts in turn,
+checks full surface snapshots, waits for autosave, and verifies identical data after restart.
 
 ## Simulation commands and session ownership
 
@@ -186,17 +305,18 @@ are local presentation references, not server/network entity IDs.
 
 The server designates player, accepted-command, and terrain-edit IDs. A client request contains its
 connection-local sequence and a typed payload, with no proposed world/command identity. The caller
-supplies the authenticated server-assigned player identity separately. Local play submits directly
-through this same ingress in the combined process. Ingress validates membership, sequence, payload,
+supplies the connection-bound server-assigned player identity separately. Local play uses the same
+message codec and server ingress through an in-process channel in the combined executable. Ingress validates membership, sequence, payload,
 and queue capacity without mutating terrain. The next fixed simulation tick applies the accepted
 batch in server receipt order, before physics, and returns server IDs and the actual applied tick.
 Clients collect only their own results. Disconnect removes queued requests/results; reconnect gets
 a new player ID. IDs and sequences are scoped to a game session. A closed session rejects commands.
 
 `task_group` owns callback lifetimes on the shared application worker pool. Each terrain loader and
-client mesh manager has a group; they attach to the owning game session's parent group. A client can
-cancel independently, while closing the game closes/joins every dependent group before world storage
-is destroyed. Closing releases unstarted callback captures immediately, cooperatively signals running
+client mesh manager has a group; dependent groups attach to their owning `game_state`'s parent group.
+Closing that state closes/joins its dependent groups before its world storage is destroyed. A local
+client session contains separate replica and authority states; closing the replica alone does not
+join the authority's groups. Closing releases unstarted callback captures immediately, signals running
 jobs, and waits for those callbacks/captures to finish. Pool shutdown drops queued tickets and rejects
 new submissions. Exceptions from scoped jobs are reported back to the owner instead of escaping a
 worker. The application no longer shuts down the whole pool when a session ends.
@@ -205,15 +325,26 @@ The mesh manager's explicit close also cancels pending uploads, hides/removes re
 retires active/staged GPU meshes on the render thread. Call it before releasing the client/renderer;
 RAII task-group cancellation remains the fallback on all destruction paths.
 
+### Physics and origins
+
+`game_state::request_physics()` lazily creates the Jolt world. The current menu, New Game, and
+headless server loops do not request one, so their ticks do not run physics. When enabled by a
+caller, the wrapper uses zero gravity, local float Jolt coordinates, and a separate absolute
+double-precision world origin with explicit rebasing. Client render origins do not move that
+simulation origin. Static triangle-mesh collision helpers exist, but terrain collision integration,
+gravity fields, and temperature simulation are not wired into the current game.
+
 ## Gameplay world and terrain
 The world is generated by a seed.  
-The earth is made of cylinder (links, diameter ~30km) and sphere (junctions, diameter ~50km, average distance 150km). In large scale, they form a web. (No constant direction of up and direction of gravity. Don't bother implement and design gravity for now.)  
+The topology is a web of capsule-shaped links (15 km radius) and spherical junctions (25 km
+radius), with one deterministic jittered junction per 150 km grid cell. Candidate links are
+limited to 220 km and selected by a seeded 0.5 spawn probability. There is no world gravity field.
 
 Current attempt is v4 direct cascade compute.
 
-
-The world is represented by a cubic density field of 16 LODs. Chunks default to 32^3 cells; a
-compile-time 16^3 configuration is also supported. The dimensions below describe the default.
+The world has 16 LODs and a fixed chunk size of **32^3 cells**. The authoritative representation
+is a procedural signed field plus server-owned sparse edits; chunks cache sampled SDF and density
+data. There is no alternative chunk-size configuration. The current dimensions are:
 
 **upward, coarse, large**   
 LOD15 **Root chunk** 8192m cell, 262144m chunk  
@@ -221,11 +352,11 @@ LOD15 **Root chunk** 8192m cell, 262144m chunk
 LOD0  **Leaf chunk, canonical** 0.25m cell, 8m chunk  
 **downward, detailed, precise, small**   
 
-
-
-The canonical terrain is a continuous, deterministic signed-distance field plus an ordered sparse
-set of terraform CSG commands. Generated chunks are disposable caches of that field, not canonical
-world state. A request for one LOD creates exactly that chunk and never materializes descendants.
+On the authority, canonical terrain is a continuous, deterministic signed-distance field plus an
+ordered sparse set of terraform CSG commands. A client replica has no CSG history: it combines local
+unedited base generation with received authoritative chunk snapshots. Generated chunks are
+disposable caches of that field, not canonical world state. A request for one LOD creates exactly
+that chunk and never materializes descendants.
 
 LOD15 contains the topology field. LOD12 adds a bounded continuous noise band, LOD9 adds a smaller
 band on top of LOD12, then LOD6, LOD3, and LOD0 repeat the pattern. Each band is introduced linearly
@@ -236,35 +367,46 @@ depend on materialized checkpoint chunks. Each checkpoint uses two continuous no
 visibly shaping the surface while retaining its large-scale silhouette.
 
 Each surface chunk stores an (N+1)^3 signed-distance vertex lattice for its N^3 mesh cells, where
-N is the configured chunk size. Gameplay density is separate: an N^3 cell-centred volume-fraction
-approximation derived from the eight
-surrounding signed samples. Chunks proven uniformly open or solid store only that classification.
+N is the fixed chunk size, 32. Gameplay density is separate: an N^3 cell-centred volume-fraction
+approximation derived from the eight surrounding signed samples. Chunks classified as uniformly
+open or solid store only that classification.
 
-
-Marching tetrahedra transforms signed-distance samples into a rendered mesh. Same-LOD borders share
-identical global lattice positions. At a mixed-LOD face, the fine mesh samples the coarse face's
+Two CPU mesh algorithms are available. The current default is **cubic**: surface-classified chunks
+emit axis-aligned faces from cell density without consulting neighbors, including walls at chunk
+edges. Uniform empty/solid chunks produce no mesh.
+**F5** switches between cubic and smooth algorithms and streams replacement meshes. In smooth
+mode, marching tetrahedra transforms signed-distance samples into a rendered mesh. Same-LOD borders
+share identical global lattice positions. At a mixed-LOD face, the fine mesh samples the coarse face's
 piecewise-linear field, so both sides agree on the boundary zero crossing. Edge and corner contacts
 choose the coarsest incident field canonically, removing the ambiguity where several LODs meet.
 The face constraint fades smoothly over four fine cells instead of producing a one-cell ridge. Its
 coarse field is continued with the boundary cell's one-sided normal derivative, so the blend keeps
 the incoming surface slope instead of extruding a flat shelf that can form humps or closed holes.
-Transition geometry stays inside its owning chunk; there are no overlapping face skirts. LOD0 will
-also provide collision meshes.
-The gameplay will also interact with the non-canonical non-leaf chunks (check if game object is in large open space).  
+Transition geometry stays inside its owning chunk; there are no overlapping face skirts.
 
-Sparse sphere CSG edits change the canonical terrain and invalidate only intersecting cache entries.
-`world::extract_sphere` returns an approximate pre-edit solid volume in cubic metres; multiplying by
-the selected material's bulk density yields an approximate extracted mass. In the current spectator
-demo, left click extracts a 3m-radius sphere eight metres ahead and middle click deposits one.
+LOD0 terrain collision meshes are planned. The Jolt wrapper has static triangle-mesh APIs, but the
+terrain renderer/loader does not currently install terrain colliders. `sample_open_space` currently
+compares a signed-distance sample at the query center against the radius; it does not query cached
+coarse chunks or perform a full volume/collision test. Coarse-first gameplay space queries remain
+a design goal, not a wired simulation feature.
+
+Sparse sphere CSG edits change canonical terrain on the authority. Its cache freshness checks use
+sphere/chunk overlap; replicas conservatively invalidate chunks touching the edit-bounds box. Cached
+old data remains available until replaced. `world::extract_sphere` runs on the server and returns
+an approximate pre-edit solid volume in cubic metres. It does not calculate extracted mass or
+update an inventory; a future material system could convert volume to mass using bulk density.
+In the spectator demo, left click requests extraction in a 3m-radius sphere eight metres ahead;
+middle click requests adding solid in the same sphere.
 F4 toggles terrain debug coloring through two complete rainbow cycles from LOD0 to LOD15; retained
 active-cover chunks are colored too, making any accidental overlap directly visible.
 
 ### Generation meta
 Generation metadata is immutable topology acceleration: deterministic junctions and links plus a
 BVH cached per LOD15 root. It can always be discarded and regenerated from the seed. Terraform
-commands are indexed by intersecting root but remain separate persistent state. Chunk workers take
-immutable snapshots, compute outside world locks, and publish only if their edit revision remains
-current.
+commands are indexed by intersecting root but remain separate authority-owned persistent state.
+Replica edit bounds are indexed separately and gate local generation; they are not executable CSG.
+Chunk workers take immutable snapshots, compute outside world locks, and publish only if their
+edit revision remains current.
 
 Deterministically generated terrain data use a common `generate_*` factory shape with immutable
 results. Keyed results use `deterministic_generation_cache`, which runs different keys concurrently
@@ -282,12 +424,22 @@ separate bounded admission windows sized from the worker count (with a 64-job mi
 queued and running phases are tracked separately so obsolete queued work can be discarded while
 active work continues to count against admission. There is no fixed per-update submission throttle.
 
-`game_state` owns the terrain world, loading requests, generation scheduling, and generated chunk
-cache (`gameplay/terrain.hpp`). Simulation consumers and clients register separate interest handles,
-each with its own POIs, desired octree leaves, and data-ready fallback cover. The loader unions chunk
-requests across consumers and generates each id once; that union is not a visual cover. Releasing a
-client's interest leaves any shared simulation or other-client demand intact. Interest registration,
-updates, release, and loader servicing run on the owning game thread.
+Each `game_state` instance owns a terrain world, loading requests, scheduling, and a chunk cache
+(`gameplay/terrain.hpp`). Authority and client replica are separate instances, including in New Game.
+The running client registers its camera interest in its own replica's `world_partition`. That local
+partition generates only unedited chunks and selects covers; the session requests missing edited
+chunks from the authority. The host's network snapshot jobs calculate those requested chunks in its
+own world, sharing its cache across peers. Camera POIs and full interest covers are not replicated.
+
+The `world_partition` API can maintain several independent interest handles, each with POIs, desired
+leaves, and a data-ready fallback cover. It unions requests within that one world/partition; the
+union is not a visual cover. Removing one interest preserves demand from the other interests in
+that partition. This is not one shared camera-interest union across remote clients. Registration,
+updates, release, and loader servicing run on the owning thread.
+
+There is no automatic chunk/topology eviction policy. Published chunks stay in their owning world;
+root topology stays in a process-wide keyed cache. Transient in-progress chunk entries are removed
+after publication, and immutable snapshots can outlive their lookup entries.
 
 The client publishes its camera position through its interest handle before loading is serviced.
 Fixed gameplay ticks do not read the camera or run the loader. Loading runs once after catch-up ticks,
@@ -306,8 +458,8 @@ one octree level per transaction, so fine terrain does not wait for an entire LO
 meshes remain off-scene while staging. Face-, edge-, and corner-touching transactions switch
 together, and mixed-LOD meshes linked by a coarse-boundary dependency commit in the same frame.
 Retired scene records are hidden immediately even though their destruction is deferred for
-frames-in-flight safety. Generation work is bounded and retained across POI changes, so continuous
-spectator movement cannot starve fine LODs.
+frames-in-flight safety. Bounded in-flight work and retained generation results preserve useful
+progress across POI changes; they do not guarantee immediate fine terrain at every moving viewpoint.
 
 A single client preparation job builds cover/dependency transactions from immutable snapshots.
 Ancestor closures, unaffected mesh plans, and replacement groups are cached across preparations;
@@ -328,41 +480,10 @@ types in two rolling planes and sharing exact-zero lattice vertices across incid
 avoids triangle soup, per-vertex hash allocations, and a production weld pass. Reference extraction
 is retained for display-free geometry/topology checks.
 
-To try smaller chunks with matched world-space LOD transition distances and requested root extent:
-
-This is a **CMake build option**, not a game command-line option. Run the following in PowerShell
-from the repository root, with the game stopped. Passing `-DRETRODRIVE_TERRAIN_CHUNK_CELLS=16` to
-`client.exe` or adding it to VS Code's launch `args` causes `unknown_application_option`.
-
-```powershell
-cmake -S . -B build -DRETRODRIVE_TERRAIN_CHUNK_CELLS=16 -DFETCHCONTENT_UPDATES_DISCONNECTED=ON
-cmake --build build --target client -j 4
-.\build\client.exe --path-assets .\assets --path-shaders .\src\graphics\shaders
-```
-
-Alternatively, press F5 after configuring/building; leave `.vscode/launch.json` arguments unchanged.
-CMake remembers the setting in `build/CMakeCache.txt`, so subsequent normal builds retain it.
-Verify `Terrain chunks: 16 cells per axis` in the F3 debug overlay. To switch back, repeat the first
-two commands with `RETRODRIVE_TERRAIN_CHUNK_CELLS=32`.
-
-Cell spacing at each LOD stays unchanged; 16-cell chunks have half the
-physical width. LOD transition distances use the 32-cell reference width, and smaller roots tile the
-same world-space root box, including negative-coordinate boundaries. Smaller chunks therefore do
-not gain performance by reducing requested coverage. The F3 overlay shows the active chunk size.
-Client and server builds must choose the same value; incompatible layouts are rejected at player admission.
-
-
-
-
-
-
-
-
-
-
-
-
-
+The world format uses exactly **32 cells per chunk axis**. At LOD0, cells are 0.25 metres
+and chunks span eight metres. LOD distances and interest-root coverage derive from that chunk
+size. There is no 16-cell build option or size-comparison pipeline. Changing chunk size in future
+is a world-generation/format change and must update build compatibility deliberately.
 
 ## Rendering
 
@@ -374,24 +495,30 @@ Use HLSL, compile to SPIR-V in runtime. Ship the DXC library with the applicatio
 ### rendered_window
 A package of a window and a swapchain.
 
-### rendered_scene
+### render_scene
 
 A GPU-free collection of CPU render-object records, separated by pipeline and referenced through
 generation-checked handles. The scene stores high-precision object anchors but has no single origin:
 each submission supplies its own `render_origin_world`, `render_to_clip`, and camera position in
-that render-local frame, so multiple views can render one scene from different nearby origins.
-
+that render-local frame. The scene data model can be reused with different origins, but the active
+renderer currently submits one window/swapchain view at a time.
 
 ### gpu_render_view
 
-A collection of intermediate resources required to avoid conflicts between concurrent rendering.
-It does not own the final render target, allowing scenes to be stacked, such as an inventory item
-preview over the main view. Future views may share resources to save memory at the cost of waiting
-on one another.
+Owns shadow, G-buffer, and temporary post-process images, but not the final render target. The
+renderer currently creates a separate instance for each frame-in-flight slot (two slots by default).
+
+The intended design allows caller-selected views and final targets for composition, such as an
+inventory preview. `render_submit_desc` declares `p_view`, `color_targets`, and `depth_target`, but
+`renderer::render_submit` currently ignores them and uses its own frame-slot resources and the
+window swapchain. Custom targets, scene stacking through these fields, and resource sharing between
+views are not implemented; the intended compositing design is retained in the [audit](audit.md).
 
 ### pipeline_primary
 
-Deferred rendering split into meshing, shading, and lighting. The G-buffer stores the shading kind
+The active deferred path renders cascaded shadow maps, a geometry G-buffer, and a fullscreen
+resolve combining material sampling, lighting, and fog. CPU terrain meshing is a separate subsystem.
+The G-buffer stores the shading kind
 and material slot plus interpolated surface attributes. Mesh-local AABBs are transformed and
 frustum-culled per view before drawing.
 
@@ -416,16 +543,16 @@ or otherwise) must resolve them to a currently-resident slot before mesh upload.
 
 #### shading_simple_pbr
 
-
 ### pipeline_simple
 Simple forward pipeline.
-
-
 
 ## Input
 
 ### input_state
-Real per-frame keyboard/mouse state (down/pressed/released, mouse position, scroll delta), polled once per rendered frame rather than reacted to per-event.
+GLFW callbacks update keyboard/mouse state as events arrive. The application clears frame edges
+with `new_frame()` before `poll_events()`, then gameplay/UI read down/pressed/released flags, cursor
+position, and accumulated scroll once that frame. Focus loss clears held input. This is frame-based
+consumption of callback-collected state, not repeated GLFW key polling.
 
 ### ui_action_map
 Named UI actions (confirm, cancel, focus next/previous) bound to keys/mouse buttons, so UI code queries "was this action pressed" instead of hardcoding raw key codes. Not a general rebinding system.
@@ -435,26 +562,41 @@ Named UI actions (confirm, cancel, focus next/previous) bound to keys/mouse butt
 A DOM-style box-layout tree, screen-space, rendered through the existing simple/forward pipeline.
 
 ### dom_tree / dom_node
-Nodes are box or text. Interaction state (hover/press/focus) is kept per-node and survives the layout being fully recomputed every frame. Event handlers (click, hover, drag, key) bubble from wherever an event targets up to the nearest ancestor that has one set, the same as a DOM event bubbling from its target.
+Nodes are box or text. Hover/press/focus flags survive full layout recomputation while the same
+nodes exist. For click, hover, drag, and key handlers, dispatch resolves one nearest eligible node
+or ancestor; it does not deliver an event to every ancestor like a full browser DOM propagation
+path. Drag keeps its resolved press-time target until release. Interaction drops cached handles
+when the tree pointer changes; callers clearing/rebuilding the same tree object must reset the
+interaction explicitly.
 
 ### dom_layout
 Two-pass layout: width flows top-down (fixed, fill-parent, or flex-grow/flex-shrink for row children), height flows bottom-up (text wraps against its resolved width; a box sums or maxes its children depending on stack direction). Always a full recompute, never incremental — not needed at this engine's UI scale.
 
 ### dom_interaction
-Hit-tests the mouse once per frame and dispatches hover/click/drag/keyboard-focus from it. A capture scope can also be installed to hear every frame's input regardless of where it landed — the mechanism a dropdown/popover menu needs for "click or drag anywhere else closes me."
+Hit-tests the pointer once per update for hover/click/drag. Keyboard events target the focused
+node; Tab/Shift+Tab traverse focusable nodes. A single capture listener can hear confirm-button
+state and the hit result before normal dispatch, independent of where the pointer landed. The
+listener itself does not suppress subsequent dispatch. The profiler's modal input gate is handled
+separately by the application.
 
 ## Diagnostics
 
-Two deliberately separate, thread-local runtime components — every thread owns its own data, nothing shared/locked on the hot path. Log and perf output share one per-thread id, so a log file and a trace can be correlated to the same thread.
+Logging and profiling share a per-thread index but have different synchronization. Logging writes
+to each thread's own file. Profiling has per-thread scope/event buffers guarded by a mutex and a
+shared controller for registration and global capture controls. Marker entry/exit takes the buffer
+mutex even while recording is disabled, because the active marked stack is retained for a later
+start. Neither profiling nor first-use log setup is a lock-free/zero-allocation guarantee.
 
 ### Perf
 
 Profiling starts disabled. **F6** starts one global capture in either the menu or gameplay;
 **F7** stops it, opens the native timeline, and writes reports to the configured log directory. **F8**
 opens/closes the timeline independently. Starting an active capture is
-an idempotent no-op; stopping an inactive capture writes nothing. Normal shutdown and exception
-unwinding stop any active capture after background workers join. The F3 overlay shows recording
-status. There are no automatic per-thread trace dumps.
+an idempotent no-op; stopping an inactive capture writes nothing. Application shutdown and exception
+unwinding close/join client mesh and replica-loading jobs, then stop the active capture. The local
+server session is destroyed later, joining its snapshot jobs after that stop; complete shutdown
+coverage of local-server work is an outstanding ordering issue described in the [audit](audit.md).
+The F3 overlay shows recording status. There are no automatic per-thread trace dumps.
 
 The native timeline (`perf/timeline.hpp`) displays an immutable snapshot of the last stopped capture
 inside the game/menu, using the existing batched UI renderer and font atlas. It does not parse the
@@ -474,8 +616,9 @@ producer buffers; inspection also works when file export fails.
 
 The inspector consumes game/menu input while visible, including its closing frame. Camera mouse
 history is maintained so closing it does not cause a look-direction jump; simulation and loading
-continue normally. Cursor coordinates are scaled from window units into framebuffer pixels. Visible
-intervals are culled and subpixel bars coalesced, with a bounded geometry budget and explicit counts
+continue normally. Input callbacks convert cursor coordinates to framebuffer pixels once; the
+application passes that input directly to the timeline, whose hit tests use the same coordinates.
+Visible intervals are culled and subpixel bars coalesced, with a bounded geometry budget and explicit counts
 for deferred bars. These display reductions do not discard capture data. Native 16-pixel font sizes
 preserve the bitmap atlas's one-pixel strokes. Small windows use a compact fallback.
 The renderer waits for a frame slot's fence before exposing its writable UI upload ring, so drawing
@@ -483,7 +626,8 @@ the inspector cannot overwrite UI vertices still in use by the GPU's previous su
 
 `perf/capture.hpp` exposes `start_perf_capture(options)`, `stop_perf_capture()`, and
 `active_perf_capture_id()` for other callers, including headless tools. Stop returns paths and
-success/loss counts. Every session has unique `perf_capture_<epoch-ms>_<id>` filenames:
+success/loss counts. Report basenames are
+`perf_capture_<pid>_<launch_us>_<capture_ms>_<id>`:
 
 - `.json`: one combined Chrome Trace Event Format timeline, suitable for Perfetto UI.
 - `.csv`: accumulated marked paths across all threads, sorted by descending self time.
@@ -514,8 +658,9 @@ capture have no queue span. Cross-thread task flow links preserve causality with
 frames. Tick work keeps its enclosing frame id; async work keeps its originating frame/tick ids.
 
 A short per-thread mutex protects the active marked stack and event buffer. Only first thread
-registration and global controls use the controller lock. Start adopts scopes already running on
-other threads; stop snapshots open scopes immediately without waiting for them to finish. Boundary
+registration and global controls use the controller lock; thread naming also takes its buffer lock.
+Start adopts scopes already running on other threads; stop snapshots open scopes immediately
+without waiting for them to finish. Boundary
 scopes are clipped and labeled, and mean/max values for them describe only the observed interval.
 A restart adopts still-running scopes into the new session without carrying previous events over.
 Worker buffers survive thread exit until their current session is exported. The default capacity is
@@ -536,37 +681,37 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests/profiler_capture.ps1
 
 This also checks native timeline navigation, stable GPU row layout, clipping, modal input reset,
 snapshot isolation, UTF-8 labels, and the real atlas/UI batch path without a Vulkan device. It writes
-`build/profiler_checks/perf_timeline_preview.ppm`, a software layout preview from those same batches.
-`build/retrodrive_client_tests.exe --timeline` runs the timeline checks directly. Test environment
+`build/artifacts/test-output/profiler_checks/perf_timeline_preview.ppm`, a software layout preview from those same batches.
+`build/artifacts/retrodrive_client_tests.exe --timeline` runs the timeline checks directly. Test environment
 variables are supported by the test executable, not the production client.
 
-For a real terrain/meshing self-check capture without opening a window, run `build/retrodrive_client_tests.exe` with
-`RETRODRIVE_PROFILE_TERRAIN_SELFCHECK=1`. This enables 65,536 events per thread for 32-cell chunks
-or 262,144 for 16-cell chunks, and prints the three report paths. `RETRODRIVE_TERRAIN_SELFCHECK=1` continues to run without enabling
+For a real terrain/meshing self-check capture without opening a window, run `build/artifacts/retrodrive_client_tests.exe` with
+`RETRODRIVE_PROFILE_TERRAIN_SELFCHECK=1`. This enables 65,536 events per thread and prints the three report paths. `RETRODRIVE_TERRAIN_SELFCHECK=1` continues to run without enabling
 recording. Profiling overhead is included in timings measured while recording.
 
-For a focused CPU mesh benchmark, run `build/retrodrive_client_tests.exe` with
-`RETRODRIVE_TERRAIN_MESH_BENCHMARK=1`. It generates fixed LOD11?14 world regions before timing,
-then repeats cubic/smooth conversion, including mixed-LOD contacts. A 16-cell build tiles each
-32-cell reference region with eight chunks at identical cell spacing. CSV output separates per-job
+For a focused CPU mesh benchmark, run `build/artifacts/retrodrive_client_tests.exe` with
+`RETRODRIVE_TERRAIN_MESH_BENCHMARK=1`. It generates fixed LOD11 through LOD14 world regions before timing,
+then repeats cubic/smooth conversion, including mixed-LOD contacts. Each fixed region is one
+32-cell chunk. CSV output separates per-job
 latency from aggregate region work and geometry counts. Parallel runs process 64 reference regions
 with one, four, and up to 32 workers. Generation, GPU uploads, and renderer bookkeeping are excluded.
-`terrain_mesh_regions.csv` and profiler stage reports are written under the working directory.
+`terrain_mesh_regions.csv` and profiler stage reports are written under
+`build/artifacts/test-output/terrain_mesh_benchmark` by default. Pass `--output-directory` to the
+test executable to choose another diagnostic root while keeping cwd at `build/artifacts`.
 These isolated timings do not measure game FPS.
 
-Run both configurations and their correctness checks with:
+Run the terrain correctness checks and the mesh benchmark with:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tests/terrain_performance.ps1
 ```
 
-This writes `build/terrain_comparison/comparison.csv`, per-size generation/streaming summaries, and
-trace reports, then restores and rebuilds the original chunk-size setting, including on failure.
-It checks generation, cover/LOD balance, negative-boundary root extent, indexed-vs-reference surface
-positions, exact-zero cuts, normals/manifold topology, mixed-LOD seams, atomic budgeted refine/coarsen,
-stationary cache reuse, moving interests, stale consumers, failed upload admission, and zero budgets.
-Payload memory figures exclude maps, scheduler records, and GPU allocations. Cubic meshes intentionally
-wall off chunk edges, so smaller chunks can increase their triangle count even for matching regions.
+This writes diagnostics under `build/artifacts/test-output/terrain_performance`, without changing
+the world format or build configuration. It checks generation, cover/LOD balance, negative-boundary
+root extent, indexed-vs-reference surface positions, exact-zero cuts, normals/manifold topology,
+mixed-LOD seams, atomic budgeted refine/coarsen, stationary cache reuse, moving interests, stale
+consumers, failed upload admission, and zero budgets. Payload memory figures exclude maps, scheduler
+records, and GPU allocations.
 
 Smooth markers separate `mesh_sample_field`, `mesh_polygonize`, `mesh_finalize`, and `mesh_pack`.
 `prepare_task`/`prepare_streaming` contain worker cover selection, plan invalidation, and graph assembly;
@@ -574,4 +719,12 @@ main-thread markers show snapshot admission, completions, and commits separately
 appears only in correctness checks of the old extraction path.
 
 ### Log
-Best-effort durable even under low-memory conditions: formats without heap allocation and flushes immediately, since a logging call must never itself become a new failure.
+Messages use a fixed 8,192-byte stack buffer, truncating overlong lines, and each write calls
+`fflush`. Sink/path/run-ID initialization can allocate or fail; failed logging becomes a no-op.
+This aims to preserve messages across an ordinary process crash, not to provide power-loss durability
+or an OS-level `fsync` guarantee.
+
+Log files use `process_<pid>_<launch_us>_thread_<n>.log`, with launch time in epoch microseconds.
+Profiler filenames carry the same process/run identifier plus capture time and capture ID. Processes
+can share a log directory without overwriting one another; separate `--path-logs` directories still
+make server/client roles easier to browse.

@@ -1,6 +1,7 @@
 #include "core/thread_pool.hpp"
 #include "log/log.hpp"
 #include "perf/zone_marker.hpp"
+#include "test_paths.hpp"
 
 #include <condition_variable>
 #include <future>
@@ -26,7 +27,8 @@ auto run_perf_self_check() -> void {
     require(!active_perf_capture_id(), "profiler should start disabled");
     require(!stop_perf_capture().was_running, "stopping inactive profiler changed state");
     require(!start_perf_capture({.max_events_per_thread = 0}), "zero capture capacity was accepted");
-    set_perf_dump_directory("perf_selfcheck");
+    const auto output = test_output_path("perf_selfcheck");
+    set_perf_dump_directory(output);
     set_perf_thread_name("selfcheck main");
     {
         perf_zone_cpu disabled("disabled_before_capture");
@@ -156,10 +158,10 @@ auto run_perf_self_check() -> void {
             "restart retained events or drops");
 
     {
-        std::ofstream blocker("perf_selfcheck/not_a_directory", std::ios::trunc);
+        std::ofstream blocker(output / "not_a_directory", std::ios::trunc);
         blocker << "test";
     }
-    set_perf_dump_directory("perf_selfcheck/not_a_directory/child");
+    set_perf_dump_directory(output / "not_a_directory/child");
     require(start_perf_capture(), "capture should defer file creation until stop");
     const auto failed_write = stop_perf_capture();
     require(failed_write.was_running && !failed_write.success && !active_perf_capture_id(),
@@ -167,7 +169,7 @@ auto run_perf_self_check() -> void {
     const auto memory_only = latest_perf_capture_snapshot();
     require(memory_only && memory_only->capture_id == failed_write.capture_id && !memory_only->reports_written,
             "disk export failure prevented native snapshot inspection");
-    set_perf_dump_directory("perf_selfcheck");
+    set_perf_dump_directory(output);
 
     std::promise<void> producer_started;
     auto               producer_future = producer_started.get_future();
@@ -191,7 +193,7 @@ auto run_perf_self_check() -> void {
     producer.join();
     require(!active_perf_capture_id(), "profiler remained enabled after final stop");
 
-    std::ofstream manifest("perf_selfcheck/manifest.csv", std::ios::trunc);
+    std::ofstream manifest(output / "manifest.csv", std::ios::trunc);
     manifest << "case,trace,table,thread_table,events,dropped\n";
     for (const auto& [name, capture] : captures)
         manifest << fmt::format("{},\"{}\",\"{}\",\"{}\",{},{}\n", name, capture.trace_path.generic_string(), capture.table_path.generic_string(), capture.thread_table_path.generic_string(), capture.event_count, capture.dropped_events);

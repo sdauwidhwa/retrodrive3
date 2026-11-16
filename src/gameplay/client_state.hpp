@@ -22,7 +22,6 @@ class ui_canvas;
 // presentation data. One per local client; not meaningful in the main menu (no 3D scene to view).
 struct client_state {
     player_id                   player{}; // assigned by the server
-    uint64_t                    next_request_sequence{1};
     client_game_object_registry object_registry;
     camera_info                 camera;
     // Presentation-local only. Physics owns a distinct simulation origin: a headless server has
@@ -78,6 +77,4 @@ auto render_tick(const game_state& state,
                  const dom_render& ui_renderer,
                  const ui_canvas*  p_canvas = nullptr) -> void;
 
-// Local single-player ingress uses the server command queue, exactly as an authenticated peer will.
-auto submit_client_command(client_state& client, game_state& server, game_command command) -> command_receipt;
 auto client_fixed_tick(client_state& client, const game_state& state) -> void;

@@ -2,6 +2,7 @@
 #include "graphics/cpu/mesh.hpp"
 #include "graphics/terrain_mesh.hpp"
 #include "perf/capture.hpp"
+#include "test_paths.hpp"
 
 #include <fmt/format.h>
 #include <fstream>
@@ -10,8 +11,7 @@
 namespace terrain_render {
 
 auto run_mesh_benchmark(uint64_t seed) -> void {
-    // Reference addresses describe 32-cell regions. Smaller chunks tile exactly the same world
-    // regions at the same LOD/cell spacing, rather than benchmarking a smaller volume.
+    // Fixed world regions at the world format's single chunk size.
     constexpr std::array reference_ids{
         terrain_system::chunk_id{.lod = 11, .z = 2048,   .y = 4096,   .x = -8192 },
         terrain_system::chunk_id{.lod = 12, .z = -8192,  .y = 8192,   .x = -12288},
@@ -23,17 +23,10 @@ auto run_mesh_benchmark(uint64_t seed) -> void {
         bool                            mixed{};
         std::vector<terrain_mesh_input> chunks;
     };
-    constexpr int       ratio = 32 / static_cast<int>(terrain_system::k_chunk_size_in_cells);
     std::vector<region> regions;
     for (const auto reference : reference_ids) {
         region value{.lod = reference.lod};
-        for (int z = 0; z < ratio; ++z)
-            for (int y = 0; y < ratio; ++y)
-                for (int x = 0; x < ratio; ++x) {
-                    const int64_t                  span = int64_t{1} << reference.lod;
-                    const terrain_system::chunk_id id{.lod = reference.lod, .z = reference.z * ratio + z * span, .y = reference.y * ratio + y * span, .x = reference.x * ratio + x * span};
-                    value.chunks.push_back({.self_id = id, .self = terrain_system::generate_terrain_chunk(seed, id, {}, 0)});
-                }
+        value.chunks.push_back({.self_id = reference, .self = terrain_system::generate_terrain_chunk(seed, reference, {}, 0)});
         regions.push_back(std::move(value));
     }
     auto transition    = regions.back();
@@ -65,10 +58,12 @@ auto run_mesh_benchmark(uint64_t seed) -> void {
     regions.push_back(std::move(transition));
 
     set_perf_thread_name("mesh_benchmark");
-    set_perf_dump_directory("terrain_mesh_benchmark");
+    const auto output = test_output_path("terrain_mesh_benchmark");
+    std::filesystem::create_directories(output);
+    set_perf_dump_directory(output);
     if (!start_perf_capture())
         throw std::runtime_error("mesh benchmark capture failed to start");
-    std::ofstream table("terrain_mesh_regions.csv");
+    std::ofstream table(output / "terrain_mesh_regions.csv");
     const char*   columns = "algorithm,chunk_cells,lod,mixed,chunks,vertices,triangles,region_mean_ms,chunk_mean_ms,chunk_max_ms\n";
     table << columns;
     fmt::print("Fixed world regions, matched cell spacing; generation/uploads excluded.\n{}", columns);
@@ -111,7 +106,7 @@ auto run_mesh_benchmark(uint64_t seed) -> void {
     for (const size_t worker_count : {size_t{1}, size_t{4}, std::max(size_t{4}, std::min(size_t{32}, static_cast<size_t>(std::thread::hardware_concurrency())))}) {
         thread_pool                      workers(worker_count);
         std::vector<std::future<size_t>> results;
-        const size_t                     task_count = 64 * ratio * ratio * ratio;
+        const size_t                     task_count = 64;
         const auto                       begin      = std::chrono::steady_clock::now();
         for (size_t task = 0; task < task_count; ++task) {
             auto result = std::make_shared<std::promise<size_t>>();

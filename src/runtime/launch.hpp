@@ -78,8 +78,8 @@ public:
 struct launch_options {
     std::optional<std::filesystem::path> load_game_path;
     std::optional<std::filesystem::path> create_saved_game_path;
-    std::optional<std::string>           multiplayer_join_target; // raw "ip:port", unparsed — no networking yet
-    std::optional<std::string>           headless_server_port;    // raw, unparsed — no networking yet
+    std::optional<std::string>           multiplayer_join_target; // validated IPv4/DNS host:port
+    std::optional<std::string>           headless_server_port;    // validated decimal TCP port
     std::optional<std::filesystem::path> headless_server_save_path;
     std::optional<uint64_t>              headless_ticks;
     bool                                 print_build_id{};

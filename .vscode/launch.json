@@ -5,13 +5,97 @@
             "name": "launch-client",
             "type": "lldb",
             "request": "launch",
-            "program": "${workspaceFolder}/build/client",
+            "program": "${workspaceFolder}/build/artifacts/client",
             "args": [
-                "--path-assets", "${workspaceFolder}/assets",
-                "--path-shaders", "${workspaceFolder}/src/graphics/shaders"
+                "--path-assets",
+                "${workspaceFolder}/assets",
+                "--path-shaders",
+                "${workspaceFolder}/build/artifacts/shaders",
+                "--path-logs",
+                "${workspaceFolder}/logs/vscode-client",
+                "--path-saved-game",
+                "${workspaceFolder}/saved_game"
             ],
-            "cwd": "${workspaceFolder}",
-            "preLaunchTask": "build-client"
+            "cwd": "${workspaceFolder}/build/artifacts",
+            "preLaunchTask": "build-client",
+            "windows": {
+                "program": "${workspaceFolder}/build/artifacts/client.exe"
+            }
+        },
+        {
+            "name": "multiplayer-server",
+            "type": "lldb",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/artifacts/server",
+            "windows": {
+                "program": "${workspaceFolder}/build/artifacts/server.exe"
+            },
+            "args": [
+                "--headless-server",
+                "7777",
+                "${workspaceFolder}/saved_game/vscode-multiplayer",
+                "--path-logs",
+                "${workspaceFolder}/logs/vscode-server",
+                "--path-saved-game",
+                "${workspaceFolder}/saved_game"
+            ],
+            "cwd": "${workspaceFolder}/build/artifacts"
+        },
+        {
+            "name": "multiplayer-client-1",
+            "type": "lldb",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/artifacts/client",
+            "windows": {
+                "program": "${workspaceFolder}/build/artifacts/client.exe"
+            },
+            "args": [
+                "--multiplayer-join",
+                "127.0.0.1:7777",
+                "--path-assets",
+                "${workspaceFolder}/assets",
+                "--path-shaders",
+                "${workspaceFolder}/build/artifacts/shaders",
+                "--path-logs",
+                "${workspaceFolder}/logs/vscode-client-1",
+                "--path-saved-game",
+                "${workspaceFolder}/saved_game"
+            ],
+            "cwd": "${workspaceFolder}/build/artifacts"
+        },
+        {
+            "name": "multiplayer-client-2",
+            "type": "lldb",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/artifacts/client",
+            "windows": {
+                "program": "${workspaceFolder}/build/artifacts/client.exe"
+            },
+            "args": [
+                "--multiplayer-join",
+                "127.0.0.1:7777",
+                "--path-assets",
+                "${workspaceFolder}/assets",
+                "--path-shaders",
+                "${workspaceFolder}/build/artifacts/shaders",
+                "--path-logs",
+                "${workspaceFolder}/logs/vscode-client-2",
+                "--path-saved-game",
+                "${workspaceFolder}/saved_game"
+            ],
+            "cwd": "${workspaceFolder}/build/artifacts"
+        }
+    ],
+    "compounds": [
+        {
+            "name": "multiplayer: 1 server + 2 clients",
+            "configurations": [
+                "multiplayer-server",
+                "multiplayer-client-1",
+                "multiplayer-client-2"
+            ],
+            "preLaunchTask": "build-multiplayer",
+            "stopAll": true
         }
     ]
 }

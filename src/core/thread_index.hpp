@@ -4,7 +4,7 @@
 
 // A small sequential id, assigned once per thread the first time it's touched by either the perf
 // or the log system — the one thing those two otherwise-separate components deliberately share,
-// so a trace JSON's "tid" and a log file's thread_<n>.log name refer to the same physical thread.
+// so a trace JSON's "tid" and a log filename's thread_<n> suffix refer to the same physical thread.
 // Backed by a single atomic fetch-add rather than std::this_thread::get_id() specifically to avoid
 // needing <fmt/std.h> to format a std::thread::id, and because a small dense integer makes a nicer
 // filename/JSON field than an opaque platform id.

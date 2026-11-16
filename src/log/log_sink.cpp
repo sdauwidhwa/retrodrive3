@@ -1,5 +1,6 @@
 #include "log/log_sink.hpp"
 #include "core/thread_index.hpp"
+#include "utils/platform_specific.hpp"
 
 #include <fmt/format.h>
 
@@ -18,7 +19,7 @@ log_sink::log_sink() noexcept {
         std::error_code error_code;
         std::filesystem::create_directories(g_log_directory, error_code);
 
-        const auto path = g_log_directory / fmt::format("thread_{}.log", this_thread_index());
+        const auto path = g_log_directory / fmt::format("process_{}_thread_{}.log", process_run_id(), this_thread_index());
         m_p_file        = std::fopen(path.string().c_str(), "wb");
     } catch (...) {
         m_p_file = nullptr;

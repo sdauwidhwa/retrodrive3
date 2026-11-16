@@ -33,6 +33,7 @@ public:
     auto submit(std::function<void()> task, std::int32_t priority = 0, const char* name = "task", std::source_location location = std::source_location::current()) -> void;
 
     [[nodiscard]] auto worker_count() const noexcept -> std::size_t { return m_workers.size(); }
+    [[nodiscard]] auto max_priority() const noexcept -> std::int32_t { return m_max_priority; }
 
     auto shutdown() -> void;
 

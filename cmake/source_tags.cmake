@@ -12,6 +12,7 @@ retrodrive_tag_sources(TAGS shared FILES
   src/core/thread_pool.cpp src/core/task_group.cpp
   src/gameplay/game_state.cpp src/gameplay/terrain.cpp src/gameplay/terrain_cover.cpp
   src/log/log_sink.cpp src/perf/capture.cpp src/utils/platform_specific.cpp
+  src/network/tcp.cpp src/network/protocol.cpp src/network/session.cpp
   src/runtime/launch.cpp src/runtime/headless.cpp)
 
 retrodrive_tag_sources(TAGS client FILES
@@ -24,7 +25,7 @@ retrodrive_tag_sources(TAGS client FILES
   src/perf/gpu_timestamps.cpp src/perf/timeline.cpp)
 retrodrive_tag_sources(TAGS entry shared FILES src/main.cpp)
 retrodrive_tag_sources(TAGS entry test FILES tests/test_main.cpp)
-retrodrive_tag_sources(TAGS shared test FILES src/perf/capture_self_check.cpp tests/session_self_check.cpp tests/launch_self_check.cpp)
+retrodrive_tag_sources(TAGS shared test FILES src/perf/capture_self_check.cpp tests/session_self_check.cpp tests/launch_self_check.cpp tests/network_self_check.cpp)
 retrodrive_tag_sources(TAGS client test FILES src/perf/timeline_self_check.cpp src/graphics/terrain_mesh_benchmark.cpp)
 
 function(retrodrive_add_executable target)
@@ -60,10 +61,12 @@ function(retrodrive_add_executable target)
   target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/src" "${PROJECT_BINARY_DIR}/generated" "${PROJECT_SOURCE_DIR}/tests")
   target_compile_definitions(${target} PRIVATE
     RETRODRIVE_CLIENT=${has_client} RETRODRIVE_INCLUDE_TESTS=${has_tests}
-    RETRODRIVE_TERRAIN_CHUNK_CELLS=${RETRODRIVE_TERRAIN_CHUNK_CELLS}
     GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
   target_precompile_headers(${target} PRIVATE "${PROJECT_SOURCE_DIR}/src/pch.hpp")
   target_link_libraries(${target} PRIVATE glm::glm fmt::fmt cpptrace::cpptrace Jolt Threads::Threads)
+  if(WIN32)
+    target_link_libraries(${target} PRIVATE ws2_32)
+  endif()
   if(has_client)
     target_link_libraries(${target} PRIVATE Vulkan::Vulkan glfw stb_headers cgltf_headers "${DXC_LIBRARY}")
     target_include_directories(${target} PRIVATE "${DXC_INCLUDE_DIR}")
