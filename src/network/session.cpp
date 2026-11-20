@@ -1,4 +1,5 @@
 #include "network/session.hpp"
+#include "gameplay/terrain_checkpoint.hpp"
 #include "core/thread_pool.hpp"
 #include "log/log.hpp"
 #include "perf/zone_marker.hpp"
@@ -22,6 +23,7 @@ struct channel {
     }
     auto closed() const -> bool { return tcp ? tcp->closed() : local->closed[1 - side]; }
     auto connected() const -> bool { return tcp ? tcp->connected() : !closed(); }
+    auto pending_bytes() const -> size_t { return tcp ? tcp->pending_bytes() : local->bytes[1 - side]; }
     void queue(const message& value) {
         auto bytes = encode(value);
         if (tcp)
@@ -57,6 +59,7 @@ struct server_session::impl {
         player_id                             player{};
         bool                                  rejected{};
         size_t                                region_cursor{};
+        std::optional<uint64_t>               ship_tick;
         terrain_system::chunk_id_set          pending;
         terrain_system::chunk_id_set          running;
         std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds{10};
@@ -86,33 +89,7 @@ auto server_session::tick(float dt) -> void { gameplay_tick(m_impl->game, dt); }
 auto server_session::save_terrain(const std::filesystem::path& directory) const -> void {
     std::filesystem::create_directories(directory);
     const auto path = directory / "terrain.bin", temporary = directory / "terrain.bin.tmp", backup = directory / "terrain.bin.bak";
-    {
-        std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
-        auto          write = [&](const message& value) {
-            const auto     bytes = encode(value);
-            const uint32_t size  = static_cast<uint32_t>(bytes.size());
-            for (int i = 0; i < 4; ++i)
-                file.put(static_cast<char>(size >> (8 * i)));
-            file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-        };
-        const auto build = local_peer_build();
-        write(hello{std::string{build.id}, build.chunk_cells});
-        write(welcome{1, state().terrain_world().seed()});
-        uint64_t sequence = 0;
-        // This private server checkpoint stores CSG. Clients never receive or replay it.
-        for (const auto& edit : state().terrain_world().edits_snapshot())
-            write(command_request{
-                ++sequence,
-                terraform_command{edit.center, edit.radius, edit.operation, edit.material}
-            });
-        write(net::ready{});
-        file.flush();
-        if (!file)
-            throw std::runtime_error("terrain checkpoint write failed");
-        file.close();
-        if (!file)
-            throw std::runtime_error("terrain checkpoint close failed");
-    }
+    terrain_system::write_terrain_checkpoint(temporary, state().terrain_world().seed(), state().terrain_world().edits_snapshot());
     if (std::filesystem::exists(path)) {
         std::filesystem::remove(backup);
         std::filesystem::rename(path, backup);
@@ -133,49 +110,34 @@ auto server_session::load_terrain(const std::filesystem::path& directory, uint64
         else
             return std::make_unique<server_session>(default_seed);
     }
-    std::ifstream file(path, std::ios::binary);
-    auto          read = [&]() -> message {
-        uint32_t size{};
-        for (int i = 0; i < 4; ++i) {
-            const auto next = file.get();
-            if (next == EOF)
-                throw std::runtime_error("truncated terrain checkpoint");
-            size |= static_cast<uint32_t>(next) << (8 * i);
-        }
-        if (!size || size > max_packet_bytes)
-            throw std::runtime_error("invalid checkpoint frame");
-        packet bytes(size);
-        file.read(reinterpret_cast<char*>(bytes.data()), size);
-        if (!file)
-            throw std::runtime_error("truncated terrain checkpoint");
-        return decode(bytes);
-    };
-    const auto  header   = read();
-    const auto* greeting = std::get_if<hello>(&header);
-    if (!greeting || greeting->protocol != protocol_version || check_peer_build({greeting->build, greeting->cells}) != peer_compatibility::compatible)
-        throw std::runtime_error("terrain checkpoint requires its original build ID and chunk size");
-    const auto  metadata = read();
-    const auto* world    = std::get_if<welcome>(&metadata);
-    if (!world)
-        throw std::runtime_error("missing checkpoint world seed");
-    auto       result = std::make_unique<server_session>(world->seed);
-    auto&      game   = result->m_impl->game;
-    const auto player = game.register_player();
-    for (uint64_t count = 0;; ++count) {
-        const auto value = read();
-        if (std::holds_alternative<net::ready>(value))
-            break;
-        if (count >= 65536)
-            throw std::runtime_error("checkpoint edit limit exceeded");
-        const auto* request = std::get_if<command_request>(&value);
-        if (!request || request->sequence != count + 1 || !std::holds_alternative<terraform_command>(request->payload) || game.submit_command(player, *request).status != command_status::queued)
-            throw std::runtime_error("invalid checkpoint edit");
+    const auto checkpoint = terrain_system::read_terrain_checkpoint(path);
+    auto       result     = std::make_unique<server_session>(checkpoint.seed);
+    auto&      game       = result->m_impl->game;
+    const auto player     = game.register_player();
+    uint64_t   sequence{};
+    for (const auto& edit : checkpoint.edits) {
+        const auto receipt = game.submit_command(player, {
+                                                             ++sequence,
+                                                             terraform_command{edit.center, edit.radius, edit.operation, edit.material}
+        });
+        if (receipt.status != command_status::queued)
+            throw std::runtime_error("invalid terrain checkpoint edit");
         gameplay_tick(game, 1.0f / 60.0f);
         static_cast<void>(game.take_command_results(player));
     }
-    if (file.peek() != EOF)
-        throw std::runtime_error("trailing checkpoint data");
     game.disconnect_player(player);
+    if (checkpoint.legacy) {
+        // Keep the original bytes independently of the rotating autosave backup. Never replace
+        // an existing archive, including one from a previous interrupted migration.
+        auto archive  = path;
+        archive      += ".legacy";
+        for (uint64_t suffix = 1; std::filesystem::exists(archive); ++suffix) {
+            archive  = path;
+            archive += ".legacy." + std::to_string(suffix);
+        }
+        std::filesystem::copy_file(path, archive);
+        log_info("loaded legacy terrain checkpoint: {} edits; original preserved at {}; next save uses format {} / world {}", checkpoint.edits.size(), archive.string(), terrain_system::k_checkpoint_format_version, terrain_system::k_world_generation_version);
+    }
     return result;
 }
 auto server_session::pump(thread_pool& workers) -> void {
@@ -215,6 +177,9 @@ auto server_session::pump(thread_pool& workers) -> void {
                     }
                     peer.player = self.game.register_player({greeting->build, greeting->cells});
                     peer.connection->queue(welcome{peer.player, self.game.terrain_world().seed()});
+                    const auto ships = self.game.ships();
+                    peer.connection->queue(ships);
+                    peer.ship_tick = ships.tick;
                     // Regions precede ready. The client cannot generate edited terrain during join.
                     for (const auto& region : self.game.regions_since(0)) {
                         peer.connection->queue(region);
@@ -245,6 +210,12 @@ auto server_session::pump(thread_pool& workers) -> void {
             }
             for (const auto& result : self.game.take_command_results(peer.player))
                 peer.connection->queue(result);
+            // Send fresh motion before bulk terrain, and avoid building a queue of stale poses.
+            const auto ships = self.game.ships();
+            if ((!peer.ship_tick || ships.tick >= *peer.ship_tick + 3) && peer.connection->pending_bytes() < 256u * 1024u) {
+                peer.connection->queue(ships);
+                peer.ship_tick = ships.tick;
+            }
             for (const auto& done : completed)
                 if (done.player == peer.player) {
                     peer.running.erase(done.snapshot.id);
@@ -284,6 +255,8 @@ struct client_session::impl {
     uint64_t                              sequence{1};
     bool                                  awaiting_receipt{};
     std::deque<game_command>              commands;
+    std::optional<control_ship_command>   control;
+    std::chrono::steady_clock::time_point next_control{};
     std::vector<receipt>                  receipts;
     std::vector<command_result>           results;
     terrain_system::chunk_id_set          outstanding;
@@ -339,6 +312,12 @@ auto client_session::submit(game_command command) -> void {
         throw std::runtime_error("client command queue full");
     m_impl->commands.push_back(std::move(command));
 }
+auto client_session::set_ship_control(control_ship_command command) -> void {
+    if (!ready())
+        throw std::logic_error("client handshake incomplete");
+    m_impl->control = command;
+}
+
 auto client_session::take_receipts() -> std::vector<receipt> { return std::exchange(m_impl->receipts, {}); }
 auto client_session::take_results() -> std::vector<command_result> { return std::exchange(m_impl->results, {}); }
 auto client_session::request_chunk(terrain_system::chunk_id id) -> void {
@@ -375,6 +354,8 @@ auto client_session::pump(thread_pool& workers) -> void {
             self.ready = true;
         } else if (const auto* region = std::get_if<terrain_system::authoritative_region>(&value))
             self.replica->apply_server_region(*region);
+        else if (const auto* ships = std::get_if<ship_snapshot>(&value))
+            self.replica->apply_server_ships(*ships);
         else if (const auto* snapshot = std::get_if<terrain_system::authoritative_chunk>(&value)) {
             if (!self.outstanding.erase(snapshot->id))
                 throw std::runtime_error("unsolicited chunk snapshot");
@@ -402,6 +383,11 @@ auto client_session::pump(thread_pool& workers) -> void {
         if (self.handshake_started && std::chrono::steady_clock::now() > self.deadline)
             throw std::runtime_error("server handshake timed out");
         return;
+    }
+    if (!self.awaiting_receipt && self.commands.empty() && self.control && std::chrono::steady_clock::now() >= self.next_control) {
+        self.commands.emplace_back(*self.control);
+        self.control.reset();
+        self.next_control = std::chrono::steady_clock::now() + std::chrono::milliseconds{50};
     }
     if (!self.awaiting_receipt && !self.commands.empty()) {
         self.connection->queue(command_request{self.sequence, self.commands.front()});

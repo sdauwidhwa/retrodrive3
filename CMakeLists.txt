@@ -14,14 +14,6 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # dependencies
 include(FetchContent)
-option(RETRODRIVE_BUILD_CLIENT "Build the combined gameplay/client executable" ON)
-option(RETRODRIVE_BUILD_SERVER "Build the dedicated headless executable" ON)
-option(RETRODRIVE_BUILD_TESTS "Build test executables from tagged sources" ON)
-if(DEFINED RETRODRIVE_TERRAIN_CHUNK_CELLS AND NOT RETRODRIVE_TERRAIN_CHUNK_CELLS STREQUAL "32")
-  message(FATAL_ERROR "Chunk size is fixed at 32 cells. Remove the obsolete RETRODRIVE_TERRAIN_CHUNK_CELLS option and configure again.")
-endif()
-unset(RETRODRIVE_TERRAIN_CHUNK_CELLS CACHE)
-set(RETRODRIVE_WORLD_CHUNK_CELLS 32)
 
 # All runnable products share one location and working directory. CMake state stays in build/cmake.
 set(RETRODRIVE_ARTIFACT_DIRECTORY "${PROJECT_SOURCE_DIR}/build/artifacts")
@@ -78,11 +70,11 @@ FetchContent_Declare(
 )
 
 # stb
+# Keep the tested revision fixed; a moving branch makes routine configure fetch from GitHub.
 FetchContent_Declare(
   stb
   GIT_REPOSITORY https://github.com/nothings/stb.git
-  GIT_TAG        master
-  GIT_SHALLOW    TRUE
+  GIT_TAG        9600522de53973336fa033a289858a4354cbb04c
 )
 
 # cgltf
@@ -117,14 +109,12 @@ FetchContent_Declare(
 )
 
 FetchContent_MakeAvailable(glm fmt cpptrace JoltPhysics)
-if(RETRODRIVE_BUILD_CLIENT)
-  FetchContent_MakeAvailable(glfw stb cgltf)
-  add_library(stb_headers INTERFACE)
-  target_include_directories(stb_headers INTERFACE "${stb_SOURCE_DIR}")
-  add_library(cgltf_headers INTERFACE)
-  target_include_directories(cgltf_headers INTERFACE "${cgltf_SOURCE_DIR}")
-  find_package(Vulkan 1.4 REQUIRED)
-endif()
+FetchContent_MakeAvailable(glfw stb cgltf)
+add_library(stb_headers INTERFACE)
+target_include_directories(stb_headers INTERFACE "${stb_SOURCE_DIR}")
+add_library(cgltf_headers INTERFACE)
+target_include_directories(cgltf_headers INTERFACE "${cgltf_SOURCE_DIR}")
+find_package(Vulkan 1.4 REQUIRED)
 
 # Helpers
 function(require_found var_name error_message)
@@ -133,7 +123,6 @@ function(require_found var_name error_message)
   endif()
 endfunction()
 
-if(RETRODRIVE_BUILD_CLIENT)
 find_path(DXC_INCLUDE_DIR
   NAMES dxc/dxcapi.h dxcapi.h
   HINTS "$ENV{VULKAN_SDK}/Include"
@@ -173,96 +162,61 @@ else()
 endif()
 
 
-endif()
+include(cmake/project.cmake)
+include(cmake/targets.cmake)
 
-include(cmake/source_tags.cmake)
-
-# A platform/target-independent content ID. Normalize line endings so the same checkout can
-# interoperate across Windows/Linux; include the common chunk layout and all production sources.
-file(GLOB_RECURSE identity_files CONFIGURE_DEPENDS
-  "${PROJECT_SOURCE_DIR}/src/*.cpp" "${PROJECT_SOURCE_DIR}/src/*.hpp"
-  "${PROJECT_SOURCE_DIR}/src/*.inc" "${PROJECT_SOURCE_DIR}/src/*.hlsl"
-  "${PROJECT_SOURCE_DIR}/cmake/*.cmake" "${PROJECT_SOURCE_DIR}/cmake/*.in")
-list(APPEND identity_files "${PROJECT_SOURCE_DIR}/CMakeLists.txt")
-list(SORT identity_files)
-set(identity_content "retrodrive-world-v1\nchunk_cells=${RETRODRIVE_WORLD_CHUNK_CELLS}\n")
-foreach(path IN LISTS identity_files)
-  file(RELATIVE_PATH relative "${PROJECT_SOURCE_DIR}" "${path}")
-  file(READ "${path}" content)
-  string(REPLACE "\r\n" "\n" content "${content}")
-  string(SHA256 digest "${content}")
-  string(APPEND identity_content "${relative}:${digest}\n")
-endforeach()
-string(SHA256 RETRODRIVE_CONTENT_BUILD_ID "${identity_content}")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${identity_files})
-file(MAKE_DIRECTORY "${PROJECT_BINARY_DIR}/generated")
-configure_file(cmake/build_identity.hpp.in "${PROJECT_BINARY_DIR}/generated/build_identity.hpp" @ONLY)
-message(STATUS "RetroDrive build ID: ${RETRODRIVE_CONTENT_BUILD_ID}")
-
-# Every translation unit must be assigned tags. Entry points are selected explicitly.
-file(GLOB_RECURSE project_sources CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/src/*.cpp" "${PROJECT_SOURCE_DIR}/tests/*.cpp")
-foreach(path IN LISTS project_sources)
-  get_source_file_property(tags "${path}" RETRODRIVE_TAGS)
-  if(NOT tags)
-    message(FATAL_ERROR "Untagged source: ${path}; add it to cmake/source_tags.cmake")
-  endif()
-endforeach()
-if(RETRODRIVE_BUILD_SERVER)
-  retrodrive_add_executable(server TAGS shared server ENTRY src/main.cpp)
+retrodrive_add_executable(server)
+enable_testing()
+retrodrive_add_executable(retrodrive_tests)
+add_test(NAME path_source_selection
+  COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/build/test_project.py"
+    --cmake "${CMAKE_COMMAND}" --compiler "${CMAKE_CXX_COMPILER}" --make-program "${CMAKE_MAKE_PROGRAM}")
+set_tests_properties(path_source_selection PROPERTIES TIMEOUT 120)
+function(retrodrive_add_check name target mode)
+  add_test(NAME ${name} COMMAND ${target} ${mode}
+    --path-logs "${PROJECT_SOURCE_DIR}/logs/tests"
+    --output-directory "${RETRODRIVE_ARTIFACT_DIRECTORY}/test-output/${name}")
+endfunction()
+retrodrive_add_check(session_commands_and_jobs retrodrive_tests --session)
+retrodrive_add_check(profiler_capture retrodrive_tests --profiler)
+retrodrive_add_check(shared_launch_arguments retrodrive_tests --launch)
+retrodrive_add_check(authoritative_terrain_network retrodrive_tests --network)
+retrodrive_add_check(authoritative_ship_physics retrodrive_tests --ships)
+retrodrive_add_check(terrain_checkpoint_compatibility retrodrive_tests --terrain-checkpoint)
+set_tests_properties(terrain_checkpoint_compatibility PROPERTIES TIMEOUT 30)
+set_tests_properties(authoritative_ship_physics PROPERTIES TIMEOUT 60)
+set_tests_properties(authoritative_terrain_network PROPERTIES TIMEOUT 90)
+set_tests_properties(session_commands_and_jobs profiler_capture shared_launch_arguments PROPERTIES TIMEOUT 30)
+retrodrive_add_executable(client)
+retrodrive_add_executable(retrodrive_client_tests)
+retrodrive_add_check(native_profiler_timeline retrodrive_client_tests --timeline)
+retrodrive_add_check(client_ship_presentation retrodrive_client_tests --ship-presentation)
+set_tests_properties(client_ship_presentation PROPERTIES TIMEOUT 30)
+set_tests_properties(native_profiler_timeline PROPERTIES TIMEOUT 30)
+if(Python3_Interpreter_FOUND)
+  add_test(NAME client_server_launch_parity
+    COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/launch_parity.py" --artifacts-directory "${RETRODRIVE_ARTIFACT_DIRECTORY}")
+  set_tests_properties(client_server_launch_parity PROPERTIES TIMEOUT 120)
+  add_test(NAME single_client_host_process
+    COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/network_process_smoke.py" --artifacts-directory "${RETRODRIVE_ARTIFACT_DIRECTORY}")
+  set_tests_properties(single_client_host_process PROPERTIES TIMEOUT 60)
 endif()
-if(RETRODRIVE_BUILD_TESTS)
-  enable_testing()
-  retrodrive_add_executable(retrodrive_tests TAGS shared server TESTS ENTRY tests/test_main.cpp)
-  function(retrodrive_add_check name target mode)
-    add_test(NAME ${name} COMMAND ${target} ${mode}
-      --path-logs "${PROJECT_SOURCE_DIR}/logs/tests"
-      --output-directory "${RETRODRIVE_ARTIFACT_DIRECTORY}/test-output/${name}")
-  endfunction()
-  retrodrive_add_check(session_commands_and_jobs retrodrive_tests --session)
-  retrodrive_add_check(profiler_capture retrodrive_tests --profiler)
-  retrodrive_add_check(shared_launch_arguments retrodrive_tests --launch)
-  retrodrive_add_check(authoritative_terrain_network retrodrive_tests --network)
-  set_tests_properties(authoritative_terrain_network PROPERTIES TIMEOUT 90)
-  set_tests_properties(session_commands_and_jobs profiler_capture shared_launch_arguments PROPERTIES TIMEOUT 30)
-endif()
-if(RETRODRIVE_BUILD_CLIENT)
-  retrodrive_add_executable(client TAGS shared server client ENTRY src/main.cpp)
-  if(RETRODRIVE_BUILD_TESTS)
-    retrodrive_add_executable(retrodrive_client_tests TAGS shared server client TESTS ENTRY tests/test_main.cpp)
-    retrodrive_add_check(native_profiler_timeline retrodrive_client_tests --timeline)
-    set_tests_properties(native_profiler_timeline PROPERTIES TIMEOUT 30)
-    if(RETRODRIVE_BUILD_SERVER)
-      find_package(Python3 COMPONENTS Interpreter QUIET)
-      if(Python3_Interpreter_FOUND)
-        add_test(NAME client_server_launch_parity
-          COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/launch_parity.py" --artifacts-directory "${RETRODRIVE_ARTIFACT_DIRECTORY}")
-        set_tests_properties(client_server_launch_parity PROPERTIES TIMEOUT 120)
-        add_test(NAME single_client_host_process
-          COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/network_process_smoke.py" --artifacts-directory "${RETRODRIVE_ARTIFACT_DIRECTORY}")
-        set_tests_properties(single_client_host_process PROPERTIES TIMEOUT 60)
-      endif()
-    endif()
-  endif()
-  # Shader copy
-  set(CLIENT_SHADER_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/graphics/shaders")
-  file(GLOB_RECURSE CLIENT_SHADER_FILES CONFIGURE_DEPENDS "${CLIENT_SHADER_SOURCE_DIR}/*")
-  set(CLIENT_SHADER_COPY_STAMP "${CMAKE_CURRENT_BINARY_DIR}/client_shaders.stamp")
-  add_custom_command(
-    OUTPUT "${CLIENT_SHADER_COPY_STAMP}"
-    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:client>/shaders"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-      "${CLIENT_SHADER_SOURCE_DIR}"
-      "$<TARGET_FILE_DIR:client>/shaders"
-    COMMAND ${CMAKE_COMMAND} -E touch "${CLIENT_SHADER_COPY_STAMP}"
-    DEPENDS ${CLIENT_SHADER_FILES}
-    VERBATIM
-  )
-  add_custom_target(client_shaders DEPENDS "${CLIENT_SHADER_COPY_STAMP}")
-  add_dependencies(client client_shaders)
+# Shader copy
+set(CLIENT_SHADER_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/target-client/graphics/shaders")
+file(GLOB_RECURSE CLIENT_SHADER_FILES CONFIGURE_DEPENDS "${CLIENT_SHADER_SOURCE_DIR}/*")
+set(CLIENT_SHADER_COPY_STAMP "${CMAKE_CURRENT_BINARY_DIR}/client_shaders.stamp")
+add_custom_command(
+  OUTPUT "${CLIENT_SHADER_COPY_STAMP}"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:client>/shaders"
+  COMMAND ${CMAKE_COMMAND} -E copy_directory
+    "${CLIENT_SHADER_SOURCE_DIR}"
+    "$<TARGET_FILE_DIR:client>/shaders"
+  COMMAND ${CMAKE_COMMAND} -E touch "${CLIENT_SHADER_COPY_STAMP}"
+  DEPENDS ${CLIENT_SHADER_FILES}
+  VERBATIM
+)
+add_custom_target(client_shaders DEPENDS "${CLIENT_SHADER_COPY_STAMP}")
+add_dependencies(client client_shaders)
 
-endif()
-
-if(RETRODRIVE_BUILD_TESTS)
-  get_property(project_tests DIRECTORY PROPERTY TESTS)
-  set_tests_properties(${project_tests} PROPERTIES WORKING_DIRECTORY "${RETRODRIVE_ARTIFACT_DIRECTORY}")
-endif()
+get_property(project_tests DIRECTORY PROPERTY TESTS)
+set_tests_properties(${project_tests} PROPERTIES WORKING_DIRECTORY "${RETRODRIVE_ARTIFACT_DIRECTORY}")

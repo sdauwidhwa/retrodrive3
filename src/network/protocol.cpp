@@ -67,18 +67,40 @@ struct reader {
 void command(writer& out, const game_command& value) {
     out.integer(value.index(), 1);
     std::visit([&](const auto& v) {
-        out.vector(v.center);
-        out.real(v.radius);
-        if constexpr (std::is_same_v<std::decay_t<decltype(v)>, terraform_command>) {
-            out.integer(static_cast<uint8_t>(v.operation), 1);
-            out.integer(v.material, 1);
-        } else
-            out.integer(v.samples_per_axis, 4);
+        using T = std::decay_t<decltype(v)>;
+        if constexpr (std::is_same_v<T, terraform_command> || std::is_same_v<T, extract_terrain_command>) {
+            out.vector(v.center);
+            out.real(v.radius);
+            if constexpr (std::is_same_v<T, terraform_command>) {
+                out.integer(static_cast<uint8_t>(v.operation), 1);
+                out.integer(v.material, 1);
+            } else
+                out.integer(v.samples_per_axis, 4);
+        } else if constexpr (std::is_same_v<T, spawn_ship_command>) {
+            out.vector(v.position);
+        } else {
+            out.integer(v.ship, 8);
+            if constexpr (std::is_same_v<T, control_ship_command>) {
+                out.vector(glm::dvec3{v.thrust});
+                out.vector(glm::dvec3{v.torque});
+            }
+        }
     },
                value);
 }
 auto command(reader& in) -> game_command {
-    const auto kind   = in.integer(1);
+    const auto kind = in.integer(1);
+    if (kind == 2)
+        return spawn_ship_command{in.vector()};
+    if (kind == 3)
+        return despawn_ship_command{in.integer(8)};
+    if (kind == 4) {
+        const auto      id = in.integer(8);
+        const glm::vec3 thrust{in.vector()}, torque{in.vector()};
+        return control_ship_command{id, thrust, torque};
+    }
+    if (kind > 1)
+        throw std::invalid_argument("unknown gameplay command");
     const auto center = in.vector();
     const auto radius = in.real();
     if (kind == 0) {
@@ -91,7 +113,7 @@ auto command(reader& in) -> game_command {
 }
 auto status(reader& in) -> command_status {
     const auto value = in.integer(1);
-    if (value > static_cast<unsigned>(command_status::session_closed))
+    if (value > static_cast<unsigned>(command_status::ship_limit))
         throw std::invalid_argument("invalid command status");
     return static_cast<command_status>(value);
 }
@@ -177,6 +199,24 @@ auto encode(const message& value) -> packet {
                 out.real(v.extraction->estimated_removed_volume_m3);
                 out.real(v.extraction->sample_spacing_meters);
                 out.integer(v.extraction->samples_inside_brush, 4);
+            }
+            out.integer(v.ship, 8);
+        } else if constexpr (std::is_same_v<T, ship_snapshot>) {
+            if (!valid_ship_snapshot(v))
+                throw std::invalid_argument("invalid ship snapshot");
+            out.integer(v.tick, 8);
+            out.real(v.time);
+            out.integer(v.ships.size(), 2);
+            for (const auto& ship : v.ships) {
+                out.integer(ship.id, 8);
+                out.integer(ship.owner, 8);
+                out.vector(ship.position);
+                out.real(ship.rotation.w);
+                out.real(ship.rotation.x);
+                out.real(ship.rotation.y);
+                out.real(ship.rotation.z);
+                out.vector(glm::dvec3{ship.linear_velocity});
+                out.vector(glm::dvec3{ship.angular_velocity});
             }
         }
     },
@@ -289,7 +329,30 @@ auto decode(std::span<const uint8_t> bytes) -> message {
                 throw std::invalid_argument("invalid extraction result");
             v.extraction = e;
         }
+        v.ship = in.integer(8);
         result = v;
+        break;
+    }
+    case 10: {
+        ship_snapshot v;
+        v.tick           = in.integer(8);
+        v.time           = in.real();
+        const auto count = in.integer(2);
+        if (count > k_max_ships)
+            throw std::invalid_argument("too many ships in snapshot");
+        for (size_t i = 0; i < count; ++i) {
+            ship_state ship;
+            ship.id               = in.integer(8);
+            ship.owner            = in.integer(8);
+            ship.position         = in.vector();
+            ship.rotation         = glm::quat{static_cast<float>(in.real()), static_cast<float>(in.real()), static_cast<float>(in.real()), static_cast<float>(in.real())};
+            ship.linear_velocity  = glm::vec3{in.vector()};
+            ship.angular_velocity = glm::vec3{in.vector()};
+            v.ships.push_back(ship);
+        }
+        if (!valid_ship_snapshot(v))
+            throw std::invalid_argument("invalid ship snapshot");
+        result = std::move(v);
         break;
     }
     default:

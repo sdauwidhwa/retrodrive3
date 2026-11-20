@@ -15,6 +15,8 @@
 auto run_session_self_check() -> void;
 auto run_launch_self_check() -> void;
 auto run_network_self_check() -> void;
+auto run_ship_self_check() -> void;
+auto run_terrain_checkpoint_self_check() -> void;
 
 auto main(int argc, const char** argv) -> int {
     try {
@@ -41,6 +43,10 @@ auto main(int argc, const char** argv) -> int {
         test_output_root = std::filesystem::absolute(test_output_root);
         std::filesystem::create_directories(test_output_root);
 #if RETRODRIVE_CLIENT
+        if (mode == "--ship-presentation") {
+            run_ship_presentation_self_check();
+            return 0;
+        }
         if (mode == "--mesh-benchmark" || std::getenv("RETRODRIVE_TERRAIN_MESH_BENCHMARK")) {
             terrain_render::run_mesh_benchmark(0xC0FFEE1234ULL);
             return 0;
@@ -81,6 +87,14 @@ auto main(int argc, const char** argv) -> int {
         }
         if (mode == "--network") {
             run_network_self_check();
+            return 0;
+        }
+        if (mode == "--ships") {
+            run_ship_self_check();
+            return 0;
+        }
+        if (mode == "--terrain-checkpoint") {
+            run_terrain_checkpoint_self_check();
             return 0;
         }
         if (mode == "--session") {

@@ -14,6 +14,9 @@ class rendered_window;
 class dom_tree;
 class dom_render;
 class ui_canvas;
+namespace net {
+class client_session;
+}
 
 // The client-local counterpart to game_state's camera_policy (see game_state.hpp): where
 // game_state says what camera behavior is currently *allowed*, client_state holds the actual,
@@ -46,7 +49,14 @@ struct client_state {
     // Spectator move speed, in world units/second — mouse-wheel adjustable (see
     // update_client_camera) so flying across a scale that spans meters to kilometers doesn't force
     // a single fixed speed to be either painfully slow or uncontrollably fast.
-    float spectator_move_speed{8.0f};
+    float                                                  spectator_move_speed{8.0f};
+    bool                                                   piloting{};
+    bool                                                   ship_clock_started{};
+    double                                                 ship_render_time{};
+    std::vector<ship_state>                                displayed_ships;
+    std::unordered_map<ship_id, handle_client_game_object> ship_objects;
+    handle_mesh_asset                                      ship_mesh;
+    handle_primary_pbr_material                            ship_material;
 };
 
 // Places the camera at a neutral default viewpoint and initializes its navigation basis.
@@ -58,6 +68,7 @@ auto release_client_terrain_interest(client_state& client, game_state& state) ->
 
 // Display-free regression checks for request ownership, client isolation, and tick independence.
 auto run_client_state_self_check(std::uint64_t seed) -> void;
+auto run_ship_presentation_self_check() -> void;
 
 // Called once per *rendered* frame (not per fixed gameplay tick — this is presentation-local, not
 // simulated), before render_tick. Mouse history and the presentation render origin are maintained
@@ -78,3 +89,5 @@ auto render_tick(const game_state& state,
                  const ui_canvas*  p_canvas = nullptr) -> void;
 
 auto client_fixed_tick(client_state& client, const game_state& state) -> void;
+auto update_client_ship_controls(client_state& client, const game_state& state, net::client_session& session, const input_state& input, float dt, bool blocked) -> void;
+auto close_client_ships(client_state& client, renderer& engine, render_scene& scene) -> void;

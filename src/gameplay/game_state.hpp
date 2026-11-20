@@ -10,7 +10,7 @@ struct camera_policy {
     camera_mode mode{camera_mode::spectator};
 };
 
-// Server simulation, or a terrain replica with command execution and player allocation disabled.
+// Server simulation, or a world replica with command execution and identity allocation disabled.
 // Presentation reads the replica; only the connection may import authoritative region/chunk data.
 struct game_state {
     explicit game_state(uint64_t seed = 0, bool replica = false)
@@ -38,6 +38,11 @@ struct game_state {
     }
 
     auto request_physics() -> physics_world& {
+        std::scoped_lock lock(m_command_mutex);
+        if (m_replica)
+            throw std::logic_error("a client replica cannot own simulation physics");
+        if (m_closed)
+            throw std::logic_error("a closed session cannot initialize physics");
         if (!m_physics) {
             m_physics = std::make_unique<physics_world>();
             m_physics->initialize();
@@ -46,11 +51,27 @@ struct game_state {
     }
     [[nodiscard]] auto physics() const noexcept -> const physics_world* { return m_physics.get(); }
     [[nodiscard]] auto has_physics() const noexcept -> bool { return bool(m_physics); }
+    auto               ships() const -> ship_snapshot;
+    auto               apply_server_ships(ship_snapshot value) -> bool;
+    auto               sample_ships(double server_time) const -> std::vector<ship_state>;
 
 private:
-    friend auto                                       gameplay_tick(game_state&, float) -> void;
-    friend auto                                       update_terrain_loading(game_state&, thread_pool&) -> void;
-    auto                                              apply_tick_commands() -> bool;
+    friend auto gameplay_tick(game_state&, float) -> void;
+    friend auto update_terrain_loading(game_state&, thread_pool&) -> void;
+    auto        apply_tick_commands() -> bool;
+    auto        apply_ship_command(player_id player, const game_command& command, command_result& result) -> void;
+    auto        step_ships(float dt) -> void;
+    struct simulated_ship {
+        player_id         owner{};
+        handle_rigid_body body;
+        glm::vec3         thrust{}, torque{};
+        double            control_until{};
+    };
+    std::unordered_map<ship_id, simulated_ship>       m_ships;
+    ship_id                                           m_next_ship{1};
+    double                                            m_simulation_time{};
+    ship_snapshot                                     m_ship_snapshot;
+    std::deque<ship_snapshot>                         m_ship_history;
     terrain_system::world                             m_terrain_world;
     task_group                                        m_session_jobs;
     std::unique_ptr<physics_world>                    m_physics;

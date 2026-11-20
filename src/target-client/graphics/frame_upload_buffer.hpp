@@ -3,6 +3,7 @@
 #include "graphics/gpu_buffer.hpp"
 #include "graphics/render_common.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <vulkan/vulkan.h>
 
@@ -27,7 +28,10 @@ public:
         m_ring.reset(m_buffer.handle(), m_p_mapped, capacity);
     }
 
-    auto begin_frame() noexcept -> frame_upload_ring& {
+    // The owning renderer has waited for this frame slot's fence before calling us.
+    auto begin_frame(VkDeviceSize required_capacity = 0) -> frame_upload_ring& {
+        if (required_capacity > capacity())
+            create(std::max(required_capacity, capacity() * 2));
         m_ring.reset(m_buffer.handle(), m_p_mapped, m_buffer.size());
         return m_ring;
     }

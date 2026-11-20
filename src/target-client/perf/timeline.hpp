@@ -43,12 +43,17 @@ private:
         std::uint32_t row{};
     };
     struct lane {
+        struct row_index {
+            std::vector<std::size_t> events;
+            std::vector<double>      prefix_end_ms;
+        };
         std::size_t            thread{};
         int                    kind{}; // CPU (including waits), GPU, queue
         std::string            name;
         std::vector<event_ref> events;
-        std::vector<double>    prefix_end_ms;
+        std::vector<row_index> row_indices;
         std::uint32_t          rows{1};
+        bool                   main{};
         bool                   collapsed{};
     };
     struct lane_layout {
@@ -71,6 +76,8 @@ private:
     auto clamp_view() noexcept -> void;
     auto layout_lanes() -> void;
     auto visible_rows(const lane& value) const noexcept -> std::uint32_t;
+    auto event_bounds(const event_ref& event, float row_y) const noexcept -> ui_rect;
+    auto draw_lanes() -> void;
     auto draw(const input_state& input, bool select) -> void;
     auto draw_details(const std::optional<event_ref>& hover) -> void;
 
@@ -81,28 +88,41 @@ private:
     std::vector<button>                          m_buttons;
     std::optional<event_ref>                     m_selected;
     ui_canvas                                    m_canvas;
-    ui_rect                                      m_viewport;
-    ui_rect                                      m_plot;
-    ui_rect                                      m_scrollbar;
-    double                                       m_total_ms{0.001};
-    double                                       m_begin_ms{};
-    double                                       m_span_ms{0.001};
-    float                                        m_scroll{};
-    float                                        m_content_height{};
-    std::uint32_t                                m_depth_limit{}; // Zero displays every marked CPU level.
-    std::uint32_t                                m_max_depth{1};
-    glm::vec2                                    m_press_position{};
-    double                                       m_press_begin{};
-    float                                        m_press_scroll{};
-    bool                                         m_visible{};
-    bool                                         m_show_cpu{true};
-    bool                                         m_show_gpu{true};
-    bool                                         m_show_queue{};
-    bool                                         m_dragging{};
-    bool                                         m_moved{};
-    bool                                         m_scrollbar_dragging{};
-    std::size_t                                  m_coalesced{};
-    std::size_t                                  m_deferred{};
+    ui_canvas                                    m_lane_canvas;
+    struct view_key {
+        glm::vec2     viewport{};
+        double        begin{}, span{};
+        float         scroll{};
+        std::uint64_t revision{};
+        std::uint32_t depth{};
+        bool          cpu{}, gpu{}, queue{};
+        auto          operator==(const view_key&) const -> bool = default;
+    };
+    std::optional<view_key> m_lane_view;
+    std::uint64_t           m_layout_revision{};
+    std::size_t             m_visited{};
+    std::size_t             m_lane_builds{};
+    ui_rect                 m_viewport;
+    ui_rect                 m_plot;
+    ui_rect                 m_scrollbar;
+    double                  m_total_ms{0.001};
+    double                  m_begin_ms{};
+    double                  m_span_ms{0.001};
+    float                   m_scroll{};
+    float                   m_content_height{};
+    std::uint32_t           m_depth_limit{}; // Zero displays every marked CPU level.
+    std::uint32_t           m_max_depth{1};
+    glm::vec2               m_press_position{};
+    double                  m_press_begin{};
+    float                   m_press_scroll{};
+    bool                    m_visible{};
+    bool                    m_show_cpu{true};
+    bool                    m_show_gpu{true};
+    bool                    m_show_queue{};
+    bool                    m_dragging{};
+    bool                    m_moved{};
+    bool                    m_scrollbar_dragging{};
+    std::size_t             m_coalesced{};
 };
 
 auto run_perf_timeline_self_check() -> void;

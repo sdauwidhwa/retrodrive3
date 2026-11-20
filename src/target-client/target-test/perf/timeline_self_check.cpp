@@ -106,13 +106,20 @@ auto run_perf_timeline_self_check() -> void {
 
     // Exercise the real atlas and batching path on the CPU; no Vulkan device is required.
     dom_render renderer;
-    const auto asset = std::filesystem::path{__FILE__}.parent_path().parent_path().parent_path() / "assets/Unifont_Full_Map.png";
+    auto source_root = std::filesystem::path{__FILE__}.parent_path();
+    while (!std::filesystem::exists(source_root / "assets/Unifont_Full_Map.png")) {
+        const auto parent = source_root.parent_path();
+        if (parent == source_root)
+            throw std::runtime_error("timeline self-check could not locate the source assets");
+        source_root = parent;
+    }
+    const auto asset = source_root / "assets/Unifont_Full_Map.png";
     renderer.m_atlas = unifont_atlas::load(asset);
     frame_upload_ring ring;
     ring.reset(VK_NULL_HANDLE, nullptr, 4u * 1024u * 1024u);
     std::vector<rendered_object_simple_vertex> backgrounds, glyphs;
     std::vector<std::uint32_t>                 background_indices, glyph_indices;
-    renderer.collect_canvas(timeline.canvas(), ring, backgrounds, background_indices, glyphs, glyph_indices);
+    renderer.collect_canvas(timeline.canvas(), backgrounds, background_indices, glyphs, glyph_indices);
     require(!backgrounds.empty() && !glyphs.empty(), "canvas batches were empty");
     const auto bytes = (backgrounds.size() + glyphs.size()) * sizeof(rendered_object_simple_vertex) +
                        (background_indices.size() + glyph_indices.size()) * sizeof(std::uint32_t);
@@ -174,7 +181,7 @@ auto run_perf_timeline_self_check() -> void {
     background_indices.clear();
     glyphs.clear();
     glyph_indices.clear();
-    renderer.collect_canvas(clipped, ring, backgrounds, background_indices, glyphs, glyph_indices);
+    renderer.collect_canvas(clipped, backgrounds, background_indices, glyphs, glyph_indices);
     require(glyphs.size() == 4 && glyphs[2].position.x <= 3 && glyphs[2].position.y <= 5, "glyph quad escaped its clip rectangle");
     ui_canvas unicode;
     unicode.text({
@@ -341,25 +348,93 @@ auto run_perf_timeline_self_check() -> void {
     background_indices.clear();
     glyphs.clear();
     glyph_indices.clear();
-    renderer.collect_canvas(crowded, ring, backgrounds, background_indices, glyphs, glyph_indices);
+    renderer.collect_canvas(crowded, backgrounds, background_indices, glyphs, glyph_indices);
+    require(backgrounds.size() == crowded.rectangles.size() * 4 && glyphs.size() == 400 * 125 * 4,
+            "large canvas silently dropped rectangles or readable glyphs");
     require((backgrounds.size() + glyphs.size()) * sizeof(rendered_object_simple_vertex) +
-                    (background_indices.size() + glyph_indices.size()) * sizeof(std::uint32_t) <
+                    (background_indices.size() + glyph_indices.size()) * sizeof(std::uint32_t) >
                 ring.capacity(),
-            "dense canvas batches exceeded the GPU upload budget");
+            "large canvas did not exceed the former fixed upload capacity");
+
+    // More than 4,000 independently visible bars and 240 readable labels must all survive,
+    // including the last lane, and remain selectable. Geometry is bounded by screen pixels.
+    auto wide = std::make_shared<perf_capture_snapshot>(*capture);
+    wide->threads.resize(1);
+    wide->threads[0].events.clear();
+    auto& wide_events = wide->threads[0].events;
+    for (int segment = 0; segment < 50; ++segment)
+        for (std::uint32_t level = 0; level < 90; ++level)
+            wide_events.push_back({.name         = "visible_scope",
+                                   .start        = wide->start + std::chrono::milliseconds{segment * 2},
+                                   .end          = wide->start + std::chrono::milliseconds{segment * 2 + 2},
+                                   .parent_event = level ? static_cast<std::uint32_t>(wide_events.size()) : 0});
+    wide->event_count = wide_events.size();
+    timeline.set_capture(wide);
+    timeline.m_depth_limit = 0;
+    input.clear_all();
+    const glm::vec2 large_viewport{4096, 2400};
+    timeline.update(input, large_viewport);
+    require(timeline.m_hits.size() == wide_events.size(), "visible events were truncated by a fixed count cap");
+    require(std::ranges::count_if(timeline.canvas().labels, [](const auto& label) { return label.text == U"visible_scope"; }) == 4500,
+            "readable event labels were truncated by a fixed count cap");
+    const auto last_hit = *std::ranges::find_if(timeline.m_hits, [&](const auto& hit) { return hit.event.event == wide_events.size() - 1; });
+    input.set_mouse_position(last_hit.bounds.position + last_hit.bounds.size * 0.5f);
+    input.set_mouse_button(GLFW_MOUSE_BUTTON_LEFT, true);
+    timeline.update(input, large_viewport);
+    input.new_frame();
+    input.set_mouse_button(GLFW_MOUSE_BUTTON_LEFT, false);
+    timeline.update(input, large_viewport);
+    require(timeline.m_selected && timeline.m_selected->event == wide_events.size() - 1, "event beyond the former cap was not selectable");
 
     // Many tiny events should be coalesced into screen pixels rather than creating unbounded UI.
     auto dense = std::make_shared<perf_capture_snapshot>(*capture);
     dense->threads.resize(1);
     dense->threads[0].events.clear();
-    for (int i = 0; i < 20000; ++i) {
-        zone_event event{.name = "tiny_scope", .start = dense->start + std::chrono::microseconds{i * 5}, .end = dense->start + std::chrono::microseconds{i * 5 + 4}};
+    dense->threads[0].events.push_back({.name = "long_parent", .start = dense->start, .end = dense->end});
+    for (int i = 0; i < 200000; ++i) {
+        zone_event event{.name = "tiny_scope", .start = dense->start + std::chrono::nanoseconds{i * 500}, .end = dense->start + std::chrono::nanoseconds{i * 500 + 400}};
+        event.parent_event = 1;
         dense->threads[0].events.push_back(event);
     }
+    dense->event_count = dense->threads[0].events.size();
     timeline.set_capture(dense);
     timeline.m_show_cpu = true;
     input.clear_all();
     timeline.update(input, viewport);
-    require(timeline.m_hits.size() <= 4000 && timeline.m_coalesced > 10000, "dense timeline did not bound geometry");
+    require(timeline.m_hits.size() <= static_cast<std::size_t>(std::ceil(timeline.m_plot.size.x)) + 2 && timeline.m_coalesced > 190000,
+            "dense timeline did not merge subpixel scopes");
+    require(timeline.m_visited < 2500, "fit view scanned scopes instead of skipping covered pixels");
+    const auto builds       = timeline.m_lane_builds;
+    const auto cached_start = std::chrono::steady_clock::now();
+    for (int frame = 0; frame < 60; ++frame) {
+        input.set_mouse_position(timeline.m_plot.position + glm::vec2{10 + frame * 3, 30});
+        timeline.update(input, viewport);
+    }
+    const auto cached_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - cached_start).count() / 60;
+    require(timeline.m_lane_builds == builds, "hovering rebuilt cached lane geometry");
+    timeline.m_span_ms   = 50;
+    const auto pan_start = std::chrono::steady_clock::now();
+    for (int frame = 0; frame < 60; ++frame) {
+        timeline.m_begin_ms = frame * 0.4;
+        timeline.update(input, viewport);
+        require(timeline.m_visited < 2500, "panning scanned scopes instead of skipping covered pixels");
+    }
+    const auto    pan_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - pan_start).count() / 60;
+    std::ofstream benchmark(test_output_path("perf_timeline_benchmark.csv"), std::ios::trunc);
+    benchmark << "events,cached_update_ms,pan_update_ms,visited_per_pan,visible_bars\n"
+              << dense->threads[0].events.size() << ',' << cached_ms << ',' << pan_ms << ',' << timeline.m_visited << ',' << timeline.m_hits.size() << '\n';
+    timeline.m_begin_ms = 99.8;
+    timeline.m_span_ms  = 0.1;
+    timeline.update(input, viewport);
+    require(timeline.m_visited <= 205 && timeline.m_hits.size() > 190, "late zoom scanned offscreen scopes or lost visible children");
+    // A selected event stays highlighted when zooming out merges its pixel with a neighbor.
+    timeline.m_selected = timeline.m_hits.back().event;
+    const auto selected = *timeline.m_selected;
+    timeline.fit();
+    timeline.update(input, viewport);
+    require(timeline.m_selected && timeline.m_selected->event == selected.event &&
+                std::ranges::any_of(timeline.canvas().rectangles, [](const auto& rectangle) { return rectangle.depth == 395; }),
+            "zooming out lost the selected subpixel event");
     timeline.update(input, {250, 120});
     require(timeline.canvas().rectangles.size() == 1, "small viewport did not use its compact fallback");
     timeline.set_capture(capture);

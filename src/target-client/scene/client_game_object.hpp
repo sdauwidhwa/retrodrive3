@@ -2,7 +2,6 @@
 
 #include "core/handle_pool.hpp"
 #include "graphics/render_scene.hpp"
-#include "physics/physics_world.hpp"
 
 
 struct transform {
@@ -36,13 +35,11 @@ struct client_game_object {
     std::vector<handle_client_game_object> children;
     handle_rendered_object_primary         render_primary;
     handle_rendered_object_simple          render_simple;
-    handle_rigid_body                      physics_body;
 };
 
 struct destroyed_subtree_handles {
     std::vector<handle_rendered_object_primary> v_primary;
     std::vector<handle_rendered_object_simple>  v_simple;
-    std::vector<handle_rigid_body>              v_physics;
 };
 
 // Whether a local_transform change should be visible to render interpolation as motion or not.
@@ -114,10 +111,10 @@ public:
     // free the underlying pool slot immediately (see render_scene::destroy()'s own comment — it
     // defers to whenever the renderer proves no in-flight GPU work can still reference it), but
     // that's purely an internal render_scene/renderer timing detail: every client_game_object's own
-    // render_primary/render_simple/physics_body field is invalidated right here, immediately, so
+    // render_primary/render_simple field is invalidated right here, immediately, so
     // anything that reaches a render object or rigid body *through* client_game_object (the intended
     // path) sees the detachment as final the instant this call returns.
-    auto destroy(handle_client_game_object handle, render_scene& scene, physics_world& physics) noexcept -> void {
+    auto destroy(handle_client_game_object handle, render_scene& scene) noexcept -> void {
         if (!m_objects.wz_alive(handle))
             return;
 
@@ -136,12 +133,16 @@ public:
         for (handle_client_game_object member : subtree)
             m_objects.destroy(member);
 
-        for (handle_rendered_object_primary render_handle : orphaned.v_primary)
+        for (handle_rendered_object_primary render_handle : orphaned.v_primary) {
+            if (auto* object = scene.get(render_handle))
+                object->wz_visible = false;
             scene.destroy(render_handle);
-        for (handle_rendered_object_simple render_handle : orphaned.v_simple)
+        }
+        for (handle_rendered_object_simple render_handle : orphaned.v_simple) {
+            if (auto* object = scene.get(render_handle))
+                object->wz_visible = false;
             scene.destroy(render_handle);
-        for (handle_rigid_body physics_handle : orphaned.v_physics)
-            physics.destroy(physics_handle);
+        }
     }
 
     // Re-parents child under new_parent (or to root, if new_parent is invalid — this is how
@@ -228,23 +229,6 @@ public:
         }
     }
 
-    // Mirrors sync_render_transforms but runs the other direction and *before* tick(): physics is
-    // the authoritative source for a physics-driven object's pose, so its transform flows into
-    // local_transform (translation/rotation only — Jolt has no notion of scale, and hands back
-    // a vector+quaternion directly with no matrix decomposition needed), then tick() composes
-    // that into object_to_anchor exactly like any other object. Physics bodies are local to one
-    // simulation origin and therefore only drive roots; a body accidentally attached to a child
-    // is ignored instead of combining two unrelated coordinate frames.
-    auto sync_physics_transforms(const physics_world& physics) noexcept -> void {
-        for (client_game_object& object : m_objects.items()) {
-            if (!object.physics_body || object.parent)
-                continue;
-            const physics_world::rigid_body_transform pose = physics.get_transform(object.physics_body);
-            object.world_anchor                            = physics.world_origin();
-            object.local_transform.translation             = pose.position;
-            object.local_transform.rotation                = pose.rotation;
-        }
-    }
 
 private:
     auto tick_recursive(handle_client_game_object handle, const glm::mat4& parent_to_anchor, const glm::dvec3& world_anchor) noexcept -> void {
@@ -297,7 +281,7 @@ private:
         // Collect the handle value, then immediately invalidate the object's own field — the
         // handle is already copied into out_render by this point, so clearing the source loses
         // nothing, and it's what lets destroy() guarantee the detachment looks final right away
-        // regardless of when render_scene/physics_world actually get around to freeing it.
+        // regardless of when render_scene actually get around to freeing it.
         if (p_object->render_primary) {
             out_render.v_primary.push_back(p_object->render_primary);
             p_object->render_primary = {};
@@ -306,10 +290,7 @@ private:
             out_render.v_simple.push_back(p_object->render_simple);
             p_object->render_simple = {};
         }
-        if (p_object->physics_body) {
-            out_render.v_physics.push_back(p_object->physics_body);
-            p_object->physics_body = {};
-        }
+
 
         // Copy before recursing: keeps this loop independent of p_object->children's own storage
         // for the rest of the walk, rather than relying on the recursive calls below never

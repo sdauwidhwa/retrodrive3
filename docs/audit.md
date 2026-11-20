@@ -26,16 +26,16 @@ No application, build, launch, or test code was changed by this audit.
 | Topic | Prior statement or ambiguity | Current implementation and documentation resolution |
 | --- | --- | --- |
 | Chunk layout | One terrain paragraph still advertised optional 16³ chunks, contradicting the fixed-size section. | [Terrain](../src/gameplay/terrain.hpp) fixes 32³ cells and 16 LODs. Removed the stale option claim and described size as part of the world format. |
-| Default mesher | The terrain overview described marching tetrahedra as the conversion path without naming the default. | [Render manager](../src/graphics/terrain_render_manager.hpp) defaults to cubic; F5 switches cubic/smooth. Smooth-only boundary behavior is now labeled as such. |
-| Authority/replica ownership | Older attention text could be read as every client's camera contributing to one server-side interest union. | [Client interests](../src/gameplay/client_state.cpp) belong to each replica. [Sessions](../src/network/session.cpp) request edited chunks from a separate authority world. Unions are local to one partition; camera POIs are not replicated. |
+| Default mesher | The terrain overview described marching tetrahedra as the conversion path without naming the default. | [Render manager](../src/target-client/graphics/terrain_render_manager.hpp) defaults to cubic; F5 switches cubic/smooth. Smooth-only boundary behavior is now labeled as such. |
+| Authority/replica ownership | Older attention text could be read as every client's camera contributing to one server-side interest union. | [Client interests](../src/target-client/gameplay/client_state.cpp) belong to each replica. [Sessions](../src/network/session.cpp) request edited chunks from a separate authority world. Unions are local to one partition; camera POIs are not replicated. |
 | Canonical edits | The world description did not distinguish server CSG from client terrain data. | The authority retains CSG. Replicas receive bounds and full sampled snapshots and reject brush execution. The overview now makes that distinction explicit. |
 | Collision and space queries | Future LOD0 colliders and coarse-chunk queries appeared alongside implemented terrain behavior. | [Physics helpers](../src/physics/physics_world.hpp) exist, but no terrain collider installation is wired into the app. `sample_open_space` compares a center SDF sample to a radius. Marked the larger design as pending. |
 | Extraction | Discussion of material bulk density could imply extraction already produced mass or inventory items. | [Commands](../src/gameplay/game_state.cpp) return an estimated pre-edit solid volume and edit ID. No mass/inventory update exists. |
 | Caches and scheduling | Several statements implied unconditional progress guarantees or a shared cache across replicas. | Published chunks belong to their world; topology uses a process-wide seed/root cache. There is no eviction policy. Bounded jobs/cached plans help progress but cannot guarantee fine terrain at every moving viewpoint. |
-| Rendering API | Custom view/target fields and scene stacking were described as available behavior. | [Renderer submission](../src/graphics/renderer.hpp) ignores those fields; see D1 below. Renamed the mistaken `rendered_scene` heading to the actual `render_scene` class. |
+| Rendering API | Custom view/target fields and scene stacking were described as available behavior. | [Renderer submission](../src/target-client/graphics/renderer.hpp) ignores those fields; see D1 below. Renamed the mistaken `rendered_scene` heading to the actual `render_scene` class. |
 | Render passes | Deferred rendering was described as meshing, shading, and lighting stages. | The active pipeline has shadow passes, a geometry G-buffer, and a material/lighting/fog resolve. CPU terrain meshing is separate. |
-| Input | Input was described as polled rather than event-driven. | [GLFW callbacks](../src/input/input_state.cpp) collect state; `new_frame` clears edges before event polling, then UI/gameplay consume the frame state. |
-| UI dispatch | The DOM analogy could suggest browser-style propagation through all ancestors. | [Interaction](../src/ui/dom_interaction.hpp) resolves one nearest eligible handler. Capture listeners run before normal dispatch without automatically consuming it. Same-tree clear/rebuild requires explicit reset. |
+| Input | Input was described as polled rather than event-driven. | [GLFW callbacks](../src/target-client/input/input_state.cpp) collect state; `new_frame` clears edges before event polling, then UI/gameplay consume the frame state. |
+| UI dispatch | The DOM analogy could suggest browser-style propagation through all ancestors. | [Interaction](../src/target-client/ui/dom_interaction.hpp) resolves one nearest eligible handler. Capture listeners run before normal dispatch without automatically consuming it. Same-tree clear/rebuild requires explicit reset. |
 | Profiler synchronization | The diagnostics overview claimed no locks on the hot path. | [Capture markers](../src/perf/capture.cpp) lock their per-thread buffer even while disabled, retaining active scopes for a later global start. Controller synchronization is separate. |
 | Capture shutdown | Shutdown was said to join background workers before stopping the capture. | Only client/replica groups are explicitly joined at that point. Local-server work is joined later during session destruction; see D3. |
 | Report names | The profiler section still showed `perf_capture_<epoch-ms>_<id>`. | Names now include PID, process-start microseconds, capture milliseconds, and capture ID. The log section and profiler section agree. |
@@ -56,8 +56,8 @@ No application, build, launch, or test code was changed by this audit.
 
 The original non-owned-final-target design is useful for offscreen previews, multiple views, and
 composition, and should be retained. `gpu_render_view` already owns only intermediate images, and
-[`render_submit_desc`](../src/graphics/render_scene.hpp) exposes `p_view`, `color_targets`, and
-`depth_target`. However, [`renderer::render_submit`](../src/graphics/renderer.hpp) forwards none of
+[`render_submit_desc`](../src/target-client/graphics/render_scene.hpp) exposes `p_view`, `color_targets`, and
+`depth_target`. However, [`renderer::render_submit`](../src/target-client/graphics/renderer.hpp) forwards none of
 those fields to `draw_frame`; frame recording selects the renderer's own frame-slot view and window
 image. A caller supplying another target currently gets the window path.
 
@@ -68,8 +68,8 @@ working offscreen/stacked rendering. No rendering code was changed in this audit
 ### D2. Exactly one cursor conversion to framebuffer pixels (resolved after audit)
 
 The documented goal of framebuffer-aligned timeline interaction is correct. The input callback in
-[`input_state.cpp`](../src/input/input_state.cpp) already multiplies logical cursor coordinates by
-the framebuffer/window ratio. At the time of the audit, [`application::run`](../src/app.cpp) copied
+[`input_state.cpp`](../src/target-client/input/input_state.cpp) already multiplies logical cursor coordinates by
+the framebuffer/window ratio. At the time of the audit, [`application::run`](../src/target-client/app.cpp) copied
 that state and applied the ratio again before `timeline.update`, whose hit tests consume framebuffer
 coordinates directly.
 
@@ -81,12 +81,12 @@ The subsequent bug fix removes the application's second conversion and passes `u
 to `timeline.update`. The input callback remains the single conversion boundary. Existing native
 timeline interaction checks exercise framebuffer-pixel hit tests; they do not exercise a live
 GLFW window with differing logical and framebuffer sizes. After the fix, all four executable
-targets rebuilt, all seven CTest checks passed, and `tests/profiler_capture.ps1` passed.
+targets rebuilt, all seven CTest checks passed, and the profiler capture checks passed.
 
 ### D3. Join the whole local session before the shutdown capture stops
 
 The old documented shutdown ordering would give more complete profiling coverage. In
-[`application::run`](../src/app.cpp), `close_session` closes the client mesh manager and replica
+[`application::run`](../src/target-client/app.cpp), `close_session` closes the client mesh manager and replica
 game-state task groups, then `finish_perf_capture` stops capture. The owning `client_session`
 remains alive until later. Its local server joins snapshot jobs in
 [`server_session::impl` destruction](../src/network/session.cpp), after capture has already stopped.
@@ -115,12 +115,17 @@ the existing immediate stop/clipping semantics are intentional. No teardown or c
 
 ## Additional design concern exposed by the comparison
 
-Terrain checkpoints are tied to the complete current project build ID, even though they contain
-only the seed and CSG edits. A profiler, shader, CMake, or comment-only change under the hashed
-source paths can therefore reject a terrain checkpoint whose representation has not changed.
-Separating an explicitly versioned persistent world format from live peer-build compatibility
-would make development saves more useful. That is a proposed future design, not a change made by
-this documentation audit. The current strict rule is documented accurately in `main.md`.
+At the time of the audit, terrain checkpoints were tied to the complete project build ID, even
+though they contained only the seed and CSG edits. A profiler, shader, CMake, or comment-only change
+could reject an otherwise compatible save. The audit proposed separating an explicitly versioned
+persistent world format from live peer-build compatibility and left code unchanged.
+
+**Resolved in a subsequent checkpoint fix:** [`terrain_checkpoint.cpp`](../src/gameplay/terrain_checkpoint.cpp)
+now owns an independent format/world-version codec. Legacy protocol-1/2, 32-cell checkpoints can
+load across build IDs and preserve an untouched `.legacy` archive before the next save upgrades the
+file. World-generation versions and chunk layout remain compatibility checks. Live peers still
+require matching executable project build IDs and network protocol versions. `main.md` records the
+new behavior; the unchanged-source/hash results below refer to the original documentation audit.
 
 The ID also omits actual compiler/dependency/SDK inputs. Matching IDs are the connection policy;
 they are not evidence that two toolchains produce identical local base terrain. This audit did

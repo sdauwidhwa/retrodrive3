@@ -6,8 +6,8 @@ from pathlib import Path
 import socket
 import struct
 import subprocess
-import tempfile
 import time
+import uuid
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--artifacts-directory", type=Path, default=Path(__file__).resolve().parents[1] / "build/artifacts")
@@ -17,7 +17,9 @@ identity = subprocess.check_output([str(build / ("server" + suffix)), "--build-i
 cells = 32  # Fixed world-format layout, also checked by the build handshake.
 output = build / "test-output/network_process"
 output.mkdir(parents=True, exist_ok=True)
-folder = Path(tempfile.mkdtemp(prefix="run_", dir=output))
+# Retained test output should inherit workspace permissions, including across Windows users.
+folder = output / f"run_{uuid.uuid4().hex}"
+folder.mkdir()
 
 
 def exact(connection, count):
@@ -40,10 +42,17 @@ def receive(connection):
     return exact(connection, count)
 
 
+def receive_terrain(connection):
+    while True:
+        payload = receive(connection)
+        if payload[0] != 10:
+            return payload
+
+
 def handshake(port):
     connection = socket.create_connection(("127.0.0.1", port), timeout=5)
     try:
-        send(connection, b"\0" + struct.pack("<IH", 1, len(identity)) + identity.encode() + struct.pack("<I", cells))
+        send(connection, b"\0" + struct.pack("<IH", 2, len(identity)) + identity.encode() + struct.pack("<I", cells))
         revisions, player = [], None
         while True:
             payload = receive(connection)
@@ -51,6 +60,8 @@ def handshake(port):
                 player = struct.unpack_from("<Q", payload, 1)[0]
             elif payload[0] == 4:
                 revisions.append(struct.unpack_from("<Q", payload, 1)[0])
+            elif payload[0] == 10:
+                pass  # Complete authoritative ship snapshot.
             elif payload[0] == 2:
                 assert player
                 return connection, player, revisions
@@ -116,11 +127,11 @@ for binary in ("server", "client"):
                 if payload[0] == 9:
                     assert payload[33] == 1  # applied
         send(connection, struct.pack("<BBqqq", 5, 0, 0, 0, 0))
-        snapshot = receive(connection)
+        snapshot = receive_terrain(connection)
         assert snapshot[0] == 6 and snapshot[50] == 2
         assert len(snapshot) == 51 + 2 * (cells + 1)**3 + cells**3
-        # Header + seed + two framed commands + terminator. Wait for autosave before terminating.
-        expected_checkpoint_bytes = 4 + 11 + len(identity) + 4 + 17 + 2 * (4 + 44) + 4 + 1
+        # Independent terrain header + two CSG records + checksum.
+        expected_checkpoint_bytes = 32 + 2 * 34 + 8
         deadline = time.monotonic() + 5
         while True:
             try:
@@ -130,6 +141,30 @@ for binary in ("server", "client"):
                 pass
             assert time.monotonic() < deadline, "autosave did not persist the edits"
             time.sleep(.05)
+        # Exercise the same ship command path in each real host executable, with one client.
+        send(connection, struct.pack("<BQBddd", 7, 3, 2, 0, 10, 0))
+        ship_id = None
+        spawned_pose = False
+        while ship_id is None or not spawned_pose:
+            payload = receive(connection)
+            if payload[0] == 9:
+                assert payload[33] == 1
+                ship_id = struct.unpack_from("<Q", payload, 43)[0]
+                assert ship_id
+            elif payload[0] == 10 and struct.unpack_from("<H", payload, 17)[0]:
+                spawned_pose = True
+        send(connection, struct.pack("<BQBQdddddd", 7, 4, 4, ship_id, 0, 0, -1, 0, 0, 0))
+        while True:
+            payload = receive(connection)
+            if payload[0] == 10 and struct.unpack_from("<H", payload, 17)[0]:
+                # Ship header 19; id+owner+position+rotation = 72 bytes; velocity.z at +88.
+                if struct.unpack_from("<d", payload, 107)[0] < 0:
+                    break
+        send(connection, struct.pack("<BQBQ", 7, 5, 3, ship_id))
+        while True:
+            payload = receive(connection)
+            if payload[0] == 10 and struct.unpack_from("<H", payload, 17)[0] == 0:
+                break
     finally:
         connection.close()
         process.terminate()
@@ -141,7 +176,7 @@ for binary in ("server", "client"):
     try:
         assert revisions == [1, 2]
         send(connection, struct.pack("<BBqqq", 5, 0, 0, 0, 0))
-        assert receive(connection) == snapshot, "restart changed authoritative chunk data"
+        assert receive_terrain(connection) == snapshot, "restart changed authoritative chunk data"
         results.append({"host": binary, "chunk_cells": cells, "snapshot_bytes": len(snapshot)})
     finally:
         connection.close()

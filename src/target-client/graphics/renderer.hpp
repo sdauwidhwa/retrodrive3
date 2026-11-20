@@ -379,7 +379,7 @@ public:
     // to protect them from the previous submission. Must be called at most once per
     // frame, before render_submit(); a debug build catches a missed call rather than silently
     // recording whatever was left over from last frame.
-    auto begin_frame_uploads() -> frame_upload_ring& {
+    auto begin_frame_uploads(VkDeviceSize required_capacity = 0) -> frame_upload_ring& {
         const VkDevice device         = device_context::instance().device();
         const VkFence  frame_finished = m_v_frame_finished[m_current_frame_in_flight].get();
         {
@@ -389,7 +389,7 @@ public:
 #ifndef NDEBUG
         m_wz_frame_uploads_begun = true;
 #endif
-        return m_v_frame_uploads[m_current_frame_in_flight]->begin_frame();
+        return m_v_frame_uploads[m_current_frame_in_flight]->begin_frame(required_capacity);
     }
 
     auto render_submit(const render_submit_desc& submit) -> void {

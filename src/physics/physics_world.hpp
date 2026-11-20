@@ -1,6 +1,8 @@
 #pragma once
 
 #include "core/handle_pool.hpp"
+#include <Jolt/Core/JobSystemSingleThreaded.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
 
 // The Jolt headers don't include Jolt.h themselves; it must come before any other Jolt header.
 
@@ -143,8 +145,7 @@ inline auto make_static_plane_shape(glm::vec3 normal, float plane_constant) -> J
 // Thin wrapper around a Jolt JPH::PhysicsSystem. Jolt coordinates are deliberately local floats
 // (JPH_DOUBLE_PRECISION is off); m_world_origin supplies their absolute double-precision origin.
 // All mutation is synchronous and must happen on the physics thread, outside step(). Applies zero
-// gravity — there is no uniform or position-dependent gravity API; see docs/main.md's "Gravity and
-// Temperature" for the deferred design this would eventually implement.
+// gravity; gravity fields and terrain collision integration remain deferred in docs/main.md.
 class physics_world {
 public:
     struct rigid_body_transform {
@@ -186,10 +187,7 @@ public:
         constexpr JPH::uint max_contact_constraints = 10240;
 
         m_temp_allocator = std::make_unique<JPH::TempAllocatorImpl>(10 * 1024 * 1024);
-        m_job_system     = std::make_unique<JPH::JobSystemThreadPool>(
-            JPH::cMaxPhysicsJobs,
-            JPH::cMaxPhysicsBarriers,
-            std::max<int>(1, static_cast<int>(std::thread::hardware_concurrency()) - 1));
+        m_job_system     = std::make_unique<JPH::JobSystemSingleThreaded>(JPH::cMaxPhysicsJobs);
 
         m_broad_phase_layer_interface  = std::make_unique<physics_broad_phase_layer_interface>();
         m_object_vs_broad_phase_filter = std::make_unique<physics_object_vs_broad_phase_layer_filter>();
@@ -319,10 +317,13 @@ public:
             wz_dynamic ? JPH::EMotionType::Dynamic : JPH::EMotionType::Static,
             wz_dynamic ? physics_layers::moving : physics_layers::non_moving);
         if (wz_dynamic) {
+            settings.mMotionQuality                = JPH::EMotionQuality::LinearCast;
             settings.mOverrideMassProperties       = JPH::EOverrideMassProperties::CalculateInertia;
             settings.mMassPropertiesOverride.mMass = mass;
         }
         settings.mLinearVelocity = JPH::Vec3(linear_velocity.x, linear_velocity.y, linear_velocity.z);
+        settings.mLinearDamping  = 0;
+        settings.mAngularDamping = 0;
 
         JPH::Body* body = m_body_interface->CreateBody(settings);
         if (!body)
@@ -346,6 +347,21 @@ public:
 
     // Immediate, unlike render_scene::destroy() — a physics body has no in-flight-GPU-style hazard
     // requiring a deferred flush here.
+    auto apply_force_and_torque(handle_rigid_body handle, glm::vec3 force, glm::vec3 torque) -> void {
+        if (const auto* entry = m_bodies.get(handle); entry && entry->dynamic && m_body_interface && wz_finite(force) && wz_finite(torque))
+            m_body_interface->AddForceAndTorque(entry->id, JPH::Vec3(force.x, force.y, force.z), JPH::Vec3(torque.x, torque.y, torque.z));
+    }
+
+    auto velocities(handle_rigid_body handle) const -> std::pair<glm::vec3, glm::vec3> {
+        JPH::Vec3 linear = JPH::Vec3::sZero(), angular = JPH::Vec3::sZero();
+        if (const auto* entry = m_bodies.get(handle); entry && m_body_interface)
+            m_body_interface->GetLinearAndAngularVelocity(entry->id, linear, angular);
+        return {
+            {linear.GetX(),  linear.GetY(),  linear.GetZ() },
+            {angular.GetX(), angular.GetY(), angular.GetZ()}
+        };
+    }
+
     auto destroy(handle_rigid_body handle) noexcept -> void {
         if (rigid_body_entry* entry = m_bodies.get(handle); entry && m_body_interface) {
             m_body_interface->RemoveBody(entry->id);
@@ -671,7 +687,7 @@ private:
     }
 
     std::unique_ptr<JPH::TempAllocatorImpl>                     m_temp_allocator;
-    std::unique_ptr<JPH::JobSystemThreadPool>                   m_job_system;
+    std::unique_ptr<JPH::JobSystemSingleThreaded>               m_job_system;
     std::unique_ptr<physics_broad_phase_layer_interface>        m_broad_phase_layer_interface;
     std::unique_ptr<physics_object_vs_broad_phase_layer_filter> m_object_vs_broad_phase_filter;
     std::unique_ptr<physics_object_layer_pair_filter>           m_object_layer_pair_filter;

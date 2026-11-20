@@ -32,22 +32,34 @@ public:
         return m_atlas;
     }
 
-    auto submit(const dom_tree&    tree,
-                handle_dom_node    root,
-                frame_upload_ring& ring,
-                render_scene&      scene,
-                const ui_canvas*   p_canvas = nullptr) const -> void {
+    auto submit(const dom_tree&  tree,
+                handle_dom_node  root,
+                renderer&        engine,
+                render_scene&    scene,
+                const ui_canvas* p_canvas = nullptr) const -> void {
+        perf_zone_cpu zone("ui:submit");
         scene.clear_dynamic_simple_draws();
 
-        std::vector<rendered_object_simple_vertex> background_vertices;
-        std::vector<std::uint32_t>                 background_indices;
-        std::vector<rendered_object_simple_vertex> glyph_vertices;
-        std::vector<std::uint32_t>                 glyph_indices;
+        // Keep CPU storage across frames instead of reallocating dense timeline batches.
+        auto& background_vertices = m_background_vertices;
+        auto& background_indices  = m_background_indices;
+        auto& glyph_vertices      = m_glyph_vertices;
+        auto& glyph_indices       = m_glyph_indices;
+        background_vertices.clear();
+        background_indices.clear();
+        glyph_vertices.clear();
+        glyph_indices.clear();
 
         if (!p_canvas || !p_canvas->wz_replace_dom)
             collect(tree, root, background_vertices, background_indices, glyph_vertices, glyph_indices);
         if (p_canvas)
-            collect_canvas(*p_canvas, ring, background_vertices, background_indices, glyph_vertices, glyph_indices);
+            collect_canvas(*p_canvas, background_vertices, background_indices, glyph_vertices, glyph_indices);
+
+        // Preflight before any allocations or draw references: growth is safe only after the
+        // current frame slot's fence, and must retain every rectangle and clipped glyph.
+        const VkDeviceSize required = (background_vertices.size() + glyph_vertices.size()) * sizeof(rendered_object_simple_vertex) +
+                                      (background_indices.size() + glyph_indices.size()) * sizeof(std::uint32_t) + 128;
+        auto&              ring     = engine.begin_frame_uploads(required);
 
         queue_batch(scene, ring, background_vertices, background_indices, m_white_texture);
         queue_batch(scene, ring, glyph_vertices, glyph_indices, m_atlas_texture);
@@ -55,23 +67,16 @@ public:
 
 private:
     friend auto run_perf_timeline_self_check() -> void;
-    auto        collect_canvas(const ui_canvas& canvas, const frame_upload_ring& ring, std::vector<rendered_object_simple_vertex>& background_vertices, std::vector<std::uint32_t>& background_indices, std::vector<rendered_object_simple_vertex>& glyph_vertices, std::vector<std::uint32_t>& glyph_indices) const -> void {
-        constexpr auto quad_bytes       = 4 * sizeof(rendered_object_simple_vertex) + 6 * sizeof(std::uint32_t);
-        const auto     available        = ring.capacity() - ring.used();
-        const auto     quad_budget      = available > 128 ? static_cast<std::size_t>((available - 128) / quad_bytes) : 0;
-        std::size_t    quads            = (background_vertices.size() + glyph_vertices.size()) / 4;
-        // Reserve room for readable labels even on a dense timeline. Normal UI uses no canvas.
-        const auto     background_limit = quad_budget / 2;
+    auto        collect_canvas(const ui_canvas& canvas, std::vector<rendered_object_simple_vertex>& background_vertices, std::vector<std::uint32_t>& background_indices, std::vector<rendered_object_simple_vertex>& glyph_vertices, std::vector<std::uint32_t>& glyph_indices) const -> void {
+        background_vertices.reserve(background_vertices.size() + canvas.rectangles.size() * 4);
+        background_indices.reserve(background_indices.size() + canvas.rectangles.size() * 6);
         for (const auto& rectangle : canvas.rectangles) {
-            if (quads >= background_limit)
-                break;
             push_quad(background_vertices, background_indices, rectangle.bounds.position, rectangle.bounds.size, rectangle.depth, rectangle.color, {0, 0}, {1, 1});
-            ++quads;
         }
         for (const auto& label : canvas.labels) {
             float cursor = label.bounds.position.x;
             for (const char32_t codepoint : label.text) {
-                if (quads >= quad_budget || cursor >= label.bounds.position.x + label.bounds.size.x)
+                if (cursor >= label.bounds.position.x + label.bounds.size.x)
                     break;
                 const auto&   glyph = m_atlas.glyph(codepoint);
                 const float   width = label.height * glyph.advance;
@@ -85,7 +90,6 @@ private:
                     const glm::vec2 first   = (clipped.position - full.position) / full.size;
                     const glm::vec2 last    = (clipped.position + clipped.size - full.position) / full.size;
                     push_quad(glyph_vertices, glyph_indices, clipped.position, clipped.size, label.depth, label.color, glyph.uv_min + first * uv_span, glyph.uv_min + last * uv_span);
-                    ++quads;
                 }
                 cursor += width;
             }
@@ -200,7 +204,7 @@ private:
         const frame_upload_allocation vertex_alloc = ring.push_span<rendered_object_simple_vertex>(vertices);
         const frame_upload_allocation index_alloc  = ring.push_span<std::uint32_t>(indices);
         if (!vertex_alloc || !index_alloc)
-            return; // ring exhausted this frame — drop this batch rather than draw garbage/stale data
+            throw std::runtime_error("UI upload preflight underestimated batch size");
 
         scene.queue_dynamic_simple_draw({
             .vertex_buffer = vertex_alloc.buffer,
@@ -213,7 +217,9 @@ private:
         });
     }
 
-    unifont_atlas           m_atlas;
-    handle_bindless_texture m_atlas_texture;
-    handle_bindless_texture m_white_texture;
+    unifont_atlas                                      m_atlas;
+    handle_bindless_texture                            m_atlas_texture;
+    handle_bindless_texture                            m_white_texture;
+    mutable std::vector<rendered_object_simple_vertex> m_background_vertices, m_glyph_vertices;
+    mutable std::vector<std::uint32_t>                 m_background_indices, m_glyph_indices;
 };

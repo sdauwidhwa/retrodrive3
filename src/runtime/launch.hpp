@@ -46,11 +46,11 @@ public:
 
         if (shaders.empty()) {
             const std::array candidates{
-                pwd / "src" / "graphics" / "shaders",
+                pwd / "src" / "target-client" / "graphics" / "shaders",
                 pwd / "shaders",
-                pwd.parent_path() / "src" / "graphics" / "shaders",
+                pwd.parent_path() / "src" / "target-client" / "graphics" / "shaders",
                 pwd.parent_path() / "shaders",
-                pwd.parent_path().parent_path() / "src" / "graphics" / "shaders",
+                pwd.parent_path().parent_path() / "src" / "target-client" / "graphics" / "shaders",
                 pwd.parent_path().parent_path() / "shaders",
             };
             shaders.push_back(first_existing(candidates, pwd / "shaders"));

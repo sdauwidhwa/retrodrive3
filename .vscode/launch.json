@@ -17,7 +17,7 @@
                 "${workspaceFolder}/saved_game"
             ],
             "cwd": "${workspaceFolder}/build/artifacts",
-            "preLaunchTask": "build-client",
+            "preLaunchTask": "build",
             "windows": {
                 "program": "${workspaceFolder}/build/artifacts/client.exe"
             }
@@ -88,13 +88,13 @@
     ],
     "compounds": [
         {
-            "name": "multiplayer: 1 server + 2 clients",
+            "name": "multiplayer: 1 server and 2 clients",
             "configurations": [
                 "multiplayer-server",
                 "multiplayer-client-1",
                 "multiplayer-client-2"
             ],
-            "preLaunchTask": "build-multiplayer",
+            "preLaunchTask": "build",
             "stopAll": true
         }
     ]

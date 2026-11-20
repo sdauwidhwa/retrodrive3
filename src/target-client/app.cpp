@@ -52,7 +52,7 @@ enum class menu_action : std::uint8_t { none,
 // Menu-mode's counterpart to render_tick: submits the UI tree and an otherwise-empty render_scene
 // (no 3D camera math — there's nothing to project in 3D while on the menu).
 auto render_menu_frame(renderer& engine, render_scene& scene, const dom_tree& ui_tree, const dom_render& ui_renderer, const ui_canvas* p_canvas = nullptr) -> void {
-    ui_renderer.submit(ui_tree, ui_tree.root(), engine.begin_frame_uploads(), scene, p_canvas);
+    ui_renderer.submit(ui_tree, ui_tree.root(), engine, scene, p_canvas);
     const render_submit_desc submit{.p_scene = &scene};
     engine.render_submit(submit);
 }
@@ -218,6 +218,9 @@ void application::run() {
         style.glyph_height = 16.0f;
         return ui_tree.create_text(U"", style, {}, debug_panel);
     }();
+    dom_text_style ship_help_style;
+    ship_help_style.glyph_height = 16;
+    ui_tree.create_text(U"F9 Spawn ship | F10 Pilot/spectate | Delete Despawn\nShip: WASD/Space/Ctrl thrust | Arrows pitch/yaw | Q/E roll", ship_help_style, {}, ui_tree.root());
     bool wz_debug_overlay_visible = false;
 
     // Main menu content: New Game / Load Game / Multiplayer / Quit. New Game/Load Game both act
@@ -288,6 +291,7 @@ void application::run() {
 
     const auto close_session = [&] {
         if (client) {
+            close_client_ships(*client, engine, scene);
             client->terrain_renderer.close(engine, scene);
             if (state) {
                 release_client_terrain_interest(*client, *state);
@@ -421,10 +425,7 @@ void application::run() {
             // Camera navigation is presentation-local (client_state), updated once per rendered
             // frame with real frame time. Updating it before terrain attention keeps streaming on
             // this frame's viewpoint instead of trailing fast movement by one rendered frame.
-            if (!timeline_consumed_input)
-                update_client_camera(*client, *state, ui_input, frame_time);
-            else
-                client->previous_mouse_position = ui_input.mouse_position();
+            update_client_ship_controls(*client, *state, *session, ui_input, frame_time, timeline_consumed_input);
             update_client_terrain_interest(*client, *state);
 
             constexpr double terraform_radius = 3.0;
@@ -446,8 +447,14 @@ void application::run() {
             session->pump(background_thread_pool);
             for (const auto& receipt : session->take_receipts())
                 if (receipt.value.status != command_status::queued)
-                    log_info("terrain command {} rejected (status {})", receipt.sequence, static_cast<int>(receipt.value.status));
+                    log_info("gameplay command {} rejected (status {})", receipt.sequence, static_cast<int>(receipt.value.status));
             for (const auto& result : session->take_results()) {
+                if (result.status != command_status::applied) {
+                    log_info("gameplay command {} failed (status {})", result.id, static_cast<int>(result.status));
+                    continue;
+                }
+                if (result.ship)
+                    continue; // Continuous ship controls have no per-frame log output.
                 if (result.extraction)
                     log_info("terrain extraction {} applied on tick {}: {:.2f} m^3", result.edit, result.tick, result.extraction->estimated_removed_volume_m3);
                 else

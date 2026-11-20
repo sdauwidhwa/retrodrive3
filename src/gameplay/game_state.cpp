@@ -4,19 +4,34 @@
 namespace {
 auto valid_command(const game_command& command) -> bool {
     return std::visit([](const auto& value) {
-        if (!std::isfinite(value.center.x) || !std::isfinite(value.center.y) || !std::isfinite(value.center.z) || !std::isfinite(value.radius) || value.radius <= 0)
-            return false;
-        // Bound edits to a finite root neighborhood and the topology grid's integer domain.
-        const double coordinate_limit = (static_cast<double>(std::numeric_limits<int32_t>::max()) - 32.0) * terrain_system::k_junction_grid_cell_size;
-        if (value.radius > terrain_system::chunk_span_in_meters(15) ||
-            std::abs(value.center.x) + value.radius > coordinate_limit ||
-            std::abs(value.center.y) + value.radius > coordinate_limit ||
-            std::abs(value.center.z) + value.radius > coordinate_limit)
-            return false;
-        if constexpr (std::is_same_v<std::decay_t<decltype(value)>, extract_terrain_command>)
-            return value.samples_per_axis >= 2 && value.samples_per_axis <= 64;
-        else
-            return value.operation == terrain_system::terraform_operation::add_solid || value.operation == terrain_system::terraform_operation::remove_solid;
+        using T = std::decay_t<decltype(value)>;
+        if constexpr (std::is_same_v<T, spawn_ship_command>) {
+            for (int i = 0; i < 3; ++i)
+                if (!std::isfinite(value.position[i]) || std::abs(value.position[i]) > 4096)
+                    return false;
+            return true;
+        } else if constexpr (std::is_same_v<T, control_ship_command>) {
+            for (int i = 0; i < 3; ++i)
+                if (!std::isfinite(value.thrust[i]) || !std::isfinite(value.torque[i]) || std::abs(value.thrust[i]) > 1 || std::abs(value.torque[i]) > 1)
+                    return false;
+            return value.ship != 0;
+        } else if constexpr (std::is_same_v<T, despawn_ship_command>) {
+            return value.ship != 0;
+        } else {
+            if (!std::isfinite(value.center.x) || !std::isfinite(value.center.y) || !std::isfinite(value.center.z) || !std::isfinite(value.radius) || value.radius <= 0)
+                return false;
+            // Bound edits to a finite root neighborhood and the topology grid's integer domain.
+            const double coordinate_limit = (static_cast<double>(std::numeric_limits<int32_t>::max()) - 32.0) * terrain_system::k_junction_grid_cell_size;
+            if (value.radius > terrain_system::chunk_span_in_meters(15) ||
+                std::abs(value.center.x) + value.radius > coordinate_limit ||
+                std::abs(value.center.y) + value.radius > coordinate_limit ||
+                std::abs(value.center.z) + value.radius > coordinate_limit)
+                return false;
+            if constexpr (std::is_same_v<std::decay_t<decltype(value)>, extract_terrain_command>)
+                return value.samples_per_axis >= 2 && value.samples_per_axis <= 64;
+            else
+                return value.operation == terrain_system::terraform_operation::add_solid || value.operation == terrain_system::terraform_operation::remove_solid;
+        }
     },
                       command);
 }
@@ -59,7 +74,7 @@ auto game_state::submit_command(player_id player, command_request request) -> co
         return {.status = command_status::invalid_sequence};
     if (!valid_command(request.payload))
         return {.status = command_status::invalid_payload};
-    if (m_pending_commands.size() >= 4096 || m_regions.size() + m_pending_commands.size() >= 65536)
+    if (m_pending_commands.size() >= 4096 || (request.payload.index() < 2 && m_regions.size() + m_pending_commands.size() >= 65536))
         return {.status = command_status::queue_full};
     if (!m_next_command)
         throw std::overflow_error("server command identities exhausted");
@@ -102,18 +117,27 @@ auto game_state::apply_tick_commands() -> bool {
             if (!m_players.contains(command.player))
                 continue;
         }
-        command_result result{.id = command.id, .player = command.player, .request_sequence = command.request.sequence, .tick = tick, .status = command_status::applied};
-        std::visit([&](const auto& value) {
-            if constexpr (std::is_same_v<std::decay_t<decltype(value)>, extract_terrain_command>) {
-                result.extraction = m_terrain_world.extract_sphere(value.center, value.radius, value.samples_per_axis);
-                result.edit       = result.extraction->edit_id;
-            } else
-                result.edit = m_terrain_world.terraform_sphere(value.center, value.radius, value.operation, value.material);
-        },
-                   command.request.payload);
-        const auto       region = std::visit([&](const auto& value) { return terrain_system::authoritative_region{.revision = m_terrain_world.edit_revision(), .tick = tick, .minimum = value.center - glm::dvec3{value.radius}, .maximum = value.center + glm::dvec3{value.radius}}; }, command.request.payload);
+        command_result                                      result{.id = command.id, .player = command.player, .request_sequence = command.request.sequence, .tick = tick, .status = command_status::applied};
+        std::optional<terrain_system::authoritative_region> region;
+        if (command.request.payload.index() >= 2) {
+            apply_ship_command(command.player, command.request.payload, result);
+        } else {
+            std::visit([&](const auto& value) {
+                using T = std::decay_t<decltype(value)>;
+                if constexpr (std::is_same_v<T, extract_terrain_command>) {
+                    result.extraction = m_terrain_world.extract_sphere(value.center, value.radius, value.samples_per_axis);
+                    result.edit       = result.extraction->edit_id;
+                } else if constexpr (std::is_same_v<T, terraform_command>) {
+                    result.edit = m_terrain_world.terraform_sphere(value.center, value.radius, value.operation, value.material);
+                }
+                if constexpr (std::is_same_v<T, extract_terrain_command> || std::is_same_v<T, terraform_command>)
+                    region = terrain_system::authoritative_region{.revision = m_terrain_world.edit_revision(), .tick = tick, .minimum = value.center - glm::dvec3{value.radius}, .maximum = value.center + glm::dvec3{value.radius}};
+            },
+                       command.request.payload);
+        }
         std::scoped_lock lock(m_command_mutex);
-        m_regions.push_back(region);
+        if (region)
+            m_regions.push_back(*region);
         if (m_players.contains(command.player))
             m_results.push_back(std::move(result));
     }
@@ -129,16 +153,22 @@ auto game_state::close() noexcept -> void {
     }
     m_session_jobs.cancel_and_wait();
     terrain_loading.close();
+    std::scoped_lock lock(m_command_mutex);
+    m_ships.clear();
+    m_physics.reset();
+    m_ship_history.clear();
+    m_ship_snapshot.ships.clear();
 }
 auto gameplay_tick(game_state& state, float fixed_dt) -> void {
     perf_execution_scope execution(perf_execution_kind::tick);
     perf_zone_cpu        zone("gameplay_tick");
     if (state.is_replica())
         throw std::logic_error("a client replica is not a simulation authority");
+    if (!std::isfinite(fixed_dt) || fixed_dt <= 0 || fixed_dt > 0.25f)
+        throw std::invalid_argument("invalid fixed simulation step");
     if (!state.apply_tick_commands())
         return;
-    if (state.m_physics)
-        state.m_physics->step(fixed_dt);
+    state.step_ships(fixed_dt);
 }
 auto update_terrain_loading(game_state& state, thread_pool& workers) -> void {
     perf_zone_cpu zone("terrain_loading");

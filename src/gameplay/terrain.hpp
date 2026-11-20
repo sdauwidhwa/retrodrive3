@@ -24,6 +24,10 @@ class thread_pool;
 
 namespace terrain_system {
 
+// Bump when seeded terrain generation or CSG semantics change incompatibly with saved worlds.
+// This is independent of executable build IDs and the live networking protocol.
+inline constexpr uint32_t k_world_generation_version = 1;
+
 // Part of the world format: generation detail, chunk addresses, and peer compatibility use this.
 constexpr size_t        k_chunk_size_in_cells    = 32;
 constexpr size_t        k_chunk_size_in_vertices = k_chunk_size_in_cells + 1;

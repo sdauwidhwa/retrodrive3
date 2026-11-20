@@ -36,6 +36,7 @@ public:
     auto state() -> game_state&;
     // Intent only. Receipt/result arrive asynchronously through pump; IDs come from the server.
     auto submit(game_command command) -> void;
+    auto set_ship_control(control_ship_command command) -> void;
     auto take_receipts() -> std::vector<receipt>;
     auto take_results() -> std::vector<command_result>;
     auto request_chunk(terrain_system::chunk_id id) -> void;

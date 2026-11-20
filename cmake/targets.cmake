@@ -1,0 +1,26 @@
+# Standard CMake compiler/dependency wiring. Python supplies all project source/include lists
+# and profile capabilities; no source classification or identity calculation happens here.
+function(retrodrive_add_executable target)
+  add_executable(${target} ${RETRODRIVE_SOURCES_${target}})
+  add_dependencies(${target} retrodrive_build_identity)
+  set(has_client ${RETRODRIVE_CLIENT_${target}})
+  set(has_tests ${RETRODRIVE_TESTS_${target}})
+  target_include_directories(${target} PRIVATE ${RETRODRIVE_INCLUDES_${target}})
+  target_compile_definitions(${target} PRIVATE
+    RETRODRIVE_CLIENT=${has_client} RETRODRIVE_INCLUDE_TESTS=${has_tests}
+    GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
+  target_precompile_headers(${target} PRIVATE "${PROJECT_SOURCE_DIR}/src/pch.hpp")
+  target_link_libraries(${target} PRIVATE glm::glm fmt::fmt cpptrace::cpptrace Jolt Threads::Threads)
+  if(WIN32)
+    target_link_libraries(${target} PRIVATE ws2_32)
+  endif()
+  if(has_client)
+    target_link_libraries(${target} PRIVATE Vulkan::Vulkan glfw stb_headers cgltf_headers "${DXC_LIBRARY}")
+    target_include_directories(${target} PRIVATE "${DXC_INCLUDE_DIR}")
+    foreach(runtime IN ITEMS "${DXC_RUNTIME_SHARED}" "${DXIL_RUNTIME_SHARED}")
+      if(runtime)
+        add_custom_command(TARGET ${target} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different "${runtime}" "$<TARGET_FILE_DIR:${target}>")
+      endif()
+    endforeach()
+  endif()
+endfunction()

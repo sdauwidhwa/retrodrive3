@@ -19,14 +19,16 @@ systems. `prompt.txt` preserves earlier design discussion rather than current im
 ## Executable source tags
 
 Gameplay and presentation compile directly into the combined `client` executable. Project code is
-not split into libraries. `cmake/source_tags.cmake` supports `shared`, `client`, `server`, `test`, and
-`entry` tags. All server implementation sources currently use `shared`; there are no server-only
-source files. Each executable selects its sources from that catalog. Both production targets
-compile the same `src/main.cpp`; the headless source set is a subset of the combined executable. An untagged translation
-unit is a configure error. The build switches are CMake options, not executable arguments:
+not split into libraries. [Python build discovery](build.md) automatically selects translation units
+from directory tags in three independent groups: target, platform, and build type. Untagged files
+are shared; an absent tag group imposes no restriction. Every tag present must match, so
+`target-client/target-test` code is included only in client tests. Client code lives under
+`src/target-client`; production entry points use `src/target-runtime`, while test code uses
+`target-test` directories. No per-file CMake catalog remains. The build switches are CMake options,
+not executable arguments:
 
 - `RETRODRIVE_BUILD_CLIENT=ON`: combined simulation/client executable and its graphics dependencies.
-- `RETRODRIVE_BUILD_SERVER=ON`: dedicated `server` executable using shared/server sources.
+- `RETRODRIVE_BUILD_SERVER=ON`: dedicated `server` executable using shared/headless sources.
 - `RETRODRIVE_BUILD_TESTS=ON`: `retrodrive_tests`, plus `retrodrive_client_tests` when the client is enabled.
 
 All default to ON. Production executables exclude test translation units and legacy self-check
@@ -34,7 +36,7 @@ includes. Test targets compile their selected project sources directly, with tes
 Headless sources/PCH contain no Vulkan/GLFW includes; a configuration with the client disabled does
 not fetch graphics dependencies or find Vulkan/DXC.
 
-```powershell
+```sh
 cmake -S . -B build/cmake -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DRETRODRIVE_BUILD_CLIENT=ON -DRETRODRIVE_BUILD_SERVER=ON -DRETRODRIVE_BUILD_TESTS=ON
 cmake --build build/cmake --target client server retrodrive_tests retrodrive_client_tests -j 4
 ctest --test-dir build/cmake --output-on-failure
@@ -57,23 +59,26 @@ test output option.
 With client, server, and tests enabled and Python found, CTest adds two process checks:
 `tests/launch_parity.py` exercises matching arguments/errors without opening a window;
 `tests/network_process_smoke.py` checks each actual host executable with one network peer at a time.
-Python is optional for these checks and is not used by production connection retries or VS Code
-launch synchronization. VS Code's configured toolchain is Clang plus Ninja; CMake requires C++23,
-CMake 3.24 or newer, and the client build requires Vulkan 1.4 development files and DXC.
+Python 3.10+ is required for build discovery and identity generation; it is not used by production
+connection retries or VS Code launch synchronization. `path_source_selection` also validates native
+automatic discovery and multi-config filtering. VS Code's configured toolchain is Clang plus Ninja;
+CMake requires C++23 and CMake 3.24 or newer, and the client build requires Vulkan 1.4 development
+files and DXC.
 The CMake options are cached; the normal configure command above explicitly restores all three
 target groups after a headless-only configuration.
 
 For a dedicated build without graphics dependencies:
 
-```powershell
+```sh
 cmake -S . -B build/cmake -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DRETRODRIVE_BUILD_CLIENT=OFF -DRETRODRIVE_BUILD_SERVER=ON -DRETRODRIVE_BUILD_TESTS=OFF
 cmake --build build/cmake --target server -j 4
 ```
 
 `client --build-id` and `server --build-id` print the same compatibility ID for the same source/configuration.
-The SHA-256 content ID normalizes line endings and hashes the common chunk layout, matching
-`.cpp`/`.hpp`/`.inc`/`.hlsl` files under `src`, CMake scripts/templates, and `CMakeLists.txt`. This
-includes test-only files located under `src`, but not documentation or files under `tests`.
+The Python-generated SHA-256 ID normalizes CRLF line endings and hashes the fixed chunk layout,
+production source/header/`.inc`/HLSL files, Python build scripts, CMake scripts/templates, and
+`CMakeLists.txt`. Files requiring `target-test` are excluded regardless of location. All platform
+and build-type variants are included in the fingerprint, even when not compiled by this target.
 It is independent of executable bytes, OS, selected targets, build type, and compiler flags. It
 does not hash the actual compiler, SDK, or fetched dependency contents. Windows/Linux checkouts
 can therefore have the same project fingerprint; that alone does not verify bitwise identical
@@ -84,12 +89,12 @@ fixed at 32 cells in the world format, not a build or per-client rendering optio
 Both executables support `--headless-simulate <ticks>` for a finite simulation smoke run without a
 window/device. This does not listen on a network socket, request terrain, or enable physics: with
 no commands it advances an otherwise empty game state. Game executable examples below use
-`build/artifacts` as the shell working directory. Run CMake and PowerShell test scripts from the
+`build/artifacts` as the shell working directory. Run CMake and Python test scripts from the
 repository root:
 
-```powershell
-.\client.exe --headless-simulate 60
-.\server.exe --headless-simulate 60
+```sh
+./client.exe --headless-simulate 60
+./server.exe --headless-simulate 60
 ```
 
 ## Process arguments
@@ -104,16 +109,16 @@ Standalone `--load-game`/`--create-saved-game` remain placeholders.
 
 For example, either executable accepts the same host invocation:
 
-```powershell
-.\client.exe --headless-server 7777 ..\..\saved_game\default --path-logs ..\..\logs\host
-.\server.exe --headless-server 7777 ..\..\saved_game\default --path-logs ..\..\logs\host
+```sh
+./client.exe --headless-server 7777 ../../saved_game/default --path-logs ../../logs/host
+./server.exe --headless-server 7777 ../../saved_game/default --path-logs ../../logs/host
 ```
 
 The runnable simulation smoke mode also accepts global paths before or after its mode argument:
 
-```powershell
-.\server.exe --path-logs ..\..\logs\server --headless-simulate 60
-.\client.exe --headless-simulate=60 --path-logs ..\..\logs\client
+```sh
+./server.exe --path-logs ../../logs/server --headless-simulate 60
+./client.exe --headless-simulate=60 --path-logs ../../logs/client
 ```
 
 Argument syntax, values, and mode conflicts are checked before dispatch; resources and connections
@@ -203,7 +208,7 @@ Launch-mode options are mutually exclusive.
 
 `app_mode::main_menu` is a real DOM tree (New Game / Load Game / Multiplayer / Quit), laid out and
 interacted with every render frame, with no gameplay tick running beneath it. New Game constructs
-an in-process server and a separate terrain replica, connected through the same encoded messages
+an in-process server and a separate world replica, connected through the same encoded messages
 as TCP play. Load Game logs that it is not implemented and remains on the menu. The accumulator
 is reset at the transition. This local New Game session is unsaved and opens no TCP listener;
 network hosting and terrain checkpointing use `--headless-server`. Multiplayer points to
@@ -219,7 +224,7 @@ Y-up navigation with no physical gravity. `game_state::camera` is read from the 
 camera policy is not present in the network protocol and is not currently replicated from a host.
 
 ## Multiplayer
-`network/session.cpp` owns both local and TCP sessions. The route is always:
+`network/session.cpp` owns both local and TCP sessions. Terrain commands follow this route:
 
 ```text
 client intent -> connection-bound player -> server command queue -> fixed gameplay tick
@@ -252,10 +257,24 @@ player; it is not an account login.
 
 The host checkpoints the seed and private terrain CSG to `<save_path>/terrain.bin` when changed,
 at most once per second, and on Ctrl+C. It writes a temporary file and keeps the prior checkpoint
-as `.bak`; startup recovers the backup if the main file is absent. Checkpoints require the original
-build ID/chunk size, so even a project-source/CMake change unrelated to terrain can make an old
-checkpoint inadmissible. Startup does not fall back to `.bak` when an existing main file is corrupt
-or incompatible.
+as `.bak`; startup recovers the backup if the main file is absent. Saved-world compatibility is
+independent of executable build IDs and live network protocol versions. The dedicated
+`gameplay/terrain_checkpoint.cpp` codec writes format version 1, world-generation version 1,
+32-cell layout, seed, ordered CSG records, and a checksum using explicit little-endian fields.
+Bump `terrain_system::k_world_generation_version` when seeded generation or CSG semantics change
+incompatibly; bump `k_checkpoint_format_version` when the file representation changes. The loader
+rejects unsupported versions, different chunk sizes, corrupt/truncated data, and invalid edits.
+It does not silently reset the world or fall back to `.bak` when an existing main file is invalid.
+
+Legacy checkpoints written with network protocol 1 or 2 and 32-cell chunks are imported as world
+version 1 regardless of their old executable build ID. After successful validation/replay, their
+original bytes are copied to `terrain.bin.legacy` (or the next `.legacy.N` name if occupied). Loading
+leaves the original file unchanged; the next save writes the independent format. The legacy archive
+survives normal `.bak` rotation. New checkpoints contain no executable build ID or live protocol
+version, so unrelated code, profiler, rendering, or networking changes do not invalidate them.
+Live connections still require matching project build IDs, protocol versions, and chunk sizes.
+`terrain_checkpoint_compatibility` in CTest covers migration, archive preservation, field equivalence,
+backup recovery, and rejection of corrupt or incompatible saves.
 
 This persists terrain only. Loading recreates a temporary server player and replays each saved CSG
 edit as one internal command/tick, then disconnects that player. The restored tick count therefore
@@ -275,9 +294,9 @@ for resources, logs, and saves. Stopping one compound debug session stops all th
 
 Run these in separate terminals with `build/artifacts` as cwd:
 
-```powershell
-.\server.exe --headless-server 7777 ..\..\saved_game\network-test --path-logs ..\..\logs\server
-.\client.exe --multiplayer-join 127.0.0.1:7777 --path-assets ..\..\assets --path-shaders .\shaders --path-logs ..\..\logs\client
+```sh
+./server.exe --headless-server 7777 ../../saved_game/network-test --path-logs ../../logs/server
+./client.exe --multiplayer-join 127.0.0.1:7777 --path-assets ../../assets --path-shaders ./shaders --path-logs ../../logs/client
 ```
 
 1. Use the same build ID and chunk size. Fly to terrain (right mouse look, WASD/Space/Ctrl, wheel for speed).
@@ -294,20 +313,22 @@ replica guards/stale revisions, local play, remote edits/extraction, cache inval
 build rejection, and terrain checkpoint restore. GUI mesh appearance and mixed Windows/Linux runtime
 behavior still require the manual check.
 `single_client_host_process` additionally launches the actual combined and dedicated hosts in turn,
-checks full surface snapshots, waits for autosave, and verifies identical data after restart.
+checks full surface snapshots and ship spawn/control/despawn, waits for autosave, and verifies
+identical terrain data after restart.
 
 ## Simulation commands and session ownership
 
 `game_state` owns authoritative terrain and optional physics. Its terrain accessor is read-only to
 clients. `client_game_object` / `client_game_object_registry` are the client component/transform tree
-and live in `client_state`, including interpolation and render/physics bindings. Their pool handles
-are local presentation references, not server/network entity IDs.
+and live in `client_state`, including interpolation and render bindings. They never own or destroy
+authoritative physics bodies. Their pool handles are local presentation references, not
+server/network entity IDs.
 
-The server designates player, accepted-command, and terrain-edit IDs. A client request contains its
+The server designates player, ship, accepted-command, and terrain-edit IDs. A client request contains its
 connection-local sequence and a typed payload, with no proposed world/command identity. The caller
 supplies the connection-bound server-assigned player identity separately. Local play uses the same
 message codec and server ingress through an in-process channel in the combined executable. Ingress validates membership, sequence, payload,
-and queue capacity without mutating terrain. The next fixed simulation tick applies the accepted
+and queue capacity without mutating the world. The next fixed simulation tick applies the accepted
 batch in server receipt order, before physics, and returns server IDs and the actual applied tick.
 Clients collect only their own results. Disconnect removes queued requests/results; reconnect gets
 a new player ID. IDs and sequences are scoped to a game session. A closed session rejects commands.
@@ -327,12 +348,60 @@ RAII task-group cancellation remains the fallback on all destruction paths.
 
 ### Physics and origins
 
-`game_state::request_physics()` lazily creates the Jolt world. The current menu, New Game, and
-headless server loops do not request one, so their ticks do not run physics. When enabled by a
-caller, the wrapper uses zero gravity, local float Jolt coordinates, and a separate absolute
-double-precision world origin with explicit rebasing. Client render origins do not move that
-simulation origin. Static triangle-mesh collision helpers exist, but terrain collision integration,
-gravity fields, and temperature simulation are not wired into the current game.
+`game_state::request_physics()` lazily creates the server Jolt world; replicas and closed sessions
+reject this request. Spawning the first ship enables physics in local or dedicated-server play.
+Sessions that never spawn a ship leave physics uninitialized. Jolt runs synchronously on the
+simulation thread with its single-threaded job system, sharing no bodies with the client and
+creating no extra worker pool. The wrapper uses zero gravity and zero body damping, local float Jolt coordinates, and a
+separate absolute double-precision world origin with explicit rebasing. Client render origins do not
+move that simulation origin. Terrain collision integration, gravity fields, and temperature
+simulation remain unimplemented.
+
+### Ship physics prototype
+
+This first milestone supplies a fixed 2 x 1 x 4 m, 1,000 kg rigid-body ship. Each player can own one;
+there are at most 64 ships per server. Spawn positions are bounded to +/-4,096 m on each axis around
+the initial simulation origin. This is a local-area prototype; automatic physics-origin management
+for distant simultaneous players is not implemented. Ships collide with other ships, and currently
+pass through procedural terrain. Construction editing and compound part colliders are subsequent
+milestones. Terrain checkpoints do not save ships.
+
+In a local New Game or joined session:
+
+- **F9** requests a ship 10 m ahead of the spectator camera and enters piloting after the server spawn.
+- **F10** toggles piloting/spectating; **Delete** requests despawning your ship.
+- While piloting, **W/S**, **A/D**, and **Space/Left Ctrl** request ship-local forward/backward,
+  lateral, and vertical thrust. **Up/Down** pitch, **Left/Right** yaw, and **Q/E** roll.
+- The chase camera follows the interpolated server pose. Spectator camera movement remains local.
+  The profiler modal blocks ship controls; spectating sends zero thrust/torque. Existing momentum
+  remains until changed by forces or collisions.
+
+Motion controls contain normalized ship-local axes. The server chooses a nearby free spawn slot if
+the requested location overlaps another ship and checks ownership for controls and despawning. It
+applies up to 10 kN per thrust axis and 5 kN m per torque axis during fixed ticks, and expires input
+after 0.25 simulation seconds without refresh. Disconnect removes the player's ship on the next
+server tick. Ship IDs increase within a session and are not reused after despawn.
+
+Protocol version 2 adds ship commands/results and complete ship snapshots containing server tick,
+simulation time, ID, owner, double-precision world position, rotation, and linear/angular velocity.
+At the normal 60 Hz simulation rate, motion snapshots are sent every three ticks (20 Hz). Joining
+clients receive a baseline before ready. Snapshots carry complete membership so a later snapshot
+also repairs a skipped spawn/despawn update. Motion is queued before bulk terrain results and
+skipped while queued outbound data is at least 256 KiB; existing TCP bytes cannot be preempted.
+
+Unsent client controls coalesce to the latest intent and use the existing sequenced command path
+at up to 20 Hz. Spawn, despawn, and terrain commands retain their ordered queue. Replicas retain at most
+32 ship snapshots. Presentation interpolates on a clock targeting a 100 ms delay, clamps at the
+last received pose during stalls, and applies newest membership immediately. No client physics,
+prediction, or extrapolation runs, including for the local player's ship. Local play uses the same
+codec, replica, and interpolation path.
+
+`ctest --test-dir build/cmake -R ship --output-on-failure` runs headless force/torque, ownership,
+timeout, collision, codec, local/TCP replication, sequential reconnect/baseline, and despawn checks,
+plus display-free client controls/camera checks. `single_client_host_process` exercises ship
+spawn/control/despawn against each real host executable. For the manual two-client check, use the
+existing VS Code compound, spawn one ship in each client, and verify both clients see both moving
+ships. Actual GUI appearance and mixed-OS runtime behavior still need that manual check.
 
 ## Gameplay world and terrain
 The world is generated by a seed.  
@@ -618,11 +687,18 @@ The inspector consumes game/menu input while visible, including its closing fram
 history is maintained so closing it does not cause a look-direction jump; simulation and loading
 continue normally. Input callbacks convert cursor coordinates to framebuffer pixels once; the
 application passes that input directly to the timeline, whose hit tests use the same coordinates.
-Visible intervals are culled and subpixel bars coalesced, with a bounded geometry budget and explicit counts
-for deferred bars. These display reductions do not discard capture data. Native 16-pixel font sizes
+Events are indexed by nesting row and time. Drawing skips offscreen rows and scopes already covered
+by a pixel; it reuses lane geometry until the view, filters, or lane layout changes. The footer counts
+pixel-merged scopes. Zooming in reveals their individual intervals; capture data is unchanged.
+Visible bars and readable labels have no fixed count cap. The renderer retains CPU batch storage
+between frames and sizes each frame slot's upload buffer to fit all geometry, growing it only after
+that slot's GPU fence completes. Native 16-pixel font sizes
 preserve the bitmap atlas's one-pixel strokes. Small windows use a compact fallback.
 The renderer waits for a frame slot's fence before exposing its writable UI upload ring, so drawing
 the inspector cannot overwrite UI vertices still in use by the GPU's previous submission.
+To profile the inspector itself, start a new capture with **F6**, reopen the previous snapshot with
+**F8**, interact with it, and stop with **F7**. The marked paths `profiler:timeline_update`,
+`profiler:timeline_lanes`, and `ui:submit` separate timeline updates, lane rebuilds, and UI preparation/upload.
 
 `perf/capture.hpp` exposes `start_perf_capture(options)`, `stop_perf_capture()`, and
 `active_perf_capture_id()` for other callers, including headless tools. Stop returns paths and
@@ -675,13 +751,17 @@ been read back at stop are absent; stopping does not introduce a device-idle wai
 
 Run the display-free profiler regression and serialization checks with:
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tests/profiler_capture.ps1
+```sh
+python tests/profiler_capture.py
 ```
 
 This also checks native timeline navigation, stable GPU row layout, clipping, modal input reset,
 snapshot isolation, UTF-8 labels, and the real atlas/UI batch path without a Vulkan device. It writes
 `build/artifacts/test-output/profiler_checks/perf_timeline_preview.ppm`, a software layout preview from those same batches.
+It also checks 4,500 visible bars and labels, complete canvas batches exceeding the initial 4 MiB
+upload capacity, and pixel-based queries over 200,001 events. `perf_timeline_benchmark.csv` in the same
+output directory records average CPU timeline-update times for hover and pan; it excludes GPU rendering
+and UI batch upload. The display-free check does not validate live Vulkan buffer growth.
 `build/artifacts/retrodrive_client_tests.exe --timeline` runs the timeline checks directly. Test environment
 variables are supported by the test executable, not the production client.
 
@@ -702,8 +782,8 @@ These isolated timings do not measure game FPS.
 
 Run the terrain correctness checks and the mesh benchmark with:
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tests/terrain_performance.ps1
+```sh
+python tests/terrain_performance.py
 ```
 
 This writes diagnostics under `build/artifacts/test-output/terrain_performance`, without changing

@@ -1,3 +1,63 @@
+auto run_ship_presentation_self_check() -> void {
+    const auto  require = [](bool value, const char* message) { if (!value) throw std::runtime_error(message); };
+    thread_pool workers{size_t{0}, 0, 15};
+    auto        session = net::client_session::local(7);
+    for (int i = 0; i < 5 && !session->ready(); ++i)
+        session->pump(workers);
+    require(session->ready(), "presentation session handshake failed");
+    auto&        replica = session->state();
+    client_state client;
+    initialize_client_state(client, replica, session->player());
+    input_state input;
+    input.set_key(GLFW_KEY_F9, true);
+    update_client_ship_controls(client, replica, *session, input, 1.0f / 60, false);
+    require(client.piloting && replica.ships().ships.empty(), "spawn bypassed the server");
+    for (int i = 0; i < 12; ++i) {
+        session->pump(workers);
+        session->tick_local(1.0f / 60);
+        session->pump(workers);
+    }
+    input.clear_all();
+    update_client_ship_controls(client, replica, *session, input, 1.0f / 60, false);
+    require(client.displayed_ships.size() == 1 && !replica.has_physics(), "presentation did not use server ship state");
+    require(client.ship_render_time <= replica.ships().time - 0.08, "presentation clock lost its interpolation delay");
+    const auto& shown = client.displayed_ships[0];
+    require(glm::length(client.camera.position - shown.position - glm::dvec3{
+                                                                      shown.rotation * glm::vec3{0, 3, 9}
+    }) < 1e-6,
+            "chase camera did not follow displayed pose");
+    const auto authoritative = net::encode(replica.ships());
+    input.set_key(GLFW_KEY_F10, true);
+    input.set_key(GLFW_KEY_W, true);
+    const auto camera = client.camera.position;
+    update_client_ship_controls(client, replica, *session, input, 1.0f / 60, false);
+    require(!client.piloting && client.camera.position != camera, "spectator transition/navigation failed");
+    require(net::encode(replica.ships()) == authoritative, "client navigation mutated authoritative ship state");
+    input.clear_all();
+    client.piloting = true;
+    input.set_key(GLFW_KEY_W, true);
+    for (int i = 0; i < 18; ++i) {
+        update_client_ship_controls(client, replica, *session, input, 1.0f / 60, true);
+        session->pump(workers);
+        session->tick_local(1.0f / 60);
+        session->pump(workers);
+    }
+    require(glm::length(replica.ships().ships[0].linear_velocity) < 1e-6f, "modal input moved the ship");
+    input.clear_all();
+    input.set_key(GLFW_KEY_DELETE, true);
+    update_client_ship_controls(client, replica, *session, input, 1.0f / 60, false);
+    for (int i = 0; i < 12; ++i) {
+        session->pump(workers);
+        session->tick_local(1.0f / 60);
+        session->pump(workers);
+    }
+    input.clear_all();
+    update_client_ship_controls(client, replica, *session, input, 1.0f / 60, false);
+    require(client.displayed_ships.empty() && !replica.has_physics(), "despawn left a client ship/body");
+    release_client_terrain_interest(client, replica);
+    log_info("ship presentation check: server-only spawn/motion/despawn, camera, spectator and modal controls passed");
+}
+
 auto run_client_state_self_check(std::uint64_t seed) -> void {
     game_state   state(seed);
     client_state first;

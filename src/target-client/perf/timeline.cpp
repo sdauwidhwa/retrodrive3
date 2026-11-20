@@ -1,5 +1,6 @@
 #include "perf/timeline.hpp"
 #include "input/input_state.hpp"
+#include "perf/zone_marker.hpp"
 
 #include <GLFW/glfw3.h>
 #include <cmath>
@@ -47,6 +48,8 @@ auto event_color(const zone_event& event) -> glm::vec4 {
 
 auto perf_timeline::set_capture(std::shared_ptr<const perf_capture_snapshot> capture) -> void {
     m_capture = std::move(capture);
+    m_lane_view.reset();
+    m_hits.clear();
     m_lanes.clear();
     m_max_depth = 1;
     m_selected.reset();
@@ -61,6 +64,9 @@ auto perf_timeline::set_capture(std::shared_ptr<const perf_capture_snapshot> cap
         const auto&                thread = m_capture->threads[thread_index];
         std::vector<std::uint32_t> depths(thread.events.size(), 0);
         std::vector<double>        children(thread.events.size(), 0);
+        const bool                 main = thread.name.find("main") != std::string::npos || std::ranges::any_of(thread.events, [](const auto& event) {
+                              return event.context.kind == perf_execution_kind::frame && event.kind == zone_kind::cpu;
+                                          });
         for (std::size_t i = 0; i < thread.events.size(); ++i) {
             const auto& event = thread.events[i];
             if (event.parent_event && event.parent_event <= i) {
@@ -72,6 +78,7 @@ auto perf_timeline::set_capture(std::shared_ptr<const perf_capture_snapshot> cap
             lane current;
             current.thread = thread_index;
             current.kind   = kind;
+            current.main   = main;
             current.name   = fmt::format("{} #{} / {}", thread.name, thread.id, kind == 0 ? "CPU" : kind == 1 ? "GPU ~"
                                                                                                               : "Queue");
             for (std::size_t i = 0; i < thread.events.size(); ++i) {
@@ -114,20 +121,19 @@ auto perf_timeline::set_capture(std::shared_ptr<const perf_capture_snapshot> cap
                 }
                 current.rows = std::max(1u, row_count);
             }
-            double last_end = 0;
-            for (const auto& event : current.events) {
-                last_end = std::max(last_end, event.end_ms);
-                current.prefix_end_ms.push_back(last_end);
+            current.row_indices.resize(current.rows);
+            for (std::size_t i = 0; i < current.events.size(); ++i) {
+                const auto& event = current.events[i];
+                auto&       row   = current.row_indices[event.row];
+                row.events.push_back(i);
+                row.prefix_end_ms.push_back(std::max(row.prefix_end_ms.empty() ? 0.0 : row.prefix_end_ms.back(), event.end_ms));
             }
             m_lanes.push_back(std::move(current));
         }
     }
     const auto priority = [&](const lane& value) {
         const auto& thread = m_capture->threads[value.thread];
-        const bool  main   = thread.name.find("main") != std::string::npos || std::ranges::any_of(thread.events, [](const auto& event) {
-                              return event.context.kind == perf_execution_kind::frame && event.kind == zone_kind::cpu;
-                             });
-        return std::tuple{!main, thread.id, value.kind};
+        return std::tuple{!value.main, thread.id, value.kind};
     };
     std::sort(m_lanes.begin(), m_lanes.end(), [&](const lane& a, const lane& b) { return priority(a) < priority(b); });
 }
@@ -167,9 +173,9 @@ auto perf_timeline::visible_rows(const lane& value) const noexcept -> std::uint3
 
 auto perf_timeline::update(const input_state& input, glm::vec2 viewport) -> action {
     m_canvas.clear();
-    m_hits.clear();
     if (!m_visible)
         return action::none;
+    perf_zone_cpu zone("profiler:timeline_update");
     if (input.wz_key_pressed(GLFW_KEY_ESCAPE)) {
         hide();
         return action::none;
@@ -183,6 +189,8 @@ auto perf_timeline::update(const input_state& input, glm::vec2 viewport) -> acti
         {std::max(0.0f, viewport.x), std::max(0.0f, viewport.y)}
     };
     if (viewport.x < 360 || viewport.y < 240) {
+        m_hits.clear();
+        m_lane_view.reset();
         m_canvas.fill(m_viewport, k_background, 300);
         m_canvas.text({
                           {8, 8},
@@ -262,6 +270,7 @@ auto perf_timeline::update(const input_state& input, glm::vec2 viewport) -> acti
         for (const auto& group : m_layout) {
             if (y >= group.y && y < group.y + group.height) {
                 m_lanes[group.index].collapsed = !m_lanes[group.index].collapsed;
+                ++m_layout_revision;
                 break;
             }
         }
@@ -312,10 +321,97 @@ auto perf_timeline::update(const input_state& input, glm::vec2 viewport) -> acti
     return requested;
 }
 
-auto perf_timeline::draw(const input_state& input, bool select) -> void {
+auto perf_timeline::event_bounds(const event_ref& event, float row_y) const noexcept -> ui_rect {
+    const double pixels_per_ms = m_plot.size.x / m_span_ms;
+    const float  first         = std::floor(static_cast<float>(std::clamp((event.start_ms - m_begin_ms) * pixels_per_ms, 0.0, static_cast<double>(m_plot.size.x))));
+    const float  last          = std::max(first + 1.0f, std::ceil(static_cast<float>(std::clamp((event.end_ms - m_begin_ms) * pixels_per_ms, 0.0, static_cast<double>(m_plot.size.x)))));
+    return ui_rect{
+        {m_plot.position.x + first, row_y           },
+        {last - first,              k_row_height - 2}
+    }
+        .intersect(m_plot);
+}
+
+auto perf_timeline::draw_lanes() -> void {
+    perf_zone_cpu zone("profiler:timeline_lanes");
+    ++m_lane_builds;
+    m_lane_canvas.clear();
     m_hits.clear();
     m_coalesced = 0;
-    m_deferred  = 0;
+    m_visited   = 0;
+    for (const auto& group : m_layout) {
+        const auto& lane = m_lanes[group.index];
+        const float y    = m_plot.position.y + group.y - m_scroll;
+        if (y + group.height < m_plot.position.y || y > m_plot.position.y + m_plot.size.y)
+            continue;
+        const ui_rect group_clip = ui_rect{
+            {0,                      y           },
+            {m_viewport.size.x - 16, group.height}
+        }
+                                       .intersect({{0, m_plot.position.y}, {m_viewport.size.x - 16, m_plot.size.y}});
+        m_lane_canvas.fill(group_clip, {0.055f, 0.07f, 0.10f, 1}, 320);
+        const ui_rect header = ui_rect{
+            {0,                      y                },
+            {m_viewport.size.x - 16, k_lane_header - 1}
+        }
+                                   .intersect(group_clip);
+        m_lane_canvas.fill(header, k_panel, 330);
+        m_lane_canvas.text(ui_rect{
+                               {8, std::max(y + 3, m_plot.position.y + 2)},
+                               {m_plot.position.x - 16, 18}
+        }
+                               .intersect(group_clip),
+                           std::string{lane.collapsed ? "+ " : "- "} + lane.name,
+                           16,
+                           {0.77f, 0.85f, 0.93f, 1});
+        if (lane.collapsed)
+            continue;
+        const auto   rows         = visible_rows(lane);
+        const double ms_per_pixel = m_span_ms / m_plot.size.x;
+        const auto   first_row    = static_cast<std::uint32_t>(std::clamp(std::floor((m_plot.position.y - y - k_lane_header) / k_row_height), 0.0f, static_cast<float>(rows)));
+        const auto   last_row     = static_cast<std::uint32_t>(std::clamp(std::ceil((m_plot.position.y + m_plot.size.y - y - k_lane_header) / k_row_height), 0.0f, static_cast<float>(rows)));
+        for (std::uint32_t row = first_row; row < last_row; ++row) {
+            const float row_y = y + k_lane_header + static_cast<float>(row) * k_row_height;
+            if (row_y + k_row_height <= m_plot.position.y || row_y >= m_plot.position.y + m_plot.size.y)
+                continue;
+            const auto& index = lane.row_indices[row];
+            auto        first = std::lower_bound(index.prefix_end_ms.begin(), index.prefix_end_ms.end(), m_begin_ms);
+            std::size_t i     = static_cast<std::size_t>(first - index.prefix_end_ms.begin());
+            while (i < index.events.size()) {
+                const auto& reference = lane.events[index.events[i]];
+                if (reference.start_ms > m_begin_ms + m_span_ms)
+                    break;
+                ++m_visited;
+                const ui_rect bar = event_bounds(reference, row_y);
+                if (bar.size.x > 0 && bar.size.y > 0) {
+                    const auto& event = m_capture->threads[reference.thread].events[reference.event];
+                    m_lane_canvas.fill(bar, event_color(event), 380);
+                    m_hits.push_back({bar, reference});
+                    if (bar.size.x > 50 && bar.size.y >= 13)
+                        m_lane_canvas.text({
+                                               bar.position + glm::vec2{3,              2             },
+                                               {bar.size.x - 5, bar.size.y - 2}
+                        },
+                                           event.name ? event.name : "",
+                                           16,
+                                           {0.035f, 0.055f, 0.075f, 1});
+                }
+                ++i;
+                // Skip a covered pixel with two binary searches, rather than visiting every
+                // tiny scope in it. Prefix maxima preserve longer overlapping intervals.
+                const double covered_until  = m_begin_ms + static_cast<double>(bar.position.x + bar.size.x - m_plot.position.x) * ms_per_pixel;
+                const auto   ends           = std::upper_bound(index.prefix_end_ms.begin() + i, index.prefix_end_ms.end(), covered_until);
+                const auto   starts         = std::lower_bound(index.events.begin() + i, index.events.end(), covered_until, [&](std::size_t event, double time) { return lane.events[event].start_ms < time; });
+                const auto   next           = std::min(static_cast<std::size_t>(ends - index.prefix_end_ms.begin()),
+                                                       static_cast<std::size_t>(starts - index.events.begin()));
+                m_coalesced                += next - i;
+                i                           = next;
+            }
+        }
+    }
+}
+
+auto perf_timeline::draw(const input_state& input, bool select) -> void {
     m_canvas.fill(m_viewport, k_background, 300);
     m_canvas.fill({
                       {0,                 0  },
@@ -395,91 +491,34 @@ auto perf_timeline::draw(const input_state& input, bool select) -> void {
                           k_muted);
         }
     }
-    std::size_t labels = 0;
-    for (const auto& group : m_layout) {
-        const auto& lane = m_lanes[group.index];
-        const float y    = m_plot.position.y + group.y - m_scroll;
-        if (y + group.height < m_plot.position.y || y > m_plot.position.y + m_plot.size.y)
-            continue;
-        const ui_rect group_clip = ui_rect{
-            {0,                      y           },
-            {m_viewport.size.x - 16, group.height}
-        }
-                                       .intersect({{0, m_plot.position.y}, {m_viewport.size.x - 16, m_plot.size.y}});
-        m_canvas.fill(group_clip, {0.055f, 0.07f, 0.10f, 1}, 320);
-        const ui_rect header = ui_rect{
-            {0,                      y                },
-            {m_viewport.size.x - 16, k_lane_header - 1}
-        }
-                                   .intersect(group_clip);
-        m_canvas.fill(header, k_panel, 330);
-        m_canvas.text(ui_rect{
-                          {8, std::max(y + 3, m_plot.position.y + 2)},
-                          {m_plot.position.x - 16, 18}
-        }
-                          .intersect(group_clip),
-                      std::string{lane.collapsed ? "+ " : "- "} + lane.name,
-                      16,
-                      {0.77f, 0.85f, 0.93f, 1});
-        if (lane.collapsed)
-            continue;
-        const auto       rows = visible_rows(lane);
-        std::vector<int> painted(rows, -1);
-        auto             begin = std::lower_bound(lane.prefix_end_ms.begin(), lane.prefix_end_ms.end(), m_begin_ms);
-        for (std::size_t i = static_cast<std::size_t>(begin - lane.prefix_end_ms.begin()); i < lane.events.size(); ++i) {
-            const auto& reference = lane.events[i];
-            if (reference.start_ms > m_begin_ms + m_span_ms)
-                break;
-            if (reference.row >= rows)
-                continue;
-            const float row_y = y + k_lane_header + static_cast<float>(reference.row) * k_row_height;
-            if (row_y + k_row_height < m_plot.position.y || row_y >= m_plot.position.y + m_plot.size.y || reference.end_ms < m_begin_ms)
-                continue;
-            const float   first = m_plot.position.x + static_cast<float>((reference.start_ms - m_begin_ms) / m_span_ms) * m_plot.size.x;
-            const float   last  = m_plot.position.x + static_cast<float>((reference.end_ms - m_begin_ms) / m_span_ms) * m_plot.size.x;
-            const ui_rect bar   = ui_rect{
-                {first, row_y},
-                {std::max(1.5f, last - first - 0.5f), k_row_height - 2}
-            }
-                                    .intersect(m_plot);
-            if (bar.size.x <= 0 || bar.size.y <= 0)
-                continue;
-            const int  pixel_end = static_cast<int>(std::ceil(bar.position.x + bar.size.x));
-            const bool selected  = m_selected && m_selected->thread == reference.thread && m_selected->event == reference.event;
-            if (!selected && pixel_end <= painted[reference.row]) {
-                ++m_coalesced;
-                continue;
-            }
-            painted[reference.row] = pixel_end;
-            if (m_hits.size() >= 4000 && !selected) {
-                ++m_deferred;
-                continue;
-            }
-            const auto& event = m_capture->threads[reference.thread].events[reference.event];
-            m_canvas.fill(bar, event_color(event), 380);
-            m_hits.push_back({bar, reference});
-            if (bar.size.x > 50 && labels < 240 && bar.size.y >= 13) {
-                m_canvas.text({
-                                  bar.position + glm::vec2{3,              2             },
-                                  {bar.size.x - 5, bar.size.y - 2}
-                },
-                              event.name ? event.name : "",
-                              16,
-                              {0.035f, 0.055f, 0.075f, 1});
-                ++labels;
-            }
-        }
+    const view_key view{m_viewport.size, m_begin_ms, m_span_ms, m_scroll, m_layout_revision, m_depth_limit, m_show_cpu, m_show_gpu, m_show_queue};
+    if (!m_lane_view || *m_lane_view != view) {
+        draw_lanes();
+        m_lane_view = view;
     }
+    m_canvas.rectangles.insert(m_canvas.rectangles.end(), m_lane_canvas.rectangles.begin(), m_lane_canvas.rectangles.end());
+    m_canvas.labels.insert(m_canvas.labels.end(), m_lane_canvas.labels.begin(), m_lane_canvas.labels.end());
     std::optional<event_ref> hover;
     for (const auto& hit : m_hits)
         if (hit.bounds.wz_contains(input.mouse_position()))
             hover = hit.event;
     if (select)
         m_selected = hover;
-    for (const auto& hit : m_hits) {
-        if (!m_selected || hit.event.thread != m_selected->thread || hit.event.event != m_selected->event)
+    // Keep a selected tiny event visible even when its pixel is represented by another event.
+    for (const auto& group : m_layout) {
+        const auto& lane = m_lanes[group.index];
+        if (!m_selected || lane.collapsed || lane.thread != m_selected->thread ||
+            m_selected->row >= visible_rows(lane) || m_selected->end_ms < m_begin_ms || m_selected->start_ms > m_begin_ms + m_span_ms)
             continue;
-        const auto&         b = hit.bounds;
+        const auto& event = m_capture->threads[m_selected->thread].events[m_selected->event];
+        const int   kind  = event.kind == zone_kind::gpu ? 1 : event.kind == zone_kind::task_queue ? 2
+                                                                                                   : 0;
+        if (lane.kind != kind)
+            continue;
+        const auto b = event_bounds(*m_selected, m_plot.position.y + group.y - m_scroll + k_lane_header + m_selected->row * k_row_height);
+        if (b.size.x <= 0 || b.size.y <= 0)
+            continue;
+        m_canvas.fill(b, event_color(event), 390);
         constexpr glm::vec4 color{0.94f, 0.98f, 1, 1};
         m_canvas.fill({
                           b.position,
@@ -589,7 +628,7 @@ auto perf_timeline::draw_details(const std::optional<event_ref>& hover) -> void 
                       {12,    m_viewport.size.y - 20},
                       {width, 18                    }
     },
-                  fmt::format("Wheel zoom | Shift+wheel scroll | Drag pan | Click select | Home fit | F8/Esc close   {} coalesced / {} deferred", m_coalesced, m_deferred),
+                  fmt::format("Wheel zoom | Shift+wheel scroll | Drag pan | Click select | Home fit | F8/Esc close   {} pixel-merged", m_coalesced),
                   16,
                   k_muted);
 }

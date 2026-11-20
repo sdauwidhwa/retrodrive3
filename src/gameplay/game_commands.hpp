@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gameplay/ship.hpp"
 #include "gameplay/terrain.hpp"
 #include <variant>
 
@@ -19,7 +20,17 @@ struct extract_terrain_command {
     double     radius{};
     uint32_t   samples_per_axis{24};
 };
-using game_command = std::variant<terraform_command, extract_terrain_command>;
+struct spawn_ship_command {
+    glm::dvec3 position{};
+};
+struct despawn_ship_command {
+    ship_id ship{};
+};
+struct control_ship_command {
+    ship_id   ship{};
+    glm::vec3 thrust{}, torque{}; // Normalized axes in ship-local coordinates; forward is -Z.
+};
+using game_command = std::variant<terraform_command, extract_terrain_command, spawn_ship_command, despawn_ship_command, control_ship_command>;
 struct command_request {
     uint64_t     sequence{};
     game_command payload;
@@ -30,7 +41,10 @@ enum class command_status { queued,
                             invalid_sequence,
                             invalid_payload,
                             queue_full,
-                            session_closed };
+                            session_closed,
+                            unknown_ship,
+                            not_owner,
+                            ship_limit };
 struct command_receipt {
     command_status    status;
     server_command_id id{};
@@ -43,4 +57,5 @@ struct command_result {
     command_status                                           status;
     terrain_system::terrain_edit_id                          edit{};
     std::optional<terrain_system::terrain_extraction_result> extraction;
+    ship_id                                                  ship{};
 };
