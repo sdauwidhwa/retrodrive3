@@ -24,6 +24,8 @@ struct ui_action_binding {
 
 class ui_action_map {
 public:
+    auto binding(ui_action action) const noexcept -> const ui_action_binding& { return m_v_bindings[index_of(action)]; }
+
     auto bind_key(ui_action action, int key) noexcept -> void {
         m_v_bindings[index_of(action)].key = key;
     }

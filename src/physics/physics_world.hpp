@@ -347,9 +347,24 @@ public:
 
     // Immediate, unlike render_scene::destroy() — a physics body has no in-flight-GPU-style hazard
     // requiring a deferred flush here.
-    auto apply_force_and_torque(handle_rigid_body handle, glm::vec3 force, glm::vec3 torque) -> void {
-        if (const auto* entry = m_bodies.get(handle); entry && entry->dynamic && m_body_interface && wz_finite(force) && wz_finite(torque))
-            m_body_interface->AddForceAndTorque(entry->id, JPH::Vec3(force.x, force.y, force.z), JPH::Vec3(torque.x, torque.y, torque.z));
+    auto apply_local_force(handle_rigid_body handle, glm::vec3 force, glm::vec3 application_point) -> void {
+        if (const auto* entry = m_bodies.get(handle); entry && entry->dynamic) {
+            // Compute the moment arm in body space so a distant world origin cannot introduce
+            // spurious torque when the thrust line passes through the center of mass.
+            const auto      rotation = m_body_interface->GetRotation(entry->id);
+            const auto      arm      = JPH::Vec3(application_point.x, application_point.y, application_point.z) - m_body_interface->GetShape(entry->id)->GetCenterOfMass();
+            const JPH::Vec3 local_force{force.x, force.y, force.z};
+            m_body_interface->AddForceAndTorque(entry->id, rotation * local_force, rotation * arm.Cross(local_force));
+        }
+    }
+
+    auto replace_dynamic_shape(handle_rigid_body handle, const JPH::Shape* shape) -> void {
+        const auto id         = m_bodies.get(handle)->id;
+        const auto old_center = m_body_interface->GetCenterOfMassPosition(id);
+        m_body_interface->SetShape(id, shape, true, JPH::EActivation::Activate);
+        // Keep the velocity at the construction origin continuous across a COM shift.
+        const auto shift = m_body_interface->GetCenterOfMassPosition(id) - old_center;
+        m_body_interface->AddLinearVelocity(id, m_body_interface->GetAngularVelocity(id).Cross(shift));
     }
 
     auto velocities(handle_rigid_body handle) const -> std::pair<glm::vec3, glm::vec3> {

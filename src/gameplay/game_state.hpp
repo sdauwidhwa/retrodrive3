@@ -1,22 +1,19 @@
 #pragma once
 
 #include "gameplay/game_commands.hpp"
+#include "gameplay/player_game_control_mode.hpp"
 #include "physics/physics_world.hpp"
 #include "runtime/build_compatibility.hpp"
-
-enum class camera_mode : std::uint8_t { fixed,
-                                        spectator };
-struct camera_policy {
-    camera_mode mode{camera_mode::spectator};
-};
 
 // Server simulation, or a world replica with command execution and identity allocation disabled.
 // Presentation reads the replica; only the connection may import authoritative region/chunk data.
 struct game_state {
-    explicit game_state(uint64_t seed = 0, bool replica = false)
-        : m_terrain_world(seed, replica)
+    explicit game_state(uint64_t seed = 0, bool replica = false, player_game_control_mode_allowed allowed = {})
+        : allowed_control_modes(allowed)
+        , m_terrain_world(seed, replica)
         , m_replica(replica) { terrain_loading.attach_jobs(m_session_jobs); }
     ~game_state() { close(); }
+    const player_game_control_mode_allowed allowed_control_modes;
     auto attach_client_jobs(task_group& jobs) -> void { jobs.attach_to(m_session_jobs); }
 
     auto               register_player(peer_build peer = local_peer_build()) -> player_id;
@@ -51,27 +48,29 @@ struct game_state {
     }
     [[nodiscard]] auto physics() const noexcept -> const physics_world* { return m_physics.get(); }
     [[nodiscard]] auto has_physics() const noexcept -> bool { return bool(m_physics); }
-    auto               ships() const -> ship_snapshot;
-    auto               apply_server_ships(ship_snapshot value) -> bool;
-    auto               sample_ships(double server_time) const -> std::vector<ship_state>;
+    auto               vessels() const -> vessel_snapshot;
+    auto               apply_server_vessels(vessel_snapshot value) -> bool;
+    auto               sample_vessels(double server_time) const -> std::vector<vessel_state>;
 
 private:
     friend auto gameplay_tick(game_state&, float) -> void;
     friend auto update_terrain_loading(game_state&, thread_pool&) -> void;
     auto        apply_tick_commands() -> bool;
-    auto        apply_ship_command(player_id player, const game_command& command, command_result& result) -> void;
-    auto        step_ships(float dt) -> void;
-    struct simulated_ship {
+    auto        apply_vessel_command(player_id player, const game_command& command, command_result& result) -> void;
+    auto        step_vessels(float dt) -> void;
+    struct simulated_vessel {
         player_id         owner{};
         handle_rigid_body body;
-        glm::vec3         thrust{}, torque{};
+        std::shared_ptr<const structure_rigid_group> group;
+        float                                        throttle{};
         double            control_until{};
     };
-    std::unordered_map<ship_id, simulated_ship>       m_ships;
-    ship_id                                           m_next_ship{1};
+    auto                                              placement_blocked(vessel_id ignore, const structure_part& part, glm::dvec3 origin, glm::quat rotation) const -> bool;
+    std::unordered_map<vessel_id, simulated_vessel>   m_vessels;
+    vessel_id                                         m_next_vessel{1};
     double                                            m_simulation_time{};
-    ship_snapshot                                     m_ship_snapshot;
-    std::deque<ship_snapshot>                         m_ship_history;
+    vessel_snapshot                                   m_vessel_snapshot;
+    std::deque<vessel_snapshot>                       m_vessel_history;
     terrain_system::world                             m_terrain_world;
     task_group                                        m_session_jobs;
     std::unique_ptr<physics_world>                    m_physics;
@@ -92,7 +91,6 @@ private:
     bool                                    m_closed{};
 
 public:
-    camera_policy                   camera;
     // Loading requests are transient scheduling data, independent of authoritative world edits.
     // Declared after the world so its task group also closes before world destruction.
     terrain_system::world_partition terrain_loading;

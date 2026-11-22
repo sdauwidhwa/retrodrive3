@@ -1,0 +1,108 @@
+#include "gameplay/client_state.hpp"
+#include "graphics/cpu/mesh.hpp"
+#include "graphics/graphics_asset_manager.hpp"
+#include "graphics/renderer.hpp"
+
+namespace {
+auto part_mesh(part_kind kind) -> cpu_mesh {
+    const auto& def = part_definition(kind);
+    size_t      count{};
+    for (const auto& hull : def.pieces)
+        for (const auto& face : hull.faces)
+            count += face.size();
+    cpu_mesh mesh;
+    mesh.vertices().resize(count);
+    auto     points   = mesh.vertices().enable_positions();
+    auto     normals  = mesh.vertices().enable_normals();
+    auto     tangents = mesh.vertices().enable_tangents();
+    auto     uv       = mesh.vertices().enable_texcoords0();
+    uint32_t index{};
+    for (const auto& hull : def.pieces) {
+        for (const auto& face : hull.faces) {
+            const auto  first   = index;
+            const auto& p       = hull.vertices;
+            const auto  tangent = glm::normalize(p[face[1]] - p[face[0]]);
+            const auto  normal  = glm::normalize(glm::cross(tangent, p[face[2]] - p[face[0]]));
+            for (auto v : face) {
+                points[index]   = p[v];
+                normals[index]  = normal;
+                tangents[index] = {tangent, 1};
+                uv[index++]     = {glm::dot(tangent, p[v]), glm::dot(glm::cross(normal, tangent), p[v])};
+            }
+            for (uint32_t i = first + 2; i < index; ++i)
+                mesh.indices().push_triangle(first, i - 1, i);
+        }
+    }
+    return mesh;
+}
+}
+
+auto sync_vessel_visuals(client_state& client, renderer& engine, render_scene& scene) -> void {
+    auto& registry = client.object_registry;
+    if (!client.displayed_vessels.empty() && !client.part_meshes.front()) {
+        graphics_asset_manager assets(engine);
+        for (size_t i = 0; i < client.part_meshes.size(); ++i)
+            client.part_meshes[i] = assets.upload_mesh(part_mesh(static_cast<part_kind>(i)));
+        client.part_materials[0]        = assets.upload_solid_material({0.22f, .45f, .69f, 1}, .45f, .48f);
+        client.part_materials[1]        = assets.upload_solid_material({.96f, .38f, .08f, 1}, .55f, .38f);
+        client.valid_preview_material   = assets.upload_solid_material({.18f, .92f, .54f, 1}, 0, .65f);
+        client.invalid_preview_material = assets.upload_solid_material({.94f, .12f, .18f, 1}, 0, .65f);
+    }
+    const auto set_mesh = [&](handle_client_game_object handle, part_kind kind, handle_primary_pbr_material material) {
+        auto& render = registry.get(handle)->render_primary;
+        if (!render)
+            render = scene.create_primary({});
+        auto& object               = *scene.get(render);
+        object.simple_mesh         = {.mesh = client.part_meshes[static_cast<size_t>(kind)], .mesh_state = render_asset_state::ready};
+        object.simple_pbr.material = {.handle = material, .state = render_asset_state::ready};
+    };
+    std::erase_if(client.vessel_objects, [&](const auto& item) {
+        if (std::ranges::find(client.displayed_vessels, item.first, &vessel_state::id) != client.displayed_vessels.end())
+            return false;
+        registry.destroy(item.second.root, scene);
+        return true;
+    });
+    bool show_preview = false;
+    for (const auto& v : client.displayed_vessels) {
+        auto& visual = client.vessel_objects[v.id];
+        if (visual.revision != v.layout_revision) {
+            if (visual.root)
+                registry.destroy(visual.root, scene);
+            visual.root = registry.create();
+            for (const auto& p : v.group->parts) {
+                auto handle = registry.create({.translation = p.position, .rotation = p.rotation}, visual.root);
+                set_mesh(handle, p.kind, client.part_materials[static_cast<size_t>(p.kind)]);
+            }
+            visual.revision = v.layout_revision;
+        }
+        registry.set_world_anchor(visual.root, v.position, transform_change_kind::teleport);
+        registry.set_local_transform(visual.root, {.rotation = v.rotation}, transform_change_kind::teleport);
+        if (client.focus.vessel == v.id && client.preview) {
+            show_preview  = true;
+            const auto& p = *client.preview;
+            if (!client.preview_object)
+                client.preview_object = registry.create();
+            set_mesh(client.preview_object, p.kind, client.preview_valid ? client.valid_preview_material : client.invalid_preview_material);
+            registry.set_world_anchor(client.preview_object, v.position, transform_change_kind::teleport);
+            registry.set_local_transform(client.preview_object, {.translation = v.rotation * p.position, .rotation = v.rotation * p.rotation}, transform_change_kind::teleport);
+        }
+    }
+    if (!show_preview && client.preview_object) {
+        registry.destroy(client.preview_object, scene);
+        client.preview_object = {};
+    }
+}
+
+auto close_client_vessels(client_state& client, renderer& engine, render_scene& scene) -> void {
+    if (client.preview_object)
+        client.object_registry.destroy(client.preview_object, scene);
+    client.preview_object = {};
+    for (const auto& [id, visual] : client.vessel_objects)
+        client.object_registry.destroy(visual.root, scene);
+    client.vessel_objects.clear();
+    for (auto& mesh : client.part_meshes) {
+        if (mesh)
+            engine.destroy_primary_mesh(mesh);
+        mesh = {};
+    }
+}

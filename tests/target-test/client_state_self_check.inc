@@ -1,4 +1,7 @@
-auto run_ship_presentation_self_check() -> void {
+#include "ui/dom_layout.hpp"
+#include "ui/gameplay_asset_explorer.hpp"
+
+auto run_vessel_presentation_self_check(const std::filesystem::path& assets) -> void {
     const auto  require = [](bool value, const char* message) { if (!value) throw std::runtime_error(message); };
     thread_pool workers{size_t{0}, 0, 15};
     auto        session = net::client_session::local(7);
@@ -10,52 +13,171 @@ auto run_ship_presentation_self_check() -> void {
     initialize_client_state(client, replica, session->player());
     input_state input;
     input.set_key(GLFW_KEY_F9, true);
-    update_client_ship_controls(client, replica, *session, input, 1.0f / 60, false);
-    require(client.piloting && replica.ships().ships.empty(), "spawn bypassed the server");
+    update_client_gameplay(client, replica, *session, input, 1.0f / 60, false);
+    require(client.build_on_spawn && client.focus == gameplay_focus{player_game_control_mode::spectator} && replica.vessels().vessels.empty(), "spawn bypassed the server");
     for (int i = 0; i < 12; ++i) {
         session->pump(workers);
         session->tick_local(1.0f / 60);
         session->pump(workers);
     }
     input.clear_all();
-    update_client_ship_controls(client, replica, *session, input, 1.0f / 60, false);
-    require(client.displayed_ships.size() == 1 && !replica.has_physics(), "presentation did not use server ship state");
-    require(client.ship_render_time <= replica.ships().time - 0.08, "presentation clock lost its interpolation delay");
-    const auto& shown = client.displayed_ships[0];
+    update_client_gameplay(client, replica, *session, input, 1.0f / 60, false);
+    require(client.displayed_vessels.size() == 1 && !replica.has_physics(), "presentation did not use server vessel state");
+    require(client.vessel_render_time <= replica.vessels().time - 0.08, "presentation clock lost its interpolation delay");
+    const auto shown = client.displayed_vessels[0];
+    require(client.focus == gameplay_focus{player_game_control_mode::build, shown.id} && shown.position == glm::dvec3{0, 2, 5}, "spectator spawn did not enter construction at camera position");
+    input.set_mouse_position({400, 300});
+    input.set_key(GLFW_KEY_LEFT_SHIFT, true);
+    input.set_mouse_button(GLFW_MOUSE_BUTTON_LEFT, true);
+    update_vessel_builder(client, *session, input, {800, 600}, 1.f / 60, false);
+    require(client.preview_valid && client.preview && client.preview->kind == part_kind::main_engine, "cursor did not preview centered engine");
+    for (int i = 0; i < 12; ++i) {
+        session->pump(workers);
+        session->tick_local(1.f / 60);
+        session->pump(workers);
+    }
+    require(replica.vessels().vessels.front().group->parts.size() == 2, "cursor click did not weld engine");
+    input.clear_all();
+    input.set_key(GLFW_KEY_F10, true);
+    update_client_gameplay(client, replica, *session, input, 1.f / 60, false);
+    require(client.focus == gameplay_focus{player_game_control_mode::pilot, shown.id}, "build to pilot transition failed");
     require(glm::length(client.camera.position - shown.position - glm::dvec3{
                                                                       shown.rotation * glm::vec3{0, 3, 9}
     }) < 1e-6,
             "chase camera did not follow displayed pose");
-    const auto authoritative = net::encode(replica.ships());
+    input.clear_all();
+    const auto authoritative = net::encode(replica.vessels());
     input.set_key(GLFW_KEY_F10, true);
     input.set_key(GLFW_KEY_W, true);
     const auto camera = client.camera.position;
-    update_client_ship_controls(client, replica, *session, input, 1.0f / 60, false);
-    require(!client.piloting && client.camera.position != camera, "spectator transition/navigation failed");
-    require(net::encode(replica.ships()) == authoritative, "client navigation mutated authoritative ship state");
+    update_client_gameplay(client, replica, *session, input, 1.0f / 60, false);
+    require(client.focus == gameplay_focus{player_game_control_mode::spectator} && client.camera.position != camera, "spectator transition/navigation failed");
+    require(net::encode(replica.vessels()) == authoritative, "client navigation mutated authoritative vessel state");
+    client_state observer;
+    initialize_client_state(observer, replica, client.player + 1);
+    require(!select_gameplay_focus(observer, replica, {player_game_control_mode::pilot, shown.id}), "another player could pilot the vessel");
+    require(select_gameplay_focus(observer, replica, {player_game_control_mode::spectator, shown.id}), "observer could not follow a visible vessel");
+    require(client.focus == gameplay_focus{player_game_control_mode::spectator}, "view choice leaked between clients");
+    release_client_terrain_interest(observer, replica);
+
     input.clear_all();
-    client.piloting = true;
+    gameplay_asset_explorer explorer;
+    dom_interaction_state   interaction;
+    const auto              atlas = unifont_atlas::load(assets / "Unifont_Full_Map.png");
+    const glm::vec2         extent{800, 600};
+    const auto              layout_explorer = [&](std::span<const vessel_state> vessels) {
+        explorer.prepare(replica.allowed_control_modes, client.player, vessels, client.focus, extent, interaction);
+        layout_tree(explorer.tree, explorer.tree.root(), extent, atlas);
+    };
+    layout_explorer(replica.vessels().vessels);
+    // Place the pointer inside the real laid-out pilot row, then use keyboard focus to select RTS.
+    bool found_pilot = false;
+    for (float y = 0; y < extent.y; ++y) {
+        const glm::vec2 point{40, y};
+        const auto*     hit = explorer.tree.get(hit_test(explorer.tree, explorer.tree.root(), point));
+        if (hit && hit->text.starts_with(U"Pilot vessel ")) {
+            input.set_mouse_position(point);
+            found_pilot = true;
+            break;
+        }
+    }
+    require(found_pilot, "owned vessel missing from explorer layout");
+    const auto actions = make_default_ui_action_map();
+    for (int i = 0; i < 2; ++i) {
+        input.clear_all();
+        input.set_key(GLFW_KEY_TAB, true);
+        interaction.update(explorer.tree, explorer.tree.root(), input, actions);
+    }
+    input.clear_all();
+    input.set_key(GLFW_KEY_ENTER, true);
+    interaction.update(explorer.tree, explorer.tree.root(), input, actions);
+    require(explorer.selection == gameplay_focus{player_game_control_mode::rts} && select_gameplay_focus(client, replica, *explorer.selection), "explorer keyboard selection failed");
+    explorer.selection.reset();
+    layout_explorer(replica.vessels().vessels);
+    input.clear_all();
+    input.set_mouse_button(GLFW_MOUSE_BUTTON_LEFT, true);
+    interaction.update(explorer.tree, explorer.tree.root(), input, actions);
+    auto replacement = shown;
+    ++replacement.id;
+    layout_explorer(std::span{&replacement, 1});
+    input.new_frame();
+    input.set_mouse_button(GLFW_MOUSE_BUTTON_LEFT, false);
+    interaction.update(explorer.tree, explorer.tree.root(), input, actions);
+    require(!explorer.selection, "despawn during a press selected the replacement vessel");
+    input.new_frame();
+    input.set_mouse_button(GLFW_MOUSE_BUTTON_LEFT, true);
+    interaction.update(explorer.tree, explorer.tree.root(), input, actions);
+    input.new_frame();
+    input.set_mouse_button(GLFW_MOUSE_BUTTON_LEFT, false);
+    interaction.update(explorer.tree, explorer.tree.root(), input, actions);
+    require(explorer.selection == gameplay_focus{player_game_control_mode::pilot, replacement.id}, "explorer click returned the wrong vessel ID");
+    input.clear_all();
+    input.set_key(GLFW_KEY_D, true);
+    input.add_scroll_delta({0, 1});
+    const auto start_target = client.camera.target;
+    update_client_gameplay(client, replica, *session, input, 1.0f / 60, false);
+    require(client.camera.target.x > start_target.x && client.camera.target.y == start_target.y && client.rts_distance < 60.0 &&
+                client.camera.position.y > client.camera.target.y,
+            "RTS pan/zoom failed");
+    const auto rts_camera = client.camera.position;
+    update_client_gameplay(client, replica, *session, input, 1.0f / 60, true);
+    require(client.camera.position == rts_camera && net::encode(replica.vessels()) == authoritative, "modal RTS input moved the view or simulation");
+
+    input.clear_all();
+    require(select_gameplay_focus(client, replica, {player_game_control_mode::pilot, shown.id}), "owner could not select vessel");
     input.set_key(GLFW_KEY_W, true);
     for (int i = 0; i < 18; ++i) {
-        update_client_ship_controls(client, replica, *session, input, 1.0f / 60, true);
+        update_client_gameplay(client, replica, *session, input, 1.0f / 60, true);
         session->pump(workers);
         session->tick_local(1.0f / 60);
         session->pump(workers);
     }
-    require(glm::length(replica.ships().ships[0].linear_velocity) < 1e-6f, "modal input moved the ship");
+    require(glm::length(replica.vessels().vessels[0].linear_velocity) < 1e-6f, "modal input moved the vessel");
     input.clear_all();
-    input.set_key(GLFW_KEY_DELETE, true);
-    update_client_ship_controls(client, replica, *session, input, 1.0f / 60, false);
-    for (int i = 0; i < 12; ++i) {
+    input.set_key(GLFW_KEY_UP, true);
+    input.set_key(GLFW_KEY_D, true);
+    input.set_key(GLFW_KEY_Q, true);
+    const auto fly_frame = [&] {
+        update_client_gameplay(client, replica, *session, input, 1.f / 60, false);
         session->pump(workers);
-        session->tick_local(1.0f / 60);
+        session->tick_local(1.f / 60);
         session->pump(workers);
+        std::this_thread::sleep_for(std::chrono::milliseconds{2});
+    };
+    for (int i = 0; i < 30; ++i)
+        fly_frame();
+    const auto resting = replica.vessels().vessels.front();
+    require(glm::length(resting.angular_velocity) < 1e-5f && glm::length(resting.linear_velocity) < 1e-5f, "steering keys moved vessel");
+    input.set_key(GLFW_KEY_W, true);
+    for (int i = 0; i < 100 && replica.vessels().vessels.front().linear_velocity.z >= -.02f; ++i)
+        fly_frame();
+    const auto flying = replica.vessels().vessels.front();
+    require(flying.linear_velocity.z < -.02f && glm::length(flying.angular_velocity) < 1e-4f, "main-thrust key failed after welding a centered engine");
+    require(select_gameplay_focus(client, replica, {player_game_control_mode::build, shown.id}), "could not resume building");
+    for (const auto part_id : {2u, 1u}) {
+        input.clear_all();
+        update_client_gameplay(client, replica, *session, input, 1.f / 60, false);
+        const auto& vessel = client.displayed_vessels.front();
+        const auto& part = vessel.group->parts.back();
+        require(part.id == part_id, "wrong part remained after dismantling");
+        const glm::vec3 target = glm::vec3{vessel.position - client.camera.position} + vessel.rotation * part.position;
+        const auto clip = client.camera.render_to_clip(extent.x / extent.y, client.camera.position) * glm::vec4{target, 1};
+        input.set_mouse_position({extent.x * (.5f + .5f * clip.x / clip.w), extent.y * (.5f - .5f * clip.y / clip.w)});
+        input.set_key(GLFW_KEY_DELETE, true);
+        update_vessel_builder(client, *session, input, extent, 1.f / 60, false);
+        for (int i = 0; i < 12; ++i) {
+            session->pump(workers);
+            session->tick_local(1.f / 60);
+            session->pump(workers);
+        }
     }
     input.clear_all();
-    update_client_ship_controls(client, replica, *session, input, 1.0f / 60, false);
-    require(client.displayed_ships.empty() && !replica.has_physics(), "despawn left a client ship/body");
+    update_client_gameplay(client, replica, *session, input, 1.0f / 60, false);
+    require(client.displayed_vessels.empty() && client.focus == gameplay_focus{player_game_control_mode::spectator} &&
+                !select_gameplay_focus(client, replica, {player_game_control_mode::pilot, shown.id}) && !replica.has_physics(),
+            "despawn left a stale focus or body");
     release_client_terrain_interest(client, replica);
-    log_info("ship presentation check: server-only spawn/motion/despawn, camera, spectator and modal controls passed");
+    log_info("vessel presentation check: server-only spawn/motion/despawn, camera, spectator and modal controls passed");
 }
 
 auto run_client_state_self_check(std::uint64_t seed) -> void {

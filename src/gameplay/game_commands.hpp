@@ -1,7 +1,7 @@
 #pragma once
 
-#include "gameplay/ship.hpp"
 #include "gameplay/terrain.hpp"
+#include "gameplay/vessel.hpp"
 #include <variant>
 
 // Network-visible identities are allocated by the server. Request sequences belong to a client
@@ -20,17 +20,30 @@ struct extract_terrain_command {
     double     radius{};
     uint32_t   samples_per_axis{24};
 };
-struct spawn_ship_command {
+struct spawn_vessel_command {
     glm::dvec3 position{};
 };
-struct despawn_ship_command {
-    ship_id ship{};
+struct despawn_vessel_command {
+    vessel_id vessel{};
 };
-struct control_ship_command {
-    ship_id   ship{};
-    glm::vec3 thrust{}, torque{}; // Normalized axes in ship-local coordinates; forward is -Z.
+struct control_vessel_command {
+    vessel_id vessel{};
+    float     throttle{}; // Main engines only, from zero to full thrust.
 };
-using game_command = std::variant<terraform_command, extract_terrain_command, spawn_ship_command, despawn_ship_command, control_ship_command>;
+struct weld_part_command {
+    vessel_id      vessel{};
+    uint32_t       revision{};
+    structure_part part; // The authority assigns the new ID.
+};
+struct remove_part_command {
+    vessel_id         vessel{};
+    uint32_t          revision{};
+    structure_part_id part{};
+};
+using game_command = std::variant<terraform_command, extract_terrain_command, spawn_vessel_command, despawn_vessel_command, control_vessel_command, weld_part_command, remove_part_command>;
+inline auto is_terrain_command(const game_command& c) -> bool {
+    return std::holds_alternative<terraform_command>(c) || std::holds_alternative<extract_terrain_command>(c);
+}
 struct command_request {
     uint64_t     sequence{};
     game_command payload;
@@ -42,9 +55,16 @@ enum class command_status { queued,
                             invalid_payload,
                             queue_full,
                             session_closed,
-                            unknown_ship,
+                            unknown_vessel,
                             not_owner,
-                            ship_limit };
+                            vessel_limit,
+                            piloting_disabled,
+                            building_disabled,
+                            stale_layout,
+                            invalid_weld,
+                            occupied_space,
+                            part_required,
+                            outside_physics_area };
 struct command_receipt {
     command_status    status;
     server_command_id id{};
@@ -57,5 +77,5 @@ struct command_result {
     command_status                                           status;
     terrain_system::terrain_edit_id                          edit{};
     std::optional<terrain_system::terrain_extraction_result> extraction;
-    ship_id                                                  ship{};
+    vessel_id                                                vessel{};
 };

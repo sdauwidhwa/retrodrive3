@@ -13,6 +13,7 @@
 #include "ui/dom_layout.hpp"
 #include "ui/dom_node.hpp"
 #include "ui/dom_render.hpp"
+#include "ui/gameplay_asset_explorer.hpp"
 #include "utils/defer.hpp"
 
 
@@ -183,8 +184,7 @@ void application::run() {
         ui_renderer.initialize(engine, unifont_path);
     }
 
-    // In-game demo UI content: a small focusable/clickable panel with a wrapped text label —
-    // unchanged from before this app gained a menu.
+    gameplay_asset_explorer explorer;
     dom_tree ui_tree;
     {
         // Root: no visible background, just an offset (top/left padding) so its content doesn't
@@ -218,9 +218,19 @@ void application::run() {
         style.glyph_height = 16.0f;
         return ui_tree.create_text(U"", style, {}, debug_panel);
     }();
-    dom_text_style ship_help_style;
-    ship_help_style.glyph_height = 16;
-    ui_tree.create_text(U"F9 Spawn ship | F10 Pilot/spectate | Delete Despawn\nShip: WASD/Space/Ctrl thrust | Arrows pitch/yaw | Q/E roll", ship_help_style, {}, ui_tree.root());
+    const auto assets_button = ui_tree.create_box({
+                                                      .width_mode       = dom_size_mode::fixed,
+                                                      .width            = 234,
+                                                      .padding_left     = 8,
+                                                      .padding_top      = 5,
+                                                      .padding_bottom   = 5,
+                                                      .background_color = {0.12f, 0.19f, 0.25f, 0.95f},
+                                                      .wz_focusable     = true
+    },
+                                                  ui_tree.root());
+    ui_tree.create_text(U"Gameplay assets (F2)", {.glyph_height = 16}, {}, assets_button);
+    ui_tree.get(assets_button)->on_click = [&explorer] { explorer.open = true; };
+    const auto focus_help                = ui_tree.create_text(U"", {.glyph_height = 16}, {}, ui_tree.root());
     bool wz_debug_overlay_visible = false;
 
     // Main menu content: New Game / Load Game / Multiplayer / Quit. New Game/Load Game both act
@@ -291,7 +301,7 @@ void application::run() {
 
     const auto close_session = [&] {
         if (client) {
-            close_client_ships(*client, engine, scene);
+            close_client_vessels(*client, engine, scene);
             client->terrain_renderer.close(engine, scene);
             if (state) {
                 release_client_terrain_interest(*client, *state);
@@ -364,7 +374,20 @@ void application::run() {
         // UI reacts every render frame (not throttled to the fixed gameplay tick rate below) —
         // layout first (so hit-testing below sees this frame's computed_position/computed_size),
         // then interaction. Whichever tree is active for this mode is the only one touched.
-        dom_tree& active_tree = mode_state == app_mode::main_menu ? menu_tree : ui_tree;
+        bool explorer_consumed_input = explorer.open;
+        if (mode_state == app_mode::in_game) {
+            session->pump(background_thread_pool);
+            if (!timeline_consumed_input) {
+                if (ui_input.wz_key_pressed(GLFW_KEY_F2))
+                    explorer.open = !explorer.open;
+                else if (explorer.open && ui_input.wz_key_pressed(GLFW_KEY_ESCAPE))
+                    explorer.open = false;
+            }
+            if (explorer.open)
+                explorer.prepare(state->allowed_control_modes, client->player, state->vessels().vessels, client->focus, {window_extent.width, window_extent.height}, ui_interaction);
+        }
+        explorer_consumed_input |= explorer.open;
+        dom_tree& active_tree    = mode_state == app_mode::main_menu ? menu_tree : (explorer.open ? explorer.tree : ui_tree);
 
         // Must happen before layout_tree below, not after: layout_tree computes each text node's
         // word-wrap line boundaries from whatever dom_node::text holds *at that call* — updating
@@ -377,6 +400,24 @@ void application::run() {
         // start of the next, or (whenever the text length happened not to change) correctly not
         // at all.
         if (mode_state == app_mode::in_game) {
+            std::string controls;
+            if (client->focus.mode == player_game_control_mode::pilot) {
+                const auto shown = std::ranges::find(client->displayed_vessels, client->focus.vessel, &vessel_state::id);
+                if (shown != client->displayed_vessels.end()) {
+                    const auto engines = std::ranges::count(shown->group->parts, part_kind::main_engine, &structure_part::kind);
+                    controls           = fmt::format("{} | {:.1f} m/s | {:.1f} deg/s spin\nF10 Leave pilot",
+                                                     engines ? "Hold W for main thrust" : "No main engine installed. Open F2 and select Build.",
+                                                     glm::length(shown->linear_velocity),
+                                                     glm::degrees(glm::length(shown->angular_velocity)));
+                }
+            } else if (client->focus.mode == player_game_control_mode::build)
+                controls = fmt::format("{} selected | 1 Frame   2 Main engine\nAim + click to weld | Shift centers on face | Delete removes aimed part\nHold R/F, Z/X, Q/E to rotate | 0 resets | RMB look + WASD move | F10 pilot",
+                                       client->build_part == part_kind::frame ? "Frame" : "Main engine");
+            else if (client->focus.mode == player_game_control_mode::rts)
+                controls = "WASD pan | Wheel zoom";
+            else if (client->focus == gameplay_focus{player_game_control_mode::spectator})
+                controls = "RMB look | WASD move | Wheel speed | F9 Create vessel here";
+            ui_tree.get(focus_help)->text = to_u32string(fmt::format("{}\n{}\n{}", focus_label(client->focus), controls, client->build_status));
             if (!timeline_consumed_input && ui_input.wz_key_pressed(GLFW_KEY_F3))
                 wz_debug_overlay_visible = !wz_debug_overlay_visible;
             if (!timeline_consumed_input && ui_input.wz_key_pressed(GLFW_KEY_F4)) {
@@ -405,6 +446,17 @@ void application::run() {
             ui_interaction.update(active_tree, active_tree.root(), ui_input, ui_actions);
         else
             ui_interaction.reset(active_tree);
+        if (&active_tree == &explorer.tree) {
+            explorer.highlight_buttons();
+            if (std::exchange(explorer.create_requested, false)) {
+                request_vessel_creation(*client, *session);
+                explorer.open = false;
+            }
+            if (const auto choice = std::exchange(explorer.selection, std::nullopt))
+                if (select_gameplay_focus(*client, *state, *choice))
+                    explorer.open = false;
+        }
+        explorer_consumed_input |= explorer.open;
 
         if (mode_state == app_mode::main_menu) {
             if (pending_menu_action == menu_action::new_game) {
@@ -421,20 +473,24 @@ void application::run() {
 
             render_menu_frame(engine, scene, active_tree, ui_renderer, p_timeline_canvas);
         } else {
-            session->pump(background_thread_pool);
             // Camera navigation is presentation-local (client_state), updated once per rendered
             // frame with real frame time. Updating it before terrain attention keeps streaming on
             // this frame's viewpoint instead of trailing fast movement by one rendered frame.
-            update_client_ship_controls(*client, *state, *session, ui_input, frame_time, timeline_consumed_input);
+            const bool gameplay_blocked = timeline_consumed_input || explorer_consumed_input;
+            update_client_gameplay(*client, *state, *session, ui_input, frame_time, gameplay_blocked);
+            const bool over_assets = dom_hit_test_detail::wz_contains(*ui_tree.get(assets_button), ui_input.mouse_position());
+            update_vessel_builder(*client, *session, ui_input, {window_extent.width, window_extent.height}, frame_time, gameplay_blocked || over_assets || ui_input.wz_mouse_button_down(GLFW_MOUSE_BUTTON_RIGHT));
             update_client_terrain_interest(*client, *state);
 
             constexpr double terraform_radius = 3.0;
             constexpr double terraform_reach  = 8.0;
             const glm::dvec3 view_direction   = glm::normalize(client->camera.target - client->camera.position);
             const glm::dvec3 terraform_center = client->camera.position + view_direction * terraform_reach;
-            if (!timeline_consumed_input && ui_input.wz_mouse_button_pressed(GLFW_MOUSE_BUTTON_LEFT))
+            const bool       terrain_input    = !gameplay_blocked && client->focus == gameplay_focus{player_game_control_mode::spectator} &&
+                                                !dom_hit_test_detail::wz_contains(*ui_tree.get(assets_button), ui_input.mouse_position());
+            if (terrain_input && ui_input.wz_mouse_button_pressed(GLFW_MOUSE_BUTTON_LEFT))
                 session->submit(extract_terrain_command{.center = terraform_center, .radius = terraform_radius});
-            if (!timeline_consumed_input && ui_input.wz_mouse_button_pressed(GLFW_MOUSE_BUTTON_MIDDLE))
+            if (terrain_input && ui_input.wz_mouse_button_pressed(GLFW_MOUSE_BUTTON_MIDDLE))
                 session->submit(terraform_command{.center = terraform_center, .radius = terraform_radius, .operation = terrain_system::terraform_operation::add_solid});
 
             while (accumulator >= smoke_fixed_dt) {
@@ -446,15 +502,23 @@ void application::run() {
 
             session->pump(background_thread_pool);
             for (const auto& receipt : session->take_receipts())
-                if (receipt.value.status != command_status::queued)
+                if (receipt.value.status != command_status::queued) {
+                    if (std::holds_alternative<spawn_vessel_command>(receipt.submitted))
+                        client->build_on_spawn = false;
+                    if (!is_terrain_command(receipt.submitted))
+                        client->build_status = vessel_status_text(receipt.value.status);
                     log_info("gameplay command {} rejected (status {})", receipt.sequence, static_cast<int>(receipt.value.status));
+                }
             for (const auto& result : session->take_results()) {
                 if (result.status != command_status::applied) {
+                    client->build_status = vessel_status_text(result.status);
+                    if (!result.vessel)
+                        client->build_on_spawn = false;
                     log_info("gameplay command {} failed (status {})", result.id, static_cast<int>(result.status));
                     continue;
                 }
-                if (result.ship)
-                    continue; // Continuous ship controls have no per-frame log output.
+                if (result.vessel)
+                    continue; // Continuous vessel controls have no per-frame log output.
                 if (result.extraction)
                     log_info("terrain extraction {} applied on tick {}: {:.2f} m^3", result.edit, result.tick, result.extraction->estimated_removed_volume_m3);
                 else

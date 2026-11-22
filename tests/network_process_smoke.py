@@ -45,23 +45,24 @@ def receive(connection):
 def receive_terrain(connection):
     while True:
         payload = receive(connection)
-        if payload[0] != 10:
+        if payload[0] not in (10, 11):
             return payload
 
 
 def handshake(port):
     connection = socket.create_connection(("127.0.0.1", port), timeout=5)
     try:
-        send(connection, b"\0" + struct.pack("<IH", 2, len(identity)) + identity.encode() + struct.pack("<I", cells))
+        send(connection, b"\0" + struct.pack("<IH", 4, len(identity)) + identity.encode() + struct.pack("<I", cells))
         revisions, player = [], None
         while True:
             payload = receive(connection)
             if payload[0] == 1:
                 player = struct.unpack_from("<Q", payload, 1)[0]
+                assert payload[17:] == b"\x07"  # Spectator, vessel piloting and RTS enabled.
             elif payload[0] == 4:
                 revisions.append(struct.unpack_from("<Q", payload, 1)[0])
-            elif payload[0] == 10:
-                pass  # Complete authoritative ship snapshot.
+            elif payload[0] in (10, 11):
+                pass  # Complete authoritative vessel snapshot.
             elif payload[0] == 2:
                 assert player
                 return connection, player, revisions
@@ -141,26 +142,32 @@ for binary in ("server", "client"):
                 pass
             assert time.monotonic() < deadline, "autosave did not persist the edits"
             time.sleep(.05)
-        # Exercise the same ship command path in each real host executable, with one client.
+        # Exercise the same vessel command path in each real host executable, with one client.
         send(connection, struct.pack("<BQBddd", 7, 3, 2, 0, 10, 0))
-        ship_id = None
+        vessel_id = None
         spawned_pose = False
-        while ship_id is None or not spawned_pose:
+        while vessel_id is None or not spawned_pose:
             payload = receive(connection)
             if payload[0] == 9:
                 assert payload[33] == 1
-                ship_id = struct.unpack_from("<Q", payload, 43)[0]
-                assert ship_id
+                vessel_id = struct.unpack_from("<Q", payload, 43)[0]
+                assert vessel_id
             elif payload[0] == 10 and struct.unpack_from("<H", payload, 17)[0]:
                 spawned_pose = True
-        send(connection, struct.pack("<BQBQdddddd", 7, 4, 4, ship_id, 0, 0, -1, 0, 0, 0))
+        # Weld a centered engine to the starter frame and wait for its reliable layout.
+        send(connection, struct.pack("<BQBQIIIB7d", 7, 4, 5, vessel_id, 1, 0, 1, 1, 0, 0, 1.55, 1, 0, 0, 0))
+        while True:
+            payload = receive(connection)
+            if payload[0] == 11 and struct.unpack_from("<I", payload, 9)[0] == 2:
+                break
+        send(connection, struct.pack("<BQBQd", 7, 5, 4, vessel_id, 1))
         while True:
             payload = receive(connection)
             if payload[0] == 10 and struct.unpack_from("<H", payload, 17)[0]:
-                # Ship header 19; id+owner+position+rotation = 72 bytes; velocity.z at +88.
+                # Vessel header 19; id+owner+position+rotation = 72 bytes; velocity.z at +88.
                 if struct.unpack_from("<d", payload, 107)[0] < 0:
                     break
-        send(connection, struct.pack("<BQBQ", 7, 5, 3, ship_id))
+        send(connection, struct.pack("<BQBQ", 7, 6, 3, vessel_id))
         while True:
             payload = receive(connection)
             if payload[0] == 10 and struct.unpack_from("<H", payload, 17)[0] == 0:

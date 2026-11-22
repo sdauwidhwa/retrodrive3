@@ -5,11 +5,16 @@
 
 class thread_pool;
 namespace net {
+// Local command context lets presentation associate a rejection with the action that sent it.
+struct client_receipt : receipt {
+    game_command submitted;
+};
+
 class client_session;
 // Owns the authority in both the combined executable and the headless executable.
 class server_session {
 public:
-    explicit server_session(uint64_t seed);
+    explicit server_session(uint64_t seed, player_game_control_mode_allowed allowed_control_modes = {});
     ~server_session();
     auto        listen(uint16_t port) -> void;
     auto        port() const -> uint16_t;
@@ -26,7 +31,7 @@ private:
 };
 class client_session {
 public:
-    static auto local(uint64_t seed) -> std::unique_ptr<client_session>;
+    static auto local(uint64_t seed, player_game_control_mode_allowed allowed_control_modes = {}) -> std::unique_ptr<client_session>;
     static auto connect(std::string_view endpoint) -> std::unique_ptr<client_session>;
     ~client_session();
     auto pump(thread_pool& workers) -> void;
@@ -36,8 +41,8 @@ public:
     auto state() -> game_state&;
     // Intent only. Receipt/result arrive asynchronously through pump; IDs come from the server.
     auto submit(game_command command) -> void;
-    auto set_ship_control(control_ship_command command) -> void;
-    auto take_receipts() -> std::vector<receipt>;
+    auto set_vessel_control(control_vessel_command command) -> void;
+    auto take_receipts() -> std::vector<client_receipt>;
     auto take_results() -> std::vector<command_result>;
     auto request_chunk(terrain_system::chunk_id id) -> void;
 

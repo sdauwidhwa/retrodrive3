@@ -97,10 +97,8 @@ the existing immediate stop/clipping semantics are intentional. No teardown or c
 
 ### D4. Planned gameplay integrations remain planned
 
-- **Camera policy:** the client-state API comment describes a game-state policy gate. The running
-  client reads its replica's default policy, while the [protocol](../src/network/protocol.hpp) has
-  no camera-policy message. Server-directed camera restrictions/cutscenes would need replication;
-  the current spectator policy should not be represented as a replicated gameplay permission.
+- **Camera policy** was local at the time of the audit. Protocol v3 now sends host permissions at
+  join, and the client applies them when choosing a gameplay focus. [Current gameplay controls](main.md#in-game)
 - **Terrain physics:** static mesh helpers do not constitute terrain collision integration.
   LOD0 collider installation and coarse-first gameplay space queries remain useful designs, but
   should be implemented as gameplay/physics work rather than inferred from render meshes.

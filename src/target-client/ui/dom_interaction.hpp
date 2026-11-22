@@ -91,7 +91,7 @@ public:
         update_press_and_click(tree, hit, input, actions);
         update_drag(tree, hit, input, actions);
         update_keyboard(tree, input);
-        update_focus_navigation(tree, hit, input, actions);
+        update_focus_navigation(tree, input, actions);
     }
 
     // Only one capture scope can be active at a time — setting a new one replaces whatever was
@@ -169,13 +169,14 @@ private:
     // means the nearest on_click-bearing ancestor of whatever hit_test actually returned, not
     // necessarily the hit node itself — see find_ancestor_with's own comment for why.
     auto update_press_and_click(dom_tree& tree, handle_dom_node hit, const input_state& input, const ui_action_map& actions) -> void {
-        if (actions.wz_pressed(ui_action::confirm, input) && hit.wz_valid()) {
+        const auto button = actions.binding(ui_action::confirm).mouse_button;
+        if (input.wz_mouse_button_pressed(button) && hit.wz_valid()) {
             m_pressed = find_ancestor_with(tree, hit, [](const dom_node& node) { return static_cast<bool>(node.on_click); });
             if (dom_node* p_node = tree.get(m_pressed))
                 p_node->wz_pressed = true;
         }
 
-        if (actions.wz_released(ui_action::confirm, input)) {
+        if (input.wz_mouse_button_released(button)) {
             if (dom_node* p_pressed = tree.get(m_pressed))
                 p_pressed->wz_pressed = false;
 
@@ -201,7 +202,8 @@ private:
                    static_cast<bool>(node.on_drag_end);
         };
 
-        if (actions.wz_pressed(ui_action::confirm, input) && hit.wz_valid()) {
+        const auto button = actions.binding(ui_action::confirm).mouse_button;
+        if (input.wz_mouse_button_pressed(button) && hit.wz_valid()) {
             m_drag_target        = find_ancestor_with(tree, hit, has_drag_handler);
             m_last_drag_position = input.mouse_position();
             if (dom_node* p_node = tree.get(m_drag_target); p_node && p_node->on_drag_start)
@@ -212,14 +214,14 @@ private:
         if (!m_drag_target.wz_valid())
             return;
 
-        if (actions.wz_down(ui_action::confirm, input)) {
+        if (input.wz_mouse_button_down(button)) {
             const glm::vec2 mouse = input.mouse_position();
             if (dom_node* p_node = tree.get(m_drag_target); p_node && p_node->on_drag_move)
                 p_node->on_drag_move(mouse, mouse - m_last_drag_position);
             m_last_drag_position = mouse;
         }
 
-        if (actions.wz_released(ui_action::confirm, input)) {
+        if (input.wz_mouse_button_released(button)) {
             if (dom_node* p_node = tree.get(m_drag_target); p_node && p_node->on_drag_end)
                 p_node->on_drag_end(input.mouse_position());
             m_drag_target = {};
@@ -258,15 +260,12 @@ private:
     }
 
     // Tab / Shift+Tab cycles keyboard focus through every wz_focusable node (in tree order);
-    // confirm activates the focused node. confirm is bound to both Enter and left-click (see
-    // make_default_ui_action_map), so a keyboard-driven confirm is only recognized here when the
-    // mouse isn't over anything — otherwise a left-click would double-fire on_click, once through
-    // update_press_and_click's mouse-target path and once here through the keyboard-focus path.
-    auto update_focus_navigation(dom_tree& tree, handle_dom_node hit, const input_state& input, const ui_action_map& actions) -> void {
+    // Enter activates keyboard focus regardless of where the pointer is resting.
+    auto update_focus_navigation(dom_tree& tree, const input_state& input, const ui_action_map& actions) -> void {
         if (!m_v_focus_order.empty() && actions.wz_pressed(ui_action::focus_next, input))
             set_focus(tree, advance_focus(input.wz_shift_down() ? -1 : 1));
 
-        if (!hit.wz_valid() && m_focused.wz_valid() && actions.wz_pressed(ui_action::confirm, input)) {
+        if (m_focused.wz_valid() && input.wz_key_pressed(actions.binding(ui_action::confirm).key)) {
             if (dom_node* p_node = tree.get(m_focused); p_node && p_node->on_click)
                 p_node->on_click();
         }

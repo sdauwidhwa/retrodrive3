@@ -64,11 +64,31 @@ struct reader {
         return value;
     }
 };
+void write_part(writer& out, const structure_part& p) {
+    out.integer(p.id, 4);
+    out.integer(p.welded_to, 4);
+    out.integer(static_cast<uint8_t>(p.kind), 1);
+    out.vector(glm::dvec3{p.position});
+    out.real(p.rotation.w);
+    out.real(p.rotation.x);
+    out.real(p.rotation.y);
+    out.real(p.rotation.z);
+}
+auto read_part(reader& in) -> structure_part {
+    structure_part p;
+    p.id        = static_cast<uint32_t>(in.integer(4));
+    p.welded_to = static_cast<uint32_t>(in.integer(4));
+    p.kind      = static_cast<part_kind>(in.integer(1));
+    p.position  = glm::vec3{in.vector()};
+    p.rotation  = glm::quat{float(in.real()), float(in.real()), float(in.real()), float(in.real())};
+    return p;
+}
 void command(writer& out, const game_command& value) {
-    out.integer(value.index(), 1);
+
     std::visit([&](const auto& v) {
         using T = std::decay_t<decltype(v)>;
         if constexpr (std::is_same_v<T, terraform_command> || std::is_same_v<T, extract_terrain_command>) {
+            out.integer(std::is_same_v<T, terraform_command> ? 0 : 1, 1);
             out.vector(v.center);
             out.real(v.radius);
             if constexpr (std::is_same_v<T, terraform_command>) {
@@ -76,14 +96,26 @@ void command(writer& out, const game_command& value) {
                 out.integer(v.material, 1);
             } else
                 out.integer(v.samples_per_axis, 4);
-        } else if constexpr (std::is_same_v<T, spawn_ship_command>) {
+        } else if constexpr (std::is_same_v<T, spawn_vessel_command>) {
+            out.integer(2, 1);
             out.vector(v.position);
-        } else {
-            out.integer(v.ship, 8);
-            if constexpr (std::is_same_v<T, control_ship_command>) {
-                out.vector(glm::dvec3{v.thrust});
-                out.vector(glm::dvec3{v.torque});
-            }
+        } else if constexpr (std::is_same_v<T, despawn_vessel_command>) {
+            out.integer(3, 1);
+            out.integer(v.vessel, 8);
+        } else if constexpr (std::is_same_v<T, control_vessel_command>) {
+            out.integer(4, 1);
+            out.integer(v.vessel, 8);
+            out.real(v.throttle);
+        } else if constexpr (std::is_same_v<T, weld_part_command>) {
+            out.integer(5, 1);
+            out.integer(v.vessel, 8);
+            out.integer(v.revision, 4);
+            write_part(out, v.part);
+        } else if constexpr (std::is_same_v<T, remove_part_command>) {
+            out.integer(6, 1);
+            out.integer(v.vessel, 8);
+            out.integer(v.revision, 4);
+            out.integer(v.part, 4);
         }
     },
                value);
@@ -91,14 +123,15 @@ void command(writer& out, const game_command& value) {
 auto command(reader& in) -> game_command {
     const auto kind = in.integer(1);
     if (kind == 2)
-        return spawn_ship_command{in.vector()};
+        return spawn_vessel_command{in.vector()};
     if (kind == 3)
-        return despawn_ship_command{in.integer(8)};
-    if (kind == 4) {
-        const auto      id = in.integer(8);
-        const glm::vec3 thrust{in.vector()}, torque{in.vector()};
-        return control_ship_command{id, thrust, torque};
-    }
+        return despawn_vessel_command{in.integer(8)};
+    if (kind == 4)
+        return control_vessel_command{in.integer(8), float(in.real())};
+    if (kind == 5)
+        return weld_part_command{in.integer(8), static_cast<uint32_t>(in.integer(4)), read_part(in)};
+    if (kind == 6)
+        return remove_part_command{in.integer(8), static_cast<uint32_t>(in.integer(4)), static_cast<uint32_t>(in.integer(4))};
     if (kind > 1)
         throw std::invalid_argument("unknown gameplay command");
     const auto center = in.vector();
@@ -113,7 +146,7 @@ auto command(reader& in) -> game_command {
 }
 auto status(reader& in) -> command_status {
     const auto value = in.integer(1);
-    if (value > static_cast<unsigned>(command_status::ship_limit))
+    if (value > static_cast<unsigned>(command_status::outside_physics_area))
         throw std::invalid_argument("invalid command status");
     return static_cast<command_status>(value);
 }
@@ -150,6 +183,7 @@ auto encode(const message& value) -> packet {
         } else if constexpr (std::is_same_v<T, welcome>) {
             out.integer(v.player, 8);
             out.integer(v.seed, 8);
+            out.integer(v.allowed_control_modes.spectator | (v.allowed_control_modes.piloting << 1) | (v.allowed_control_modes.rts << 2), 1);
         } else if constexpr (std::is_same_v<T, rejected>)
             out.text(v.reason);
         else if constexpr (std::is_same_v<T, terrain_system::authoritative_region>) {
@@ -200,23 +234,32 @@ auto encode(const message& value) -> packet {
                 out.real(v.extraction->sample_spacing_meters);
                 out.integer(v.extraction->samples_inside_brush, 4);
             }
-            out.integer(v.ship, 8);
-        } else if constexpr (std::is_same_v<T, ship_snapshot>) {
-            if (!valid_ship_snapshot(v))
-                throw std::invalid_argument("invalid ship snapshot");
+            out.integer(v.vessel, 8);
+        } else if constexpr (std::is_same_v<T, vessel_layout>) {
+            if (!v.vessel || !valid_structure(v.group))
+                throw std::invalid_argument("invalid vessel layout");
+            out.integer(v.vessel, 8);
+            out.integer(v.group.revision, 4);
+            out.integer(v.group.parts.size(), 2);
+            for (const auto& part : v.group.parts)
+                write_part(out, part);
+        } else if constexpr (std::is_same_v<T, vessel_snapshot>) {
+            if (!valid_vessel_snapshot(v))
+                throw std::invalid_argument("invalid vessel snapshot");
             out.integer(v.tick, 8);
             out.real(v.time);
-            out.integer(v.ships.size(), 2);
-            for (const auto& ship : v.ships) {
-                out.integer(ship.id, 8);
-                out.integer(ship.owner, 8);
-                out.vector(ship.position);
-                out.real(ship.rotation.w);
-                out.real(ship.rotation.x);
-                out.real(ship.rotation.y);
-                out.real(ship.rotation.z);
-                out.vector(glm::dvec3{ship.linear_velocity});
-                out.vector(glm::dvec3{ship.angular_velocity});
+            out.integer(v.vessels.size(), 2);
+            for (const auto& vessel : v.vessels) {
+                out.integer(vessel.id, 8);
+                out.integer(vessel.owner, 8);
+                out.vector(vessel.position);
+                out.real(vessel.rotation.w);
+                out.real(vessel.rotation.x);
+                out.real(vessel.rotation.y);
+                out.real(vessel.rotation.z);
+                out.vector(glm::dvec3{vessel.linear_velocity});
+                out.vector(glm::dvec3{vessel.angular_velocity});
+                out.integer(vessel.layout_revision, 4);
             }
         }
     },
@@ -244,6 +287,10 @@ auto decode(std::span<const uint8_t> bytes) -> message {
         welcome v;
         v.player = in.integer(8);
         v.seed   = in.integer(8);
+        const auto flags = in.integer(1);
+        if (flags > 7)
+            throw std::invalid_argument("invalid player control mode flags");
+        v.allowed_control_modes = {.spectator = bool(flags & 1), .piloting = bool(flags & 2), .rts = bool(flags & 4)};
         if (!v.player)
             throw std::invalid_argument("invalid server player");
         result = v;
@@ -329,30 +376,46 @@ auto decode(std::span<const uint8_t> bytes) -> message {
                 throw std::invalid_argument("invalid extraction result");
             v.extraction = e;
         }
-        v.ship = in.integer(8);
+        v.vessel = in.integer(8);
         result = v;
         break;
     }
     case 10: {
-        ship_snapshot v;
+        vessel_snapshot v;
         v.tick           = in.integer(8);
         v.time           = in.real();
         const auto count = in.integer(2);
-        if (count > k_max_ships)
-            throw std::invalid_argument("too many ships in snapshot");
+        if (count > k_max_vessels)
+            throw std::invalid_argument("too many vessels in snapshot");
         for (size_t i = 0; i < count; ++i) {
-            ship_state ship;
-            ship.id               = in.integer(8);
-            ship.owner            = in.integer(8);
-            ship.position         = in.vector();
-            ship.rotation         = glm::quat{static_cast<float>(in.real()), static_cast<float>(in.real()), static_cast<float>(in.real()), static_cast<float>(in.real())};
-            ship.linear_velocity  = glm::vec3{in.vector()};
-            ship.angular_velocity = glm::vec3{in.vector()};
-            v.ships.push_back(ship);
+            vessel_state vessel;
+            vessel.id               = in.integer(8);
+            vessel.owner            = in.integer(8);
+            vessel.position         = in.vector();
+            vessel.rotation         = glm::quat{static_cast<float>(in.real()), static_cast<float>(in.real()), static_cast<float>(in.real()), static_cast<float>(in.real())};
+            vessel.linear_velocity  = glm::vec3{in.vector()};
+            vessel.angular_velocity = glm::vec3{in.vector()};
+            vessel.layout_revision  = static_cast<uint32_t>(in.integer(4));
+            v.vessels.push_back(vessel);
         }
-        if (!valid_ship_snapshot(v))
-            throw std::invalid_argument("invalid ship snapshot");
+        if (!valid_vessel_snapshot(v))
+            throw std::invalid_argument("invalid vessel snapshot");
         result = std::move(v);
+        break;
+    }
+    case 11: {
+        vessel_layout layout;
+        layout.vessel         = in.integer(8);
+        layout.group.revision = static_cast<uint32_t>(in.integer(4));
+        const auto count      = in.integer(2);
+        if (!count || count > max_structure_parts)
+            throw std::invalid_argument("invalid vessel part count");
+        layout.group.parts.clear();
+        for (size_t i = 0; i < count; ++i)
+            layout.group.parts.push_back(read_part(in));
+        if (!layout.vessel || !valid_structure(layout.group))
+            throw std::invalid_argument("invalid vessel layout");
+        result = std::move(layout);
         break;
     }
     default:

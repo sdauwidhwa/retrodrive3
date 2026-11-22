@@ -219,9 +219,18 @@ network hosting and terrain checkpointing use `--headless-server`. Multiplayer p
 The client pumps its session each frame. New Game advances the local server on fixed ticks; a
 remote client never ticks an authority. Terrain loading generates the replica's unedited base from
 the agreed seed. Client mesh workers and GPU uploads consume the resulting cached terrain data.
-F3 displays the server-assigned player and latest received terrain revision. The spectator uses
-Y-up navigation with no physical gravity. `game_state::camera` is read from the local replica;
-camera policy is not present in the network protocol and is not currently replicated from a host.
+F3 displays the server-assigned player and latest received terrain revision. The host sends
+`player_game_control_mode_allowed` in the protocol v4 welcome message. It specifies which modes
+players may use in the session. Each client stores its chosen `player_game_control_mode` and
+optional vessel ID in its gameplay focus. Vessel membership and ownership come
+from server snapshots. The server also checks ownership and piloting permission on control commands.
+
+Open **Gameplay assets** with its HUD button or **F2**. Choose **Free spectator** to fly with RMB
+and WASD, **RTS overview** to pan with WASD and zoom with the wheel, or a vessel to observe or pilot.
+Piloting requires ownership. The explorer supports mouse selection, Tab/Shift+Tab and Enter. Esc
+closes it. Opening the explorer suppresses gameplay input while the simulation continues. If the
+focused vessel disappears, the camera falls back to free spectator, RTS, or a fixed view according
+to session permissions. Terrain editing uses the free spectator view.
 
 ## Multiplayer
 `network/session.cpp` owns both local and TCP sessions. Terrain commands follow this route:
@@ -313,7 +322,7 @@ replica guards/stale revisions, local play, remote edits/extraction, cache inval
 build rejection, and terrain checkpoint restore. GUI mesh appearance and mixed Windows/Linux runtime
 behavior still require the manual check.
 `single_client_host_process` additionally launches the actual combined and dedicated hosts in turn,
-checks full surface snapshots and ship spawn/control/despawn, waits for autosave, and verifies
+checks full surface snapshots and vessel spawn/control/despawn, waits for autosave, and verifies
 identical terrain data after restart.
 
 ## Simulation commands and session ownership
@@ -324,7 +333,7 @@ and live in `client_state`, including interpolation and render bindings. They ne
 authoritative physics bodies. Their pool handles are local presentation references, not
 server/network entity IDs.
 
-The server designates player, ship, accepted-command, and terrain-edit IDs. A client request contains its
+The server designates player, vessel, accepted-command, and terrain-edit IDs. A client request contains its
 connection-local sequence and a typed payload, with no proposed world/command identity. The caller
 supplies the connection-bound server-assigned player identity separately. Local play uses the same
 message codec and server ingress through an in-process channel in the combined executable. Ingress validates membership, sequence, payload,
@@ -349,59 +358,51 @@ RAII task-group cancellation remains the fallback on all destruction paths.
 ### Physics and origins
 
 `game_state::request_physics()` lazily creates the server Jolt world; replicas and closed sessions
-reject this request. Spawning the first ship enables physics in local or dedicated-server play.
-Sessions that never spawn a ship leave physics uninitialized. Jolt runs synchronously on the
+reject this request. Spawning the first vessel enables physics in local or dedicated-server play.
+Sessions that never spawn a vessel leave physics uninitialized. Jolt runs synchronously on the
 simulation thread with its single-threaded job system, sharing no bodies with the client and
 creating no extra worker pool. The wrapper uses zero gravity and zero body damping, local float Jolt coordinates, and a
 separate absolute double-precision world origin with explicit rebasing. Client render origins do not
 move that simulation origin. Terrain collision integration, gravity fields, and temperature
 simulation remain unimplemented.
 
-### Ship physics prototype
+### Building and piloting a vessel
 
-This first milestone supplies a fixed 2 x 1 x 4 m, 1,000 kg rigid-body ship. Each player can own one;
-there are at most 64 ships per server. Spawn positions are bounded to +/-4,096 m on each axis around
-the initial simulation origin. This is a local-area prototype; automatic physics-origin management
-for distant simultaneous players is not implemented. Ships collide with other ships, and currently
-pass through procedural terrain. Construction editing and compound part colliders are subsequent
-milestones. Terrain checkpoints do not save ships.
+From **Free spectator**, open **Gameplay assets (F2)** and select **Create vessel here**, or press
+**F9**. The server places a starter frame at the spectator's world position. The build camera
+backs away to show the rear face. Each player can own one vessel. Construction is free and uses
+no inventory. The explorer lists **Build**, **Pilot**, and **Observe** for the views available to
+that player.
 
-In a local New Game or joined session:
+| While building | Action |
+| --- | --- |
+| 1 / 2 | Select a structural frame or main engine. The engine is selected initially. |
+| Move pointer / left click | Preview a part on the aimed surface / weld it. |
+| Hold Shift | Center the placement on the aimed face. |
+| Hold R/F, Z/X, Q/E | Rotate about each of the three vessel-local axes. 0 restores the original orientation. |
+| RMB drag, WASD, Space/Ctrl, wheel | Look around, move the build camera, and adjust camera speed. |
+| Delete | Remove the aimed part after its welded children. Removing the last frame dismantles the vessel. |
+| F10 | Enter the pilot seat. From pilot mode, F10 leaves the seat. |
 
-- **F9** requests a ship 10 m ahead of the spectator camera and enters piloting after the server spawn.
-- **F10** toggles piloting/spectating; **Delete** requests despawning your ship.
-- While piloting, **W/S**, **A/D**, and **Space/Left Ctrl** request ship-local forward/backward,
-  lateral, and vertical thrust. **Up/Down** pitch, **Left/Right** yaw, and **Q/E** roll.
-- The chase camera follows the interpolated server pose. Spectator camera movement remains local.
-  The profiler modal blocks ship controls; spectating sends zero thrust/torque. Existing momentum
-  remains until changed by forces or collisions.
+For straight flight, aim at the starter frame's rear face, hold **Shift**, and weld the unrotated
+engine. Enter **Pilot** and hold **W** for main thrust. For spin, remove the engine in Build and
+weld it off-center on the same face. Each engine applies force along its local -Z axis at its
+application point. Jolt computes the response around the compound body's mass-weighted center.
+Releasing W cuts thrust. Linear and angular momentum continue in open space.
 
-Motion controls contain normalized ship-local axes. The server chooses a nearby free spawn slot if
-the requested location overlaps another ship and checks ownership for controls and despawning. It
-applies up to 10 kN per thrust axis and 5 kN m per torque axis during fixed ticks, and expires input
-after 0.25 simulation seconds without refresh. Disconnect removes the player's ship on the next
-server tick. Ship IDs increase within a session and are not reused after despawn.
+The part catalogue in `src/gameplay/structure.cpp` defines convex pieces, density, and engine
+thrust. Picking, rendering and physics use the same geometry. Each vessel currently has one
+`structure_rigid_group`. Welds reference stable part IDs and allow arbitrary position and rotation.
+The server checks ownership, layout revision, surface contact, and penetration on the fixed tick.
+The session supports 64 vessels with up to 64 parts each. The first vessel establishes the local
+physics origin. Further spawns must lie within 32,768 metres of that origin. Vessels collide with
+other vessels. Terrain colliders are pending. Vessels live for the owner's session. The terrain
+checkpoint saves terrain only.
 
-Protocol version 2 adds ship commands/results and complete ship snapshots containing server tick,
-simulation time, ID, owner, double-precision world position, rotation, and linear/angular velocity.
-At the normal 60 Hz simulation rate, motion snapshots are sent every three ticks (20 Hz). Joining
-clients receive a baseline before ready. Snapshots carry complete membership so a later snapshot
-also repairs a skipped spawn/despawn update. Motion is queued before bulk terrain results and
-skipped while queued outbound data is at least 256 KiB; existing TCP bytes cannot be preempted.
-
-Unsent client controls coalesce to the latest intent and use the existing sequenced command path
-at up to 20 Hz. Spawn, despawn, and terrain commands retain their ordered queue. Replicas retain at most
-32 ship snapshots. Presentation interpolates on a clock targeting a 100 ms delay, clamps at the
-last received pose during stalls, and applies newest membership immediately. No client physics,
-prediction, or extrapolation runs, including for the local player's ship. Local play uses the same
-codec, replica, and interpolation path.
-
-`ctest --test-dir build/cmake -R ship --output-on-failure` runs headless force/torque, ownership,
-timeout, collision, codec, local/TCP replication, sequential reconnect/baseline, and despawn checks,
-plus display-free client controls/camera checks. `single_client_host_process` exercises ship
-spawn/control/despawn against each real host executable. For the manual two-client check, use the
-existing VS Code compound, spawn one ship in each client, and verify both clients see both moving
-ships. Actual GUI appearance and mixed-OS runtime behavior still need that manual check.
+Protocol v4 sends the complete layout at join and on revision changes, before its matching motion
+snapshot. Motion normally publishes at 20 Hz with a 100 ms presentation delay. Throttle expires
+after 0.25 simulation seconds without refresh. `ctest --test-dir build/cmake -R vessel` exercises
+construction, mass and thrust, local and TCP replication, and the client build and pilot controls.
 
 ## Gameplay world and terrain
 The world is generated by a seed.  

@@ -5,18 +5,19 @@ namespace {
 auto valid_command(const game_command& command) -> bool {
     return std::visit([](const auto& value) {
         using T = std::decay_t<decltype(value)>;
-        if constexpr (std::is_same_v<T, spawn_ship_command>) {
+        if constexpr (std::is_same_v<T, spawn_vessel_command>) {
             for (int i = 0; i < 3; ++i)
-                if (!std::isfinite(value.position[i]) || std::abs(value.position[i]) > 4096)
+                if (!std::isfinite(value.position[i]) || std::abs(value.position[i]) > 1.0e12)
                     return false;
             return true;
-        } else if constexpr (std::is_same_v<T, control_ship_command>) {
-            for (int i = 0; i < 3; ++i)
-                if (!std::isfinite(value.thrust[i]) || !std::isfinite(value.torque[i]) || std::abs(value.thrust[i]) > 1 || std::abs(value.torque[i]) > 1)
-                    return false;
-            return value.ship != 0;
-        } else if constexpr (std::is_same_v<T, despawn_ship_command>) {
-            return value.ship != 0;
+        } else if constexpr (std::is_same_v<T, control_vessel_command>) {
+            return value.vessel && value.throttle >= 0 && value.throttle <= 1;
+        } else if constexpr (std::is_same_v<T, weld_part_command>) {
+            return value.vessel && value.revision && !value.part.id && value.part.welded_to && valid_part_pose(value.part);
+        } else if constexpr (std::is_same_v<T, remove_part_command>) {
+            return value.vessel && value.revision && value.part;
+        } else if constexpr (std::is_same_v<T, despawn_vessel_command>) {
+            return value.vessel != 0;
         } else {
             if (!std::isfinite(value.center.x) || !std::isfinite(value.center.y) || !std::isfinite(value.center.z) || !std::isfinite(value.radius) || value.radius <= 0)
                 return false;
@@ -74,7 +75,7 @@ auto game_state::submit_command(player_id player, command_request request) -> co
         return {.status = command_status::invalid_sequence};
     if (!valid_command(request.payload))
         return {.status = command_status::invalid_payload};
-    if (m_pending_commands.size() >= 4096 || (request.payload.index() < 2 && m_regions.size() + m_pending_commands.size() >= 65536))
+    if (m_pending_commands.size() >= 4096 || (is_terrain_command(request.payload) && m_regions.size() + m_pending_commands.size() >= 65536))
         return {.status = command_status::queue_full};
     if (!m_next_command)
         throw std::overflow_error("server command identities exhausted");
@@ -119,8 +120,8 @@ auto game_state::apply_tick_commands() -> bool {
         }
         command_result                                      result{.id = command.id, .player = command.player, .request_sequence = command.request.sequence, .tick = tick, .status = command_status::applied};
         std::optional<terrain_system::authoritative_region> region;
-        if (command.request.payload.index() >= 2) {
-            apply_ship_command(command.player, command.request.payload, result);
+        if (!is_terrain_command(command.request.payload)) {
+            apply_vessel_command(command.player, command.request.payload, result);
         } else {
             std::visit([&](const auto& value) {
                 using T = std::decay_t<decltype(value)>;
@@ -154,10 +155,10 @@ auto game_state::close() noexcept -> void {
     m_session_jobs.cancel_and_wait();
     terrain_loading.close();
     std::scoped_lock lock(m_command_mutex);
-    m_ships.clear();
+    m_vessels.clear();
     m_physics.reset();
-    m_ship_history.clear();
-    m_ship_snapshot.ships.clear();
+    m_vessel_history.clear();
+    m_vessel_snapshot.vessels.clear();
 }
 auto gameplay_tick(game_state& state, float fixed_dt) -> void {
     perf_execution_scope execution(perf_execution_kind::tick);
@@ -168,7 +169,7 @@ auto gameplay_tick(game_state& state, float fixed_dt) -> void {
         throw std::invalid_argument("invalid fixed simulation step");
     if (!state.apply_tick_commands())
         return;
-    state.step_ships(fixed_dt);
+    state.step_vessels(fixed_dt);
 }
 auto update_terrain_loading(game_state& state, thread_pool& workers) -> void {
     perf_zone_cpu zone("terrain_loading");

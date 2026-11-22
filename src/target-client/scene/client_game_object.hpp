@@ -199,7 +199,7 @@ public:
 
     // Pre-order DFS from the roots: every parent's object_to_anchor is finalized before its
     // children are visited. Always recomputes every object rather than dirty-flagging — expected
-    // counts (ship parts) are tens to hundreds, not millions, so this isn't worth the complexity
+    // counts (vessel parts) are tens to hundreds, not millions, so this isn't worth the complexity
     // yet. No dependency on rendering types; see sync_render_transforms for that half. This is the
     // crisp, authoritative, non-interpolated pose. Gameplay that needs an absolute point should
     // use world_position(); gameplay that needs orientation/scale reads object_to_anchor together

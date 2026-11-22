@@ -2,6 +2,7 @@
 
 #include "core/large_world.hpp"
 #include "gameplay/game_commands.hpp"
+#include "gameplay/gameplay_focus.hpp"
 #include "graphics/camera_info.hpp"
 #include "graphics/terrain_render_manager.hpp"
 #include "scene/client_game_object.hpp"
@@ -18,11 +19,7 @@ namespace net {
 class client_session;
 }
 
-// The client-local counterpart to game_state's camera_policy (see game_state.hpp): where
-// game_state says what camera behavior is currently *allowed*, client_state holds the actual,
-// live-navigated camera — the "true" viewpoint. Never simulated, never part of game_state, the
-// same way docs/main.md's "## Multiplayer" section requires of any other client-local
-// presentation data. One per local client; not meaningful in the main menu (no 3D scene to view).
+// Each client chooses its own focus from the control modes allowed by the server.
 struct client_state {
     player_id                   player{}; // assigned by the server
     client_game_object_registry object_registry;
@@ -43,20 +40,32 @@ struct client_state {
     float camera_pitch{0.0f};
 
     // input_state only exposes absolute mouse position, not a per-frame delta — this is last
-    // frame's position so update_client_camera can compute one itself.
+    // frame's position for spectator drag-to-look.
     glm::vec2 previous_mouse_position{0.0f};
 
-    // Spectator move speed, in world units/second — mouse-wheel adjustable (see
-    // update_client_camera) so flying across a scale that spans meters to kilometers doesn't force
-    // a single fixed speed to be either painfully slow or uncontrollably fast.
+    // Wheel-adjustable spectator navigation speed in world units per second.
     float                                                  spectator_move_speed{8.0f};
-    bool                                                   piloting{};
-    bool                                                   ship_clock_started{};
-    double                                                 ship_render_time{};
-    std::vector<ship_state>                                displayed_ships;
-    std::unordered_map<ship_id, handle_client_game_object> ship_objects;
-    handle_mesh_asset                                      ship_mesh;
-    handle_primary_pbr_material                            ship_material;
+    gameplay_focus                                         focus;
+    bool                                                   build_on_spawn{};
+    vessel_id                                              last_controlled_vessel{};
+    double                                                 rts_distance{60.0};
+    bool                                                   vessel_clock_started{};
+    double                                                 vessel_render_time{};
+    std::vector<vessel_state>                              displayed_vessels;
+    struct vessel_visual {
+        handle_client_game_object root;
+        uint32_t                  revision{};
+    };
+    std::unordered_map<vessel_id, vessel_visual>                                   vessel_objects;
+    std::array<handle_mesh_asset, static_cast<size_t>(part_kind::count)>           part_meshes{};
+    std::array<handle_primary_pbr_material, static_cast<size_t>(part_kind::count)> part_materials{};
+    handle_primary_pbr_material                                                    valid_preview_material, invalid_preview_material;
+    handle_client_game_object                                                      preview_object;
+    std::optional<structure_part>                                                  preview;
+    bool                                                                           preview_valid{};
+    part_kind                                                                      build_part{part_kind::main_engine};
+    glm::quat                                                                      build_rotation{1, 0, 0, 0};
+    std::string                                                                    build_status;
 };
 
 // Places the camera at a neutral default viewpoint and initializes its navigation basis.
@@ -68,14 +77,9 @@ auto release_client_terrain_interest(client_state& client, game_state& state) ->
 
 // Display-free regression checks for request ownership, client isolation, and tick independence.
 auto run_client_state_self_check(std::uint64_t seed) -> void;
-auto run_ship_presentation_self_check() -> void;
+auto run_vessel_presentation_self_check(const std::filesystem::path& assets) -> void;
 
-// Called once per *rendered* frame (not per fixed gameplay tick — this is presentation-local, not
-// simulated), before render_tick. Mouse history and the presentation render origin are maintained
-// in every camera mode; spectator input is applied only when state.camera.mode == camera_mode::
-// spectator. Right-mouse-button-held + mouse delta adjusts look direction; WASD/Space/Left Ctrl
-// move; Left Shift sprints; mouse wheel adjusts move speed.
-auto update_client_camera(client_state& client, const game_state& state, const input_state& input, float dt) -> void;
+auto select_gameplay_focus(client_state& client, const game_state& state, gameplay_focus choice) -> bool;
 
 auto render_tick(const game_state& state,
                  client_state&     client,
@@ -89,5 +93,10 @@ auto render_tick(const game_state& state,
                  const ui_canvas*  p_canvas = nullptr) -> void;
 
 auto client_fixed_tick(client_state& client, const game_state& state) -> void;
-auto update_client_ship_controls(client_state& client, const game_state& state, net::client_session& session, const input_state& input, float dt, bool blocked) -> void;
-auto close_client_ships(client_state& client, renderer& engine, render_scene& scene) -> void;
+auto update_client_gameplay(client_state& client, const game_state& state, net::client_session& session, const input_state& input, float dt, bool blocked) -> void;
+auto close_client_vessels(client_state& client, renderer& engine, render_scene& scene) -> void;
+
+auto request_vessel_creation(client_state& client, net::client_session& session) -> void;
+auto update_vessel_builder(client_state& client, net::client_session& session, const input_state& input, glm::vec2 viewport, float dt, bool blocked) -> void;
+auto vessel_status_text(command_status status) -> std::string_view;
+auto sync_vessel_visuals(client_state& client, renderer& engine, render_scene& scene) -> void;

@@ -59,7 +59,20 @@ struct server_session::impl {
         player_id                             player{};
         bool                                  rejected{};
         size_t                                region_cursor{};
-        std::optional<uint64_t>               ship_tick;
+        std::optional<uint64_t>                 vessel_tick;
+        std::unordered_map<vessel_id, uint32_t> layout_revisions;
+        void                                    send_vessels(const vessel_snapshot& snapshot) {
+            std::erase_if(layout_revisions, [&](const auto& item) { return std::ranges::find(snapshot.vessels, item.first, &vessel_state::id) == snapshot.vessels.end(); });
+            for (const auto& v : snapshot.vessels) {
+                if (layout_revisions[v.id] == v.layout_revision)
+                    continue;
+                connection->queue(vessel_layout{v.id, *v.group});
+                layout_revisions[v.id] = v.layout_revision;
+            }
+            connection->queue(snapshot);
+            vessel_tick = snapshot.tick;
+        }
+
         terrain_system::chunk_id_set          pending;
         terrain_system::chunk_id_set          running;
         std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds{10};
@@ -72,15 +85,15 @@ struct server_session::impl {
     std::mutex              completed_mutex;
     std::vector<completion> completed;
     task_group              jobs;
-    explicit impl(uint64_t seed)
-        : game(seed) { game.attach_client_jobs(jobs); }
+    impl(uint64_t seed, player_game_control_mode_allowed allowed_control_modes)
+        : game(seed, false, allowed_control_modes) { game.attach_client_jobs(jobs); }
     ~impl() {
         jobs.cancel_and_wait();
         game.close();
     }
 };
-server_session::server_session(uint64_t seed)
-    : m_impl(std::make_unique<impl>(seed)) {}
+server_session::server_session(uint64_t seed, player_game_control_mode_allowed allowed_control_modes)
+    : m_impl(std::make_unique<impl>(seed, allowed_control_modes)) {}
 server_session::~server_session() = default;
 auto server_session::listen(uint16_t port) -> void { m_impl->listener = std::make_unique<tcp_listener>(port); }
 auto server_session::port() const -> uint16_t { return m_impl->listener ? m_impl->listener->port() : 0; }
@@ -176,10 +189,9 @@ auto server_session::pump(thread_pool& workers) -> void {
                         continue;
                     }
                     peer.player = self.game.register_player({greeting->build, greeting->cells});
-                    peer.connection->queue(welcome{peer.player, self.game.terrain_world().seed()});
-                    const auto ships = self.game.ships();
-                    peer.connection->queue(ships);
-                    peer.ship_tick = ships.tick;
+                    peer.connection->queue(welcome{peer.player, self.game.terrain_world().seed(), self.game.allowed_control_modes});
+                    const auto vessels = self.game.vessels();
+                    peer.send_vessels(vessels);
                     // Regions precede ready. The client cannot generate edited terrain during join.
                     for (const auto& region : self.game.regions_since(0)) {
                         peer.connection->queue(region);
@@ -211,10 +223,9 @@ auto server_session::pump(thread_pool& workers) -> void {
             for (const auto& result : self.game.take_command_results(peer.player))
                 peer.connection->queue(result);
             // Send fresh motion before bulk terrain, and avoid building a queue of stale poses.
-            const auto ships = self.game.ships();
-            if ((!peer.ship_tick || ships.tick >= *peer.ship_tick + 3) && peer.connection->pending_bytes() < 256u * 1024u) {
-                peer.connection->queue(ships);
-                peer.ship_tick = ships.tick;
+            const auto vessels = self.game.vessels();
+            if ((!peer.vessel_tick || vessels.tick >= *peer.vessel_tick + 3) && peer.connection->pending_bytes() < 256u * 1024u) {
+                peer.send_vessels(vessels);
             }
             for (const auto& done : completed)
                 if (done.player == peer.player) {
@@ -255,9 +266,10 @@ struct client_session::impl {
     uint64_t                              sequence{1};
     bool                                  awaiting_receipt{};
     std::deque<game_command>              commands;
-    std::optional<control_ship_command>   control;
+    std::unordered_map<vessel_id, std::shared_ptr<const structure_rigid_group>> layouts;
+    std::optional<control_vessel_command>                                       control;
     std::chrono::steady_clock::time_point next_control{};
-    std::vector<receipt>                  receipts;
+    std::vector<client_receipt>                                                 receipts;
     std::vector<command_result>           results;
     terrain_system::chunk_id_set          outstanding;
     terrain_system::chunk_id_set          explicit_requests;
@@ -269,9 +281,9 @@ struct client_session::impl {
 client_session::client_session(std::unique_ptr<impl> value)
     : m_impl(std::move(value)) {}
 client_session::~client_session() = default;
-auto client_session::local(uint64_t seed) -> std::unique_ptr<client_session> {
+auto client_session::local(uint64_t seed, player_game_control_mode_allowed allowed_control_modes) -> std::unique_ptr<client_session> {
     auto value               = std::make_unique<impl>();
-    value->local_server      = std::make_unique<server_session>(seed);
+    value->local_server      = std::make_unique<server_session>(seed, allowed_control_modes);
     auto pipe                = std::make_shared<local_pipe>();
     value->connection        = std::make_unique<channel>();
     value->connection->local = pipe;
@@ -312,13 +324,13 @@ auto client_session::submit(game_command command) -> void {
         throw std::runtime_error("client command queue full");
     m_impl->commands.push_back(std::move(command));
 }
-auto client_session::set_ship_control(control_ship_command command) -> void {
+auto client_session::set_vessel_control(control_vessel_command command) -> void {
     if (!ready())
         throw std::logic_error("client handshake incomplete");
     m_impl->control = command;
 }
 
-auto client_session::take_receipts() -> std::vector<receipt> { return std::exchange(m_impl->receipts, {}); }
+auto client_session::take_receipts() -> std::vector<client_receipt> { return std::exchange(m_impl->receipts, {}); }
 auto client_session::take_results() -> std::vector<command_result> { return std::exchange(m_impl->results, {}); }
 auto client_session::request_chunk(terrain_system::chunk_id id) -> void {
     if (!valid_chunk_id(id))
@@ -345,7 +357,7 @@ auto client_session::pump(thread_pool& workers) -> void {
             if (self.replica)
                 throw std::runtime_error("duplicate server welcome");
             self.player  = greeting->player;
-            self.replica = std::make_unique<game_state>(greeting->seed, true);
+            self.replica = std::make_unique<game_state>(greeting->seed, true, greeting->allowed_control_modes);
         } else if (!self.replica)
             throw std::runtime_error("server sent data before welcome");
         else if (std::holds_alternative<net::ready>(value)) {
@@ -354,9 +366,20 @@ auto client_session::pump(thread_pool& workers) -> void {
             self.ready = true;
         } else if (const auto* region = std::get_if<terrain_system::authoritative_region>(&value))
             self.replica->apply_server_region(*region);
-        else if (const auto* ships = std::get_if<ship_snapshot>(&value))
-            self.replica->apply_server_ships(*ships);
-        else if (const auto* snapshot = std::get_if<terrain_system::authoritative_chunk>(&value)) {
+        else if (auto* layout = std::get_if<vessel_layout>(&value)) {
+            if (!self.layouts.contains(layout->vessel) && self.layouts.size() >= 2 * k_max_vessels)
+                throw std::runtime_error("excessive vessel layouts");
+            self.layouts[layout->vessel] = std::make_shared<structure_rigid_group>(std::move(layout->group));
+        } else if (auto* vessels = std::get_if<vessel_snapshot>(&value)) {
+            for (auto& v : vessels->vessels) {
+                auto it = self.layouts.find(v.id);
+                if (it == self.layouts.end() || it->second->revision != v.layout_revision)
+                    throw std::runtime_error("missing vessel layout baseline");
+                v.group = it->second;
+            }
+            std::erase_if(self.layouts, [&](const auto& item) { return std::ranges::find(vessels->vessels, item.first, &vessel_state::id) == vessels->vessels.end(); });
+            self.replica->apply_server_vessels(std::move(*vessels));
+        } else if (const auto* snapshot = std::get_if<terrain_system::authoritative_chunk>(&value)) {
             if (!self.outstanding.erase(snapshot->id))
                 throw std::runtime_error("unsolicited chunk snapshot");
             if (self.replica->apply_server_chunk(*snapshot))
@@ -368,8 +391,8 @@ auto client_session::pump(thread_pool& workers) -> void {
             if (acknowledgement->value.status == command_status::queued)
                 ++self.sequence;
             self.awaiting_receipt = false;
+            self.receipts.push_back({*acknowledgement, std::move(self.commands.front())});
             self.commands.pop_front();
-            self.receipts.push_back(*acknowledgement);
         } else if (const auto* result = std::get_if<command_result>(&value)) {
             if (result->player != self.player)
                 throw std::runtime_error("result player mismatch");
