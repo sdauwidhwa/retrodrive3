@@ -1,0 +1,92 @@
+"""Build RetroDrive's reflection compiler and editor tools with the system Clang."""
+
+import argparse
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+
+
+ROOT = Path(__file__).resolve().parents[1]
+PREFIX = ROOT / "build/toolchain"
+SUBMODULE = ROOT / "llvm-reflection"
+
+
+def system_tool(name: str, cache: list[str], variable: str) -> str:
+    path = shutil.which(name)
+    if not path or Path(path).resolve().is_relative_to(PREFIX):
+        raise SystemExit(f"Put the system LLVM installation on PATH to provide {name}.")
+    # CMake resets the entire cache on a compiler change, even a case-only
+    # change on Windows. Preserve the exact cached spelling when reusing it.
+    for line in cache:
+        if line.startswith(variable + ":"):
+            cached = line.split("=", 1)[1]
+            if Path(cached).is_file() and Path(cached).samefile(path):
+                return f"-D{variable}={cached}"
+            raise SystemExit(f"This build uses {variable}={cached}. Choose a fresh --build-dir for {path}.")
+    driver = Path(path).resolve() if os.name == "nt" else Path(path).absolute()
+    return f"-D{variable}={driver.as_posix()}"
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", type=Path, default=SUBMODULE, help="LLVM monorepo (default: ./llvm-reflection)")
+    parser.add_argument("--build-dir", type=Path, default=ROOT / "build/llvm",
+                        help="LLVM Ninja build directory (can reuse a build of the same source)")
+    parser.add_argument("-j", "--jobs", type=int, help="parallel build jobs (default: CMake's environment or 8)")
+    args = parser.parse_args()
+    source = args.source.resolve()
+    if not (source / "clang/lib/Headers/clang_reflection.hpp").is_file():
+        parser.error(f"{source} lacks clang_reflection.hpp. Run 'git submodule update --init -- llvm-reflection' "
+                     "from the RetroDrive root or pass --source with the patched LLVM checkout.")
+    if args.jobs is not None and args.jobs < 1:
+        parser.error("--jobs must be positive")
+
+    windows = os.name == "nt"
+    cache_file = args.build_dir / "CMakeCache.txt"
+    cache = cache_file.read_text(encoding="utf-8").splitlines() if cache_file.exists() else []
+    components = ["clang", "clang-resource-headers", "clang-scan-deps", "clangd",
+                  "liblldb", "lldb", "lldb-argdumper", "lldb-server", "lldb-dap"]
+    configure = [
+        "cmake", "-S", source / "llvm", "-B", args.build_dir, "-G", "Ninja",
+        "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_INSTALL_PREFIX={PREFIX.as_posix()}",
+        system_tool("clang-cl" if windows else "clang", cache, "CMAKE_C_COMPILER"),
+        system_tool("clang-cl" if windows else "clang++", cache, "CMAKE_CXX_COMPILER"),
+        "-DLLVM_ENABLE_PROJECTS=clang;clang-tools-extra;lldb", "-DLLVM_TARGETS_TO_BUILD=host",
+        "-DLLVM_ENABLE_ASSERTIONS=OFF",
+        f"-DLLVM_DISTRIBUTION_COMPONENTS={';'.join(components)}",
+    ]
+    if windows:
+        configure.extend(["-DLLVM_USE_LINKER=lld", system_tool("llvm-rc", cache, "CMAKE_RC_COMPILER"),
+                          system_tool("llvm-mt", cache, "CMAKE_MT")])
+        if not cache and platform.machine().lower() in ("amd64", "x86_64") and not shutil.which("ml64"):
+            configure.append(system_tool("llvm-ml64", cache, "CMAKE_ASM_MASM_COMPILER"))
+    if sys.platform == "darwin":
+        configure.append("-DLLDB_USE_SYSTEM_DEBUGSERVER=ON")
+    print(f"Building LLVM from {source} into {PREFIX}", flush=True)
+    subprocess.run(configure, check=True)
+    jobs = args.jobs or os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL") or 8
+    subprocess.run(["cmake", "--build", args.build_dir, "--parallel", str(jobs),
+                    "--target", "install-distribution"], check=True)
+
+    bin_dir = PREFIX / "bin"
+    if windows:
+        # vscode-clangd checks the literal configured path before Windows adds .exe.
+        # Expose the same extensionless path in the workspace on every platform.
+        clangd = bin_dir / "clangd.exe"
+        editor_path = bin_dir / "clangd"
+        if not editor_path.exists() or not editor_path.samefile(clangd):
+            editor_path.unlink(missing_ok=True)
+            editor_path.hardlink_to(clangd)
+
+    compiler = bin_dir / ("clang++.exe" if windows else "clang++")
+    subprocess.run([compiler, "-std=c++23", "-fsyntax-only", ROOT / "json_example.cpp"], check=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        sys.exit(error.returncode)

@@ -3,7 +3,8 @@
     "configurations": [
         {
             "name": "launch-client",
-            "type": "lldb",
+            "type": "lldb-dap",
+            "debugAdapterExecutable": "${workspaceFolder}/build/toolchain/bin/lldb-dap",
             "request": "launch",
             "program": "${workspaceFolder}/build/artifacts/client",
             "args": [
@@ -19,15 +20,18 @@
             "cwd": "${workspaceFolder}/build/artifacts",
             "preLaunchTask": "build",
             "windows": {
+                "debugAdapterExecutable": "${workspaceFolder}/build/toolchain/bin/lldb-dap.exe",
                 "program": "${workspaceFolder}/build/artifacts/client.exe"
             }
         },
         {
             "name": "multiplayer-server",
-            "type": "lldb",
+            "type": "lldb-dap",
+            "debugAdapterExecutable": "${workspaceFolder}/build/toolchain/bin/lldb-dap",
             "request": "launch",
             "program": "${workspaceFolder}/build/artifacts/server",
             "windows": {
+                "debugAdapterExecutable": "${workspaceFolder}/build/toolchain/bin/lldb-dap.exe",
                 "program": "${workspaceFolder}/build/artifacts/server.exe"
             },
             "args": [
@@ -43,10 +47,12 @@
         },
         {
             "name": "multiplayer-client-1",
-            "type": "lldb",
+            "type": "lldb-dap",
+            "debugAdapterExecutable": "${workspaceFolder}/build/toolchain/bin/lldb-dap",
             "request": "launch",
             "program": "${workspaceFolder}/build/artifacts/client",
             "windows": {
+                "debugAdapterExecutable": "${workspaceFolder}/build/toolchain/bin/lldb-dap.exe",
                 "program": "${workspaceFolder}/build/artifacts/client.exe"
             },
             "args": [
@@ -65,10 +71,12 @@
         },
         {
             "name": "multiplayer-client-2",
-            "type": "lldb",
+            "type": "lldb-dap",
+            "debugAdapterExecutable": "${workspaceFolder}/build/toolchain/bin/lldb-dap",
             "request": "launch",
             "program": "${workspaceFolder}/build/artifacts/client",
             "windows": {
+                "debugAdapterExecutable": "${workspaceFolder}/build/toolchain/bin/lldb-dap.exe",
                 "program": "${workspaceFolder}/build/artifacts/client.exe"
             },
             "args": [

@@ -1,0 +1,18 @@
+{
+    "version": 3,
+    "configurePresets": [
+        {
+            "name": "reflection",
+            "displayName": "Reflection Clang",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build/reflection-game",
+            "toolchainFile": "${sourceDir}/cmake/reflection-toolchain.cmake",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "RelWithDebInfo"
+            }
+        }
+    ],
+    "buildPresets": [
+        { "name": "reflection", "configurePreset": "reflection", "jobs": 4 }
+    ]
+}

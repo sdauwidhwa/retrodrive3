@@ -6,6 +6,73 @@ CMake supplies its target platform/configurations, watches the input trees for a
 and consumes the generated lists. A separate build step generates the identity header. Compilation, dependency linking, and test registration
 remain ordinary CMake wiring.
 
+## Reflection compiler for serialization
+
+RetroDrive records the compiler revision as a Git submodule at `./llvm-reflection`.
+From an existing RetroDrive checkout, run these commands to download that revision and
+verify it. The SSH alias `github.com-sdauwidhwa` must have access to the fork.
+
+```sh
+git submodule update --init -- llvm-reflection
+git submodule status -- llvm-reflection
+git -C llvm-reflection log -1 --oneline
+```
+
+Git normally leaves the submodule at a detached HEAD so everyone builds the same revision.
+A space before the commit hash in the status output means the checkout matches RetroDrive's
+pin. A leading `-` means it still needs initialization. A leading `+` means it is at a
+different commit. Run the update command again after pulling a change to RetroDrive's pin.
+Once the pin is committed and pushed on a RetroDrive branch, a new clone can fetch both
+repositories at once. Replace `<branch>` with that branch's name.
+
+```sh
+git clone --branch <branch> --recurse-submodules git@github.com-sdauwidhwa:sdauwidhwa/retrodrive3.git
+```
+
+From the repository root, run the VS Code task **bootstrap reflection toolchain** once, or run
+the equivalent command with Python 3.10 or newer. Use `python3` on systems where that is the
+Python 3 executable.
+
+```sh
+python setup/build_reflection_toolchain.py
+```
+
+The script uses the system LLVM tools on `PATH`, CMake, and Ninja. On Windows it uses
+`clang-cl` with the MSVC C++ Build Tools and Windows SDK. It builds in `build/llvm`,
+installs the host tools and resource headers in `build/toolchain`, and checks
+`json_example.cpp` with the installed compiler. To reuse the neighboring development build,
+pass `--source ../llvm-reflection/llvm-reflection --build-dir ../llvm-reflection/build`. For a Windows
+cache configured with MSVC's `ml64`, run this from the x64 Native Tools prompt. Rerun the
+bootstrap after changing the fork. When replacing an installed compiler, use
+`cmake --build --preset reflection --clean-first` for the next game build to refresh its
+objects and precompiled headers.
+
+`simple_json.hpp` and its standalone example live in the RetroDrive root. To compile and
+run the example on Windows after bootstrapping, use PowerShell from that directory.
+
+```powershell
+.\build\toolchain\bin\clang++.exe -std=c++23 json_example.cpp -o build/json_example.exe
+.\build\json_example.exe
+```
+
+In VS Code, **Run Build Task** (`Ctrl+Shift+B`) builds the game with the installed compiler.
+The same CMake preset works in a terminal.
+
+```sh
+cmake --preset reflection
+cmake --build --preset reflection
+ctest --test-dir build/reflection-game --output-on-failure
+```
+
+The preset writes its compilation database to `build/reflection-game`. Client, server, and
+debug symbols use the existing `build/artifacts` directory. Install the workspace's recommended
+**clangd** and **LLDB DAP** extensions. Accept the workspace clangd path if prompted. After
+bootstrapping, run **clangd: Restart language server** if the editor was already open.
+The workspace points clangd to the fork and the preset's
+compilation database. **F5** on `launch-client` and the multiplayer compound use the fork's
+`lldb-dap` debugger. [clangd extension](https://github.com/clangd/vscode-clangd) ·
+[LLVM debugger extension](https://lldb.llvm.org/use/lldbdap.html)
+
 ## Path tags
 
 The generator scans `src/` and `tests/` recursively for `.cpp`, `.cc`, and `.cxx` translation units.

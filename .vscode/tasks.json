@@ -2,24 +2,18 @@
     "version": "2.0.0",
     "tasks": [
         {
+            "label": "bootstrap reflection toolchain",
+            "type": "process",
+            "command": "python3",
+            "windows": { "command": "python" },
+            "args": ["${workspaceFolder}/setup/build_reflection_toolchain.py"],
+            "problemMatcher": []
+        },
+        {
             "label": "configure",
             "type": "process",
             "command": "cmake",
-            "args": [
-                "-S",
-                ".",
-                "-B",
-                "build/cmake",
-                "-G",
-                "Ninja",
-                "-DCMAKE_BUILD_TYPE=RelWithDebInfo",
-                "-DRETRODRIVE_BUILD_CLIENT=ON",
-                "-DRETRODRIVE_BUILD_SERVER=ON",
-                "-DRETRODRIVE_BUILD_TESTS=ON",
-                "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
-                "-DCMAKE_C_COMPILER=clang",
-                "-DCMAKE_CXX_COMPILER=clang++"
-            ],
+            "args": ["--preset", "reflection"],
             "options": {
                 "cwd": "${workspaceFolder}"
             }
@@ -28,12 +22,7 @@
             "label": "build",
             "type": "process",
             "command": "cmake",
-            "args": [
-                "--build",
-                "${workspaceFolder}/build/cmake",
-                "--parallel",
-                "4"
-            ],
+            "args": ["--build", "--preset", "reflection"],
             "options": {
                 "cwd": "${workspaceFolder}"
             },

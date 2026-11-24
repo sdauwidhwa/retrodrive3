@@ -1,4 +1,8 @@
 {
+    "clangd.path": "${workspaceFolder}/build/toolchain/bin/clangd",
+    "clangd.arguments": ["--compile-commands-dir=${workspaceFolder}/build/reflection-game"],
+    "clangd.checkUpdates": false,
+    "C_Cpp.intelliSenseEngine": "disabled",
     "cSpell.customDictionaries": {
         "custom-dictionary-workspace": {
             "name": "custom-dictionary-workspace",

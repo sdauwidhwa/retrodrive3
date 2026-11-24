@@ -3,3 +3,9 @@ CompileFlags:
 
 Diagnostics:
   UnusedIncludes: None
+
+---
+If:
+  PathMatch: llvm-reflection/.*
+Index:
+  Background: Skip
