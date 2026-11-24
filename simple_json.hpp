@@ -81,6 +81,17 @@ template <class T> void write_number(std::string &out, T value) {
   out.append(buffer, result.ptr);
 }
 
+// Writes the value of member I. A bit-field has no ref, so it is copied out
+// with get; every other member is read in place.
+template <std::size_t I, class T>
+void write_member(std::string &out, const T &object) {
+  using R = reflection<T>;
+  if constexpr (R::template is_bit_field<I>)
+    write(out, R::template get<I>(object));
+  else
+    write(out, R::template ref<I>(object));
+}
+
 // Writes {"name":value,...}. Each element of Is is one public member, so the
 // fold expression expands to one name/value pair per member.
 template <class T, std::size_t... Is>
@@ -91,7 +102,7 @@ void write_object(std::string &out, const T &object,
   ((out += (Is == 0 ? "" : ","),
     write_string(out, R::template variable_name<Is>),
     out += ':',
-    write(out, R::template get<Is>(object))),
+    write_member<Is>(out, object)),
    ...);
   out += '}';
 }
