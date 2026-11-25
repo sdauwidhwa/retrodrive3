@@ -1,5 +1,11 @@
 cmake_minimum_required(VERSION 3.24)
-project(retrodrive LANGUAGES CXX)
+project(retrodrive LANGUAGES C CXX)
+
+option(RETRODRIVE_AUDIO_ONLY "Build audio tools without the reflection compiler or graphics SDK" OFF)
+include(cmake/audio.cmake)
+if(RETRODRIVE_AUDIO_ONLY)
+  return()
+endif()
 
 
 

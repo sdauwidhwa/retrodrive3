@@ -1,7 +1,9 @@
 # Standard CMake compiler/dependency wiring. Python supplies all project source/include lists
 # and profile capabilities; no source classification or identity calculation happens here.
 function(retrodrive_add_executable target)
-  add_executable(${target} ${RETRODRIVE_SOURCES_${target}})
+  set(target_sources ${RETRODRIVE_SOURCES_${target}})
+  list(FILTER target_sources EXCLUDE REGEX "/target-client/audio/.*\\.cpp$")
+  add_executable(${target} ${target_sources})
   add_dependencies(${target} retrodrive_build_identity)
   set(has_client ${RETRODRIVE_CLIENT_${target}})
   set(has_tests ${RETRODRIVE_TESTS_${target}})
@@ -15,6 +17,7 @@ function(retrodrive_add_executable target)
     target_link_libraries(${target} PRIVATE ws2_32)
   endif()
   if(has_client)
+    target_link_libraries(${target} PRIVATE retrodrive_audio)
     target_link_libraries(${target} PRIVATE Vulkan::Vulkan glfw stb_headers cgltf_headers "${DXC_LIBRARY}")
     target_include_directories(${target} PRIVATE "${DXC_INCLUDE_DIR}")
     foreach(runtime IN ITEMS "${DXC_RUNTIME_SHARED}" "${DXIL_RUNTIME_SHARED}")
