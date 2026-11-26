@@ -10,13 +10,12 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PREFIX = ROOT / "build/toolchain"
 SUBMODULE = ROOT / "llvm-reflection"
 
 
 def system_tool(name: str, cache: list[str], variable: str) -> str:
     path = shutil.which(name)
-    if not path or Path(path).resolve().is_relative_to(PREFIX):
+    if not path or Path(path).resolve().is_relative_to(SUBMODULE / "build"):
         raise SystemExit(f"Put the system LLVM installation on PATH to provide {name}.")
     # CMake resets the entire cache on a compiler change, even a case-only
     # change on Windows. Preserve the exact cached spelling when reusing it.
@@ -33,11 +32,12 @@ def system_tool(name: str, cache: list[str], variable: str) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=SUBMODULE, help="LLVM monorepo (default: ./llvm-reflection)")
-    parser.add_argument("--build-dir", type=Path, default=ROOT / "build/llvm",
-                        help="LLVM Ninja build directory (can reuse a build of the same source)")
+    parser.add_argument("--build-dir", type=Path, help="LLVM Ninja build directory (default: <source>/build)")
+    parser.add_argument("--configure-only", action="store_true", help="generate the LLVM build without compiling it")
     parser.add_argument("-j", "--jobs", type=int, help="parallel build jobs (default: CMake's environment or 8)")
     args = parser.parse_args()
     source = args.source.resolve()
+    build_dir = args.build_dir.resolve() if args.build_dir else source / "build"
     if not (source / "clang/lib/Headers/clang_reflection.hpp").is_file():
         parser.error(f"{source} lacks clang_reflection.hpp. Run 'git submodule update --init -- llvm-reflection' "
                      "from the RetroDrive root or pass --source with the patched LLVM checkout.")
@@ -49,13 +49,13 @@ def main() -> None:
     if revision != pin:
         parser.error(f"Compiler source is at {revision}. RetroDrive pins {pin}.")
     windows = os.name == "nt"
-    cache_file = args.build_dir / "CMakeCache.txt"
+    cache_file = build_dir / "CMakeCache.txt"
     cache = cache_file.read_text(encoding="utf-8").splitlines() if cache_file.exists() else []
     components = ["clang", "clang-resource-headers", "clang-scan-deps", "clangd",
                   "liblldb", "lldb", "lldb-argdumper", "lldb-server", "lldb-dap"]
     configure = [
-        "cmake", "-S", source / "llvm", "-B", args.build_dir, "-G", "Ninja",
-        "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_INSTALL_PREFIX={PREFIX.as_posix()}",
+        "cmake", "-S", source / "llvm", "-B", build_dir, "-G", "Ninja",
+        "-DCMAKE_BUILD_TYPE=Release",
         system_tool("clang-cl" if windows else "clang", cache, "CMAKE_C_COMPILER"),
         system_tool("clang-cl" if windows else "clang++", cache, "CMAKE_CXX_COMPILER"),
         "-DLLVM_ENABLE_PROJECTS=clang;clang-tools-extra;lldb", "-DLLVM_TARGETS_TO_BUILD=host",
@@ -69,13 +69,15 @@ def main() -> None:
             configure.append(system_tool("llvm-ml64", cache, "CMAKE_ASM_MASM_COMPILER"))
     if sys.platform == "darwin":
         configure.append("-DLLDB_USE_SYSTEM_DEBUGSERVER=ON")
-    print(f"Building LLVM from {source} into {PREFIX}", flush=True)
+    print(f"Configuring LLVM in {build_dir}", flush=True)
     subprocess.run(configure, check=True)
+    if args.configure_only:
+        return
     jobs = args.jobs or os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL") or 8
-    subprocess.run(["cmake", "--build", args.build_dir, "--parallel", str(jobs),
-                    "--target", "install-distribution"], check=True)
+    subprocess.run(["cmake", "--build", build_dir, "--parallel", str(jobs),
+                    "--target", "distribution"], check=True)
 
-    bin_dir = PREFIX / "bin"
+    bin_dir = build_dir / "bin"
     if windows:
         # vscode-clangd checks the literal configured path before Windows adds .exe.
         # Expose the same extensionless path in the workspace on every platform.
@@ -88,8 +90,8 @@ def main() -> None:
     compiler = bin_dir / ("clang++.exe" if windows else "clang++")
     version = subprocess.check_output([compiler, "--version"], text=True)
     if revision not in version:
-        raise SystemExit(f"Installed compiler does not report the requested revision {revision}")
-    subprocess.run([compiler, "-std=c++23", "-fsyntax-only", ROOT / "json_example.cpp"], check=True)
+        raise SystemExit(f"Built compiler does not report the requested revision {revision}")
+    subprocess.run([compiler, "-std=c++23", "-fsyntax-only", ROOT / "examples/simple_json/json_example.cpp"], check=True)
 
 
 if __name__ == "__main__":

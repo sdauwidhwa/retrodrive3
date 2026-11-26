@@ -1,7 +1,6 @@
 // Serializes a struct to JSON with no per-type code.
 //
-// Build with the reflection-enabled clang:
-//   build/bin/clang++ -std=c++17 json_example.cpp -o json_example.exe
+// Build with the reflection-enabled Clang as described in docs/build.md.
 
 #include "simple_json.hpp"
 

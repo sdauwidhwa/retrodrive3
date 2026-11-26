@@ -4,7 +4,7 @@
         {
             "name": "launch-client",
             "type": "lldb-dap",
-            "debugAdapterExecutable": "${workspaceFolder}/build/toolchain/bin/lldb-dap",
+            "debugAdapterExecutable": "${workspaceFolder}/llvm-reflection/build/bin/lldb-dap",
             "request": "launch",
             "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/client",
             "args": [
@@ -16,18 +16,18 @@
             "cwd": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo",
             "preLaunchTask": "build",
             "windows": {
-                "debugAdapterExecutable": "${workspaceFolder}/build/toolchain/bin/lldb-dap.exe",
+                "debugAdapterExecutable": "${workspaceFolder}/llvm-reflection/build/bin/lldb-dap.exe",
                 "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/client.exe"
             }
         },
         {
             "name": "multiplayer-server",
             "type": "lldb-dap",
-            "debugAdapterExecutable": "${workspaceFolder}/build/toolchain/bin/lldb-dap",
+            "debugAdapterExecutable": "${workspaceFolder}/llvm-reflection/build/bin/lldb-dap",
             "request": "launch",
             "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/server",
             "windows": {
-                "debugAdapterExecutable": "${workspaceFolder}/build/toolchain/bin/lldb-dap.exe",
+                "debugAdapterExecutable": "${workspaceFolder}/llvm-reflection/build/bin/lldb-dap.exe",
                 "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/server.exe"
             },
             "args": [
@@ -44,11 +44,11 @@
         {
             "name": "multiplayer-client-1",
             "type": "lldb-dap",
-            "debugAdapterExecutable": "${workspaceFolder}/build/toolchain/bin/lldb-dap",
+            "debugAdapterExecutable": "${workspaceFolder}/llvm-reflection/build/bin/lldb-dap",
             "request": "launch",
             "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/client",
             "windows": {
-                "debugAdapterExecutable": "${workspaceFolder}/build/toolchain/bin/lldb-dap.exe",
+                "debugAdapterExecutable": "${workspaceFolder}/llvm-reflection/build/bin/lldb-dap.exe",
                 "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/client.exe"
             },
             "args": [
@@ -66,11 +66,11 @@
         {
             "name": "multiplayer-client-2",
             "type": "lldb-dap",
-            "debugAdapterExecutable": "${workspaceFolder}/build/toolchain/bin/lldb-dap",
+            "debugAdapterExecutable": "${workspaceFolder}/llvm-reflection/build/bin/lldb-dap",
             "request": "launch",
             "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/client",
             "windows": {
-                "debugAdapterExecutable": "${workspaceFolder}/build/toolchain/bin/lldb-dap.exe",
+                "debugAdapterExecutable": "${workspaceFolder}/llvm-reflection/build/bin/lldb-dap.exe",
                 "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/client.exe"
             },
             "args": [

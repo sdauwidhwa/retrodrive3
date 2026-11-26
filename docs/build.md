@@ -38,24 +38,27 @@ python setup/build_reflection_toolchain.py
 ```
 
 The script uses the system LLVM tools on `PATH`, CMake, and Ninja. On Windows it uses
-`clang-cl` with the MSVC C++ Build Tools and Windows SDK. It builds in `build/llvm`,
-installs the host tools and resource headers in `build/toolchain`, and checks
-`json_example.cpp` with the installed compiler. To reuse the neighboring development build,
-pass `--source ../llvm-reflection/llvm-reflection --build-dir ../llvm-reflection/build`. For a Windows
+`clang-cl` with the MSVC C++ Build Tools and Windows SDK. Its Ninja files, object files and
+intermediate tools go in `llvm-reflection/build`. LLVM builds its host tools in the bin directory and its resource headers
+in the lib directory under that tree. The bootstrap then checks `examples/simple_json/json_example.cpp` with the resulting compiler.
+Use `--configure-only` to generate the Ninja build without compiling the tools. With `--source`,
+the build directory defaults to `build` inside that LLVM checkout. Use `--build-dir` to select an
+existing build configured for the same source and absolute path. For a Windows
 cache configured with MSVC's `ml64`, run this from the x64 Native Tools prompt. Rerun the
 bootstrap after changing the fork. When replacing an installed compiler, use
 `cmake --build --preset reflection --clean-first` for the next game build to refresh its
 objects and precompiled headers.
 
-`simple_json.hpp` and its standalone example live in the RetroDrive root. To compile and
-run the example on Windows after bootstrapping, use PowerShell from that directory.
+`examples/simple_json/` contains the standalone reflection-based JSON serializer and its example.
+To compile and run it on Windows after bootstrapping, use PowerShell from the repository root.
 
 ```powershell
-.\build\toolchain\bin\clang++.exe -std=c++23 json_example.cpp -o build/json_example.exe
-.\build\json_example.exe
+New-Item -ItemType Directory -Force build/examples/simple_json | Out-Null
+.\llvm-reflection\build\bin\clang++.exe -std=c++23 examples/simple_json/json_example.cpp -o build/examples/simple_json/json_example.exe
+.\build\examples\simple_json\json_example.exe
 ```
 
-In VS Code, **Run Build Task** (`Ctrl+Shift+B`) builds the game with the installed compiler.
+In VS Code, **Run Build Task** (`Ctrl+Shift+B`) builds the game with the resulting compiler.
 The same CMake preset works in a terminal.
 
 ```sh
@@ -72,6 +75,21 @@ The workspace points clangd to the fork and the preset's
 compilation database. **F5** on `launch-client` and the multiplayer compound use the fork's
 `lldb-dap` debugger. [clangd extension](https://github.com/clangd/vscode-clangd) ·
 [LLVM debugger extension](https://lldb.llvm.org/use/lldbdap.html)
+
+## Local build directories
+
+| Directory | Contents |
+| --- | --- |
+| `llvm-reflection/build/` | LLVM's disposable Ninja tree. CMake records absolute paths here. Configure a fresh tree when changing its location. |
+| `llvm-reflection/build/bin/` | Reflection compiler, debugger, and language server used by the game and editor. |
+| `build/reflection-game/` | Game preset build, configuration-specific executables, test output and release ZIPs. |
+| `build/cmake/` | Stock compiler game build. Other builds can reuse its `_deps` source checkouts through `FETCHCONTENT_SOURCE_DIR_*`. |
+| `build/examples/` | Compiled standalone examples. |
+| `build/history/` | Archived local diagnostics and test output from the earlier shared artifact directory. |
+
+Use `cmake --build --preset reflection --target clean` to clean the game binaries. The repository's
+`purge.bash` also removes local saves, logs and the contents of the top-level build directory,
+including release ZIPs.
 
 ## Internal release package
 

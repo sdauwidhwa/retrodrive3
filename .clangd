@@ -1,5 +1,5 @@
 CompileFlags:
-  CompilationDatabase: build/cmake
+  CompilationDatabase: build/reflection-game
 
 Diagnostics:
   UnusedIncludes: None
