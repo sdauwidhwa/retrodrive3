@@ -2,6 +2,7 @@
 
 #include "gameplay/game_commands.hpp"
 #include "gameplay/player_game_control_mode.hpp"
+#include "gameplay/vessel_checkpoint.hpp"
 #include "physics/physics_world.hpp"
 #include "runtime/build_compatibility.hpp"
 
@@ -16,7 +17,7 @@ struct game_state {
     const player_game_control_mode_allowed allowed_control_modes;
     auto attach_client_jobs(task_group& jobs) -> void { jobs.attach_to(m_session_jobs); }
 
-    auto               register_player(peer_build peer = local_peer_build()) -> player_id;
+    auto               register_player(peer_build peer = local_peer_build(), owner_key key = {}) -> player_id;
     auto               disconnect_player(player_id player) -> void;
     auto               submit_command(player_id authenticated_player, command_request request) -> command_receipt;
     auto               take_command_results(player_id player) -> std::vector<command_result>;
@@ -48,6 +49,8 @@ struct game_state {
     }
     [[nodiscard]] auto physics() const noexcept -> const physics_world* { return m_physics.get(); }
     [[nodiscard]] auto has_physics() const noexcept -> bool { return bool(m_physics); }
+    auto               save_vessels() const -> vessel_checkpoint;
+    auto               restore_world(const vessel_checkpoint& saved, std::span<const terrain_system::terrain_edit> edits) -> void;
     auto               vessels() const -> vessel_snapshot;
     auto               apply_server_vessels(vessel_snapshot value) -> bool;
     auto               sample_vessels(double server_time) const -> std::vector<vessel_state>;
@@ -57,6 +60,7 @@ private:
     friend auto update_terrain_loading(game_state&, thread_pool&) -> void;
     auto        apply_tick_commands() -> bool;
     auto        apply_vessel_command(player_id player, const game_command& command, command_result& result) -> void;
+    auto        publish_vessels() -> void;
     auto        step_vessels(float dt) -> void;
     struct simulated_vessel {
         player_id         owner{};
@@ -85,6 +89,7 @@ private:
     std::unordered_map<player_id, uint64_t> m_players;
     std::vector<pending_command>            m_pending_commands;
     std::vector<command_result>             m_results;
+    std::unordered_map<player_id, owner_key> m_owner_keys;
     player_id                               m_next_player{1};
     server_command_id                       m_next_command{1};
     uint64_t                                m_tick{};

@@ -2,8 +2,8 @@
 #include "pch.hpp"
 
 using structure_part_id = uint32_t;
-enum class part_kind : uint8_t { frame,
-                                 main_engine,
+enum class part_kind : uint8_t { frame       = 0,
+                                 main_engine = 1,
                                  count };
 constexpr size_t max_structure_parts = 64;
 

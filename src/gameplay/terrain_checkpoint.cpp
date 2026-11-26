@@ -1,4 +1,11 @@
 #include "gameplay/terrain_checkpoint.hpp"
+#include "build_identity.hpp"
+#if defined(__clang__) && __has_include(<clang_reflection.hpp>)
+#include <clang_reflection.hpp>
+#define RETRODRIVE_SAVE_REFLECTION 1
+#else
+#define RETRODRIVE_SAVE_REFLECTION 0
+#endif
 #include <bit>
 #include <fstream>
 #include <limits>
@@ -8,7 +15,7 @@ namespace terrain_system {
 namespace {
 constexpr std::array<uint8_t, 8> magic{'R', 'D', 'T', 'E', 'R', 'R', 'N', 0};
 constexpr size_t                 max_edits      = 65536;
-constexpr size_t                 header_bytes   = 8 + 4 + 4 + 4 + 8 + 4;
+constexpr size_t                 header_bytes   = 8 + 4 + 4 + 4 + 8 + 4 + build_identity::id.size();
 constexpr size_t                 edit_bytes     = 4 * 8 + 2;
 constexpr size_t                 max_file_bytes = 4u * 1024u * 1024u;
 
@@ -44,6 +51,75 @@ struct reader {
             throw std::runtime_error("trailing terrain checkpoint data");
     }
 };
+// This archive only traverses the explicit save records below. Scalars, orientations and
+// collection lengths have one representation on disk on every supported compiler.
+template <class A, class T>
+void field(A& stream, T& value) {
+    using V                = std::remove_cv_t<T>;
+    constexpr bool reading = std::is_same_v<A, reader>;
+    if constexpr (std::is_integral_v<V> || std::is_enum_v<V>) {
+        if constexpr (reading)
+            value = static_cast<V>(stream.integer(sizeof(V)));
+        else
+            stream.integer(static_cast<uint64_t>(value), sizeof(V));
+    } else if constexpr (std::is_floating_point_v<V>) {
+        using bits = std::conditional_t<sizeof(V) == 8, uint64_t, uint32_t>;
+        if constexpr (reading)
+            value = std::bit_cast<V>(static_cast<bits>(stream.integer(sizeof(V))));
+        else
+            stream.integer(std::bit_cast<bits>(value), sizeof(V));
+    } else if constexpr (std::is_same_v<V, glm::quat>) {
+        field(stream, value.w);
+        field(stream, value.x);
+        field(stream, value.y);
+        field(stream, value.z);
+    } else if constexpr (std::is_same_v<V, glm::vec3> || std::is_same_v<V, glm::dvec3>) {
+        field(stream, value.x);
+        field(stream, value.y);
+        field(stream, value.z);
+    } else if constexpr (std::is_same_v<V, owner_key>) {
+        for (auto& byte : value)
+            field(stream, byte);
+    } else if constexpr (std::is_same_v<V, std::vector<structure_part>> || std::is_same_v<V, std::vector<saved_vessel>>) {
+        constexpr auto limit = std::is_same_v<V, std::vector<structure_part>> ? max_structure_parts : k_max_vessels;
+        if constexpr (reading) {
+            const auto count = stream.integer(4);
+            if (count > limit)
+                throw std::runtime_error("invalid save collection size");
+            value.resize(static_cast<size_t>(count));
+        } else {
+            if (value.size() > limit)
+                throw std::runtime_error("invalid save collection size");
+            stream.integer(value.size(), 4);
+        }
+        for (auto& item : value)
+            field(stream, item);
+    } else {
+        static_assert(std::is_same_v<V, structure_part> || std::is_same_v<V, structure_rigid_group> ||
+                      std::is_same_v<V, saved_vessel> || std::is_same_v<V, vessel_checkpoint>);
+#if RETRODRIVE_SAVE_REFLECTION
+        [&]<size_t... I>(std::index_sequence<I...>) {
+            (field(stream, reflection<V>::template ref<I>(value)), ...);
+        }(std::make_index_sequence<reflection<V>::variable_count>{});
+#else
+        // Stock C++ builds use the same declaration order as the reflection preset.
+        auto visit = [&](auto&... member) { (field(stream, member), ...); };
+        if constexpr (std::is_same_v<V, structure_part>) {
+            auto& [id, parent, kind, position, rotation] = value;
+            visit(id, parent, kind, position, rotation);
+        } else if constexpr (std::is_same_v<V, structure_rigid_group>) {
+            auto& [revision, parts] = value;
+            visit(revision, parts);
+        } else if constexpr (std::is_same_v<V, saved_vessel>) {
+            auto& [id, owner, key, pos, rot, linear, angular, group] = value;
+            visit(id, owner, key, pos, rot, linear, angular, group);
+        } else {
+            auto& [tick, next_vessel, next_player, time, origin, vessels] = value;
+            visit(tick, next_vessel, next_player, time, origin, vessels);
+        }
+#endif
+    }
+}
 auto checksum(std::span<const uint8_t> bytes) -> uint64_t {
     uint64_t hash = 14695981039346656037ull;
     for (auto byte : bytes)
@@ -76,49 +152,6 @@ void require_cells(uint64_t cells) {
     if (cells != k_chunk_size_in_cells)
         throw std::runtime_error("terrain checkpoint chunk size is incompatible (stored " + std::to_string(cells) + ", required " + std::to_string(k_chunk_size_in_cells) + ")");
 }
-auto read_legacy(reader in) -> terrain_checkpoint {
-    const auto frame = [&] {
-        const auto size = in.integer(4);
-        if (!size || size > 2048)
-            throw std::runtime_error("unrecognized terrain checkpoint header or frame");
-        return in.take(static_cast<size_t>(size));
-    };
-    auto header = frame();
-    if (header.integer(1) != 0)
-        throw std::runtime_error("unrecognized terrain checkpoint header");
-    const auto protocol = header.integer(4);
-    // Frozen legacy layouts: their hello/welcome/terraform/ready records were identical.
-    // Do not tie this list to future versions of the live network protocol.
-    if (protocol != 1 && protocol != 2)
-        throw std::runtime_error("unsupported legacy terrain checkpoint protocol");
-    if (k_world_generation_version != 1)
-        throw std::runtime_error("legacy terrain checkpoint requires world generation version 1");
-    const auto build_length = header.integer(2);
-    if (build_length > 1024)
-        throw std::runtime_error("invalid legacy checkpoint build ID");
-    header.take(static_cast<size_t>(build_length)); // Provenance only, not saved-world compatibility.
-    require_cells(header.integer(4));
-    header.finish();
-    auto metadata = frame();
-    if (metadata.integer(1) != 1 || !metadata.integer(8))
-        throw std::runtime_error("invalid legacy checkpoint metadata");
-    terrain_checkpoint result{.seed = metadata.integer(8), .legacy = true};
-    metadata.finish();
-    for (;;) {
-        auto       record = frame();
-        const auto type   = record.integer(1);
-        if (type == 2) {
-            record.finish();
-            break;
-        }
-        if (type != 7 || result.edits.size() >= max_edits || record.integer(8) != result.edits.size() + 1 || record.integer(1) != 0)
-            throw std::runtime_error("invalid legacy terrain checkpoint edit sequence");
-        result.edits.push_back(read_edit(record, result.edits.size() + 1));
-        record.finish();
-    }
-    in.finish();
-    return result;
-}
 }
 
 auto read_terrain_checkpoint(const std::filesystem::path& path) -> terrain_checkpoint {
@@ -134,7 +167,7 @@ auto read_terrain_checkpoint(const std::filesystem::path& path) -> terrain_check
     if (!file)
         throw std::runtime_error("terrain checkpoint read failed");
     if (bytes.size() < magic.size() || !std::equal(magic.begin(), magic.end(), bytes.begin()))
-        return read_legacy(reader{bytes});
+        throw std::runtime_error("unversioned or unsupported terrain checkpoint");
     reader in{bytes};
     in.take(magic.size());
     if (in.integer(4) != k_checkpoint_format_version)
@@ -144,7 +177,10 @@ auto read_terrain_checkpoint(const std::filesystem::path& path) -> terrain_check
     require_cells(in.integer(4));
     terrain_checkpoint result{.seed = in.integer(8)};
     const auto         count = in.integer(4);
-    if (count > max_edits || bytes.size() != header_bytes + count * edit_bytes + 8)
+    const auto         version = in.take(build_identity::id.size()).bytes;
+    if (!std::equal(version.begin(), version.end(), build_identity::id.begin()))
+        throw std::runtime_error("saved game requires a different game version (current " + std::string(build_identity::id) + ")");
+    if (count > max_edits || bytes.size() < header_bytes + count * edit_bytes + 8)
         throw std::runtime_error("invalid terrain checkpoint edit count or size");
     reader footer{std::span<const uint8_t>{bytes}.last(8)};
     if (footer.integer(8) != checksum(std::span<const uint8_t>{bytes}.first(bytes.size() - 8)))
@@ -152,12 +188,13 @@ auto read_terrain_checkpoint(const std::filesystem::path& path) -> terrain_check
     result.edits.reserve(static_cast<size_t>(count));
     for (size_t i = 0; i < count; ++i)
         result.edits.push_back(read_edit(in, i + 1));
+    field(in, result.simulation);
     in.integer(8);
     in.finish();
     return result;
 }
 
-auto write_terrain_checkpoint(const std::filesystem::path& path, uint64_t seed, std::span<const terrain_edit> edits) -> void {
+auto write_terrain_checkpoint(const std::filesystem::path& path, uint64_t seed, std::span<const terrain_edit> edits, const vessel_checkpoint& simulation) -> void {
     if (edits.size() > max_edits)
         throw std::runtime_error("terrain checkpoint edit limit exceeded");
     writer out;
@@ -167,6 +204,7 @@ auto write_terrain_checkpoint(const std::filesystem::path& path, uint64_t seed, 
     out.integer(k_chunk_size_in_cells, 4);
     out.integer(seed, 8);
     out.integer(edits.size(), 4);
+    out.bytes.insert(out.bytes.end(), build_identity::id.begin(), build_identity::id.end());
     for (const auto& edit : edits) {
         validate_edit(edit);
         out.real(edit.center.x);
@@ -176,6 +214,7 @@ auto write_terrain_checkpoint(const std::filesystem::path& path, uint64_t seed, 
         out.integer(static_cast<uint8_t>(edit.operation), 1);
         out.integer(edit.material, 1);
     }
+    field(out, simulation);
     out.integer(checksum(out.bytes), 8);
     std::ofstream file(path, std::ios::binary | std::ios::trunc);
     file.write(reinterpret_cast<const char*>(out.bytes.data()), static_cast<std::streamsize>(out.bytes.size()));

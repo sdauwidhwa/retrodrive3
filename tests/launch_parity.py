@@ -4,7 +4,7 @@ import pathlib
 import subprocess
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--artifacts-directory", type=pathlib.Path, default=pathlib.Path(__file__).resolve().parents[1] / "build/artifacts")
+parser.add_argument("--artifacts-directory", type=pathlib.Path, default=pathlib.Path(__file__).resolve().parents[1] / "build/reflection-game/artifacts/RelWithDebInfo")
 options = parser.parse_args()
 build = options.artifacts_directory.resolve()
 suffix = ".exe" if (build / "client.exe").exists() else ""
@@ -13,8 +13,8 @@ cases = [
     (["--build-id", "--path-logs", "utility-logs"], 0),
     (["--path-logs", "output", "--headless-simulate=0"], 0),
     (["--headless-simulate", "3", "--path-logs", "output", "--path-assets", "assets", "--path-shaders", "shaders", "--path-config", "config", "--path-saved-game", "slots"], 0),
-    (["--load-game", "slot", "--path-logs=output"], 0),
-    (["--create-saved-game=slot", "--path-logs=output"], 0),
+    (["--load-game", "missing-slot", "--path-logs=output"], 1),
+
     (["--headless-server", "70000", "slot"], 1),
     (["--multiplayer-join", "127.0.0.1:0"], 1),
     (["--build-id", "--unknown"], 1),
@@ -45,4 +45,13 @@ for index, (arguments, expected) in enumerate(cases):
         if "--build-id" in arguments and expected == 0:
             assert not (output / "utility-logs").exists(), "build-ID query created logging state"
     assert results[0] == results[1], (arguments, results)
+import tempfile
+for name in ("client", "server"):
+    with tempfile.TemporaryDirectory() as directory:
+        slot = str(pathlib.Path(directory) / "world")
+        cmd = [str(build / (name + suffix)), "--create-saved-game", slot, "--path-logs", directory]
+        subprocess.run(cmd, check=True, capture_output=True)
+        assert (pathlib.Path(slot) / "terrain.bin").is_file()
+        assert subprocess.run(cmd, capture_output=True).returncode != 0
+        subprocess.run([str(build / ("server" + suffix)), "--load-game", slot, "--path-logs", directory], check=True, capture_output=True)
 print(f"PASS: {len(cases)} client/headless argument cases have matching output, errors, and exit status")

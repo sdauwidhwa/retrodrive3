@@ -18,10 +18,11 @@ def validate_benchmark(path: Path) -> None:
 def main() -> None:
     workspace = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--build-directory", type=Path, default=workspace / "build/cmake")
+    parser.add_argument("--build-directory", type=Path, default=workspace / "build/reflection-game")
+    parser.add_argument("--config", default="RelWithDebInfo")
     args = parser.parse_args()
     build = args.build_directory.resolve(strict=True)
-    artifacts = workspace / "build/artifacts"
+    artifacts = build / "artifacts" / args.config
     output = artifacts / "test-output/terrain_performance"
     output.mkdir(parents=True, exist_ok=True)
 
@@ -32,7 +33,7 @@ def main() -> None:
         if result.returncode:
             raise RuntimeError(f"{description} failed (exit {result.returncode}); see {log_path}")
 
-    run(["cmake", "--build", str(build), "--target", "retrodrive_client_tests", "-j", "4"], "build.log", "Build")
+    run(["cmake", "--build", str(build), "--config", args.config, "--target", "retrodrive_client_tests", "-j", "4"], "build.log", "Build")
     client = artifacts / ("retrodrive_client_tests.exe" if os.name == "nt" else "retrodrive_client_tests")
     environment = os.environ.copy()
     for mode in ("RETRODRIVE_TERRAIN_MESH_BENCHMARK", "RETRODRIVE_TERRAIN_SELFCHECK",

@@ -42,16 +42,13 @@ cmake --build build/cmake --target client server retrodrive_tests retrodrive_cli
 ctest --test-dir build/cmake --output-on-failure
 ```
 
-The standard workflow uses two directories: `build/cmake` contains CMake state and intermediates;
-`build/artifacts` contains all executables, runtime DLLs, debug symbols, and copied shader sources.
-VS Code launches and CTest use `build/artifacts` as their working directory. Asset, shader, log, and
-save locations are passed explicitly by the relevant launch configurations. The program itself
-does not change cwd: manual launches must select it, and relative arguments/defaults resolve against
-the caller's cwd. Artifacts always go to the source workspace's `build/artifacts`, even when a
-different CMake binary directory is selected. Multiple configurations/build trees share those
-filenames; they do not provide separate runnable installations.
+Each CMake build writes binaries, symbols and runtime resources to its own
+`<binary directory>/artifacts/<configuration>` directory. With the reflection preset this is
+`build/reflection-game/artifacts/RelWithDebInfo`. The executable resolves bundled assets and
+shaders alongside itself. Explicit path options take precedence. Relative write paths use the caller's
+working directory.
 
-Test diagnostics live under `build/artifacts/test-output`. For test modes such as `--terrain` or
+Test diagnostics live under `build/reflection-game/artifacts/RelWithDebInfo/test-output`. For test modes such as `--terrain` or
 `--profiler`, put the mode first, followed by `--output-directory <path>` and any common `--path-*`
 arguments. Production executables and shared utility modes such as `--build-id` do not accept the
 test output option.
@@ -89,7 +86,7 @@ fixed at 32 cells in the world format, not a build or per-client rendering optio
 Both executables support `--headless-simulate <ticks>` for a finite simulation smoke run without a
 window/device. This does not listen on a network socket, request terrain, or enable physics: with
 no commands it advances an otherwise empty game state. Game executable examples below use
-`build/artifacts` as the shell working directory. Run CMake and Python test scripts from the
+`build/reflection-game/artifacts/RelWithDebInfo` as the shell working directory. Run CMake and Python test scripts from the
 repository root:
 
 ```sh
@@ -118,7 +115,7 @@ The runnable simulation smoke mode also accepts global paths before or after its
 
 ```sh
 ./server.exe --path-logs ../../logs/server --headless-simulate 60
-./client.exe --headless-simulate=60 --path-logs ../../logs/client
+./client.exe --headless-simulate=60 --path-logs ./logs/client
 ```
 
 Argument syntax, values, and mode conflicts are checked before dispatch; resources and connections
@@ -133,14 +130,14 @@ Each `--path-*` option may be repeated, with these current consumers:
 
 | Option | Current behavior |
 | --- | --- |
-| `--path-assets` | The client searches the supplied directories for its required font atlas. Without an override, startup picks the first existing `assets` directory at cwd or up to two parents. |
-| `--path-shaders` | The client searches supplied directories for `simple_object.vert.hlsl`, then uses that source directory for its pipelines. Without an override, startup chooses from cwd/ancestor source and `shaders` directories. |
+| `--path-assets` | The client searches the supplied directories for its required font atlas. The default is the packaged `assets` directory beside the executable. |
+| `--path-shaders` | The client searches supplied directories for `simple_object.vert.hlsl`, then uses that source directory for its pipelines. The default is the packaged `shaders` directory beside the executable. |
 | `--path-logs` | Only the first supplied path is used for logs and production profiler reports. The default is `cwd/logs`. |
-| `--path-config` | Parsed and retained; there is no active configuration-file loader or default config directory yet. |
-| `--path-saved-game` | Parsed as a save-slot root and defaults to `cwd/saved_game`; the menu has no save-slot implementation. Host checkpoints use the separate explicit `--headless-server` path. |
+| `--path-config` | The first directory holds the multiplayer client profile for each server address. Defaults to `cwd/config`. |
+| `--path-saved-game` | Root for local world slots. Defaults to `cwd/saved_game`. Host checkpoints use the separate explicit `--headless-server` path. |
 
 `--path-shaders` is active: the renderer reads HLSL sources and compiles them with DXC at startup.
-CMake copies those sources to `build/artifacts/shaders`; VS Code passes that directory explicitly.
+CMake copies those sources to `build/reflection-game/artifacts/RelWithDebInfo/shaders`.
 Headless modes accept the common resource flags but do not create a renderer or load those assets.
 
 ### Global
@@ -156,7 +153,7 @@ Headless modes accept the common resource flags but do not create a renderer or 
 ```
 
 `--path-saved-game` reserves a root folder for save slots. The host uses the explicit path supplied
-to `--headless-server`; its terrain checkpoint is separate from the future full gameplay save system.
+to `--headless-server`; hosts and local sessions use the same world checkpoint.
 
 ### Launch game and enter main menu
 
@@ -168,7 +165,7 @@ No argument is needed.
 --load-game <path>
 ```
 
-Recognized but not implemented; logs and exits.
+The client opens the exact slot in single-player. The server validates and loads it, then exits.
 
 ### Create (initialize) saved game
 
@@ -176,7 +173,7 @@ Recognized but not implemented; logs and exits.
 --create-saved-game <path>
 ```
 
-Recognized but not implemented; logs and exits.
+Creates a saved world and exits. The path must be a new directory.
 
 ### Launch game and join server
 
@@ -206,21 +203,17 @@ Launch-mode options are mutually exclusive.
 ## Application flow
 ### Menu
 
-`app_mode::main_menu` is a real DOM tree (New Game / Load Game / Multiplayer / Quit), laid out and
-interacted with every render frame, with no gameplay tick running beneath it. New Game constructs
-an in-process server and a separate world replica, connected through the same encoded messages
-as TCP play. Load Game logs that it is not implemented and remains on the menu. The accumulator
-is reset at the transition. This local New Game session is unsaved and opens no TCP listener;
-network hosting and terrain checkpointing use `--headless-server`. Multiplayer points to
-`--multiplayer-join host:port`; there is no address entry UI yet. Quit calls
-`rendered_window::request_close()`.
+**New Game** creates a new local slot under the save root. **Load latest game** resumes the newest
+menu-created slot. Use `--load-game <directory>` to open a specific slot. The local authority
+autosaves every 15 seconds and on normal exit. **F11** saves immediately. Multiplayer uses
+`--multiplayer-join host:port`. The host owns the save.
 
 ### In game
 The client pumps its session each frame. New Game advances the local server on fixed ticks; a
 remote client never ticks an authority. Terrain loading generates the replica's unedited base from
 the agreed seed. Client mesh workers and GPU uploads consume the resulting cached terrain data.
 F3 displays the server-assigned player and latest received terrain revision. The host sends
-`player_game_control_mode_allowed` in the protocol v4 welcome message. It specifies which modes
+`player_game_control_mode_allowed` in the protocol v5 welcome message. It specifies which modes
 players may use in the session. Each client stores its chosen `player_game_control_mode` and
 optional vessel ID in its gameplay focus. Vessel membership and ownership come
 from server snapshots. The server also checks ownership and piloting permission on control commands.
@@ -250,7 +243,7 @@ Initial join receives the seed, server player ID, and ordered historical edit bo
 Only then can local base loading start. Later notices invalidate intersecting data; old drawable
 terrain remains until replacements arrive. Stale snapshots cannot clear a newer invalidation.
 Server jobs whose edit watermark changed are retried. Reconnect receives the same metadata and
-requests current data again, with a new player ID. Receipts and extraction/command results travel
+requests current data again. A returning vessel owner uses its saved profile to reclaim control. Receipts and extraction/command results travel
 separately from geometry. Client commands are sent serially through their receipt, preserving sequence
 semantics even when a command is rejected.
 
@@ -264,33 +257,25 @@ This first transport is IPv4 TCP; account authentication, entity replication, co
 terrain history compaction are future work. Build compatibility binds a connection to a server-assigned
 player; it is not an account login.
 
-The host checkpoints the seed and private terrain CSG to `<save_path>/terrain.bin` when changed,
-at most once per second, and on Ctrl+C. It writes a temporary file and keeps the prior checkpoint
-as `.bak`; startup recovers the backup if the main file is absent. Saved-world compatibility is
-independent of executable build IDs and live network protocol versions. The dedicated
-`gameplay/terrain_checkpoint.cpp` codec writes format version 1, world-generation version 1,
-32-cell layout, seed, ordered CSG records, and a checksum using explicit little-endian fields.
-Bump `terrain_system::k_world_generation_version` when seeded generation or CSG semantics change
-incompatibly; bump `k_checkpoint_format_version` when the file representation changes. The loader
-rejects unsupported versions, different chunk sizes, corrupt/truncated data, and invalid edits.
-It does not silently reset the world or fall back to `.bak` when an existing main file is invalid.
+The authority writes a world checkpoint to `<slot>/terrain.bin`. It contains the terrain seed
+and edits, one completed simulation tick, physics origin, ID allocator positions, and persistent
+vessels with their welded layouts, poses, and linear and angular velocities. The writer rotates
+the preceding checkpoint to `terrain.bin.bak`. A missing primary can be recovered from that backup.
+An incompatible or damaged primary is reported and left intact.
 
-Legacy checkpoints written with network protocol 1 or 2 and 32-cell chunks are imported as world
-version 1 regardless of their old executable build ID. After successful validation/replay, their
-original bytes are copied to `terrain.bin.legacy` (or the next `.legacy.N` name if occupied). Loading
-leaves the original file unchanged; the next save writes the independent format. The legacy archive
-survives normal `.bak` rotation. New checkpoints contain no executable build ID or live protocol
-version, so unrelated code, profiler, rendering, or networking changes do not invalidate them.
-Live connections still require matching project build IDs, protocol versions, and chunk sizes.
-`terrain_checkpoint_compatibility` in CTest covers migration, archive preservation, field equivalence,
-backup recovery, and rejection of corrupt or incompatible saves.
+**A save can only be loaded by the exact game version that wrote it.** The project build ID,
+shared by Windows and Linux, identifies that version. The loader rejects foreign IDs, older
+formats and unversioned files before restoring gameplay. Saves use explicit little-endian numbers,
+IEEE floating point, stable object and weld IDs, and a checksum. Runtime pointers and physics
+handles are reconstructed. There is no cross-version migration.
 
-This persists terrain only. Loading recreates a temporary server player and replays each saved CSG
-edit as one internal command/tick, then disconnects that player. The restored tick count therefore
-starts at the number of replayed edits; original live ticks, player/command histories, and original
-application times are not restored. Player IDs remain scoped to the new session. File flush/close
-and backup rotation are not an OS-level durable transaction or an acknowledged-command durability
-guarantee. Debugger Stop/forced termination does not run the Ctrl+C save path.
+A returning single-player user controls the local seat in the slot, including after copying the
+slot to another platform. On a network host the owner's private per-server profile under
+`--path-config` reclaims the same vessel and player ID after disconnect or host restart.
+To move the network player to another computer, copy that profile too. The current TCP transport
+is intended for trusted playtest networks. Two simultaneous clients need distinct profiles.
+The host autosaves terrain changes and vessel activity at most once per second and saves on
+normal shutdown. Stored throttle is reset on load.
 
 ### Manual first multiplayer check
 
@@ -298,14 +283,14 @@ In VS Code, select **multiplayer: 1 server + 2 clients** in Run and Debug and pr
 The compound builds both targets and launches the host on port 7777 alongside two joining clients.
 Clients retry until the listener starts; no Python launch helper is required. It uses the existing
 CodeLLDB debugger. Each process has its own `logs/vscode-*` directory; terrain saves to
-`saved_game/vscode-multiplayer`. All three use `build/artifacts` as cwd and receive explicit paths
+`saved_game/vscode-multiplayer`. All three use `build/reflection-game/artifacts/RelWithDebInfo` as cwd and receive explicit paths
 for resources, logs, and saves. Stopping one compound debug session stops all three.
 
-Run these in separate terminals with `build/artifacts` as cwd:
+Run these in separate terminals with `build/reflection-game/artifacts/RelWithDebInfo` as cwd:
 
 ```sh
-./server.exe --headless-server 7777 ../../saved_game/network-test --path-logs ../../logs/server
-./client.exe --multiplayer-join 127.0.0.1:7777 --path-assets ../../assets --path-shaders ./shaders --path-logs ../../logs/client
+./server.exe --headless-server 7777 ./saved_game/network-test --path-logs ./logs/server
+./client.exe --multiplayer-join 127.0.0.1:7777 --path-logs ./logs/client
 ```
 
 1. Use the same build ID and chunk size. Fly to terrain (right mouse look, WASD/Space/Ctrl, wheel for speed).
@@ -313,7 +298,7 @@ Run these in separate terminals with `build/artifacts` as cwd:
    applied tick/extraction log and eventual mesh update; F3 should show an advancing terrain revision.
 3. Close and reconnect the client to the still-running server. Revisit the same coordinates: the edit
    should remain. Optionally stop/restart the host with the same save path and check it again.
-4. Optional two-client manual check: launch a second client with a separate log path, move both to
+4. Optional two-client manual check: launch a second client with separate `--path-config` and log directories, move both to
    the same coordinates, edit from either client, and verify both converge. Close one during loading
    and verify the other continues. This two-client integration check is deliberately not automated yet.
 
@@ -339,8 +324,7 @@ supplies the connection-bound server-assigned player identity separately. Local 
 message codec and server ingress through an in-process channel in the combined executable. Ingress validates membership, sequence, payload,
 and queue capacity without mutating the world. The next fixed simulation tick applies the accepted
 batch in server receipt order, before physics, and returns server IDs and the actual applied tick.
-Clients collect only their own results. Disconnect removes queued requests/results; reconnect gets
-a new player ID. IDs and sequences are scoped to a game session. A closed session rejects commands.
+Clients collect only their own results. Disconnect clears queued requests and results. Sequences restart on reconnect. A profiled vessel owner retains its player ID across reconnects and world loads. A guest connection receives a fresh ID and cannot reclaim a saved pilot seat.
 
 `task_group` owns callback lifetimes on the shared application worker pool. Each terrain loader and
 client mesh manager has a group; dependent groups attach to their owning `game_state`'s parent group.
@@ -396,13 +380,31 @@ thrust. Picking, rendering and physics use the same geometry. Each vessel curren
 The server checks ownership, layout revision, surface contact, and penetration on the fixed tick.
 The session supports 64 vessels with up to 64 parts each. The first vessel establishes the local
 physics origin. Further spawns must lie within 32,768 metres of that origin. Vessels collide with
-other vessels. Terrain colliders are pending. Vessels live for the owner's session. The terrain
-checkpoint saves terrain only.
+other vessels. Terrain colliders are pending. Vessels persist across owner disconnects and world saves.
 
-Protocol v4 sends the complete layout at join and on revision changes, before its matching motion
+Protocol v5 sends the complete layout at join and on revision changes, before its matching motion
 snapshot. Motion normally publishes at 20 Hz with a 100 ms presentation delay. Throttle expires
 after 0.25 simulation seconds without refresh. `ctest --test-dir build/cmake -R vessel` exercises
 construction, mass and thrust, local and TCP replication, and the client build and pilot controls.
+
+### Planned playable interiors and simulation partitions
+
+A playable interior has a Jolt physics world whose frame is fixed to the vessel's
+`structure_rigid_group`. Decks, fixtures and characters simulate in that frame. A character
+standing on a deck stays in place relative to it while the exterior vessel accelerates or rotates.
+Compose the rigid group's exterior pose with the character's local pose for rendering. Boarding
+and leaving transfer a body at a common tick, converting position, orientation and velocity
+between frames once. Exterior vessel physics and the existing single rigid group are implemented.
+Interior worlds, characters and frame transfers are planned.
+
+World simulation may later advance spatial partitions in parallel at different completed ticks.
+A target workload is to advance a distant partition by 100 fixed ticks per batch, allowing it
+to trail by a few hundred ticks (a few seconds). Before bodies can interact, bring them to a common tick.
+A contact across a partition boundary has one physics owner. Both bodies may keep their partition
+membership. A fast vessel's swept bounds can enlarge its active partition or shorten a batch.
+Simulated objects retain stable IDs across moves and merges.
+Persist and replicate references by ID, including the parent rigid group of an interior object.
+Rebuild runtime pointers and Jolt handles on load. The initial simulation uses one authority tick.
 
 ## Gameplay world and terrain
 The world is generated by a seed.  
@@ -758,27 +760,27 @@ python tests/profiler_capture.py
 
 This also checks native timeline navigation, stable GPU row layout, clipping, modal input reset,
 snapshot isolation, UTF-8 labels, and the real atlas/UI batch path without a Vulkan device. It writes
-`build/artifacts/test-output/profiler_checks/perf_timeline_preview.ppm`, a software layout preview from those same batches.
+`build/reflection-game/artifacts/RelWithDebInfo/test-output/profiler_checks/perf_timeline_preview.ppm`, a software layout preview from those same batches.
 It also checks 4,500 visible bars and labels, complete canvas batches exceeding the initial 4 MiB
 upload capacity, and pixel-based queries over 200,001 events. `perf_timeline_benchmark.csv` in the same
 output directory records average CPU timeline-update times for hover and pan; it excludes GPU rendering
 and UI batch upload. The display-free check does not validate live Vulkan buffer growth.
-`build/artifacts/retrodrive_client_tests.exe --timeline` runs the timeline checks directly. Test environment
+`build/reflection-game/artifacts/RelWithDebInfo/retrodrive_client_tests.exe --timeline` runs the timeline checks directly. Test environment
 variables are supported by the test executable, not the production client.
 
-For a real terrain/meshing self-check capture without opening a window, run `build/artifacts/retrodrive_client_tests.exe` with
+For a real terrain/meshing self-check capture without opening a window, run `build/reflection-game/artifacts/RelWithDebInfo/retrodrive_client_tests.exe` with
 `RETRODRIVE_PROFILE_TERRAIN_SELFCHECK=1`. This enables 65,536 events per thread and prints the three report paths. `RETRODRIVE_TERRAIN_SELFCHECK=1` continues to run without enabling
 recording. Profiling overhead is included in timings measured while recording.
 
-For a focused CPU mesh benchmark, run `build/artifacts/retrodrive_client_tests.exe` with
+For a focused CPU mesh benchmark, run `build/reflection-game/artifacts/RelWithDebInfo/retrodrive_client_tests.exe` with
 `RETRODRIVE_TERRAIN_MESH_BENCHMARK=1`. It generates fixed LOD11 through LOD14 world regions before timing,
 then repeats cubic/smooth conversion, including mixed-LOD contacts. Each fixed region is one
 32-cell chunk. CSV output separates per-job
 latency from aggregate region work and geometry counts. Parallel runs process 64 reference regions
 with one, four, and up to 32 workers. Generation, GPU uploads, and renderer bookkeeping are excluded.
 `terrain_mesh_regions.csv` and profiler stage reports are written under
-`build/artifacts/test-output/terrain_mesh_benchmark` by default. Pass `--output-directory` to the
-test executable to choose another diagnostic root while keeping cwd at `build/artifacts`.
+`build/reflection-game/artifacts/RelWithDebInfo/test-output/terrain_mesh_benchmark` by default. Pass `--output-directory` to the
+test executable to choose another diagnostic root while keeping cwd at `build/reflection-game/artifacts/RelWithDebInfo`.
 These isolated timings do not measure game FPS.
 
 Run the terrain correctness checks and the mesh benchmark with:
@@ -787,7 +789,7 @@ Run the terrain correctness checks and the mesh benchmark with:
 python tests/terrain_performance.py
 ```
 
-This writes diagnostics under `build/artifacts/test-output/terrain_performance`, without changing
+This writes diagnostics under `build/reflection-game/artifacts/RelWithDebInfo/test-output/terrain_performance`, without changing
 the world format or build configuration. It checks generation, cover/LOD balance, negative-boundary
 root extent, indexed-vs-reference surface positions, exact-zero cuts, normals/manifold topology,
 mixed-LOD seams, atomic budgeted refine/coarsen, stationary cache reuse, moving interests, stale

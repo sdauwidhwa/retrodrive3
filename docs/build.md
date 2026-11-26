@@ -10,7 +10,7 @@ remain ordinary CMake wiring.
 
 RetroDrive records the compiler revision as a Git submodule at `./llvm-reflection`.
 From an existing RetroDrive checkout, run these commands to download that revision and
-verify it. The SSH alias `github.com-sdauwidhwa` must have access to the fork.
+verify it. The fork resolves relative to the RetroDrive remote and uses the same Git transport.
 
 ```sh
 git submodule update --init -- llvm-reflection
@@ -26,7 +26,7 @@ Once the pin is committed and pushed on a RetroDrive branch, a new clone can fet
 repositories at once. Replace `<branch>` with that branch's name.
 
 ```sh
-git clone --branch <branch> --recurse-submodules git@github.com-sdauwidhwa:sdauwidhwa/retrodrive3.git
+git clone --branch <branch> --recurse-submodules git@github.com:sdauwidhwa/retrodrive3.git
 ```
 
 From the repository root, run the VS Code task **bootstrap reflection toolchain** once, or run
@@ -65,13 +65,29 @@ ctest --test-dir build/reflection-game --output-on-failure
 ```
 
 The preset writes its compilation database to `build/reflection-game`. Client, server, and
-debug symbols use the existing `build/artifacts` directory. Install the workspace's recommended
+debug symbols use the existing `build/reflection-game/artifacts/RelWithDebInfo` directory. Install the workspace's recommended
 **clangd** and **LLDB DAP** extensions. Accept the workspace clangd path if prompted. After
 bootstrapping, run **clangd: Restart language server** if the editor was already open.
 The workspace points clangd to the fork and the preset's
 compilation database. **F5** on `launch-client` and the multiplayer compound use the fork's
 `lldb-dap` debugger. [clangd extension](https://github.com/clangd/vscode-clangd) ·
 [LLVM debugger extension](https://lldb.llvm.org/use/lldbdap.html)
+
+## Internal release package
+
+Run `cmake --build --preset reflection --target retrodrive_package`. The ZIP in
+`build/reflection-game/releases/RelWithDebInfo/` contains the client, server, audio demo, shader sources,
+font atlas, and DXC runtime. Windows packages also stage the installed Visual C++ runtime DLLs.
+Unpack into a writable directory and run the client or server. Run `audio_demo --devices` to list
+audio outputs or `audio_demo <file.wav>` to try playback and effects.
+The client requires a compatible Vulkan driver. Set `RETRODRIVE_RELEASE_NAME` at configure time
+to use a candidate name such as `retrodrive-internal-0.1-rc1`. The default includes the game ID.
+The manifest records the Git commit and working-tree status, game ID, toolchain provenance, OS,
+architecture, configuration and payload SHA-256 hashes. For a reflection build, packaging checks
+the installed reflection header against the pinned source. An older driver revision is accepted
+only when the intervening changes are confined to that header, Clang documentation and tests.
+The package command prints the ZIP hash and preserves any earlier candidate with the same name.
+Build each platform's archive in its own destination.
 
 ## Path tags
 
@@ -155,7 +171,7 @@ content compatibility policy, not proof of identical binaries or floating-point 
 - `identity.json`: the build ID and its input inventory, generated during the build.
 
 Unchanged generated files retain their timestamps to avoid unnecessary recompilation. Saved
-terrain continues to use its independent checkpoint/world versions.
+games require the exact platform-independent game build ID in addition to the checkpoint/world versions.
 
 `path_source_selection` in CTest runs the Python unit checks and a small native Ninja Multi-Config
 fixture. It exercises all three groups, combined client/test restrictions, source addition/deletion,

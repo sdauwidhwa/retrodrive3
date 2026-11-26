@@ -1,16 +1,18 @@
 #pragma once
 #include "gameplay/game_commands.hpp"
 #include "gameplay/player_game_control_mode.hpp"
+#include "gameplay/player_identity.hpp"
 #include "network/tcp.hpp"
 #include <string>
 #include <variant>
 
 namespace net {
-inline constexpr uint32_t protocol_version = 4;
+inline constexpr uint32_t protocol_version = 5;
 struct hello {
     std::string build;
     uint32_t    cells{};
     uint32_t    protocol{protocol_version};
+    owner_key   credential{};
 };
 struct welcome {
     player_id player{};

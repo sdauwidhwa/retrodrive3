@@ -1,4 +1,4 @@
 [submodule "llvm-reflection"]
 	path = llvm-reflection
-	url = git@github.com-sdauwidhwa:sdauwidhwa/llvm-reflection.git
+	url = ../llvm-reflection.git
 	shallow = true

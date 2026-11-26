@@ -121,8 +121,8 @@ auto launch_help() noexcept -> std::string_view {
   --path-logs <path>                       Logs/profiler output directory
   --path-config <path>                     Configuration search path
   --path-saved-game <path>                 Root for save slots
-  --load-game <path>                       Load a save (not implemented)
-  --create-saved-game <path>               Create a save (not implemented)
+  --load-game <path>                       Open a saved world (headless: validate and exit)
+  --create-saved-game <path>               Create a world in a new save directory
   --multiplayer-join <host:port>           Join over IPv4 TCP (headless: observer)
   --headless-server <port> <save_path>     Host, autosave terrain; Ctrl+C stops
   --headless-simulate <ticks>              Run finite simulation without graphics

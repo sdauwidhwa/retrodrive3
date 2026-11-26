@@ -44,6 +44,10 @@ def main() -> None:
     if args.jobs is not None and args.jobs < 1:
         parser.error("--jobs must be positive")
 
+    revision = subprocess.check_output(["git", "-C", source, "rev-parse", "HEAD"], text=True).strip()
+    pin = subprocess.check_output(["git", "-C", ROOT, "rev-parse", "HEAD:llvm-reflection"], text=True).strip()
+    if revision != pin:
+        parser.error(f"Compiler source is at {revision}. RetroDrive pins {pin}.")
     windows = os.name == "nt"
     cache_file = args.build_dir / "CMakeCache.txt"
     cache = cache_file.read_text(encoding="utf-8").splitlines() if cache_file.exists() else []
@@ -55,7 +59,7 @@ def main() -> None:
         system_tool("clang-cl" if windows else "clang", cache, "CMAKE_C_COMPILER"),
         system_tool("clang-cl" if windows else "clang++", cache, "CMAKE_CXX_COMPILER"),
         "-DLLVM_ENABLE_PROJECTS=clang;clang-tools-extra;lldb", "-DLLVM_TARGETS_TO_BUILD=host",
-        "-DLLVM_ENABLE_ASSERTIONS=OFF",
+        "-DLLVM_ENABLE_ASSERTIONS=OFF", "-DLLVM_APPEND_VC_REV=ON", f"-DLLVM_FORCE_VC_REVISION={revision}",
         f"-DLLVM_DISTRIBUTION_COMPONENTS={';'.join(components)}",
     ]
     if windows:
@@ -82,6 +86,9 @@ def main() -> None:
             editor_path.hardlink_to(clangd)
 
     compiler = bin_dir / ("clang++.exe" if windows else "clang++")
+    version = subprocess.check_output([compiler, "--version"], text=True)
+    if revision not in version:
+        raise SystemExit(f"Installed compiler does not report the requested revision {revision}")
     subprocess.run([compiler, "-std=c++23", "-fsyntax-only", ROOT / "json_example.cpp"], check=True)
 
 

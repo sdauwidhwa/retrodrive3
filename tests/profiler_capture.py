@@ -117,7 +117,7 @@ def validate_reports(output: Path, working_directory: Path) -> None:
 def main() -> None:
     workspace = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--client-path", type=Path, default=workspace / "build/artifacts"
+    parser.add_argument("--client-path", type=Path, default=workspace / "build/reflection-game/artifacts/RelWithDebInfo"
                         / ("retrodrive_client_tests.exe" if os.name == "nt" else "retrodrive_client_tests"))
     args = parser.parse_args()
     client = args.client_path.resolve(strict=True)

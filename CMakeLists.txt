@@ -2,6 +2,13 @@ cmake_minimum_required(VERSION 3.24)
 project(retrodrive LANGUAGES C CXX)
 
 option(RETRODRIVE_AUDIO_ONLY "Build audio tools without the reflection compiler or graphics SDK" OFF)
+if(NOT RETRODRIVE_AUDIO_ONLY)
+  # Each game build tree and configuration owns its binaries and runtime resources.
+  set(RETRODRIVE_ARTIFACT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/artifacts/$<CONFIG>")
+  set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${RETRODRIVE_ARTIFACT_DIRECTORY}")
+  set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${RETRODRIVE_ARTIFACT_DIRECTORY}")
+  set(CMAKE_PDB_OUTPUT_DIRECTORY "${RETRODRIVE_ARTIFACT_DIRECTORY}")
+endif()
 include(cmake/audio.cmake)
 if(RETRODRIVE_AUDIO_ONLY)
   return()
@@ -21,13 +28,6 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # dependencies
 include(FetchContent)
 
-# All runnable products share one location and working directory. CMake state stays in build/cmake.
-set(RETRODRIVE_ARTIFACT_DIRECTORY "${PROJECT_SOURCE_DIR}/build/artifacts")
-file(MAKE_DIRECTORY "${RETRODRIVE_ARTIFACT_DIRECTORY}")
-# A generator expression prevents multi-config generators from appending Debug/Release folders.
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "$<1:${RETRODRIVE_ARTIFACT_DIRECTORY}>")
-set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "$<1:${RETRODRIVE_ARTIFACT_DIRECTORY}>")
-set(CMAKE_PDB_OUTPUT_DIRECTORY "$<1:${RETRODRIVE_ARTIFACT_DIRECTORY}>")
 find_package(Threads REQUIRED)
 
 
@@ -207,22 +207,76 @@ if(Python3_Interpreter_FOUND)
     COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/network_process_smoke.py" --artifacts-directory "${RETRODRIVE_ARTIFACT_DIRECTORY}")
   set_tests_properties(single_client_host_process PROPERTIES TIMEOUT 60)
 endif()
-# Shader copy
-set(CLIENT_SHADER_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/target-client/graphics/shaders")
-file(GLOB_RECURSE CLIENT_SHADER_FILES CONFIGURE_DEPENDS "${CLIENT_SHADER_SOURCE_DIR}/*")
-set(CLIENT_SHADER_COPY_STAMP "${CMAKE_CURRENT_BINARY_DIR}/client_shaders.stamp")
-add_custom_command(
-  OUTPUT "${CLIENT_SHADER_COPY_STAMP}"
-  COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:client>/shaders"
-  COMMAND ${CMAKE_COMMAND} -E copy_directory
-    "${CLIENT_SHADER_SOURCE_DIR}"
-    "$<TARGET_FILE_DIR:client>/shaders"
-  COMMAND ${CMAKE_COMMAND} -E touch "${CLIENT_SHADER_COPY_STAMP}"
-  DEPENDS ${CLIENT_SHADER_FILES}
-  VERBATIM
-)
-add_custom_target(client_shaders DEPENDS "${CLIENT_SHADER_COPY_STAMP}")
-add_dependencies(client client_shaders)
+set(shader_dir "${PROJECT_SOURCE_DIR}/src/target-client/graphics/shaders")
+file(GLOB shader_files CONFIGURE_DEPENDS "${shader_dir}/*.hlsl")
+set(font "${PROJECT_SOURCE_DIR}/assets/Unifont_Full_Map.png")
+set(runtime_outputs)
+function(stage_runtime_file source directory)
+  get_filename_component(name "${source}" NAME)
+  if(ARGC GREATER 2)
+    set(name "${ARGV2}")
+  endif()
+  set(destination "${RETRODRIVE_ARTIFACT_DIRECTORY}/${directory}")
+  add_custom_command(OUTPUT "${destination}/${name}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${destination}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${source}" "${destination}/${name}"
+    DEPENDS "${source}" VERBATIM)
+  set(runtime_outputs ${runtime_outputs} "${destination}/${name}" PARENT_SCOPE)
+endfunction()
+foreach(shader IN LISTS shader_files)
+  stage_runtime_file("${shader}" shaders)
+endforeach()
+stage_runtime_file("${font}" assets)
+if(WIN32 AND (MSVC OR CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC"))
+  set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP TRUE)
+  include(InstallRequiredSystemLibraries)
+  # clang++ in GNU driver mode targets the MSVC ABI but CMake may not set MSVC.
+  if(NOT CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS)
+    foreach(vs_version IN ITEMS 17 16)
+      cmake_host_system_information(RESULT vs_dir QUERY VS_${vs_version}_DIR)
+      if(IS_DIRECTORY "${vs_dir}")
+        file(GLOB crt_dirs LIST_DIRECTORIES TRUE "${vs_dir}/VC/Redist/MSVC/*/${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}/Microsoft.VC*.CRT")
+        list(SORT crt_dirs COMPARE NATURAL ORDER DESCENDING)
+        if(crt_dirs)
+          list(GET crt_dirs 0 crt_dir)
+          file(GLOB CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS "${crt_dir}/*.dll")
+          break()
+        endif()
+      endif()
+    endforeach()
+  endif()
+  foreach(runtime IN LISTS CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS)
+    stage_runtime_file("${runtime}" ".")
+  endforeach()
+endif()
+foreach(runtime IN ITEMS "${DXC_RUNTIME_SHARED}" "${DXIL_RUNTIME_SHARED}")
+  if(runtime)
+    stage_runtime_file("${runtime}" ".")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+      # Stage the exact SONAME the dynamic loader requests as well as the SDK filename.
+      find_program(RETRODRIVE_READELF NAMES llvm-readelf readelf REQUIRED)
+      execute_process(COMMAND "${RETRODRIVE_READELF}" -d "${runtime}" OUTPUT_VARIABLE elf_dynamic COMMAND_ERROR_IS_FATAL ANY)
+      string(REGEX MATCH "SONAME[^\n]*\\[([^]]+)\\]" soname_line "${elf_dynamic}")
+      set(soname "${CMAKE_MATCH_1}")
+      get_filename_component(runtime_name "${runtime}" NAME)
+      if(soname AND NOT soname STREQUAL runtime_name)
+        stage_runtime_file("${runtime}" "." "${soname}")
+      endif()
+    endif()
+  endif()
+endforeach()
+add_custom_target(client_resources DEPENDS ${runtime_outputs})
+add_dependencies(client client_resources)
+add_dependencies(retrodrive_client_tests client_resources)
+
+set(RETRODRIVE_RELEASE_NAME "" CACHE STRING "Optional archive label, e.g. retrodrive-internal-0.1-rc1")
+add_custom_target(retrodrive_package
+  COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/build/package_release.py"
+    --root "${PROJECT_SOURCE_DIR}" --client "$<TARGET_FILE:client>" --server "$<TARGET_FILE:server>"
+    --compiler "${CMAKE_CXX_COMPILER}" --system "${CMAKE_SYSTEM_NAME}" --arch "${CMAKE_SYSTEM_PROCESSOR}"
+    --config "$<CONFIG>" --output "${CMAKE_BINARY_DIR}/releases/$<CONFIG>" --name "${RETRODRIVE_RELEASE_NAME}"
+    --resources "$<TARGET_FILE:audio_demo>" ${runtime_outputs}
+  DEPENDS client server audio_demo client_resources VERBATIM)
 
 get_property(project_tests DIRECTORY PROPERTY TESTS)
 set_tests_properties(${project_tests} PROPERTIES WORKING_DIRECTORY "${RETRODRIVE_ARTIFACT_DIRECTORY}")

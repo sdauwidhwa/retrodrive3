@@ -79,9 +79,9 @@ auto run_terrain_checkpoint_self_check() -> void {
     const auto native = root / "native.bin";
     write_terrain_checkpoint(native, seed, edits);
     const auto original = read_bytes(native);
-    require(original.size() == 32 + edits.size() * 34 + 8, "checkpoint contains unexpected build/protocol metadata");
+    require(original.size() == 32 + build_identity::id.size() + edits.size() * 34 + 60 + 8, "checkpoint contains unexpected build/protocol metadata");
     const auto decoded = read_terrain_checkpoint(native);
-    require(!decoded.legacy && decoded.seed == seed && decoded.edits.size() == 2, "native checkpoint roundtrip failed");
+    require(decoded.seed == seed && decoded.edits.size() == 2, "native checkpoint roundtrip failed");
     for (size_t i = 0; i < edits.size(); ++i)
         require(decoded.edits[i].center == edits[i].center && decoded.edits[i].radius == edits[i].radius &&
                     decoded.edits[i].operation == edits[i].operation && decoded.edits[i].material == edits[i].material,
@@ -97,30 +97,22 @@ auto run_terrain_checkpoint_self_check() -> void {
                 require(server.state().terrain_world().sample_signed_distance(point) == expected.sample_signed_distance(point), "migration changed the edited field");
             }
     };
-    for (uint32_t protocol : {1u, 2u}) {
-        const auto directory = root / std::to_string(protocol);
-        std::filesystem::create_directory(directory);
-        const auto path = directory / "terrain.bin";
-        const auto old  = legacy(protocol, 32, seed, edits);
-        write_bytes(path, old);
-        require(read_terrain_checkpoint(path).legacy, "legacy checkpoint not recognized");
-        const auto archive = directory / "terrain.bin.legacy";
-        write_bytes(archive, bytes{'k', 'e', 'e', 'p'});
-        auto server = net::server_session::load_terrain(directory, 999);
-        compare(*server);
-        require(read_bytes(path) == old && read_bytes(directory / "terrain.bin.legacy.1") == old, "legacy load changed/lost original bytes");
-        require(read_bytes(archive) == bytes({'k', 'e', 'e', 'p'}), "migration overwrote an existing archive");
-        server->save_terrain(directory);
-        require(read_bytes(path) == original && read_bytes(directory / "terrain.bin.bak") == old, "migration did not write stable format or retain rotating backup");
-        server->save_terrain(directory);
-        require(read_bytes(directory / "terrain.bin.legacy.1") == old, "autosave rotation lost original legacy data");
-        compare(*net::server_session::load_terrain(directory, 999));
-        std::filesystem::remove(path);
-        compare(*net::server_session::load_terrain(directory, 999)); // Missing-main backup recovery.
-    }
+    const auto path = root / "terrain.bin";
+    write_bytes(path, original);
+    auto server = net::server_session::load_world(root, 999);
+    compare(*server);
+    server->save_world(root);
+    require(read_bytes(path) == original, "checkpoint bytes changed on reload");
+    std::filesystem::remove(path);
+    compare(*net::server_session::load_world(root, 999)); // Missing-main backup recovery.
+    auto foreign  = original;
+    foreign[32]  ^= 1;
+    write_bytes(path, foreign);
+    rejects([&] { net::server_session::load_world(root, 999); }, "different game version");
+    require(read_bytes(path) == foreign && read_bytes(root / "terrain.bin.bak") == original, "incompatible load changed the save slot");
     const auto bad     = root / "bad.bin";
     auto       damaged = original;
-    damaged[8]         = 2;
+    damaged[8]         = 1;
     write_bytes(bad, damaged);
     rejects([&] { read_terrain_checkpoint(bad); }, "format version");
     damaged     = original;
@@ -132,33 +124,29 @@ auto run_terrain_checkpoint_self_check() -> void {
     write_bytes(bad, damaged);
     rejects([&] { read_terrain_checkpoint(bad); }, "chunk size");
     damaged      = original;
-    damaged[32] ^= 1;
+    damaged.back() ^= 1;
     write_bytes(bad, damaged);
     rejects([&] { read_terrain_checkpoint(bad); }, "checksum");
     damaged = original;
-    damaged.pop_back();
+    damaged.resize(40);
     write_bytes(bad, damaged);
-    rejects([&] { read_terrain_checkpoint(bad); }, "size");
+    rejects([&] { read_terrain_checkpoint(bad); }, "truncated");
     damaged = original;
     damaged.push_back(0);
     write_bytes(bad, damaged);
-    rejects([&] { read_terrain_checkpoint(bad); }, "size");
+    rejects([&] { read_terrain_checkpoint(bad); }, "checksum");
     damaged = original;
     for (size_t i = 28; i < 32; ++i)
         damaged[i] = 255;
     write_bytes(bad, damaged);
     rejects([&] { read_terrain_checkpoint(bad); }, "count");
-    write_bytes(bad, legacy(1, 16, seed, edits));
-    rejects([&] { read_terrain_checkpoint(bad); }, "chunk size");
-    write_bytes(bad, legacy(3, 32, seed, edits));
-    rejects([&] { read_terrain_checkpoint(bad); }, "legacy terrain checkpoint protocol");
-    damaged = legacy(1, 32, seed, edits);
-    damaged.pop_back();
-    write_bytes(bad, damaged);
-    rejects([&] { read_terrain_checkpoint(bad); }, "truncated");
+    for (uint32_t protocol : {1u, 2u}) {
+        write_bytes(bad, legacy(protocol, 32, seed, edits));
+        rejects([&] { read_terrain_checkpoint(bad); }, "unversioned or unsupported");
+    }
     auto invalid      = edits;
     invalid[0].radius = NAN;
     rejects([&] { write_terrain_checkpoint(bad, seed, invalid); }, "invalid terrain checkpoint edit");
     require(check_peer_build({"a-different-build", 32}) == peer_compatibility::build_mismatch, "saved-world migration weakened live peer matching");
-    fmt::print("PASS: independent terrain format/world versions, legacy v1/v2 builds, exact CSG migration, preserved archives, backup recovery and corrupt/incompatible save rejection\n");
+    fmt::print("PASS: exact-version terrain checkpoints, portable CSG records, backup recovery and incompatible save rejection\n");
 }

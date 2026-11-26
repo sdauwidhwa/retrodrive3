@@ -10,10 +10,11 @@ import time
 import uuid
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--artifacts-directory", type=Path, default=Path(__file__).resolve().parents[1] / "build/artifacts")
+parser.add_argument("--artifacts-directory", type=Path, default=Path(__file__).resolve().parents[1] / "build/reflection-game/artifacts/RelWithDebInfo")
 build = parser.parse_args().artifacts_directory.resolve()
 suffix = ".exe" if (build / "server.exe").exists() else ""
 identity = subprocess.check_output([str(build / ("server" + suffix)), "--build-id"], cwd=build, text=True).strip()
+profile = uuid.uuid4().bytes
 cells = 32  # Fixed world-format layout, also checked by the build handshake.
 output = build / "test-output/network_process"
 output.mkdir(parents=True, exist_ok=True)
@@ -52,7 +53,7 @@ def receive_terrain(connection):
 def handshake(port):
     connection = socket.create_connection(("127.0.0.1", port), timeout=5)
     try:
-        send(connection, b"\0" + struct.pack("<IH", 4, len(identity)) + identity.encode() + struct.pack("<I", cells))
+        send(connection, b"\0" + struct.pack("<IH", 5, len(identity)) + identity.encode() + struct.pack("<I", cells) + profile)
         revisions, player = [], None
         while True:
             payload = receive(connection)
@@ -131,14 +132,14 @@ for binary in ("server", "client"):
         snapshot = receive_terrain(connection)
         assert snapshot[0] == 6 and snapshot[50] == 2
         assert len(snapshot) == 51 + 2 * (cells + 1)**3 + cells**3
-        # Independent terrain header + two CSG records + checksum.
-        expected_checkpoint_bytes = 32 + 2 * 34 + 8
+        # Header, two CSG records, empty vessel checkpoint, and checksum.
+        expected_checkpoint_bytes = 32 + len(identity) + 2 * 34 + 60 + 8
         deadline = time.monotonic() + 5
         while True:
             try:
                 if (slot / "terrain.bin").stat().st_size >= expected_checkpoint_bytes:
                     break
-            except FileNotFoundError:  # Brief interval while the previous file rotates to .bak.
+            except FileNotFoundError:  # The first autosave may still be pending.
                 pass
             assert time.monotonic() < deadline, "autosave did not persist the edits"
             time.sleep(.05)
@@ -167,11 +168,21 @@ for binary in ("server", "client"):
                 # Vessel header 19; id+owner+position+rotation = 72 bytes; velocity.z at +88.
                 if struct.unpack_from("<d", payload, 107)[0] < 0:
                     break
-        send(connection, struct.pack("<BQBQ", 7, 6, 3, vessel_id))
+        # Read the independently specified little-endian save layout, then kill the host.
+        # A successful check requires an autosave after construction and after thrust.
+        deadline = time.monotonic() + 8
         while True:
-            payload = receive(connection)
-            if payload[0] == 10 and struct.unpack_from("<H", payload, 17)[0] == 0:
-                break
+            saved = (slot / "terrain.bin").read_bytes()
+            world_offset = 32 + len(identity) + 2 * 34
+            vessel_offset = world_offset + struct.calcsize("<QQQd3dI")
+            if len(saved) >= vessel_offset + 96 and struct.unpack_from("<I", saved, vessel_offset - 4)[0] == 1:
+                saved_id, saved_owner, key = struct.unpack_from("<QQ16s", saved, vessel_offset)
+                if struct.unpack_from("<3f", saved, vessel_offset + 32 + 24 + 16)[2] < 0:
+                    assert (saved_id, saved_owner, key) == (vessel_id, player, profile)
+                    break
+            assert time.monotonic() < deadline, "host did not autosave the flying vessel"
+            time.sleep(.05)
+        original_player = player
     finally:
         connection.close()
         process.terminate()
@@ -181,7 +192,13 @@ for binary in ("server", "client"):
     process, connection, player, revisions, out, err = start("restored")
     restored_pid = process.pid
     try:
-        assert revisions == [1, 2]
+        assert revisions == [1, 2] and player == original_player
+        send(connection, struct.pack("<BQBQ", 7, 1, 3, vessel_id))
+        while True:
+            payload = receive(connection)
+            if payload[0] == 9:
+                assert payload[33] == 1, "returning player could not control the restored vessel"
+                break
         send(connection, struct.pack("<BBqqq", 5, 0, 0, 0, 0))
         assert receive_terrain(connection) == snapshot, "restart changed authoritative chunk data"
         results.append({"host": binary, "chunk_cells": cells, "snapshot_bytes": len(snapshot)})

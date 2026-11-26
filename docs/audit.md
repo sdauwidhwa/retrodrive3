@@ -118,12 +118,10 @@ though they contained only the seed and CSG edits. A profiler, shader, CMake, or
 could reject an otherwise compatible save. The audit proposed separating an explicitly versioned
 persistent world format from live peer-build compatibility and left code unchanged.
 
-**Resolved in a subsequent checkpoint fix:** [`terrain_checkpoint.cpp`](../src/gameplay/terrain_checkpoint.cpp)
-now owns an independent format/world-version codec. Legacy protocol-1/2, 32-cell checkpoints can
-load across build IDs and preserve an untouched `.legacy` archive before the next save upgrades the
-file. World-generation versions and chunk layout remain compatibility checks. Live peers still
-require matching executable project build IDs and network protocol versions. `main.md` records the
-new behavior; the unchanged-source/hash results below refer to the original documentation audit.
+**Superseded by the exact-version save policy.** The current loader requires the producing
+platform-independent game build ID and rejects older checkpoints without migrating them.
+Windows and Linux share the same save representation. See the current save contract in
+[the multiplayer documentation](main.md#multiplayer).
 
 The ID also omits actual compiler/dependency/SDK inputs. Matching IDs are the connection policy;
 they are not evidence that two toolchains produce identical local base terrain. This audit did

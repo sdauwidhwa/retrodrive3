@@ -38,7 +38,7 @@ auto valid_command(const game_command& command) -> bool {
 }
 }
 
-auto game_state::register_player(peer_build peer) -> player_id {
+auto game_state::register_player(peer_build peer, owner_key key) -> player_id {
     if (m_replica)
         throw std::logic_error("replica cannot designate player identities");
     const auto compatibility = check_peer_build(peer);
@@ -49,16 +49,29 @@ auto game_state::register_player(peer_build peer) -> player_id {
     std::scoped_lock lock(m_command_mutex);
     if (m_closed)
         throw std::logic_error("game session is closed");
+    if (key != owner_key{}) {
+        for (const auto& [id, stored] : m_owner_keys) {
+            if (stored != key)
+                continue;
+            if (!m_players.emplace(id, 0).second)
+                throw std::invalid_argument("player profile already connected");
+            return id;
+        }
+    }
     if (!m_next_player)
         throw std::overflow_error("server player identities exhausted");
     const auto id = m_next_player;
     m_players.emplace(id, 0);
+    if (key != owner_key{})
+        m_owner_keys.emplace(id, key);
     ++m_next_player;
     return id;
 }
 auto game_state::disconnect_player(player_id player) -> void {
     std::scoped_lock lock(m_command_mutex);
     m_players.erase(player);
+    if (std::ranges::find(m_vessel_snapshot.vessels, player, &vessel_state::owner) == m_vessel_snapshot.vessels.end())
+        m_owner_keys.erase(player);
     std::erase_if(m_pending_commands, [=](const auto& value) { return value.player == player; });
     std::erase_if(m_results, [=](const auto& value) { return value.player == player; });
 }

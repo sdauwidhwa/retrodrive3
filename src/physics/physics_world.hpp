@@ -4,6 +4,8 @@
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 
+
+
 // The Jolt headers don't include Jolt.h themselves; it must come before any other Jolt header.
 
 
@@ -365,6 +367,10 @@ public:
         // Keep the velocity at the construction origin continuous across a COM shift.
         const auto shift = m_body_interface->GetCenterOfMassPosition(id) - old_center;
         m_body_interface->AddLinearVelocity(id, m_body_interface->GetAngularVelocity(id).Cross(shift));
+    }
+
+    auto set_angular_velocity(handle_rigid_body handle, glm::vec3 velocity) -> void {
+        m_body_interface->SetAngularVelocity(m_bodies.get(handle)->id, {velocity.x, velocity.y, velocity.z});
     }
 
     auto velocities(handle_rigid_body handle) const -> std::pair<glm::vec3, glm::vec3> {

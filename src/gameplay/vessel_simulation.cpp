@@ -3,6 +3,7 @@
 
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
+#include <set>
 
 namespace {
 auto part_shapes(part_kind kind) -> const std::vector<JPH::RefConst<JPH::Shape>>& {
@@ -165,17 +166,11 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
 auto game_state::step_vessels(float dt) -> void {
     perf_zone_cpu zone("vessel:physics");
     m_simulation_time += dt;
-    for (auto it = m_vessels.begin(); it != m_vessels.end();) {
-        auto& vessel = it->second;
-        bool  connected;
+    for (auto& [id, vessel] : m_vessels) {
         {
             std::scoped_lock lock(m_command_mutex);
-            connected = m_players.contains(vessel.owner);
-        }
-        if (!connected) {
-            m_physics->destroy(vessel.body);
-            it = m_vessels.erase(it);
-            continue;
+            if (!m_players.contains(vessel.owner))
+                vessel.throttle = 0;
         }
         if (m_simulation_time <= vessel.control_until && vessel.throttle > 0) {
             for (const auto& part : vessel.group->parts) {
@@ -184,10 +179,13 @@ auto game_state::step_vessels(float dt) -> void {
                     m_physics->apply_local_force(vessel.body, part.rotation * def.thrust * vessel.throttle, part.position + part.rotation * def.application_point);
             }
         }
-        ++it;
     }
     if (m_physics)
         m_physics->step(dt);
+    publish_vessels();
+}
+
+auto game_state::publish_vessels() -> void {
     vessel_snapshot snapshot{.tick = tick_number(), .time = m_simulation_time};
     for (const auto& [id, vessel] : m_vessels) {
         const auto pose              = m_physics->get_world_transform(vessel.body);
@@ -197,6 +195,66 @@ auto game_state::step_vessels(float dt) -> void {
     std::ranges::sort(snapshot.vessels, {}, &vessel_state::id);
     std::scoped_lock lock(m_command_mutex);
     m_vessel_snapshot = std::move(snapshot);
+}
+
+auto game_state::save_vessels() const -> vessel_checkpoint {
+    std::scoped_lock  lock(m_command_mutex);
+    vessel_checkpoint out{m_tick, m_next_vessel, m_next_player, m_simulation_time, m_physics ? m_physics->world_origin() : glm::dvec3{}};
+    for (const auto& v : m_vessel_snapshot.vessels) {
+        auto key = m_owner_keys.find(v.owner);
+        const auto credential = key == m_owner_keys.end() ? owner_key{} : key->second;
+        out.vessels.push_back({v.id, v.owner, credential, v.position, v.rotation, v.linear_velocity, v.angular_velocity, *v.group});
+    }
+    return out;
+}
+
+auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const terrain_system::terrain_edit> edits) -> void {
+    if (m_replica || m_tick || m_terrain_world.edit_revision() || !m_vessels.empty() || !m_players.empty())
+        throw std::logic_error("restore requires an inactive authority");
+    if (!saved.next_player || !saved.next_vessel || saved.tick == UINT64_MAX ||
+        !std::isfinite(saved.time) || saved.time < 0 || !std::isfinite(glm::length(saved.physics_origin)))
+        throw std::runtime_error("invalid saved simulation clocks or IDs");
+    vessel_snapshot     poses{.tick = saved.tick, .time = saved.time};
+    std::set<owner_key> keys;
+    std::set<player_id> owners;
+    for (const auto& v : saved.vessels) {
+        if (v.id >= saved.next_vessel || v.owner >= saved.next_player || (v.credential != owner_key{} && !keys.insert(v.credential).second) || !owners.insert(v.owner).second || !valid_structure(v.group))
+            throw std::runtime_error("invalid saved vessel identity or welds");
+        structure_rigid_group assembled;
+        for (size_t i = 1; i < v.group.parts.size(); ++i) {
+            const auto& part = v.group.parts[i];
+            if (!can_weld(assembled, part))
+                throw std::runtime_error("saved part has an invalid weld");
+            assembled.parts.push_back(part);
+        }
+        poses.vessels.push_back({v.id, v.owner, v.position, v.rotation, v.linear_velocity, v.angular_velocity, v.group.revision});
+    }
+    if (!valid_vessel_snapshot(poses))
+        throw std::runtime_error("invalid saved vessel motion");
+    if (!saved.vessels.empty()) {
+        auto& physics = request_physics();
+        if (!physics.rebase_world_origin(saved.physics_origin))
+            throw std::runtime_error("invalid saved physics origin");
+        for (const auto& v : saved.vessels) {
+            auto group = std::make_shared<structure_rigid_group>(v.group);
+            auto shape = group_shape(*group);
+            auto body  = physics.create_rigid_body_world(shape, shape->GetMassProperties().mMass, v.position, v.rotation, v.linear_velocity);
+            if (!body)
+                throw std::runtime_error("could not restore vessel body");
+            physics.set_angular_velocity(body, v.angular_velocity);
+            if (v.credential != owner_key{}) m_owner_keys.emplace(v.owner, v.credential);
+            m_vessels.emplace(v.id, simulated_vessel{.owner = v.owner, .body = body, .group = std::move(group)});
+        }
+    }
+    for (const auto& edit : edits) {
+        const auto id = m_terrain_world.terraform_sphere(edit.center, edit.radius, edit.operation, edit.material);
+        m_regions.push_back({id, saved.tick, edit.center - glm::dvec3{edit.radius}, edit.center + glm::dvec3{edit.radius}});
+    }
+    m_tick            = saved.tick;
+    m_simulation_time = saved.time;
+    m_next_vessel     = saved.next_vessel;
+    m_next_player     = saved.next_player;
+    publish_vessels();
 }
 
 auto game_state::vessels() const -> vessel_snapshot {

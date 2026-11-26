@@ -6,22 +6,18 @@
             "type": "lldb-dap",
             "debugAdapterExecutable": "${workspaceFolder}/build/toolchain/bin/lldb-dap",
             "request": "launch",
-            "program": "${workspaceFolder}/build/artifacts/client",
+            "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/client",
             "args": [
-                "--path-assets",
-                "${workspaceFolder}/assets",
-                "--path-shaders",
-                "${workspaceFolder}/build/artifacts/shaders",
                 "--path-logs",
                 "${workspaceFolder}/logs/vscode-client",
                 "--path-saved-game",
                 "${workspaceFolder}/saved_game"
             ],
-            "cwd": "${workspaceFolder}/build/artifacts",
+            "cwd": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo",
             "preLaunchTask": "build",
             "windows": {
                 "debugAdapterExecutable": "${workspaceFolder}/build/toolchain/bin/lldb-dap.exe",
-                "program": "${workspaceFolder}/build/artifacts/client.exe"
+                "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/client.exe"
             }
         },
         {
@@ -29,10 +25,10 @@
             "type": "lldb-dap",
             "debugAdapterExecutable": "${workspaceFolder}/build/toolchain/bin/lldb-dap",
             "request": "launch",
-            "program": "${workspaceFolder}/build/artifacts/server",
+            "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/server",
             "windows": {
                 "debugAdapterExecutable": "${workspaceFolder}/build/toolchain/bin/lldb-dap.exe",
-                "program": "${workspaceFolder}/build/artifacts/server.exe"
+                "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/server.exe"
             },
             "args": [
                 "--headless-server",
@@ -43,55 +39,51 @@
                 "--path-saved-game",
                 "${workspaceFolder}/saved_game"
             ],
-            "cwd": "${workspaceFolder}/build/artifacts"
+            "cwd": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo"
         },
         {
             "name": "multiplayer-client-1",
             "type": "lldb-dap",
             "debugAdapterExecutable": "${workspaceFolder}/build/toolchain/bin/lldb-dap",
             "request": "launch",
-            "program": "${workspaceFolder}/build/artifacts/client",
+            "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/client",
             "windows": {
                 "debugAdapterExecutable": "${workspaceFolder}/build/toolchain/bin/lldb-dap.exe",
-                "program": "${workspaceFolder}/build/artifacts/client.exe"
+                "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/client.exe"
             },
             "args": [
                 "--multiplayer-join",
                 "127.0.0.1:7777",
-                "--path-assets",
-                "${workspaceFolder}/assets",
-                "--path-shaders",
-                "${workspaceFolder}/build/artifacts/shaders",
+                "--path-config",
+                "${workspaceFolder}/build/vscode-profile-1",
                 "--path-logs",
                 "${workspaceFolder}/logs/vscode-client-1",
                 "--path-saved-game",
                 "${workspaceFolder}/saved_game"
             ],
-            "cwd": "${workspaceFolder}/build/artifacts"
+            "cwd": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo"
         },
         {
             "name": "multiplayer-client-2",
             "type": "lldb-dap",
             "debugAdapterExecutable": "${workspaceFolder}/build/toolchain/bin/lldb-dap",
             "request": "launch",
-            "program": "${workspaceFolder}/build/artifacts/client",
+            "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/client",
             "windows": {
                 "debugAdapterExecutable": "${workspaceFolder}/build/toolchain/bin/lldb-dap.exe",
-                "program": "${workspaceFolder}/build/artifacts/client.exe"
+                "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/client.exe"
             },
             "args": [
                 "--multiplayer-join",
                 "127.0.0.1:7777",
-                "--path-assets",
-                "${workspaceFolder}/assets",
-                "--path-shaders",
-                "${workspaceFolder}/build/artifacts/shaders",
+                "--path-config",
+                "${workspaceFolder}/build/vscode-profile-2",
                 "--path-logs",
                 "${workspaceFolder}/logs/vscode-client-2",
                 "--path-saved-game",
                 "${workspaceFolder}/saved_game"
             ],
-            "cwd": "${workspaceFolder}/build/artifacts"
+            "cwd": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo"
         }
     ],
     "compounds": [

@@ -36,3 +36,12 @@ auto executable_directory() -> std::filesystem::path {
     return std::filesystem::current_path();
 #endif
 }
+
+auto replace_file(const std::filesystem::path& staged, const std::filesystem::path& target) -> void {
+#ifdef _WIN32
+    if (!MoveFileExW(staged.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        throw std::filesystem::filesystem_error("publish file", staged, target, std::error_code(GetLastError(), std::system_category()));
+#else
+    std::filesystem::rename(staged, target);
+#endif
+}

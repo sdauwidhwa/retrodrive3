@@ -1,5 +1,6 @@
 #pragma once
 
+#include "utils/platform_specific.hpp"
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -9,10 +10,7 @@
 #include <string_view>
 #include <vector>
 
-// path_config::saved_game is a folder that can hold *multiple* saved games (each its own
-// subdirectory) — not a single save itself. There's no save-management UI yet to list/pick among
-// them, so callers that need one resolve a specific slot within it themselves (see app.cpp's
-// resolve_save_slot_path) rather than treating this path as a save directory directly.
+// saved_game contains menu-created slots. Explicit CLI slot paths are independent of this root.
 class path_config {
 public:
     using path_t = std::filesystem::path;
@@ -26,35 +24,13 @@ public:
     void fill_default() {
         auto pwd = std::filesystem::current_path();
 
-        auto first_existing = [](std::span<const path_t> candidates, path_t fallback) {
-            for (const auto& candidate : candidates) {
-                if (std::filesystem::exists(candidate)) {
-                    return candidate;
-                }
-            }
-            return fallback;
-        };
+        if (assets.empty())
+            assets.push_back(executable_directory() / "assets");
+        if (shaders.empty())
+            shaders.push_back(executable_directory() / "shaders");
 
-        if (assets.empty()) {
-            const std::array candidates{
-                pwd / "assets",
-                pwd.parent_path() / "assets",
-                pwd.parent_path().parent_path() / "assets",
-            };
-            assets.push_back(first_existing(candidates, pwd / "assets"));
-        }
-
-        if (shaders.empty()) {
-            const std::array candidates{
-                pwd / "src" / "target-client" / "graphics" / "shaders",
-                pwd / "shaders",
-                pwd.parent_path() / "src" / "target-client" / "graphics" / "shaders",
-                pwd.parent_path() / "shaders",
-                pwd.parent_path().parent_path() / "src" / "target-client" / "graphics" / "shaders",
-                pwd.parent_path().parent_path() / "shaders",
-            };
-            shaders.push_back(first_existing(candidates, pwd / "shaders"));
-        }
+        if (config.empty())
+            config.push_back(pwd / "config");
 
         if (logs.empty()) {
             // Unlike assets/shaders (search for an existing directory), this is a *write*

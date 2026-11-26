@@ -21,8 +21,9 @@ public:
     auto        pump(thread_pool& workers) -> void;
     auto        tick(float dt) -> void;
     auto        state() const -> const game_state&;
-    auto        save_terrain(const std::filesystem::path& directory) const -> void;
-    static auto load_terrain(const std::filesystem::path& directory, uint64_t default_seed) -> std::unique_ptr<server_session>;
+    auto        save_world(const std::filesystem::path& directory) const -> void;
+    static auto create_world(const std::filesystem::path& directory, uint64_t seed) -> std::unique_ptr<server_session>;
+    static auto load_world(const std::filesystem::path& directory, std::optional<uint64_t> new_world_seed = {}) -> std::unique_ptr<server_session>;
 
 private:
     friend class client_session;
@@ -32,9 +33,11 @@ private:
 class client_session {
 public:
     static auto local(uint64_t seed, player_game_control_mode_allowed allowed_control_modes = {}) -> std::unique_ptr<client_session>;
-    static auto connect(std::string_view endpoint) -> std::unique_ptr<client_session>;
+    static auto local(std::unique_ptr<server_session> authority) -> std::unique_ptr<client_session>;
+    static auto connect(std::string_view endpoint, owner_key credential = {}) -> std::unique_ptr<client_session>;
     ~client_session();
     auto pump(thread_pool& workers) -> void;
+    auto save_local(const std::filesystem::path& directory) const -> void;
     auto tick_local(float dt) -> void;
     auto ready() const noexcept -> bool;
     auto player() const -> player_id;

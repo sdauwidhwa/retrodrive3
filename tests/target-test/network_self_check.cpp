@@ -257,8 +257,8 @@ auto run_network_self_check() -> void {
     mismatch.reset();
     server.pump(workers);
     const auto directory = test_output_path("network_self_check_save");
-    server.save_terrain(directory);
-    auto restored = net::server_session::load_terrain(directory, 999);
+    server.save_world(directory);
+    auto restored = net::server_session::load_world(directory, 999);
     require(restored->state().terrain_world().seed() == 7 && restored->state().terrain_world().edit_revision() == 2, "server terrain checkpoint lost seed/edits");
     require(restored->state().terrain_world().edits_snapshot()[0].operation == terraform_operation::remove_solid, "checkpoint changed edit operation");
     std::filesystem::remove(directory / "terrain.bin");

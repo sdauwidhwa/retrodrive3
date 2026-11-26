@@ -180,6 +180,9 @@ auto encode(const message& value) -> packet {
             out.integer(v.protocol, 4);
             out.text(v.build);
             out.integer(v.cells, 4);
+            if (v.protocol >= 5)
+                for (auto byte : v.credential)
+                    out.integer(byte, 1);
         } else if constexpr (std::is_same_v<T, welcome>) {
             out.integer(v.player, 8);
             out.integer(v.seed, 8);
@@ -280,6 +283,9 @@ auto decode(std::span<const uint8_t> bytes) -> message {
         v.protocol = static_cast<uint32_t>(in.integer(4));
         v.build    = in.text();
         v.cells    = static_cast<uint32_t>(in.integer(4));
+        if (v.protocol >= 5)
+            for (auto& byte : v.credential)
+                byte = static_cast<uint8_t>(in.integer(1));
         result     = std::move(v);
         break;
     }

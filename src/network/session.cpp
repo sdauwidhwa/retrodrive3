@@ -1,8 +1,10 @@
 #include "network/session.hpp"
-#include "gameplay/terrain_checkpoint.hpp"
 #include "core/thread_pool.hpp"
+#include "gameplay/terrain_checkpoint.hpp"
 #include "log/log.hpp"
 #include "perf/zone_marker.hpp"
+#include "utils/defer.hpp"
+#include "utils/platform_specific.hpp"
 #include <deque>
 #include <fstream>
 
@@ -57,6 +59,7 @@ struct server_session::impl {
     struct peer {
         std::unique_ptr<channel>              connection;
         player_id                             player{};
+        uint64_t                                connection_id{};
         bool                                  rejected{};
         size_t                                region_cursor{};
         std::optional<uint64_t>                 vessel_tick;
@@ -78,8 +81,9 @@ struct server_session::impl {
         std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds{10};
     };
     std::vector<std::unique_ptr<peer>> peers;
+    uint64_t                           next_connection_id{1};
     struct completion {
-        player_id                           player;
+        uint64_t                            connection_id;
         terrain_system::authoritative_chunk snapshot;
     };
     std::mutex              completed_mutex;
@@ -99,58 +103,48 @@ auto server_session::listen(uint16_t port) -> void { m_impl->listener = std::mak
 auto server_session::port() const -> uint16_t { return m_impl->listener ? m_impl->listener->port() : 0; }
 auto server_session::state() const -> const game_state& { return m_impl->game; }
 auto server_session::tick(float dt) -> void { gameplay_tick(m_impl->game, dt); }
-auto server_session::save_terrain(const std::filesystem::path& directory) const -> void {
+auto server_session::save_world(const std::filesystem::path& directory) const -> void {
     std::filesystem::create_directories(directory);
-    const auto path = directory / "terrain.bin", temporary = directory / "terrain.bin.tmp", backup = directory / "terrain.bin.bak";
-    terrain_system::write_terrain_checkpoint(temporary, state().terrain_world().seed(), state().terrain_world().edits_snapshot());
+    const auto                   path = directory / "terrain.bin";
+    static std::atomic<uint64_t> sequence{};
+    const auto                   suffix   = fmt::format(".{}.{}.tmp", process_run_id(), sequence++);
+    const auto                   staged   = directory / ("terrain.bin" + suffix);
+    const auto                   previous = directory / ("terrain.bin.bak" + suffix);
+    defer                        cleanup([&] {
+        std::error_code ignored;
+        std::filesystem::remove(staged, ignored);
+        std::filesystem::remove(previous, ignored);
+    });
+    terrain_system::write_terrain_checkpoint(staged, state().terrain_world().seed(), state().terrain_world().edits_snapshot(), state().save_vessels());
     if (std::filesystem::exists(path)) {
-        std::filesystem::remove(backup);
-        std::filesystem::rename(path, backup);
+        std::filesystem::copy_file(path, previous);
+        replace_file(previous, directory / "terrain.bin.bak");
     }
-    try {
-        std::filesystem::rename(temporary, path);
-    } catch (...) {
-        if (!std::filesystem::exists(path) && std::filesystem::exists(backup))
-            std::filesystem::rename(backup, path);
-        throw;
-    }
+    replace_file(staged, path);
 }
-auto server_session::load_terrain(const std::filesystem::path& directory, uint64_t default_seed) -> std::unique_ptr<server_session> {
+auto server_session::create_world(const std::filesystem::path& directory, uint64_t seed) -> std::unique_ptr<server_session> {
+    if (!directory.parent_path().empty())
+        std::filesystem::create_directories(directory.parent_path());
+    if (!std::filesystem::create_directory(directory))
+        throw std::runtime_error("save slot already exists: " + directory.string());
+    auto game = std::make_unique<server_session>(seed);
+    game->save_world(directory);
+    return game;
+}
+auto server_session::load_world(const std::filesystem::path& directory, std::optional<uint64_t> new_world_seed) -> std::unique_ptr<server_session> {
     auto path = directory / "terrain.bin";
     if (!std::filesystem::exists(path)) {
         if (std::filesystem::exists(directory / "terrain.bin.bak"))
             path = directory / "terrain.bin.bak";
+        else if (new_world_seed)
+            return std::make_unique<server_session>(*new_world_seed);
         else
-            return std::make_unique<server_session>(default_seed);
+            throw std::runtime_error("no saved game in " + directory.string());
     }
     const auto checkpoint = terrain_system::read_terrain_checkpoint(path);
     auto       result     = std::make_unique<server_session>(checkpoint.seed);
     auto&      game       = result->m_impl->game;
-    const auto player     = game.register_player();
-    uint64_t   sequence{};
-    for (const auto& edit : checkpoint.edits) {
-        const auto receipt = game.submit_command(player, {
-                                                             ++sequence,
-                                                             terraform_command{edit.center, edit.radius, edit.operation, edit.material}
-        });
-        if (receipt.status != command_status::queued)
-            throw std::runtime_error("invalid terrain checkpoint edit");
-        gameplay_tick(game, 1.0f / 60.0f);
-        static_cast<void>(game.take_command_results(player));
-    }
-    game.disconnect_player(player);
-    if (checkpoint.legacy) {
-        // Keep the original bytes independently of the rotating autosave backup. Never replace
-        // an existing archive, including one from a previous interrupted migration.
-        auto archive  = path;
-        archive      += ".legacy";
-        for (uint64_t suffix = 1; std::filesystem::exists(archive); ++suffix) {
-            archive  = path;
-            archive += ".legacy." + std::to_string(suffix);
-        }
-        std::filesystem::copy_file(path, archive);
-        log_info("loaded legacy terrain checkpoint: {} edits; original preserved at {}; next save uses format {} / world {}", checkpoint.edits.size(), archive.string(), terrain_system::k_checkpoint_format_version, terrain_system::k_world_generation_version);
-    }
+    game.restore_world(checkpoint.simulation, checkpoint.edits);
     return result;
 }
 auto server_session::pump(thread_pool& workers) -> void {
@@ -188,7 +182,12 @@ auto server_session::pump(thread_pool& workers) -> void {
                         peer.rejected = true;
                         continue;
                     }
-                    peer.player = self.game.register_player({greeting->build, greeting->cells});
+                    if (peer.connection->tcp && greeting->credential == local_owner_key)
+                        throw std::invalid_argument("local player profile unavailable remotely");
+                    if (!self.next_connection_id)
+                        throw std::overflow_error("connection identities exhausted");
+                    peer.connection_id = self.next_connection_id++;
+                    peer.player        = self.game.register_player({greeting->build, greeting->cells}, greeting->credential);
                     peer.connection->queue(welcome{peer.player, self.game.terrain_world().seed(), self.game.allowed_control_modes});
                     const auto vessels = self.game.vessels();
                     peer.send_vessels(vessels);
@@ -228,7 +227,7 @@ auto server_session::pump(thread_pool& workers) -> void {
                 peer.send_vessels(vessels);
             }
             for (const auto& done : completed)
-                if (done.player == peer.player) {
+                if (done.connection_id == peer.connection_id) {
                     peer.running.erase(done.snapshot.id);
                     if (done.snapshot.revision == self.game.terrain_world().edit_revision())
                         peer.connection->queue(done.snapshot);
@@ -240,12 +239,12 @@ auto server_session::pump(thread_pool& workers) -> void {
                 peer.pending.erase(id);
                 peer.running.insert(id);
                 const auto revision = self.game.terrain_world().edit_revision();
-                const auto player   = peer.player;
-                if (!self.jobs.submit(workers, [&self, id, revision, player] {
+                const auto connection_id = peer.connection_id;
+                if (!self.jobs.submit(workers, [&self, id, revision, connection_id] {
                     perf_zone_cpu zone("server:terrain_snapshot");
                     auto chunk=self.game.calculate_chunk(id);
                     std::scoped_lock lock(self.completed_mutex);
-                    self.completed.push_back({player,{id,revision,std::move(chunk)}}); }, std::min<int32_t>(14, workers.max_priority()), "terrain:authoritative_snapshot"))
+                    self.completed.push_back({connection_id,{id,revision,std::move(chunk)}}); }, std::min<int32_t>(14, workers.max_priority()), "terrain:authoritative_snapshot"))
                     throw std::runtime_error("server jobs closed");
             }
         } catch (const std::exception& error) {
@@ -282,8 +281,11 @@ client_session::client_session(std::unique_ptr<impl> value)
     : m_impl(std::move(value)) {}
 client_session::~client_session() = default;
 auto client_session::local(uint64_t seed, player_game_control_mode_allowed allowed_control_modes) -> std::unique_ptr<client_session> {
+    return local(std::make_unique<server_session>(seed, allowed_control_modes));
+}
+auto client_session::local(std::unique_ptr<server_session> authority) -> std::unique_ptr<client_session> {
     auto value               = std::make_unique<impl>();
-    value->local_server      = std::make_unique<server_session>(seed, allowed_control_modes);
+    value->local_server      = std::move(authority);
     auto pipe                = std::make_shared<local_pipe>();
     value->connection        = std::make_unique<channel>();
     value->connection->local = pipe;
@@ -294,16 +296,16 @@ auto client_session::local(uint64_t seed, player_game_control_mode_allowed allow
     peer->connection->side   = 1;
     value->local_server->m_impl->peers.push_back(std::move(peer));
     const auto build = local_peer_build();
-    value->connection->queue(hello{std::string{build.id}, build.chunk_cells});
+    value->connection->queue(hello{.build = std::string{build.id}, .cells = build.chunk_cells, .credential = local_owner_key});
     return std::unique_ptr<client_session>(new client_session(std::move(value)));
 }
-auto client_session::connect(std::string_view endpoint) -> std::unique_ptr<client_session> {
+auto client_session::connect(std::string_view endpoint, owner_key credential) -> std::unique_ptr<client_session> {
     log_info("connecting to {} (initial connection retries for up to 30 seconds)", endpoint);
     auto value             = std::make_unique<impl>();
     value->connection      = std::make_unique<channel>();
     value->connection->tcp = tcp_channel::connect(endpoint);
     const auto build       = local_peer_build();
-    value->connection->queue(hello{std::string{build.id}, build.chunk_cells});
+    value->connection->queue(hello{.build = std::string{build.id}, .cells = build.chunk_cells, .credential = credential});
     return std::unique_ptr<client_session>(new client_session(std::move(value)));
 }
 auto client_session::ready() const noexcept -> bool { return m_impl->ready; }
@@ -312,6 +314,11 @@ auto client_session::state() -> game_state& {
     if (!ready())
         throw std::logic_error("client handshake incomplete");
     return *m_impl->replica;
+}
+auto client_session::save_local(const std::filesystem::path& directory) const -> void {
+    if (!m_impl->local_server)
+        throw std::logic_error("only the authority may save a game");
+    m_impl->local_server->save_world(directory);
 }
 auto client_session::tick_local(float dt) -> void {
     if (m_impl->local_server)

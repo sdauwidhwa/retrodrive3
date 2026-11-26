@@ -1,3 +1,4 @@
+#include "utils/platform_specific.hpp"
 #include "input/input_state.hpp"
 #include "log/log.hpp"
 #include "perf/timeline.hpp"
@@ -106,14 +107,7 @@ auto run_perf_timeline_self_check() -> void {
 
     // Exercise the real atlas and batching path on the CPU; no Vulkan device is required.
     dom_render renderer;
-    auto source_root = std::filesystem::path{__FILE__}.parent_path();
-    while (!std::filesystem::exists(source_root / "assets/Unifont_Full_Map.png")) {
-        const auto parent = source_root.parent_path();
-        if (parent == source_root)
-            throw std::runtime_error("timeline self-check could not locate the source assets");
-        source_root = parent;
-    }
-    const auto asset = source_root / "assets/Unifont_Full_Map.png";
+    const auto asset = executable_directory() / "assets/Unifont_Full_Map.png";
     renderer.m_atlas = unifont_atlas::load(asset);
     frame_upload_ring ring;
     ring.reset(VK_NULL_HANDLE, nullptr, 4u * 1024u * 1024u);

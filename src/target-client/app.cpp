@@ -6,6 +6,7 @@
 #include "input/input_state.hpp"
 #include "input/ui_action_map.hpp"
 #include "log/log.hpp"
+#include "network/owner_profile.hpp"
 #include "network/session.hpp"
 #include "perf/timeline.hpp"
 #include "perf/zone_marker.hpp"
@@ -143,6 +144,10 @@ auto application::shutdown() noexcept -> void {
 
 
 void application::run() {
+    std::optional<std::filesystem::path> slot = options.load_game_path;
+    std::unique_ptr<net::server_session> loaded;
+    if (slot)
+        loaded = net::server_session::load_world(*slot);
     // Menu mode renders DOM content but does not run gameplay ticks.
     rendered_window window;
     window.initialize(smoke_window_width, smoke_window_height, "RetroDrive - Smoke Test");
@@ -238,6 +243,7 @@ void application::run() {
     // yet to pick a different one.
     menu_action pending_menu_action = menu_action::none;
     dom_tree    menu_tree;
+    handle_dom_node menu_status;
     {
         dom_style root_style;
         root_style.padding_left = 20.0f;
@@ -279,7 +285,7 @@ void application::run() {
 
         if (dom_node* p_button = menu_tree.get(make_button(U"New Game")))
             p_button->on_click = [&pending_menu_action] { pending_menu_action = menu_action::new_game; };
-        if (dom_node* p_button = menu_tree.get(make_button(U"Load Game")))
+        if (dom_node* p_button = menu_tree.get(make_button(U"Load latest game")))
             p_button->on_click = [&pending_menu_action] { pending_menu_action = menu_action::load_game; };
         if (dom_node* p_button = menu_tree.get(make_button(U"Multiplayer")))
             p_button->on_click = [&pending_menu_action] { pending_menu_action = menu_action::multiplayer; };
@@ -287,6 +293,7 @@ void application::run() {
         // "quit requested" flag for the loop condition to also check.
         if (dom_node* p_button = menu_tree.get(make_button(U"Quit")))
             p_button->on_click = [&window] { window.request_close(); };
+        menu_status = menu_tree.create_text(U"", button_text_style, {}, panel);
     }
 
     // Shared across both trees: its update() already detects the active dom_tree* changing and
@@ -327,8 +334,11 @@ void application::run() {
         mode_state = app_mode::in_game;
         log_info("connected as server player {}, {}-cell chunks", session->player(), terrain_system::k_chunk_size_in_cells);
     };
-    if (options.multiplayer_join_target) {
-        session = net::client_session::connect(*options.multiplayer_join_target);
+    if (loaded) {
+        session = net::client_session::local(std::move(loaded));
+        enter_session();
+    } else if (options.multiplayer_join_target) {
+        session = net::client_session::connect(*options.multiplayer_join_target, net::profile_for_server(paths.config.front(), *options.multiplayer_join_target));
         enter_session();
     }
 
@@ -337,6 +347,7 @@ void application::run() {
 
     auto  last_time   = smoke_clock::now();
     float accumulator = 0.0f;
+    auto  last_save   = smoke_clock::now();
 
     while (!window.wz_should_close()) {
         perf_execution_scope frame_execution(perf_execution_kind::frame);
@@ -417,7 +428,7 @@ void application::run() {
                 controls = "WASD pan | Wheel zoom";
             else if (client->focus == gameplay_focus{player_game_control_mode::spectator})
                 controls = "RMB look | WASD move | Wheel speed | F9 Create vessel here";
-            ui_tree.get(focus_help)->text = to_u32string(fmt::format("{}\n{}\n{}", focus_label(client->focus), controls, client->build_status));
+            ui_tree.get(focus_help)->text = to_u32string(fmt::format("{}\n{}\n{}", focus_label(client->focus), controls + (slot ? "\nF11 Save game" : ""), client->build_status));
             if (!timeline_consumed_input && ui_input.wz_key_pressed(GLFW_KEY_F3))
                 wz_debug_overlay_visible = !wz_debug_overlay_visible;
             if (!timeline_consumed_input && ui_input.wz_key_pressed(GLFW_KEY_F4)) {
@@ -459,15 +470,36 @@ void application::run() {
         explorer_consumed_input |= explorer.open;
 
         if (mode_state == app_mode::main_menu) {
-            if (pending_menu_action == menu_action::new_game) {
-                session = net::client_session::local(smoke_world_seed);
-                enter_session();
-                last_time   = smoke_clock::now();
-                accumulator = 0.0f;
-            } else if (pending_menu_action == menu_action::load_game) {
-                log_info("Load Game is not implemented yet.");
+            if (pending_menu_action == menu_action::new_game || pending_menu_action == menu_action::load_game) {
+                try {
+                    const auto&                          root = paths.saved_game.front();
+                    std::filesystem::path                selected;
+                    std::unique_ptr<net::server_session> authority;
+                    if (pending_menu_action == menu_action::new_game) {
+                        const auto stamp = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+                        selected         = root / fmt::format("world-{:020}", stamp);
+                        authority        = net::server_session::create_world(selected, smoke_world_seed);
+                    } else {
+                        if (std::filesystem::is_directory(root)) {
+                            for (const auto& entry : std::filesystem::directory_iterator(root)) {
+                                if (entry.is_directory() && entry.path().filename().string().starts_with("world-") && entry.path() > selected)
+                                    selected = entry.path();
+                            }
+                        }
+                        if (selected.empty())
+                            throw std::runtime_error("No saved games yet.");
+                        authority = net::server_session::load_world(selected);
+                    }
+                    session = net::client_session::local(std::move(authority));
+                    enter_session();
+                    slot        = selected;
+                    last_time   = smoke_clock::now();
+                    accumulator = 0.0f;
+                } catch (const std::exception& error) {
+                    menu_tree.get(menu_status)->text = to_u32string(error.what());
+                }
             } else if (pending_menu_action == menu_action::multiplayer) {
-                log_info("Join with --multiplayer-join host:port.");
+                menu_tree.get(menu_status)->text = U"Join using --multiplayer-join host:port.";
             }
             pending_menu_action = menu_action::none;
 
@@ -525,6 +557,19 @@ void application::run() {
                     log_info("terrain edit {} applied on tick {}", result.edit, result.tick);
             }
 
+            if (slot && (now - last_save >= std::chrono::seconds{15} ||
+                         (!gameplay_blocked && ui_input.wz_key_pressed(GLFW_KEY_F11)))) {
+                try {
+                    session->save_local(*slot);
+                    if (ui_input.wz_key_pressed(GLFW_KEY_F11))
+                        client->build_status = "Game saved.";
+                } catch (const std::exception& error) {
+                    client->build_status = error.what();
+                    log_info("save failed: {}", error.what());
+                }
+                last_save = now;
+            }
+
             // Fraction of a gameplay tick still left in the accumulator — how far between the
             // last completed tick and the next one this render frame falls.
             const float alpha = accumulator / smoke_fixed_dt;
@@ -533,6 +578,8 @@ void application::run() {
         }
     }
 
+    if (slot && session && session->ready())
+        session->save_local(*slot);
     close_session();
     finish_perf_capture();
 

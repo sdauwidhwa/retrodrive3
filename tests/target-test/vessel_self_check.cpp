@@ -1,5 +1,7 @@
 #include "core/thread_pool.hpp"
+#include "network/owner_profile.hpp"
 #include "network/session.hpp"
+#include "test_paths.hpp"
 #include <fmt/format.h>
 
 namespace {
@@ -164,7 +166,7 @@ auto run_vessel_self_check() -> void {
     require(glm::dot(glm::normalize(velocity), angle * glm::vec3{0, 0, -1}) > .9999f, "engine orientation lost during thrust");
     server.disconnect_player(owner);
     gameplay_tick(server, dt);
-    require(server.vessels().vessels.empty(), "disconnect left a simulated vessel");
+    require(server.vessels().vessels.size() == 1 && server.vessels().vessels.front().linear_velocity == velocity, "disconnect lost the vessel or continued thrust");
     server.close();
     require(!server.has_physics(), "closing authority retained physics");
     rejects([&] { server.request_physics(); }, "closed authority restarted physics");
@@ -234,12 +236,15 @@ auto run_vessel_self_check() -> void {
         rejects([&] { net::decode(invalid); }, "reserved player control mode flags accepted");
     }
     const auto exercise = [&](bool remote) {
+        const auto slot    = test_output_path("playable_saves") / (remote ? "server" : "local");
+        const auto profile = net::profile_for_server(slot / "profile", "test-server:1234");
+        require(profile == net::profile_for_server(slot / "profile", "test-server:1234"), "player profile did not survive restart");
         std::unique_ptr<net::server_session> host;
         std::unique_ptr<net::client_session> client;
         if (remote) {
             host = std::make_unique<net::server_session>(7);
             host->listen(0);
-            client = net::client_session::connect(fmt::format("127.0.0.1:{}", host->port()));
+            client = net::client_session::connect(fmt::format("127.0.0.1:{}", host->port()), profile);
         } else
             client = net::client_session::local(7);
         const auto pump = [&] { if(host)host->pump(workers); client->pump(workers); };
@@ -265,10 +270,58 @@ auto run_vessel_self_check() -> void {
         client->set_vessel_control({current, 1});
         until(tick, [&] { return client->state().vessels().vessels[0].linear_velocity.z < -0.01f; });
         require(!client->state().has_physics(), "motion snapshot initialized local physics");
+        const auto owner = client->player();
+        std::optional<vessel_snapshot> checkpoint_pose;
+        if (remote) {
+            client.reset();
+            for (int i = 0; i < 10; ++i) {
+                host->pump(workers);
+                host->tick(dt);
+            }
+            require(host->state().vessels().vessels.size() == 1, "disconnect discarded a persistent vessel");
+            checkpoint_pose = host->state().vessels();
+            host->save_world(slot);
+            host.reset();
+        } else {
+            client->save_local(slot);
+            client.reset();
+        }
+        auto        restored = net::server_session::load_world(slot);
+        const auto  before   = restored->state().vessels();
+        const auto& saved    = before.vessels.at(0);
+        if (checkpoint_pose) {
+            const auto& original = checkpoint_pose->vessels.front();
+            require(before.tick == checkpoint_pose->tick && before.time == checkpoint_pose->time &&
+                        glm::length(saved.position - original.position) < 1e-5 &&
+                        std::abs(glm::dot(saved.rotation, original.rotation)) > .999999f &&
+                        saved.linear_velocity == original.linear_velocity && saved.angular_velocity == original.angular_velocity,
+                    "restoring the Jolt body changed its pose, velocities or simulation clock");
+        }
+        require(saved.id == current && saved.owner == owner && saved.group->parts.size() == 2 &&
+                    saved.group->parts.back().welded_to == 1 && saved.group->parts.back().position.x == .85f &&
+                    saved.linear_velocity.z < 0 && saved.angular_velocity.y > 0,
+                "save lost vessel layout, ownership or motion");
+        if (remote) {
+            host = std::move(restored);
+            host->listen(0);
+            const auto endpoint = fmt::format("127.0.0.1:{}", host->port());
+            auto       visitor  = net::client_session::connect(endpoint);
+            until([&] { host->pump(workers); visitor->pump(workers); }, [&] { return visitor->ready(); });
+            require(visitor->player() != owner, "first connection claimed a saved vessel");
+            client = net::client_session::connect(endpoint, profile);
+        } else {
+            client = net::client_session::local(std::move(restored));
+        }
+        until(pump, [&] { return client->ready(); });
+        const auto baseline = client->state().vessels();
+        require(client->player() == owner && baseline.tick == before.tick &&
+                    baseline.vessels.at(0).position == saved.position && baseline.vessels.at(0).rotation == saved.rotation,
+                "first post-load snapshot or reclaimed pilot seat changed");
+        client->set_vessel_control({current, 1});
+        until(tick, [&] { return client->state().vessels().vessels.at(0).angular_velocity.y > saved.angular_velocity.y + .01f; });
         client->submit(despawn_vessel_command{current});
         until(tick, [&] { return client->state().vessels().vessels.empty(); });
         if (host) {
-            // A disconnected observer's vessel remains authoritative until the next server tick.
             client.reset();
             host->pump(workers);
         }

@@ -61,3 +61,9 @@ Processing tests and generated mono WAV/stereo MP3 decoding passed. Live stream 
 checks passed through WSLg PulseAudio's default RDP Sink. The existing nine source-discovery
 and build-identity tests passed. Full game compilation with reflection Clang, Windows WASAPI
 runtime behavior and subjective listening quality remain unverified.
+
+## Windows internal release verification
+
+The integrated Windows build compiles the game and audio demo with reflection Clang. The audio
+processing tests passed with 44.1 kHz mono WAV and 48 kHz stereo MP3 fixtures. The packaged demo
+supports `audio_demo --devices` to list WASAPI outputs and identify the default device.
