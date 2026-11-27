@@ -75,10 +75,6 @@ auto initialize_client_state(client_state& client, game_state& state, player_id 
 auto update_client_terrain_interest(client_state& client, game_state& state) -> void;
 auto release_client_terrain_interest(client_state& client, game_state& state) -> void;
 
-// Display-free regression checks for request ownership, client isolation, and tick independence.
-auto run_client_state_self_check(std::uint64_t seed) -> void;
-auto run_vessel_presentation_self_check(const std::filesystem::path& assets) -> void;
-
 auto select_gameplay_focus(client_state& client, const game_state& state, gameplay_focus choice) -> bool;
 
 auto render_tick(const game_state& state,

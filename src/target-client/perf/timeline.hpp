@@ -33,7 +33,6 @@ public:
     auto update(const input_state& input, glm::vec2 viewport) -> action;
 
 private:
-    friend auto run_perf_timeline_self_check() -> void;
     struct event_ref {
         std::size_t   thread{};
         std::size_t   event{};
@@ -124,5 +123,3 @@ private:
     bool                    m_scrollbar_dragging{};
     std::size_t             m_coalesced{};
 };
-
-auto run_perf_timeline_self_check() -> void;

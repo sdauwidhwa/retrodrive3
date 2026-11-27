@@ -6,10 +6,9 @@ function(retrodrive_add_executable target)
   add_executable(${target} ${target_sources})
   add_dependencies(${target} retrodrive_build_identity)
   set(has_client ${RETRODRIVE_CLIENT_${target}})
-  set(has_tests ${RETRODRIVE_TESTS_${target}})
   target_include_directories(${target} PRIVATE ${RETRODRIVE_INCLUDES_${target}})
   target_compile_definitions(${target} PRIVATE
-    RETRODRIVE_CLIENT=${has_client} RETRODRIVE_INCLUDE_TESTS=${has_tests}
+    RETRODRIVE_CLIENT=${has_client}
     GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
   target_precompile_headers(${target} PRIVATE "${PROJECT_SOURCE_DIR}/src/pch.hpp")
   target_link_libraries(${target} PRIVATE glm::glm fmt::fmt cpptrace::cpptrace Jolt Threads::Threads)

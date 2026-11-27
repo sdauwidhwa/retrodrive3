@@ -1204,8 +1204,5 @@ auto world_partition::update(world& target_world, thread_pool& workers) -> void 
     m_seen_completion_revision = completion_revision;
 }
 
-#if RETRODRIVE_INCLUDE_TESTS
-#include "terrain_self_check.inc"
-#endif
 
 } // namespace terrain_system

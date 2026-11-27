@@ -40,8 +40,5 @@ struct terrain_mesh_input {
 
 [[nodiscard]] auto build_terrain_mesh(const terrain_mesh_input& input, int lod, terrain_mesh_algorithm algorithm)
     -> cpu_mesh;
-auto run_debug_self_check(uint64_t seed) -> void;
-// Repeats CPU meshing of fixed procedural snapshots; generation and Vulkan are excluded from timing.
-auto run_mesh_benchmark(uint64_t seed) -> void;
 
 } // namespace terrain_render

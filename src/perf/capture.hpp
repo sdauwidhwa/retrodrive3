@@ -54,7 +54,6 @@ auto set_perf_thread_name(const char* name) noexcept -> void; // stable literal,
 
 // Delayed GPU results must supply the session that submitted them. CPU scopes use zone_marker.
 auto record_perf_event(zone_event event, std::uint64_t capture_id) noexcept -> void;
-auto run_perf_self_check() -> void;
 
 namespace perf_detail {
 struct thread_capture;

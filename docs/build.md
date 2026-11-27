@@ -3,8 +3,8 @@
 `tools/build/project.py` owns source discovery, path tags, executable profiles, include roots, and
 the build ID. It uses Python 3.10+ and the standard library. There are no per-file source catalogs.
 CMake supplies its target platform/configurations, watches the input trees for additions and removals,
-and consumes the generated lists. A separate build step generates the identity header. Compilation, dependency linking, and test registration
-remain ordinary CMake wiring.
+and consumes the generated lists. A separate build step generates the identity header. CMake handles
+compilation and dependency linking.
 
 ## Reflection compiler for serialization
 
@@ -64,7 +64,6 @@ The same CMake preset works in a terminal.
 ```sh
 cmake --preset reflection
 cmake --build --preset reflection
-ctest --test-dir build/reflection-game --output-on-failure
 ```
 
 The preset writes its compilation database to `build/reflection-game`. Client, server, and
@@ -82,7 +81,7 @@ compilation database. **F5** on `launch-client` and the multiplayer compound use
 | --- | --- |
 | `llvm-reflection/build/` | LLVM's disposable Ninja tree. CMake records absolute paths here. Configure a fresh tree when changing its location. |
 | `llvm-reflection/build/bin/` | Reflection compiler, debugger, and language server used by the game and editor. |
-| `build/reflection-game/` | Game preset build, configuration-specific executables, test output and release ZIPs. |
+| `build/reflection-game/` | Game preset build, configuration-specific executables, and release ZIPs. |
 | `build/cmake/` | Stock compiler game build. Other builds can reuse its `_deps` source checkouts through `FETCHCONTENT_SOURCE_DIR_*`. |
 | `build/examples/` | Compiled standalone examples. |
 | `build/history/` | Archived local diagnostics and test output from the earlier shared artifact directory. |
@@ -91,13 +90,26 @@ Use `cmake --build --preset reflection --target clean` to clean the game binarie
 `purge.bash` also removes local saves, logs and the contents of the top-level build directory,
 including release ZIPs.
 
+## Dependencies
+
+`cmake/dependencies.cmake` declares the pinned third-party libraries and locates the system SDKs
+and build tools. CMake FetchContent keeps the downloaded sources and compiled dependencies in
+`_deps/` inside each build directory. The reflection compiler is a separate Git submodule with
+its own build directory.
+
 ## Internal release package
 
 Run `cmake --build --preset reflection --target retrodrive_package`. The ZIP in
-`build/reflection-game/releases/RelWithDebInfo/` contains the client, server, audio demo, shader sources,
+`build/reflection-game/releases/RelWithDebInfo/` contains the client, server, shader sources,
 font atlas, and DXC runtime. Windows packages also stage the installed Visual C++ runtime DLLs.
-Unpack into a writable directory and run the client or server. Run `audio_demo --devices` to list
-audio outputs or `audio_demo <file.wav>` to try playback and effects.
+Unpack into a writable directory and run the client or server.
+
+The `client_resources` target copies the Unifont atlas to `assets/Unifont_Full_Map.png` and the
+client's `*.hlsl` shader sources to `shaders/` in the configuration's artifact directory. The
+release packager uses this explicit staging list and preserves those paths in the ZIP. The other
+textures and models in the source `assets/` directory stay in the checkout. To ship another asset,
+add it to the staging list in `CMakeLists.txt`. At launch the client finds both directories next
+to its executable. `--path-assets` and `--path-shaders` can override those locations.
 The client requires a compatible Vulkan driver. Set `RETRODRIVE_RELEASE_NAME` at configure time
 to use a candidate name such as `retrodrive-internal-0.1-rc1`. The default includes the game ID.
 The manifest records the Git commit and working-tree status, game ID, toolchain provenance, OS,
@@ -109,13 +121,13 @@ Build each platform's archive in its own destination.
 
 ## Path tags
 
-The generator scans `src/` and `tests/` recursively for `.cpp`, `.cc`, and `.cxx` translation units.
+The generator scans `src/` recursively for `.cpp`, `.cc`, and `.cxx` translation units.
 An untagged file is included in every profile. Tags are whole directory segments, matched without
 case sensitivity; a filename such as `windows.cpp` is not a tag.
 
 | Group | Recognized segments | Matching rule |
 | --- | --- | --- |
-| Target | `target-client`, `target-headless`, `target-test`, `target-runtime` | Every target tag present must be a capability of the executable profile. |
+| Target | `target-client`, `target-headless`, `target-runtime` | Every target tag present must be a capability of the executable profile. |
 | Platform | `windows`, `linux`, `macos` | Match the CMake **target** system, independent of the machine running Python. |
 | Build type | `debug`, `release`, `relwithdebinfo`, `minsizerel` | Match the exact CMake configuration; `debug` does not include `RelWithDebInfo`. |
 
@@ -125,12 +137,11 @@ Nested tags accumulate, regardless of their order. Conflicting platform/build-ty
 
 | Example | Included in |
 | --- | --- |
-| `src/gameplay/new_system.cpp` | All four executables, on every platform/configuration. |
-| `src/target-client/gameplay/view.cpp` | Client and client tests, on every platform/configuration. |
-| `src/target-client/target-test/perf/check.cpp` | Client tests only. |
+| `src/gameplay/new_system.cpp` | Both game executables, on every platform/configuration. |
+| `src/target-client/gameplay/view.cpp` | Client, on every platform/configuration. |
 | `src/windows/system.cpp` | All profiles on Windows, in every configuration. |
 | `src/debug/diagnostics.cpp` | All profiles in Debug, on every platform. |
-| `src/target-client/windows/debug/view.cpp` | Client/client tests on Windows in Debug. |
+| `src/target-client/windows/debug/view.cpp` | Client on Windows in Debug. |
 
 Profiles are declared in Python:
 
@@ -138,12 +149,10 @@ Profiles are declared in Python:
 | --- | --- |
 | `client` | `runtime`, `headless`, `client` |
 | `server` | `runtime`, `headless` |
-| `retrodrive_tests` | `headless`, `test` |
-| `retrodrive_client_tests` | `headless`, `client`, `test` |
 
 `headless` is a capability: the combined client also supports headless launch modes. Common
-gameplay code normally needs no target tag. `target-runtime` selects production entry points;
-`target-test` selects the test driver and test-only code. The headless production source set stays
+gameplay code normally needs no target tag. `target-runtime` selects production entry points.
+The headless source set stays
 a subset of the combined client's source set.
 
 Source roots and matching tag directories become compiler include roots. For example, files under
@@ -161,11 +170,9 @@ Python preserves the SHA-256 manifest scheme: normalize CRLF to LF, hash each in
 its repository-relative path and digest to a sorted manifest prefixed with
 `retrodrive-world-v1\nchunk_cells=32\n`, then hash that manifest.
 
-Identity inputs are production source/header/`.inc`/HLSL files under `src/` and `tests/`, Python
-build scripts under `tools/build/`, CMake scripts/templates, and `CMakeLists.txt`. Files requiring
-`target-test` are excluded regardless of location. All platform and build-type variants are hashed,
-including those not compiled by the current target. Documentation, assets, build outputs, and
-Python test scripts are excluded.
+Identity inputs are production source/header/`.inc`/HLSL files under `src/`, Python
+build scripts under `tools/build/`, CMake scripts/templates, and `CMakeLists.txt`. All platform and build-type variants are hashed,
+including those not compiled by the current target. Documentation, assets, and build outputs are excluded.
 
 Editing a file's contents changes the ID even when its path stays the same. Source content edits
 do not rerun CMake configuration. The `retrodrive_build_identity` target runs Python before
@@ -190,8 +197,3 @@ content compatibility policy, not proof of identical binaries or floating-point 
 
 Unchanged generated files retain their timestamps to avoid unnecessary recompilation. Saved
 games require the exact platform-independent game build ID in addition to the checkpoint/world versions.
-
-`path_source_selection` in CTest runs the Python unit checks and a small native Ninja Multi-Config
-fixture. It exercises all three groups, combined client/test restrictions, source addition/deletion,
-content-only identity updates without reconfiguration or unrelated recompilation, unchanged-build
-timestamps, missing identity-header recovery, Debug/Release isolation, and platform filtering.

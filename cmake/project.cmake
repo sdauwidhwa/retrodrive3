@@ -1,7 +1,6 @@
 # CMake watches the input trees; project.py owns discovery, tags, profiles, and content identity.
-find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
 file(GLOB_RECURSE project_inputs CONFIGURE_DEPENDS LIST_DIRECTORIES false
-  "${PROJECT_SOURCE_DIR}/src/*" "${PROJECT_SOURCE_DIR}/tests/*"
+  "${PROJECT_SOURCE_DIR}/src/*"
   "${PROJECT_SOURCE_DIR}/tools/build/*.py" "${PROJECT_SOURCE_DIR}/cmake/*")
 # Python discovery rules are configuration inputs; ordinary source contents are build inputs.
 file(GLOB_RECURSE project_build_scripts CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/tools/build/*.py")

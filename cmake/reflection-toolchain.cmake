@@ -1,4 +1,4 @@
-get_filename_component(reflection_bin "${CMAKE_SOURCE_DIR}/llvm-reflection/build/bin" ABSOLUTE)
+get_filename_component(reflection_bin "${CMAKE_CURRENT_LIST_DIR}/../llvm-reflection/build/bin" ABSOLUTE)
 if(CMAKE_HOST_WIN32)
   set(reflection_suffix ".exe")
 else()

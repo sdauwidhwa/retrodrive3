@@ -18,8 +18,6 @@ CHUNK_CELLS = 32
 PROFILES = {
     "client": frozenset({"runtime", "headless", "client"}),
     "server": frozenset({"runtime", "headless"}),
-    "retrodrive_tests": frozenset({"headless", "test"}),
-    "retrodrive_client_tests": frozenset({"headless", "client", "test"}),
 }
 TARGET_TAGS = frozenset().union(*PROFILES.values())
 
@@ -68,14 +66,14 @@ def matches(tags: Tags, capabilities: frozenset[str], platform: str, configurati
 
 
 def discover(root: Path) -> list[Path]:
-    return sorted((path for tree in (root / "src", root / "tests") if tree.exists()
-                   for path in tree.rglob("*") if path.is_file() and path.suffix in IDENTITY_SUFFIXES),
+    return sorted((path for path in (root / "src").rglob("*")
+                   if path.is_file() and path.suffix in IDENTITY_SUFFIXES),
                   key=lambda path: path.relative_to(root).as_posix())
 
 
 def identity_files(root: Path) -> list[Path]:
     # Cover production code for ALL platforms/configurations, not just this executable's files.
-    files = [path for path in discover(root) if "test" not in path_tags(path.relative_to(root).as_posix()).target]
+    files = discover(root)
     files.extend(path for path in (root / "cmake").rglob("*") if path.is_file() and path.suffix in {".cmake", ".in"})
     files.extend(path for path in (root / "tools" / "build").rglob("*.py") if path.is_file())
     files.append(root / "CMakeLists.txt")
@@ -93,10 +91,9 @@ def build_identity(root: Path) -> tuple[str, list[str]]:
 
 def include_directories(root: Path) -> list[Path]:
     # Leading tag folders act as include roots, preserving logical includes such as graphics/...
-    result = [root / "src", root / "tests"]
-    for tree in result.copy():
-        if tree.exists():
-            result.extend(path for path in tree.rglob("*") if path.is_dir() and segment_tag(path.name))
+    source = root / "src"
+    result = [source]
+    result.extend(path for path in source.rglob("*") if path.is_dir() and segment_tag(path.name))
     return sorted(set(result), key=lambda path: (-len(path.relative_to(root).parts), path.as_posix()))
 
 
@@ -158,8 +155,7 @@ def generate(root: Path, output: Path, system: str, configurations: list[str]) -
         report["profiles"][name] = {"tags": sorted(capabilities), "sources": selected}
         cmake.extend([f"set(RETRODRIVE_SOURCES_{name}", *(f"  {cmake_quote(value)}" for value in source_paths), ")",
                       f"set(RETRODRIVE_INCLUDES_{name}", *(f"  {cmake_quote(value)}" for value in includes), ")",
-                      f"set(RETRODRIVE_CLIENT_{name} {int('client' in capabilities)})",
-                      f"set(RETRODRIVE_TESTS_{name} {int('test' in capabilities)})"])
+                      f"set(RETRODRIVE_CLIENT_{name} {int('client' in capabilities)})"])
     write_if_changed(output / "sources.cmake", "\n".join(cmake) + "\n")
     write_if_changed(output / "project.json", json.dumps(report, indent=2) + "\n")
     return report

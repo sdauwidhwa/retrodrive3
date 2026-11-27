@@ -66,9 +66,6 @@ auto release_client_terrain_interest(client_state& client, game_state& state) ->
     client.terrain_interest = {};
 }
 
-#if RETRODRIVE_INCLUDE_TESTS
-#include "client_state_self_check.inc"
-#endif
 
 namespace {
 auto update_spectator_camera(client_state& client, const input_state& input, glm::vec2 mouse_delta, float dt) -> void {

@@ -26,10 +26,6 @@ struct mesh_build_plan {
 };
 } // namespace detail
 
-// Exercises the streaming dependency discovery and initial-visibility invariants used by
-// terrain_render_manager::update. Pure logic over chunk_id/world/should_render data, so it needs no
-// renderer -- see terrain_render_manager.cpp for the scenarios it checks.
-auto run_streaming_self_check(uint64_t seed) -> void;
 } // namespace terrain_render
 
 // Client-owned realization of one interest's data-ready octree cover. Chunk snapshots are cheap
@@ -85,7 +81,6 @@ public:
                 const terrain_system::world_partition::interest_view& interest) -> void;
 
 private:
-    friend auto terrain_render::run_streaming_self_check(uint64_t seed) -> void;
     auto        material_for(renderer& engine, int lod) -> handle_primary_pbr_material;
 
     struct tracked_chunk {

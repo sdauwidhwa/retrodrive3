@@ -508,6 +508,5 @@ enum class open_space_result : uint8_t { open,
                                      glm::dvec3 world_position,
                                      double     radius) -> open_space_result;
 
-auto run_debug_self_check(uint64_t seed) -> void;
 
 } // namespace terrain_system

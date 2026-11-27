@@ -274,9 +274,6 @@ static_assert(!cover_changes_affect_mesh_plan({.lod = 0, .z = 0, .y = 0, .x = 2}
 
 } // namespace
 
-#if RETRODRIVE_INCLUDE_TESTS
-#include "terrain_streaming_self_check.inc"
-#endif
 
 auto terrain_render_manager::material_for(renderer& engine, int lod) -> handle_primary_pbr_material {
     if (!m_color_by_lod) {

@@ -18,28 +18,14 @@ systems. `prompt.txt` preserves earlier design discussion rather than current im
 
 ## Executable source tags
 
-Gameplay and presentation compile directly into the combined `client` executable. Project code is
-not split into libraries. [Python build discovery](build.md) automatically selects translation units
-from directory tags in three independent groups: target, platform, and build type. Untagged files
-are shared; an absent tag group imposes no restriction. Every tag present must match, so
-`target-client/target-test` code is included only in client tests. Client code lives under
-`src/target-client`; production entry points use `src/target-runtime`, while test code uses
-`target-test` directories. No per-file CMake catalog remains. The build switches are CMake options,
-not executable arguments:
-
-- `RETRODRIVE_BUILD_CLIENT=ON`: combined simulation/client executable and its graphics dependencies.
-- `RETRODRIVE_BUILD_SERVER=ON`: dedicated `server` executable using shared/headless sources.
-- `RETRODRIVE_BUILD_TESTS=ON`: `retrodrive_tests`, plus `retrodrive_client_tests` when the client is enabled.
-
-All default to ON. Production executables exclude test translation units and legacy self-check
-includes. Test targets compile their selected project sources directly, with test support enabled.
-Headless sources/PCH contain no Vulkan/GLFW includes; a configuration with the client disabled does
-not fetch graphics dependencies or find Vulkan/DXC.
+The combined `client` includes simulation and presentation. The dedicated `server` uses the
+shared and headless sources. [Python build discovery](build.md) selects translation units by
+target, platform, and build type. Client code lives under `src/target-client`. Executable entry
+points live under `src/target-runtime`.
 
 ```sh
-cmake -S . -B build/cmake -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DRETRODRIVE_BUILD_CLIENT=ON -DRETRODRIVE_BUILD_SERVER=ON -DRETRODRIVE_BUILD_TESTS=ON
-cmake --build build/cmake --target client server retrodrive_tests retrodrive_client_tests -j 4
-ctest --test-dir build/cmake --output-on-failure
+cmake --preset reflection
+cmake --build --preset reflection
 ```
 
 Each CMake build writes binaries, symbols and runtime resources to its own
@@ -48,33 +34,12 @@ Each CMake build writes binaries, symbols and runtime resources to its own
 shaders alongside itself. Explicit path options take precedence. Relative write paths use the caller's
 working directory.
 
-Test diagnostics live under `build/reflection-game/artifacts/RelWithDebInfo/test-output`. For test modes such as `--terrain` or
-`--profiler`, put the mode first, followed by `--output-directory <path>` and any common `--path-*`
-arguments. Production executables and shared utility modes such as `--build-id` do not accept the
-test output option.
-
-With client, server, and tests enabled and Python found, CTest adds two process checks:
-`tests/launch_parity.py` exercises matching arguments/errors without opening a window;
-`tests/network_process_smoke.py` checks each actual host executable with one network peer at a time.
-Python 3.10+ is required for build discovery and identity generation; it is not used by production
-connection retries or VS Code launch synchronization. `path_source_selection` also validates native
-automatic discovery and multi-config filtering. VS Code's configured toolchain is Clang plus Ninja;
-CMake requires C++23 and CMake 3.24 or newer, and the client build requires Vulkan 1.4 development
-files and DXC.
-The CMake options are cached; the normal configure command above explicitly restores all three
-target groups after a headless-only configuration.
-
-For a dedicated build without graphics dependencies:
-
-```sh
-cmake -S . -B build/cmake -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DRETRODRIVE_BUILD_CLIENT=OFF -DRETRODRIVE_BUILD_SERVER=ON -DRETRODRIVE_BUILD_TESTS=OFF
-cmake --build build/cmake --target server -j 4
-```
+The game build requires Python 3.10+, CMake 3.24+, a C++23 toolchain, Vulkan 1.4, and DXC.
 
 `client --build-id` and `server --build-id` print the same compatibility ID for the same source/configuration.
 The Python-generated SHA-256 ID normalizes CRLF line endings and hashes the fixed chunk layout,
 production source/header/`.inc`/HLSL files, Python build scripts, CMake scripts/templates, and
-`CMakeLists.txt`. Files requiring `target-test` are excluded regardless of location. All platform
+`CMakeLists.txt`. All platform
 and build-type variants are included in the fingerprint, even when not compiled by this target.
 It is independent of executable bytes, OS, selected targets, build type, and compiler flags. It
 does not hash the actual compiler, SDK, or fetched dependency contents. Windows/Linux checkouts
@@ -86,7 +51,7 @@ fixed at 32 cells in the world format, not a build or per-client rendering optio
 Both executables support `--headless-simulate <ticks>` for a finite simulation smoke run without a
 window/device. This does not listen on a network socket, request terrain, or enable physics: with
 no commands it advances an otherwise empty game state. Game executable examples below use
-`build/reflection-game/artifacts/RelWithDebInfo` as the shell working directory. Run CMake and Python test scripts from the
+`build/reflection-game/artifacts/RelWithDebInfo` as the shell working directory. Run CMake from the
 repository root:
 
 ```sh
@@ -384,8 +349,7 @@ other vessels. Terrain colliders are pending. Vessels persist across owner disco
 
 Protocol v5 sends the complete layout at join and on revision changes, before its matching motion
 snapshot. Motion normally publishes at 20 Hz with a 100 ms presentation delay. Throttle expires
-after 0.25 simulation seconds without refresh. `ctest --test-dir build/cmake -R vessel` exercises
-construction, mass and thrust, local and TCP replication, and the client build and pilot controls.
+after 0.25 simulation seconds without refresh.
 
 ### Planned playable interiors and simulation partitions
 
@@ -549,8 +513,7 @@ waits until another frame. A zero time budget pauses streaming work.
 
 Smooth extraction emits indexed triangles directly, reusing the seven tetrahedral lattice edge
 types in two rolling planes and sharing exact-zero lattice vertices across incident edges. It
-avoids triangle soup, per-vertex hash allocations, and a production weld pass. Reference extraction
-is retained for display-free geometry/topology checks.
+avoids triangle soup, per-vertex hash allocations, and a separate weld pass.
 
 The world format uses exactly **32 cells per chunk axis**. At LOD0, cells are 0.25 metres
 and chunks span eight metres. LOD distances and interest-root coverage derive from that chunk
@@ -752,54 +715,9 @@ frame context, are exported on separate GPU lanes, and cannot leak into a later 
 alignment remains an approximation based on readback time. GPU submissions whose results have not
 been read back at stop are absent; stopping does not introduce a device-idle wait to collect them.
 
-Run the display-free profiler regression and serialization checks with:
-
-```sh
-python tests/profiler_capture.py
-```
-
-This also checks native timeline navigation, stable GPU row layout, clipping, modal input reset,
-snapshot isolation, UTF-8 labels, and the real atlas/UI batch path without a Vulkan device. It writes
-`build/reflection-game/artifacts/RelWithDebInfo/test-output/profiler_checks/perf_timeline_preview.ppm`, a software layout preview from those same batches.
-It also checks 4,500 visible bars and labels, complete canvas batches exceeding the initial 4 MiB
-upload capacity, and pixel-based queries over 200,001 events. `perf_timeline_benchmark.csv` in the same
-output directory records average CPU timeline-update times for hover and pan; it excludes GPU rendering
-and UI batch upload. The display-free check does not validate live Vulkan buffer growth.
-`build/reflection-game/artifacts/RelWithDebInfo/retrodrive_client_tests.exe --timeline` runs the timeline checks directly. Test environment
-variables are supported by the test executable, not the production client.
-
-For a real terrain/meshing self-check capture without opening a window, run `build/reflection-game/artifacts/RelWithDebInfo/retrodrive_client_tests.exe` with
-`RETRODRIVE_PROFILE_TERRAIN_SELFCHECK=1`. This enables 65,536 events per thread and prints the three report paths. `RETRODRIVE_TERRAIN_SELFCHECK=1` continues to run without enabling
-recording. Profiling overhead is included in timings measured while recording.
-
-For a focused CPU mesh benchmark, run `build/reflection-game/artifacts/RelWithDebInfo/retrodrive_client_tests.exe` with
-`RETRODRIVE_TERRAIN_MESH_BENCHMARK=1`. It generates fixed LOD11 through LOD14 world regions before timing,
-then repeats cubic/smooth conversion, including mixed-LOD contacts. Each fixed region is one
-32-cell chunk. CSV output separates per-job
-latency from aggregate region work and geometry counts. Parallel runs process 64 reference regions
-with one, four, and up to 32 workers. Generation, GPU uploads, and renderer bookkeeping are excluded.
-`terrain_mesh_regions.csv` and profiler stage reports are written under
-`build/reflection-game/artifacts/RelWithDebInfo/test-output/terrain_mesh_benchmark` by default. Pass `--output-directory` to the
-test executable to choose another diagnostic root while keeping cwd at `build/reflection-game/artifacts/RelWithDebInfo`.
-These isolated timings do not measure game FPS.
-
-Run the terrain correctness checks and the mesh benchmark with:
-
-```sh
-python tests/terrain_performance.py
-```
-
-This writes diagnostics under `build/reflection-game/artifacts/RelWithDebInfo/test-output/terrain_performance`, without changing
-the world format or build configuration. It checks generation, cover/LOD balance, negative-boundary
-root extent, indexed-vs-reference surface positions, exact-zero cuts, normals/manifold topology,
-mixed-LOD seams, atomic budgeted refine/coarsen, stationary cache reuse, moving interests, stale
-consumers, failed upload admission, and zero budgets. Payload memory figures exclude maps, scheduler
-records, and GPU allocations.
-
 Smooth markers separate `mesh_sample_field`, `mesh_polygonize`, `mesh_finalize`, and `mesh_pack`.
 `prepare_task`/`prepare_streaming` contain worker cover selection, plan invalidation, and graph assembly;
-main-thread markers show snapshot admission, completions, and commits separately. `mesh_weld_reference`
-appears only in correctness checks of the old extraction path.
+main-thread markers show snapshot admission, completions, and commits separately.
 
 ### Log
 Messages use a fixed 8,192-byte stack buffer, truncating overlong lines, and each write calls
