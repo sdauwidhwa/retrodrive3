@@ -23,10 +23,7 @@ shared and headless sources. [Python build discovery](build.md) selects translat
 target, platform, and build type. Client code lives under `src/target-client`. Executable entry
 points live under `src/target-runtime`.
 
-```sh
-cmake --preset reflection
-cmake --build --preset reflection
-```
+Use **Run Build Task** in VS Code or the terminal commands in the [build guide](build.md).
 
 Each CMake build writes binaries, symbols and runtime resources to its own
 `<binary directory>/artifacts/<configuration>` directory. With the reflection preset this is

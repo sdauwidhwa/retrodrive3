@@ -1,8 +1,8 @@
 {
-    "clangd.path": "${workspaceFolder}/llvm-reflection/build/bin/clangd",
+    "retrodrive.llvmBin": "llvm-reflection/build/bin",
+    "clangd.path": "${workspaceFolder}/${config:retrodrive.llvmBin}/clangd",
     "clangd.arguments": ["--compile-commands-dir=${workspaceFolder}/build/reflection-game"],
     "clangd.checkUpdates": false,
-    "C_Cpp.intelliSenseEngine": "disabled",
     "cSpell.customDictionaries": {
         "custom-dictionary-workspace": {
             "name": "custom-dictionary-workspace",

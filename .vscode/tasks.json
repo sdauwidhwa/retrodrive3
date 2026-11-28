@@ -13,7 +13,18 @@
             "label": "configure",
             "type": "process",
             "command": "cmake",
-            "args": ["--preset", "reflection"],
+            "args": [
+                "--preset", "reflection",
+                "-DCMAKE_C_COMPILER:FILEPATH=${workspaceFolder}/${config:retrodrive.llvmBin}/clang",
+                "-DCMAKE_CXX_COMPILER:FILEPATH=${workspaceFolder}/${config:retrodrive.llvmBin}/clang++"
+            ],
+            "windows": {
+                "args": [
+                    "--preset", "reflection",
+                    "-DCMAKE_C_COMPILER:FILEPATH=${workspaceFolder}/${config:retrodrive.llvmBin}/clang.exe",
+                    "-DCMAKE_CXX_COMPILER:FILEPATH=${workspaceFolder}/${config:retrodrive.llvmBin}/clang++.exe"
+                ]
+            },
             "options": {
                 "cwd": "${workspaceFolder}"
             }

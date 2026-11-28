@@ -3,10 +3,9 @@
     "configurePresets": [
         {
             "name": "reflection",
-            "displayName": "Reflection Clang",
+            "displayName": "RetroDrive with Ninja",
             "generator": "Ninja",
             "binaryDir": "${sourceDir}/build/reflection-game",
-            "toolchainFile": "${sourceDir}/cmake/reflection-toolchain.cmake",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "RelWithDebInfo"
             }

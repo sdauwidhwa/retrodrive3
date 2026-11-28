@@ -58,11 +58,20 @@ New-Item -ItemType Directory -Force build/examples/simple_json | Out-Null
 .\build\examples\simple_json\json_example.exe
 ```
 
-In VS Code, **Run Build Task** (`Ctrl+Shift+B`) builds the game with the resulting compiler.
-The same CMake preset works in a terminal.
+In VS Code, **Run Build Task** (`Ctrl+Shift+B`) uses `.vscode/tasks.json` to pass the
+reflection compiler paths to CMake. The `reflection` preset selects Ninja and the build directory.
+For a terminal build, pass the compiler paths at configure time. Use `--fresh` once if the build
+directory was previously configured with `cmake/reflection-toolchain.cmake` or a different compiler.
 
 ```sh
-cmake --preset reflection
+cmake --preset reflection -DCMAKE_C_COMPILER="$PWD/llvm-reflection/build/bin/clang" -DCMAKE_CXX_COMPILER="$PWD/llvm-reflection/build/bin/clang++"
+cmake --build --preset reflection
+```
+
+On Windows, use PowerShell with the `.exe` paths.
+
+```powershell
+cmake --preset reflection "-DCMAKE_C_COMPILER=$PWD/llvm-reflection/build/bin/clang.exe" "-DCMAKE_CXX_COMPILER=$PWD/llvm-reflection/build/bin/clang++.exe"
 cmake --build --preset reflection
 ```
 
@@ -85,6 +94,11 @@ compilation database. **F5** on `launch-client` and the multiplayer compound use
 | `build/cmake/` | Stock compiler game build. Other builds can reuse its `_deps` source checkouts through `FETCHCONTENT_SOURCE_DIR_*`. |
 | `build/examples/` | Compiled standalone examples. |
 | `build/history/` | Archived local diagnostics and test output from the earlier shared artifact directory. |
+
+`build/source-audit/` was created by a manual run of `tools/build/project.py` with
+`--output build/source-audit`. Its `project.json` lists classified sources by executable and
+configuration. Its `sources.cmake` contains the corresponding CMake source and include lists.
+Normal CMake configure writes both files to `<binary directory>/generated/`.
 
 Use `cmake --build --preset reflection --target clean` to clean the game binaries. The repository's
 `purge.bash` also removes local saves, logs and the contents of the top-level build directory,
