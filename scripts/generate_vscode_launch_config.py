@@ -60,7 +60,7 @@ def main() -> None:
     output = json.dumps(configuration, indent=4) + "\n"
     if args.check:
         if not destination.is_file() or destination.read_text(encoding="utf-8") != output:
-            parser.error("run scripts/generate_launch.py to refresh .vscode/launch.json")
+            parser.error("run scripts/generate_vscode_launch_config.py to refresh .vscode/launch.json")
     else:
         write_if_changed(destination, output)
 

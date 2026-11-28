@@ -113,7 +113,7 @@ Run these from the repository root with Python 3.10 or newer. On Linux, use `pyt
 | `python scripts/purge.py --dry-run` | Lists local saves, logs, caches and build outputs that `purge.py` would delete, including release ZIPs. |
 | `python scripts/setup_arch.py` | Updates the Arch Linux system and installs development dependencies with `paru`. |
 | `python scripts/build_reflection_toolchain.py` | Builds the reflection compiler and editor tools. |
-| `python scripts/generate_launch.py` | Regenerates `.vscode/launch.json` from the shared launch settings. Edit the script when changing the launch profiles. |
+| `python scripts/generate_vscode_launch_config.py` | Regenerates `.vscode/launch.json` from the shared launch settings. Edit the script when changing the launch profiles. |
 
 CMake runs `scripts/project.py` for source discovery and build identity and
 `scripts/package_release.py` for release packaging.
