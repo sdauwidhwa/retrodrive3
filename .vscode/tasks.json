@@ -6,7 +6,7 @@
             "type": "process",
             "command": "python3",
             "windows": { "command": "python" },
-            "args": ["${workspaceFolder}/setup/build_reflection_toolchain.py"],
+            "args": ["${workspaceFolder}/scripts/build_reflection_toolchain.py"],
             "problemMatcher": []
         },
         {

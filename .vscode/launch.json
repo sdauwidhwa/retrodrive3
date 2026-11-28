@@ -14,11 +14,11 @@
                 "${workspaceFolder}/saved_game"
             ],
             "cwd": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo",
-            "preLaunchTask": "build",
             "windows": {
                 "debugAdapterExecutable": "${workspaceFolder}/${config:retrodrive.llvmBin}/lldb-dap.exe",
                 "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/client.exe"
-            }
+            },
+            "preLaunchTask": "build"
         },
         {
             "name": "multiplayer-server",
@@ -26,10 +26,6 @@
             "debugAdapterExecutable": "${workspaceFolder}/${config:retrodrive.llvmBin}/lldb-dap",
             "request": "launch",
             "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/server",
-            "windows": {
-                "debugAdapterExecutable": "${workspaceFolder}/${config:retrodrive.llvmBin}/lldb-dap.exe",
-                "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/server.exe"
-            },
             "args": [
                 "--headless-server",
                 "7777",
@@ -39,7 +35,11 @@
                 "--path-saved-game",
                 "${workspaceFolder}/saved_game"
             ],
-            "cwd": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo"
+            "cwd": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo",
+            "windows": {
+                "debugAdapterExecutable": "${workspaceFolder}/${config:retrodrive.llvmBin}/lldb-dap.exe",
+                "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/server.exe"
+            }
         },
         {
             "name": "multiplayer-client-1",
@@ -47,10 +47,6 @@
             "debugAdapterExecutable": "${workspaceFolder}/${config:retrodrive.llvmBin}/lldb-dap",
             "request": "launch",
             "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/client",
-            "windows": {
-                "debugAdapterExecutable": "${workspaceFolder}/${config:retrodrive.llvmBin}/lldb-dap.exe",
-                "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/client.exe"
-            },
             "args": [
                 "--multiplayer-join",
                 "127.0.0.1:7777",
@@ -61,7 +57,11 @@
                 "--path-saved-game",
                 "${workspaceFolder}/saved_game"
             ],
-            "cwd": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo"
+            "cwd": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo",
+            "windows": {
+                "debugAdapterExecutable": "${workspaceFolder}/${config:retrodrive.llvmBin}/lldb-dap.exe",
+                "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/client.exe"
+            }
         },
         {
             "name": "multiplayer-client-2",
@@ -69,10 +69,6 @@
             "debugAdapterExecutable": "${workspaceFolder}/${config:retrodrive.llvmBin}/lldb-dap",
             "request": "launch",
             "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/client",
-            "windows": {
-                "debugAdapterExecutable": "${workspaceFolder}/${config:retrodrive.llvmBin}/lldb-dap.exe",
-                "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/client.exe"
-            },
             "args": [
                 "--multiplayer-join",
                 "127.0.0.1:7777",
@@ -83,7 +79,11 @@
                 "--path-saved-game",
                 "${workspaceFolder}/saved_game"
             ],
-            "cwd": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo"
+            "cwd": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo",
+            "windows": {
+                "debugAdapterExecutable": "${workspaceFolder}/${config:retrodrive.llvmBin}/lldb-dap.exe",
+                "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/client.exe"
+            }
         }
     ],
     "compounds": [

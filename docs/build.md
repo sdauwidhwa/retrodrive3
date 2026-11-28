@@ -1,6 +1,6 @@
 # Build discovery and identity
 
-`tools/build/project.py` owns source discovery, path tags, executable profiles, include roots, and
+`scripts/project.py` owns source discovery, path tags, executable profiles, include roots, and
 the build ID. It uses Python 3.10+ and the standard library. There are no per-file source catalogs.
 CMake supplies its target platform/configurations, watches the input trees for additions and removals,
 and consumes the generated lists. A separate build step generates the identity header. CMake handles
@@ -34,7 +34,7 @@ the equivalent command with Python 3.10 or newer. Use `python3` on systems where
 Python 3 executable.
 
 ```sh
-python setup/build_reflection_toolchain.py
+python scripts/build_reflection_toolchain.py
 ```
 
 The script uses the system LLVM tools on `PATH`, CMake, and Ninja. On Windows it uses
@@ -95,14 +95,28 @@ compilation database. **F5** on `launch-client` and the multiplayer compound use
 | `build/examples/` | Compiled standalone examples. |
 | `build/history/` | Archived local diagnostics and test output from the earlier shared artifact directory. |
 
-`build/source-audit/` was created by a manual run of `tools/build/project.py` with
+`build/source-audit/` was created by a manual run of `scripts/project.py` with
 `--output build/source-audit`. Its `project.json` lists classified sources by executable and
 configuration. Its `sources.cmake` contains the corresponding CMake source and include lists.
 Normal CMake configure writes both files to `<binary directory>/generated/`.
 
-Use `cmake --build --preset reflection --target clean` to clean the game binaries. The repository's
-`purge.bash` also removes local saves, logs and the contents of the top-level build directory,
-including release ZIPs.
+Use `cmake --build --preset reflection --target clean` to clean the game binaries.
+
+## Project scripts
+
+Run these from the repository root with Python 3.10 or newer. On Linux, use `python3` where
+`python` is unavailable.
+
+| Command | What it does |
+| --- | --- |
+| `python scripts/format.py` | Formats repository C and C++ files with `clang-format`. |
+| `python scripts/purge.py --dry-run` | Lists local saves, logs, caches and build outputs that `purge.py` would delete, including release ZIPs. |
+| `python scripts/setup_arch.py` | Updates the Arch Linux system and installs development dependencies with `paru`. |
+| `python scripts/build_reflection_toolchain.py` | Builds the reflection compiler and editor tools. |
+| `python scripts/generate_launch.py` | Regenerates `.vscode/launch.json` from the shared launch settings. Edit the script when changing the launch profiles. |
+
+CMake runs `scripts/project.py` for source discovery and build identity and
+`scripts/package_release.py` for release packaging.
 
 ## Dependencies
 
@@ -184,8 +198,8 @@ Python preserves the SHA-256 manifest scheme: normalize CRLF to LF, hash each in
 its repository-relative path and digest to a sorted manifest prefixed with
 `retrodrive-world-v1\nchunk_cells=32\n`, then hash that manifest.
 
-Identity inputs are production source/header/`.inc`/HLSL files under `src/`, Python
-build scripts under `tools/build/`, CMake scripts/templates, and `CMakeLists.txt`. All platform and build-type variants are hashed,
+Identity inputs are production source/header/`.inc`/HLSL files under `src/`, the source discovery
+and release packaging scripts, CMake scripts/templates, and `CMakeLists.txt`. All platform and build-type variants are hashed,
 including those not compiled by the current target. Documentation, assets, and build outputs are excluded.
 
 Editing a file's contents changes the ID even when its path stays the same. Source content edits
