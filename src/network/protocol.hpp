@@ -15,8 +15,8 @@ struct hello {
     owner_key   credential{};
 };
 struct welcome {
-    player_id player{};
-    uint64_t  seed{};
+    player_id                        player{};
+    uint64_t                         seed{};
     player_game_control_mode_allowed allowed_control_modes;
 };
 struct ready {};

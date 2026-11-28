@@ -176,7 +176,7 @@ auto read_terrain_checkpoint(const std::filesystem::path& path) -> terrain_check
         throw std::runtime_error("terrain checkpoint world generation version is incompatible");
     require_cells(in.integer(4));
     terrain_checkpoint result{.seed = in.integer(8)};
-    const auto         count = in.integer(4);
+    const auto         count   = in.integer(4);
     const auto         version = in.take(build_identity::id.size()).bytes;
     if (!std::equal(version.begin(), version.end(), build_identity::id.begin()))
         throw std::runtime_error("saved game requires a different game version (current " + std::string(build_identity::id) + ")");

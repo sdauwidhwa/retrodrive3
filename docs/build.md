@@ -41,8 +41,8 @@ The script uses the system LLVM tools on `PATH`, CMake, and Ninja. On Windows it
 `clang-cl` with the MSVC C++ Build Tools and Windows SDK. Its Ninja files, object files and
 intermediate tools go in `llvm-reflection/build`. LLVM builds its host tools in the bin directory and its resource headers
 in the lib directory under that tree. The bootstrap then checks `examples/simple_json/json_example.cpp` with the resulting compiler.
-Use `--configure-only` to generate the Ninja build without compiling the tools. With `--source`,
-the build directory defaults to `build` inside that LLVM checkout. Use `--build-dir` to select an
+With `--source`, the build directory defaults to `build` inside that LLVM checkout.
+Use `--build-dir` to select an
 existing build configured for the same source and absolute path. For a Windows
 cache configured with MSVC's `ml64`, run this from the x64 Native Tools prompt. Rerun the
 bootstrap after changing the fork. When replacing an installed compiler, use

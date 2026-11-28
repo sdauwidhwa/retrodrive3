@@ -286,13 +286,13 @@ auto decode(std::span<const uint8_t> bytes) -> message {
         if (v.protocol >= 5)
             for (auto& byte : v.credential)
                 byte = static_cast<uint8_t>(in.integer(1));
-        result     = std::move(v);
+        result = std::move(v);
         break;
     }
     case 1: {
         welcome v;
-        v.player = in.integer(8);
-        v.seed   = in.integer(8);
+        v.player         = in.integer(8);
+        v.seed           = in.integer(8);
         const auto flags = in.integer(1);
         if (flags > 7)
             throw std::invalid_argument("invalid player control mode flags");
@@ -383,7 +383,7 @@ auto decode(std::span<const uint8_t> bytes) -> message {
             v.extraction = e;
         }
         v.vessel = in.integer(8);
-        result = v;
+        result   = v;
         break;
     }
     case 10: {

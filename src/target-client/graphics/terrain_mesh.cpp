@@ -542,7 +542,7 @@ auto polygonize_indexed_tetrahedron(const std::array<tet_vertex, 4>& vertices, i
     if (input.self.m_content != terrain_system::chunk_content::surface || !input.self.m_surface)
         return mesh;
 
-    const float cell_size = static_cast<float>(terrain_system::cell_size_in_meters(lod));
+    const float     cell_size = static_cast<float>(terrain_system::cell_size_in_meters(lod));
     indexed_surface surface;
     const size_t    reserve = k_chunk_size_in_cells * k_chunk_size_in_cells * 16;
     surface.mesh.positions.reserve(reserve);

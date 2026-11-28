@@ -190,7 +190,7 @@ void application::run() {
     }
 
     gameplay_asset_explorer explorer;
-    dom_tree ui_tree;
+    dom_tree                ui_tree;
     {
         // Root: no visible background, just an offset (top/left padding) so its content doesn't
         // sit flush against the window edge — screen pixel coordinates, origin top-left, +X
@@ -236,13 +236,13 @@ void application::run() {
     ui_tree.create_text(U"Gameplay assets (F2)", {.glyph_height = 16}, {}, assets_button);
     ui_tree.get(assets_button)->on_click = [&explorer] { explorer.open = true; };
     const auto focus_help                = ui_tree.create_text(U"", {.glyph_height = 16}, {}, ui_tree.root());
-    bool wz_debug_overlay_visible = false;
+    bool       wz_debug_overlay_visible  = false;
 
     // Main menu content: New Game / Load Game / Multiplayer / Quit. New Game/Load Game both act
     // on the single default save slot (see k_default_save_slot) — there's no save-slot browsing UI
     // yet to pick a different one.
-    menu_action pending_menu_action = menu_action::none;
-    dom_tree    menu_tree;
+    menu_action     pending_menu_action = menu_action::none;
+    dom_tree        menu_tree;
     handle_dom_node menu_status;
     {
         dom_style root_style;

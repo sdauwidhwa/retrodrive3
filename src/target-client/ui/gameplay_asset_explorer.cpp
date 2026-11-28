@@ -17,7 +17,7 @@ auto gameplay_asset_explorer::prepare(player_game_control_mode_allowed allowed_c
         if (allowed_control_modes.may_pilot(player, vessel.owner))
             choices.push_back({player_game_control_mode::pilot, vessel.id});
         if (allowed_control_modes.spectator && player == vessel.owner)
-            choices.push_back({player_game_control_mode::build,vessel.id});
+            choices.push_back({player_game_control_mode::build, vessel.id});
         if (allowed_control_modes.spectator)
             choices.push_back({player_game_control_mode::spectator, vessel.id});
     }
@@ -67,8 +67,8 @@ auto gameplay_asset_explorer::prepare(player_game_control_mode_allowed allowed_c
         add_choice(m_choices[i]);
     tree.create_text(U"Vessels", {.glyph_height = 18}, {}, m_panel);
     if (active == gameplay_focus{player_game_control_mode::spectator} && allowed_control_modes.spectator &&
-        std::ranges::find(vessels,player,&vessel_state::owner) == vessels.end())
-        add_button(m_panel, "Create vessel here", [this]{create_requested=true;});
+        std::ranges::find(vessels, player, &vessel_state::owner) == vessels.end())
+        add_button(m_panel, "Create vessel here", [this] { create_requested = true; });
     if (m_choices.size() == views)
         tree.create_text(m_has_vessels ? U"No accessible vessels" : U"No vessels in session", {.glyph_height = 16}, {}, m_panel);
     const auto begin = views + m_page * rows;

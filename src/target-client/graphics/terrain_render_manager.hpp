@@ -81,7 +81,7 @@ public:
                 const terrain_system::world_partition::interest_view& interest) -> void;
 
 private:
-    auto        material_for(renderer& engine, int lod) -> handle_primary_pbr_material;
+    auto material_for(renderer& engine, int lod) -> handle_primary_pbr_material;
 
     struct tracked_chunk {
         handle_rendered_object_primary render_handle{};

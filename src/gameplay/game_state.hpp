@@ -15,7 +15,7 @@ struct game_state {
         , m_replica(replica) { terrain_loading.attach_jobs(m_session_jobs); }
     ~game_state() { close(); }
     const player_game_control_mode_allowed allowed_control_modes;
-    auto attach_client_jobs(task_group& jobs) -> void { jobs.attach_to(m_session_jobs); }
+    auto                                   attach_client_jobs(task_group& jobs) -> void { jobs.attach_to(m_session_jobs); }
 
     auto               register_player(peer_build peer = local_peer_build(), owner_key key = {}) -> player_id;
     auto               disconnect_player(player_id player) -> void;
@@ -63,11 +63,11 @@ private:
     auto        publish_vessels() -> void;
     auto        step_vessels(float dt) -> void;
     struct simulated_vessel {
-        player_id         owner{};
-        handle_rigid_body body;
+        player_id                                    owner{};
+        handle_rigid_body                            body;
         std::shared_ptr<const structure_rigid_group> group;
         float                                        throttle{};
-        double            control_until{};
+        double                                       control_until{};
     };
     auto                                              placement_blocked(vessel_id ignore, const structure_part& part, glm::dvec3 origin, glm::quat rotation) const -> bool;
     std::unordered_map<vessel_id, simulated_vessel>   m_vessels;
@@ -85,15 +85,15 @@ private:
         player_id         player;
         command_request   request;
     };
-    mutable std::mutex                      m_command_mutex;
-    std::unordered_map<player_id, uint64_t> m_players;
-    std::vector<pending_command>            m_pending_commands;
-    std::vector<command_result>             m_results;
+    mutable std::mutex                       m_command_mutex;
+    std::unordered_map<player_id, uint64_t>  m_players;
+    std::vector<pending_command>             m_pending_commands;
+    std::vector<command_result>              m_results;
     std::unordered_map<player_id, owner_key> m_owner_keys;
-    player_id                               m_next_player{1};
-    server_command_id                       m_next_command{1};
-    uint64_t                                m_tick{};
-    bool                                    m_closed{};
+    player_id                                m_next_player{1};
+    server_command_id                        m_next_command{1};
+    uint64_t                                 m_tick{};
+    bool                                     m_closed{};
 
 public:
     // Loading requests are transient scheduling data, independent of authoritative world edits.

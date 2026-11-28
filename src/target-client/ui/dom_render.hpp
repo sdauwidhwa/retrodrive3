@@ -66,7 +66,7 @@ public:
     }
 
 private:
-    auto        collect_canvas(const ui_canvas& canvas, std::vector<rendered_object_simple_vertex>& background_vertices, std::vector<std::uint32_t>& background_indices, std::vector<rendered_object_simple_vertex>& glyph_vertices, std::vector<std::uint32_t>& glyph_indices) const -> void {
+    auto collect_canvas(const ui_canvas& canvas, std::vector<rendered_object_simple_vertex>& background_vertices, std::vector<std::uint32_t>& background_indices, std::vector<rendered_object_simple_vertex>& glyph_vertices, std::vector<std::uint32_t>& glyph_indices) const -> void {
         background_vertices.reserve(background_vertices.size() + canvas.rectangles.size() * 4);
         background_indices.reserve(background_indices.size() + canvas.rectangles.size() * 6);
         for (const auto& rectangle : canvas.rectangles) {

@@ -10,29 +10,30 @@
 #include <type_traits>
 #include <vector>
 
-enum class tier { free, pro };
+enum class tier { free,
+                  pro };
 
 struct address {
-  std::string city;
-  int zip;
+    std::string city;
+    int         zip;
 };
 
 struct user_info {
-  std::string name;
-  int balance;
-  bool active;
-  double score;
-  tier plan;
-  unsigned level : 4;
-  std::vector<std::string> tags;
-  std::optional<address> home;
-  std::optional<address> work;
-  int lucky[3];
+    std::string              name;
+    int                      balance;
+    bool                     active;
+    double                   score;
+    tier                     plan;
+    unsigned                 level : 4;
+    std::vector<std::string> tags;
+    std::optional<address>   home;
+    std::optional<address>   work;
+    int                      lucky[3];
 
-  int id() const { return internal_id; }
+    int id() const { return internal_id; }
 
 private:
-  int internal_id = 7; // Not public, so not serialized.
+    int internal_id = 7; // Not public, so not serialized.
 };
 
 // The queries the serializer is built from, checked at compile time.
@@ -43,18 +44,18 @@ static_assert(std::string_view(info::variable_name<7>) == "home");
 static_assert(info::is_bit_field<5>);
 
 int main() {
-  user_info user;
-  user.name = "Ada \"Countess\" Lovelace\n";
-  user.balance = -42;
-  user.active = true;
-  user.score = 99.5;
-  user.plan = tier::pro;
-  user.level = 9;
-  user.tags = {"math", "engines"};
-  user.home = address{"London", 12345};
-  user.lucky[0] = 3;
-  user.lucky[1] = 7;
-  user.lucky[2] = 11;
+    user_info user;
+    user.name     = "Ada \"Countess\" Lovelace\n";
+    user.balance  = -42;
+    user.active   = true;
+    user.score    = 99.5;
+    user.plan     = tier::pro;
+    user.level    = 9;
+    user.tags     = {"math", "engines"};
+    user.home     = address{"London", 12345};
+    user.lucky[0] = 3;
+    user.lucky[1] = 7;
+    user.lucky[2] = 11;
 
-  std::puts(simple_json::to_json(user).c_str());
+    std::puts(simple_json::to_json(user).c_str());
 }

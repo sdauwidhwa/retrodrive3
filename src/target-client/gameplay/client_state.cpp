@@ -131,7 +131,7 @@ auto select_gameplay_focus(client_state& client, const game_state& state, gamepl
     if (choice.mode == player_game_control_mode::build) {
         const auto  snapshot   = state.vessels();
         const auto& v          = *std::ranges::find(snapshot.vessels, choice.vessel, &vessel_state::id);
-        const auto offset      = v.rotation * glm::vec3{0, 1.5f, 7} * std::max(1.f, structure_radius(*v.group) * .25f);
+        const auto  offset     = v.rotation * glm::vec3{0, 1.5f, 7} * std::max(1.f, structure_radius(*v.group) * .25f);
         client.camera.position = v.position + glm::dvec3{offset};
         client.camera.up       = k_world_up;
         const auto direction   = glm::normalize(-offset);

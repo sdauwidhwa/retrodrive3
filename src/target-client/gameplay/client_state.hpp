@@ -44,14 +44,14 @@ struct client_state {
     glm::vec2 previous_mouse_position{0.0f};
 
     // Wheel-adjustable spectator navigation speed in world units per second.
-    float                                                  spectator_move_speed{8.0f};
-    gameplay_focus                                         focus;
-    bool                                                   build_on_spawn{};
-    vessel_id                                              last_controlled_vessel{};
-    double                                                 rts_distance{60.0};
-    bool                                                   vessel_clock_started{};
-    double                                                 vessel_render_time{};
-    std::vector<vessel_state>                              displayed_vessels;
+    float                     spectator_move_speed{8.0f};
+    gameplay_focus            focus;
+    bool                      build_on_spawn{};
+    vessel_id                 last_controlled_vessel{};
+    double                    rts_distance{60.0};
+    bool                      vessel_clock_started{};
+    double                    vessel_render_time{};
+    std::vector<vessel_state> displayed_vessels;
     struct vessel_visual {
         handle_client_game_object root;
         uint32_t                  revision{};

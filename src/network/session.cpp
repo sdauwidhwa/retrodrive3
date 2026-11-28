@@ -57,11 +57,11 @@ struct server_session::impl {
     game_state                    game;
     std::unique_ptr<tcp_listener> listener;
     struct peer {
-        std::unique_ptr<channel>              connection;
-        player_id                             player{};
+        std::unique_ptr<channel>                connection;
+        player_id                               player{};
         uint64_t                                connection_id{};
-        bool                                  rejected{};
-        size_t                                region_cursor{};
+        bool                                    rejected{};
+        size_t                                  region_cursor{};
         std::optional<uint64_t>                 vessel_tick;
         std::unordered_map<vessel_id, uint32_t> layout_revisions;
         void                                    send_vessels(const vessel_snapshot& snapshot) {
@@ -238,7 +238,7 @@ auto server_session::pump(thread_pool& workers) -> void {
                 const auto id = *peer.pending.begin();
                 peer.pending.erase(id);
                 peer.running.insert(id);
-                const auto revision = self.game.terrain_world().edit_revision();
+                const auto revision      = self.game.terrain_world().edit_revision();
                 const auto connection_id = peer.connection_id;
                 if (!self.jobs.submit(workers, [&self, id, revision, connection_id] {
                     perf_zone_cpu zone("server:terrain_snapshot");
@@ -257,25 +257,25 @@ auto server_session::pump(thread_pool& workers) -> void {
     std::erase_if(self.peers, [](const auto& peer) { return !peer->connection; });
 }
 struct client_session::impl {
-    std::unique_ptr<channel>              connection;
-    std::unique_ptr<server_session>       local_server;
-    std::unique_ptr<game_state>           replica;
-    player_id                             player{};
-    bool                                  ready{};
-    uint64_t                              sequence{1};
-    bool                                  awaiting_receipt{};
-    std::deque<game_command>              commands;
+    std::unique_ptr<channel>                                                    connection;
+    std::unique_ptr<server_session>                                             local_server;
+    std::unique_ptr<game_state>                                                 replica;
+    player_id                                                                   player{};
+    bool                                                                        ready{};
+    uint64_t                                                                    sequence{1};
+    bool                                                                        awaiting_receipt{};
+    std::deque<game_command>                                                    commands;
     std::unordered_map<vessel_id, std::shared_ptr<const structure_rigid_group>> layouts;
     std::optional<control_vessel_command>                                       control;
-    std::chrono::steady_clock::time_point next_control{};
+    std::chrono::steady_clock::time_point                                       next_control{};
     std::vector<client_receipt>                                                 receipts;
-    std::vector<command_result>           results;
-    terrain_system::chunk_id_set          outstanding;
-    terrain_system::chunk_id_set          explicit_requests;
-    uint64_t                              seen_data{UINT64_MAX}, seen_edits{UINT64_MAX}, seen_requests{UINT64_MAX};
-    std::deque<terrain_system::chunk_id>  wanted;
-    bool                                  handshake_started{};
-    std::chrono::steady_clock::time_point deadline{};
+    std::vector<command_result>                                                 results;
+    terrain_system::chunk_id_set                                                outstanding;
+    terrain_system::chunk_id_set                                                explicit_requests;
+    uint64_t                                                                    seen_data{UINT64_MAX}, seen_edits{UINT64_MAX}, seen_requests{UINT64_MAX};
+    std::deque<terrain_system::chunk_id>                                        wanted;
+    bool                                                                        handshake_started{};
+    std::chrono::steady_clock::time_point                                       deadline{};
 };
 client_session::client_session(std::unique_ptr<impl> value)
     : m_impl(std::move(value)) {}

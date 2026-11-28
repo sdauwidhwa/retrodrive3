@@ -33,7 +33,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=SUBMODULE, help="LLVM monorepo (default: ./llvm-reflection)")
     parser.add_argument("--build-dir", type=Path, help="LLVM Ninja build directory (default: <source>/build)")
-    parser.add_argument("--configure-only", action="store_true", help="generate the LLVM build without compiling it")
     parser.add_argument("-j", "--jobs", type=int, help="parallel build jobs (default: CMake's environment or 8)")
     args = parser.parse_args()
     source = args.source.resolve()
@@ -71,8 +70,6 @@ def main() -> None:
         configure.append("-DLLDB_USE_SYSTEM_DEBUGSERVER=ON")
     print(f"Configuring LLVM in {build_dir}", flush=True)
     subprocess.run(configure, check=True)
-    if args.configure_only:
-        return
     jobs = args.jobs or os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL") or 8
     subprocess.run(["cmake", "--build", build_dir, "--parallel", str(jobs),
                     "--target", "distribution"], check=True)

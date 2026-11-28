@@ -201,7 +201,7 @@ auto game_state::save_vessels() const -> vessel_checkpoint {
     std::scoped_lock  lock(m_command_mutex);
     vessel_checkpoint out{m_tick, m_next_vessel, m_next_player, m_simulation_time, m_physics ? m_physics->world_origin() : glm::dvec3{}};
     for (const auto& v : m_vessel_snapshot.vessels) {
-        auto key = m_owner_keys.find(v.owner);
+        auto       key        = m_owner_keys.find(v.owner);
         const auto credential = key == m_owner_keys.end() ? owner_key{} : key->second;
         out.vessels.push_back({v.id, v.owner, credential, v.position, v.rotation, v.linear_velocity, v.angular_velocity, *v.group});
     }
@@ -242,7 +242,8 @@ auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const t
             if (!body)
                 throw std::runtime_error("could not restore vessel body");
             physics.set_angular_velocity(body, v.angular_velocity);
-            if (v.credential != owner_key{}) m_owner_keys.emplace(v.owner, v.credential);
+            if (v.credential != owner_key{})
+                m_owner_keys.emplace(v.owner, v.credential);
             m_vessels.emplace(v.id, simulated_vessel{.owner = v.owner, .body = body, .group = std::move(group)});
         }
     }
