@@ -53,6 +53,7 @@ auto perf_timeline::set_capture(std::shared_ptr<const perf_capture_snapshot> cap
     m_lanes.clear();
     m_max_depth = 1;
     m_selected.reset();
+    m_log_position_changed = true;
     m_dragging           = false;
     m_scrollbar_dragging = false;
     m_scroll             = 0;
@@ -317,8 +318,71 @@ auto perf_timeline::update(const input_state& input, glm::vec2 viewport) -> acti
         }
     }
     clamp_view();
+    if (std::exchange(m_log_position_changed, false))
+        locate_log();
     draw(input, select);
+    draw_log_marker();
     return requested;
+}
+
+auto perf_timeline::set_log_position(std::optional<log_position> position) -> void {
+    if (m_log_position && position && m_log_position->time == position->time && m_log_position->thread == position->thread)
+        return;
+    if (m_log_position || position)
+        m_log_position_changed = true;
+    m_log_position = position;
+}
+
+auto perf_timeline::locate_log() -> void {
+    m_log_marker.reset();
+    if (!m_capture || !m_log_position || m_log_position->time < m_capture->start || m_log_position->time > m_capture->end)
+        return;
+    const auto& position = *m_log_position;
+    const double timestamp = time_ms(position.time - m_capture->start);
+    for (std::size_t index = 0; index < m_lanes.size(); ++index) {
+        auto& lane = m_lanes[index];
+        const auto& thread = m_capture->threads[lane.thread];
+        if (lane.kind != 0 || thread.id != position.thread)
+            continue;
+        std::optional<std::uint32_t> row;
+        for (const auto& event : lane.events) {
+            if (event.start_ms > timestamp)
+                break;
+            const auto& context = thread.events[event.event].context;
+            if (event.end_ms >= timestamp && context.unit_id == position.context.unit_id && (!row || *row < event.row))
+                row = event.row;
+        }
+        m_log_marker = log_marker{index, timestamp, row};
+        m_show_cpu = true;
+        lane.collapsed = false;
+        if (row && m_depth_limit && *row >= m_depth_limit)
+            m_depth_limit = 0;
+        layout_lanes();
+        const auto group = std::ranges::find(m_layout, index, &lane_layout::index);
+        const float y = group->y + (row ? k_lane_header + *row * k_row_height : 0.0f);
+        if (y < m_scroll || y + k_row_height > m_scroll + m_plot.size.y)
+            m_scroll = y - m_plot.size.y * 0.3f;
+        if (timestamp < m_begin_ms || timestamp >= m_begin_ms + m_span_ms)
+            m_begin_ms = timestamp - m_span_ms * 0.5;
+        clamp_view();
+        return;
+    }
+}
+
+auto perf_timeline::draw_log_marker() -> void {
+    if (!m_log_marker || m_log_marker->time_ms < m_begin_ms || m_log_marker->time_ms > m_begin_ms + m_span_ms)
+        return;
+    const auto& marker = *m_log_marker;
+    const auto group = std::ranges::find(m_layout, marker.lane, &lane_layout::index);
+    if (group == m_layout.end())
+        return;
+    const auto& lane = m_lanes[marker.lane];
+    const bool show_row = marker.row && !lane.collapsed && *marker.row < visible_rows(lane);
+    const float y = m_plot.position.y + group->y - m_scroll + (show_row ? k_lane_header + *marker.row * k_row_height : 0.0f);
+    const float x = m_plot.position.x + std::min(m_plot.size.x - 2, static_cast<float>((marker.time_ms - m_begin_ms) / m_span_ms) * m_plot.size.x);
+    constexpr glm::vec4 accent{1.0f, 0.77f, 0.33f, 1.0f};
+    m_canvas.fill(ui_rect{{x, m_plot.position.y}, {1, m_plot.size.y}}, {0.76f, 0.62f, 0.39f, 0.7f}, 475);
+    m_canvas.fill(ui_rect{{x - 2, y}, {5, show_row ? k_row_height : k_lane_header}}.intersect(m_plot), accent, 476);
 }
 
 auto perf_timeline::event_bounds(const event_ref& event, float row_y) const noexcept -> ui_rect {

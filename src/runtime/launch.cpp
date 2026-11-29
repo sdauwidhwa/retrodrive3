@@ -39,6 +39,7 @@ auto parse_launch_arguments(int argc, const char* const* argv) -> launch_configu
     static constexpr std::array option_specs{
         option_spec{"--help",              false, false, [](launch_configuration& app, std::string_view,       std::string_view) { app.options.show_help = true; }          },
         option_spec{"--build-id",          false, false, [](launch_configuration& app, std::string_view,       std::string_view) { app.options.print_build_id = true; }     },
+        option_spec{"--profile",           false, false, [](launch_configuration& app, std::string_view,       std::string_view) { app.options.profile = true; }            },
         option_spec{"--headless-simulate", true,  false, [](launch_configuration& app, std::string_view value, std::string_view) {
                         uint64_t   ticks{};
                         const auto parsed = std::from_chars(value.data(), value.data() + value.size(), ticks);
@@ -116,6 +117,7 @@ auto launch_help() noexcept -> std::string_view {
     return R"(RetroDrive options (identical for client and headless executables):
   --help                                  Show these options
   --build-id                              Print the compatibility build ID
+  --profile                               Capture profiling data from startup through shutdown
   --path-assets <path>                     Asset search path (repeatable)
   --path-shaders <path>                    Shader search path (repeatable)
   --path-logs <path>                       Logs/profiler output directory

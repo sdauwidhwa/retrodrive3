@@ -20,6 +20,8 @@ struct render_view_formats {
     VkFormat gbuffer_color{VK_FORMAT_R8G8B8A8_UNORM};
     VkFormat gbuffer_depth{VK_FORMAT_D32_SFLOAT};
     VkFormat post_process_temporary{VK_FORMAT_R16G16B16A16_SFLOAT};
+
+    bool operator==(const render_view_formats&) const = default;
 };
 
 class gpu_render_view {
@@ -77,23 +79,6 @@ public:
             shadow.reset();
         m_extent  = {};
         m_formats = {};
-    }
-
-    auto view() const noexcept -> render_view {
-        return {
-            .extent = m_extent,
-            .resources =
-                {
-                            .shadow_depth           = {m_shadow_depth[0].view(), m_shadow_depth[1].view(), m_shadow_depth[2].view()},
-                            .gbuffer_ids            = m_gbuffer_ids.view(),
-                            .gbuffer_normal         = m_gbuffer_normal.view(),
-                            .gbuffer_tangent        = m_gbuffer_tangent.view(),
-                            .gbuffer_texcoord       = m_gbuffer_texcoord.view(),
-                            .gbuffer_color          = m_gbuffer_color.view(),
-                            .gbuffer_depth          = m_gbuffer_depth.view(),
-                            .post_process_temporary = m_post_process_temporary.view(),
-                            },
-        };
     }
 
     auto extent() const noexcept -> VkExtent2D {

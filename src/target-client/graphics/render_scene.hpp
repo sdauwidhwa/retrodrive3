@@ -144,12 +144,15 @@ private:
     std::uint32_t                                                        m_frame_counter{0};
 };
 
-struct render_submit_desc {
-    render_scene* p_scene{nullptr};
-    render_view*  p_view{nullptr};
+class gpu_render_view;
+class gpu_image;
 
-    std::span<const external_render_target> color_targets;
-    external_render_target                  depth_target;
+struct render_submit_desc {
+    render_scene*     p_scene{nullptr};
+    gpu_render_view* p_view{nullptr};
+    // Supply all three resources for an offscreen submission. The depth target is for UI.
+    gpu_image*       color_target{nullptr};
+    gpu_image*       depth_target{nullptr};
     lighting_frame_data                     lighting;
     fog_frame_data                          fog;
     // All primary 3D positions are relative to this high-precision origin. Screen-space simple/UI

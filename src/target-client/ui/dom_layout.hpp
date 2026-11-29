@@ -50,8 +50,15 @@ inline auto layout_node(dom_tree& tree, handle_dom_node handle, glm::vec2 origin
     std::vector<child_metrics> children;
     children.reserve(p_node->v_children.size());
     for (handle_dom_node child_handle : p_node->v_children) {
-        if (dom_node* p_child = tree.get(child_handle))
-            children.push_back({.handle = child_handle, .p_node = p_child});
+        dom_node* child = tree.get(child_handle);
+        if (!child)
+            continue;
+        if (child->style.position) {
+            const auto width = child->style.width_mode == dom_size_mode::fixed ? child->style.width : content_width;
+            layout_node(tree, child_handle, content_origin + *child->style.position, width, depth + 1, atlas);
+        } else {
+            children.push_back({.handle = child_handle, .p_node = child});
+        }
     }
 
     if (style.stack_direction == dom_stack_direction::row) {

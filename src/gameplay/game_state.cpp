@@ -1,4 +1,5 @@
 #include "gameplay/game_state.hpp"
+#include "log/log.hpp"
 #include "perf/zone_marker.hpp"
 
 namespace {
@@ -148,6 +149,11 @@ auto game_state::apply_tick_commands() -> bool {
                     region = terrain_system::authoritative_region{.revision = m_terrain_world.edit_revision(), .tick = tick, .minimum = value.center - glm::dvec3{value.radius}, .maximum = value.center + glm::dvec3{value.radius}};
             },
                        command.request.payload);
+        }
+        if (!std::holds_alternative<control_vessel_command>(command.request.payload)) {
+            const auto level = result.status == command_status::applied ? log_level::message : log_level::error;
+            log_gameplay(level, "Command {} from player {} at tick {} (result {}, vessel {}, terrain edit {})",
+                         result.id, result.player, tick, static_cast<int>(result.status), result.vessel, result.edit);
         }
         std::scoped_lock lock(m_command_mutex);
         if (region)

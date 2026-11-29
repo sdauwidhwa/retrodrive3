@@ -8,7 +8,7 @@
 #include "log/log.hpp"
 #include "network/owner_profile.hpp"
 #include "network/session.hpp"
-#include "perf/timeline.hpp"
+#include "perf/diagnostic_windows.hpp"
 #include "perf/zone_marker.hpp"
 #include "ui/dom_interaction.hpp"
 #include "ui/dom_layout.hpp"
@@ -64,22 +64,6 @@ auto render_menu_frame(renderer& engine, render_scene& scene, const dom_tree& ui
 // unlike the general UTF-8 decode a user-facing string would need.
 auto to_u32string(std::string_view text) -> std::u32string {
     return std::u32string(text.begin(), text.end());
-}
-
-auto finish_perf_capture() -> bool {
-    const auto result = stop_perf_capture();
-    if (!result.was_running)
-        return false;
-    if (result.success)
-        log_info("profiling stopped: {} events, {} dropped; timeline: {}; accumulated table: {}; per-thread table: {}",
-                 result.event_count,
-                 result.dropped_events,
-                 result.trace_path.string(),
-                 result.table_path.string(),
-                 result.thread_table_path.string());
-    else
-        log_info("profiling stopped, but writing the capture failed");
-    return true;
 }
 
 auto begin_perf_capture(perf_timeline& timeline) -> void {
@@ -300,6 +284,7 @@ void application::run() {
     // clears hover/press/focus safely (see its own class comment), so no second instance is needed.
     dom_interaction_state ui_interaction;
     perf_timeline         timeline;
+    diagnostic_windows    diagnostics;
 
     app_mode                             mode_state = app_mode::main_menu;
     std::unique_ptr<net::client_session> session;
@@ -316,8 +301,11 @@ void application::run() {
         }
         if (state)
             state->close();
+        client.reset();
+        state = nullptr;
+        session.reset();
     };
-    defer close_session_on_exit([&] { close_session(); finish_perf_capture(); });
+    defer close_session_on_exit(close_session);
 
     const auto enter_session = [&] {
         while (!session->ready()) {
@@ -342,7 +330,6 @@ void application::run() {
         enter_session();
     }
 
-    set_perf_thread_name("main");
     log_info("profiling: F6 records, F7 stops and opens the native timeline, F8 toggles the timeline");
 
     auto  last_time   = smoke_clock::now();
@@ -364,18 +351,19 @@ void application::run() {
             timeline.toggle();
         if (ui_input.wz_key_pressed(GLFW_KEY_F6))
             begin_perf_capture(timeline);
-        if (ui_input.wz_key_pressed(GLFW_KEY_F7) && finish_perf_capture())
+        if (ui_input.wz_key_pressed(GLFW_KEY_F7) && stop_and_log_perf_capture())
             timeline.show_latest();
         timeline_consumed_input          |= timeline.wz_visible();
         const VkExtent2D window_extent    = window.extent();
         // Input callbacks already convert cursor coordinates to framebuffer pixels.
-        const auto       timeline_action  = timeline.update(ui_input, {window_extent.width, window_extent.height});
+        const auto timeline_action = diagnostics.update(timeline, ui_input, {window_extent.width, window_extent.height},
+                                                        ui_renderer.atlas(), ui_actions);
         if (timeline_action == perf_timeline::action::start_capture)
             begin_perf_capture(timeline);
-        if (timeline_action == perf_timeline::action::stop_capture && finish_perf_capture())
+        if (timeline_action == perf_timeline::action::stop_capture && stop_and_log_perf_capture())
             timeline.show_latest();
         timeline_consumed_input       |= timeline.wz_visible() || timeline_action != perf_timeline::action::none;
-        const auto* p_timeline_canvas  = timeline.wz_visible() ? &timeline.canvas() : nullptr;
+        const auto* p_timeline_canvas  = timeline.wz_visible() ? &diagnostics.canvas() : nullptr;
 
         const auto  now         = smoke_clock::now();
         const float frame_time  = std::min(std::chrono::duration<float>(now - last_time).count(), smoke_max_frame_time);
@@ -398,7 +386,8 @@ void application::run() {
                 explorer.prepare(state->allowed_control_modes, client->player, state->vessels().vessels, client->focus, {window_extent.width, window_extent.height}, ui_interaction);
         }
         explorer_consumed_input |= explorer.open;
-        dom_tree& active_tree    = mode_state == app_mode::main_menu ? menu_tree : (explorer.open ? explorer.tree : ui_tree);
+        dom_tree& game_tree = mode_state == app_mode::main_menu ? menu_tree : (explorer.open ? explorer.tree : ui_tree);
+        dom_tree& active_tree = timeline.wz_visible() ? diagnostics.tree() : game_tree;
 
         // Must happen before layout_tree below, not after: layout_tree computes each text node's
         // word-wrap line boundaries from whatever dom_node::text holds *at that call* — updating
@@ -456,7 +445,7 @@ void application::run() {
         if (!timeline_consumed_input)
             ui_interaction.update(active_tree, active_tree.root(), ui_input, ui_actions);
         else
-            ui_interaction.reset(active_tree);
+            ui_interaction.reset(game_tree);
         if (&active_tree == &explorer.tree) {
             explorer.highlight_buttons();
             if (std::exchange(explorer.create_requested, false)) {
@@ -539,22 +528,22 @@ void application::run() {
                         client->build_on_spawn = false;
                     if (!is_terrain_command(receipt.submitted))
                         client->build_status = vessel_status_text(receipt.value.status);
-                    log_info("gameplay command {} rejected (status {})", receipt.sequence, static_cast<int>(receipt.value.status));
+                    log_gameplay(log_level::error, "Command {} rejected (status {})", receipt.sequence, static_cast<int>(receipt.value.status));
                 }
             for (const auto& result : session->take_results()) {
                 if (result.status != command_status::applied) {
                     client->build_status = vessel_status_text(result.status);
                     if (!result.vessel)
                         client->build_on_spawn = false;
-                    log_info("gameplay command {} failed (status {})", result.id, static_cast<int>(result.status));
+                    log_gameplay(log_level::error, "Command {} failed (status {})", result.id, static_cast<int>(result.status));
                     continue;
                 }
                 if (result.vessel)
                     continue; // Continuous vessel controls have no per-frame log output.
                 if (result.extraction)
-                    log_info("terrain extraction {} applied on tick {}: {:.2f} m^3", result.edit, result.tick, result.extraction->estimated_removed_volume_m3);
+                    log_gameplay(log_level::message, "Terrain extraction {} applied on tick {}: {:.2f} m^3", result.edit, result.tick, result.extraction->estimated_removed_volume_m3);
                 else
-                    log_info("terrain edit {} applied on tick {}", result.edit, result.tick);
+                    log_gameplay(log_level::message, "Terrain edit {} applied on tick {}", result.edit, result.tick);
             }
 
             if (slot && (now - last_save >= std::chrono::seconds{15} ||
@@ -565,7 +554,7 @@ void application::run() {
                         client->build_status = "Game saved.";
                 } catch (const std::exception& error) {
                     client->build_status = error.what();
-                    log_info("save failed: {}", error.what());
+                    log_error("save failed: {}", error.what());
                 }
                 last_save = now;
             }
@@ -581,7 +570,6 @@ void application::run() {
     if (slot && session && session->ready())
         session->save_local(*slot);
     close_session();
-    finish_perf_capture();
 
     engine.wait_idle();
 

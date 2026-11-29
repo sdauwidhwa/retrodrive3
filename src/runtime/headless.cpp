@@ -2,15 +2,14 @@
 #include "core/thread_pool.hpp"
 #include "gameplay/game_state.hpp"
 #include "log/log.hpp"
-#include "log/log_sink.hpp"
 #include "network/owner_profile.hpp"
 #include "network/session.hpp"
-#include "perf/capture.hpp"
 #include "runtime/build_compatibility.hpp"
 #include "utils/defer.hpp"
 #include <charconv>
 #include <csignal>
 #include <fmt/format.h>
+#include <fmt/std.h>
 
 static_assert(terrain_system::k_chunk_size_in_cells == build_identity::chunk_cells);
 
@@ -28,12 +27,18 @@ auto                       run_network_loop(const launch_options& options, const
     std::unique_ptr<net::server_session> server;
     std::unique_ptr<net::client_session> client;
     if (host) {
-        server = net::server_session::load_world(*options.headless_server_save_path, 0xC0FFEE1234ULL);
+        const auto& save_path = *options.headless_server_save_path;
+        try {
+            server = net::server_session::load_world(save_path, 0xC0FFEE1234ULL);
+        } catch (const std::exception& error) {
+            log_error("Server refused to start with save directory {}: {}", save_path, error.what());
+            throw;
+        }
         unsigned    port{};
         const auto& text = *options.headless_server_port;
         std::from_chars(text.data(), text.data() + text.size(), port);
         server->listen(static_cast<uint16_t>(port));
-        server->save_world(*options.headless_server_save_path);
+        server->save_world(save_path);
         fmt::print("Server listening on IPv4 TCP port {}, build {}. Ctrl+C stops and saves the world.\n", server->port(), build_identity::id);
         std::fflush(stdout);
     } else
@@ -87,12 +92,6 @@ auto run_shared_launch(launch_configuration& configuration) -> std::optional<int
         fmt::print("{}", launch_help());
         return 0;
     }
-    configuration.paths.fill_default();
-    std::error_code ignored;
-    std::filesystem::create_directories(configuration.paths.logs.front(), ignored);
-    set_log_directory(configuration.paths.logs.front());
-    set_perf_dump_directory(configuration.paths.logs.front());
-    log_info("RetroDrive starting up (logs/perf directory: {})", configuration.paths.logs.front().string());
     const auto  notice  = [](const std::string& message) { fmt::print("{}\n", message); log_info("{}", message); };
     const auto& options = configuration.options;
     switch (configuration.mode) {

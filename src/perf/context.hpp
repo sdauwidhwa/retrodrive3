@@ -1,6 +1,9 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
+
+using perf_clock = std::chrono::steady_clock;
 
 // Execution context is independent of recording: a capture can start in the middle of a task.
 enum class perf_execution_kind : std::uint8_t { other,

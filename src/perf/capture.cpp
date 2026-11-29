@@ -1,5 +1,6 @@
 #include "perf/capture.hpp"
 #include "core/thread_index.hpp"
+#include "log/log.hpp"
 #include "utils/platform_specific.hpp"
 
 #include <atomic>
@@ -9,7 +10,6 @@
 #include <unordered_set>
 
 namespace {
-using perf_clock = std::chrono::steady_clock;
 std::atomic<std::uint64_t> g_active_capture{0};
 std::atomic<std::int64_t>  g_capture_start_ns{0};
 std::atomic<std::size_t>   g_event_capacity{16384};
@@ -543,6 +543,24 @@ auto stop_perf_capture() noexcept -> perf_capture_result {
         result.success = false;
     }
     return result;
+}
+
+auto stop_and_log_perf_capture() noexcept -> bool {
+    const auto result = stop_perf_capture();
+    if (!result.was_running)
+        return false;
+    if (result.success) {
+        try {
+            log_info("profiling stopped: {} events, {} dropped; timeline: {}; accumulated table: {}; per-thread table: {}",
+                     result.event_count, result.dropped_events, result.trace_path.string(),
+                     result.table_path.string(), result.thread_table_path.string());
+        } catch (...) {
+            log_info("profiling stopped and wrote reports");
+        }
+    } else {
+        log_info("profiling stopped, but writing the capture failed");
+    }
+    return true;
 }
 
 auto latest_perf_capture_snapshot() noexcept -> std::shared_ptr<const perf_capture_snapshot> {

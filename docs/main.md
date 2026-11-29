@@ -107,6 +107,7 @@ Headless modes accept the common resource flags but do not create a renderer or 
 ```
 --help
 --build-id
+--profile
 --path-assets     <path>
 --path-shaders    <path>
 --path-logs       <path>
@@ -532,19 +533,38 @@ A package of a window and a swapchain.
 A GPU-free collection of CPU render-object records, separated by pipeline and referenced through
 generation-checked handles. The scene stores high-precision object anchors but has no single origin:
 each submission supplies its own `render_origin_world`, `render_to_clip`, and camera position in
-that render-local frame. The scene data model can be reused with different origins, but the active
-renderer currently submits one window/swapchain view at a time.
+that render-local frame. Submit the same scene again to render a different view or origin.
 
 ### gpu_render_view
 
-Owns shadow, G-buffer, and temporary post-process images, but not the final render target. The
-renderer currently creates a separate instance for each frame-in-flight slot (two slots by default).
+Owns the intermediate shadow, G-buffer, and post-process images. For a window submission the
+renderer uses its per-slot view and UI depth image, and presents to the swapchain.
 
-The intended design allows caller-selected views and final targets for composition, such as an
-inventory preview. `render_submit_desc` declares `p_view`, `color_targets`, and `depth_target`, but
-`renderer::render_submit` currently ignores them and uses its own frame-slot resources and the
-window swapchain. Custom targets, scene stacking through these fields, and resource sharing between
-views are not implemented; the intended compositing design is retained in the [audit](audit.md).
+For an offscreen submission, supply `p_view`, `color_target`, and `depth_target` in
+`render_submit_desc`. All three must have the same extent. Use the active window color format
+with color-attachment and sampled usage, the default view formats, and `D32_SFLOAT` with
+depth-attachment usage. Both target images are single-sample, single-mip, single-layer images
+with storage separate from the view's intermediate images. The caller owns the images.
+Each submission clears the color and UI
+depth before drawing. The 3D depth used for lighting lives in the view's G-buffer. To compose
+scenes, render them into separate color images and sample the results in a later pass.
+
+#### Submission synchronization
+
+Submit and wait on the renderer thread. Each serial belongs to the renderer that returned it.
+
+1. Call `begin_frame_uploads()` for each submission. It waits on the previous use of that frame
+   slot before you write dynamic geometry or the renderer reuses its command buffer and descriptors.
+2. The renderer records attachment transitions and a color write-to-read barrier between the
+   lighting resolve and overlay pass. Offscreen submission skips swapchain acquire and present.
+   It leaves color in `SHADER_READ_ONLY_OPTIMAL` with shader reads ordered after the color writes.
+   The UI depth image stays in `DEPTH_ATTACHMENT_OPTIMAL`.
+3. `render_submit()` returns a queue serial. Call `wait_for_submission(serial)` before reusing,
+   resizing, or destroying the supplied view or images, and keep them alive through later GPU
+   consumers as well. A later draw on the same graphics queue can sample the offscreen color
+   directly after submission. Arrange any other queue's synchronization and queue-family ownership
+   outside this API. The caller must make earlier external accesses complete before submitting
+   their targets and keep each `gpu_image`'s recorded layout accurate.
 
 ### pipeline_primary
 
@@ -621,19 +641,25 @@ start. Neither profiling nor first-use log setup is a lock-free/zero-allocation 
 
 ### Perf
 
-Profiling starts disabled. **F6** starts one global capture in either the menu or gameplay;
-**F7** stops it, opens the native timeline, and writes reports to the configured log directory. **F8**
-opens/closes the timeline independently. Starting an active capture is
-an idempotent no-op; stopping an inactive capture writes nothing. Application shutdown and exception
-unwinding close/join client mesh and replica-loading jobs, then stop the active capture. The local
-server session is destroyed later, joining its snapshot jobs after that stop; complete shutdown
-coverage of local-server work is an outstanding ordering issue described in the [audit](audit.md).
-The F3 overlay shows recording status. There are no automatic per-thread trace dumps.
+The profiler belongs to the executable. Pass `--profile` to the client or server to start recording
+before world loading and worker startup. The executable stops an active capture and writes reports
+to `--path-logs` after destroying the session and joining its workers, on normal exit or exception
+unwinding. This includes the built-in server's final save and snapshot-job teardown.
+
+Without `--profile`, recording starts disabled. In the graphical client, **F6** starts a capture
+in the menu or gameplay. **F7** stops it immediately, writes reports, and opens the native
+timeline. **F8** toggles the timeline, and **F3** shows recording status.
 
 The native timeline (`perf/timeline.hpp`) displays an immutable snapshot of the last stopped capture
 inside the game/menu, using the existing batched UI renderer and font atlas. It does not parse the
 exported JSON or inspect live worker buffers. Old snapshots remain valid while a new capture reuses
 producer buffers; inspection also works when file export fails.
+
+The Logs pane opens alongside the Profiler. Scroll within Logs to see older items. Hovering an item
+within the displayed capture moves the timeline to its timestamp and marks the originating CPU
+thread. If the item falls within a captured scope of the same task or execution unit, the marker
+highlights that row. Drag either pane by its title and resize it from the bottom-right grip.
+Drop one title onto the other to merge them into a shared frame. **Split** restores the two frames.
 
 - Wheel over the graph zooms around the cursor's time. Drag pans horizontally and vertically.
 - Shift+wheel, wheel over thread labels, or the right scrollbar scrolls through thread lanes.
@@ -717,6 +743,13 @@ Smooth markers separate `mesh_sample_field`, `mesh_polygonize`, `mesh_finalize`,
 main-thread markers show snapshot admission, completions, and commits separately.
 
 ### Log
+Each record carries its severity, domain, thread ID, execution context and timestamp. Severity
+includes `fatal_error` for terminating failures, `error` for failed operations, `warning`,
+`message`, `debug` and `trace`. Domain is `engine` or `gameplay`. Gameplay command results are
+recorded by the authority while applying commands. Producing and reading logs both prune the
+process-local history to five minutes and at most 2,048 items. The profiler and logger use the same
+monotonic clock, so correlation uses the recorded time even if the wall clock changes.
+
 Messages use a fixed 8,192-byte stack buffer, truncating overlong lines, and each write calls
 `fflush`. Sink/path/run-ID initialization can allocate or fail; failed logging becomes a no-op.
 This aims to preserve messages across an ordinary process crash, not to provide power-loss durability

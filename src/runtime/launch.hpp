@@ -58,6 +58,7 @@ struct launch_options {
     std::optional<std::string>           headless_server_port;    // validated decimal TCP port
     std::optional<std::filesystem::path> headless_server_save_path;
     std::optional<uint64_t>              headless_ticks;
+    bool                                 profile{};
     bool                                 print_build_id{};
     bool                                 show_help{};
 };

@@ -48,6 +48,7 @@ auto latest_perf_capture_snapshot() noexcept -> std::shared_ptr<const perf_captu
 // returning. It never waits for a task to finish. There are no automatic per-thread dumps.
 auto start_perf_capture(perf_capture_options options = {}) noexcept -> bool;
 auto stop_perf_capture() noexcept -> perf_capture_result;
+auto stop_and_log_perf_capture() noexcept -> bool;
 auto active_perf_capture_id() noexcept -> std::uint64_t;
 auto set_perf_dump_directory(std::filesystem::path directory) noexcept -> void;
 auto set_perf_thread_name(const char* name) noexcept -> void; // stable literal, like zone names

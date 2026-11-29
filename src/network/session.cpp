@@ -92,6 +92,7 @@ struct server_session::impl {
     impl(uint64_t seed, player_game_control_mode_allowed allowed_control_modes)
         : game(seed, false, allowed_control_modes) { game.attach_client_jobs(jobs); }
     ~impl() {
+        perf_zone_cpu zone("server:shutdown");
         jobs.cancel_and_wait();
         game.close();
     }
@@ -104,6 +105,7 @@ auto server_session::port() const -> uint16_t { return m_impl->listener ? m_impl
 auto server_session::state() const -> const game_state& { return m_impl->game; }
 auto server_session::tick(float dt) -> void { gameplay_tick(m_impl->game, dt); }
 auto server_session::save_world(const std::filesystem::path& directory) const -> void {
+    perf_zone_cpu zone("server:save_world");
     std::filesystem::create_directories(directory);
     const auto                   path = directory / "terrain.bin";
     static std::atomic<uint64_t> sequence{};
@@ -132,6 +134,7 @@ auto server_session::create_world(const std::filesystem::path& directory, uint64
     return game;
 }
 auto server_session::load_world(const std::filesystem::path& directory, std::optional<uint64_t> new_world_seed) -> std::unique_ptr<server_session> {
+    perf_zone_cpu zone("server:load_world");
     auto path = directory / "terrain.bin";
     if (!std::filesystem::exists(path)) {
         if (std::filesystem::exists(directory / "terrain.bin.bak"))

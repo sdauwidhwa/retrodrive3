@@ -2,7 +2,7 @@
 
 #include <cstdio>
 #include <filesystem>
-#include <span>
+#include "log/log_item.hpp"
 
 // Owns the calling thread's log file handle — one instance per thread, lazily constructed on
 // first use via instance(). Every write (see write_line) flushes immediately: a log line must
@@ -15,7 +15,7 @@ public:
     // Writes `bytes` followed by a newline and flushes immediately. A no-op if this thread's file
     // failed to open — a logging failure must never become a new failure, so this never throws
     // and never retries loudly.
-    auto write_line(std::span<const char> bytes) noexcept -> void;
+    auto write_line(log_level level, log_domain domain, std::string_view message) noexcept -> void;
 
     log_sink(const log_sink&)                    = delete;
     auto operator=(const log_sink&) -> log_sink& = delete;

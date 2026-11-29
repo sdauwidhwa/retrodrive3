@@ -2,6 +2,7 @@
 
 #include "core/handle_pool.hpp"
 #include "ui/dom_text_layout.hpp"
+#include <optional>
 
 
 enum class dom_node_kind : std::uint8_t {
@@ -27,6 +28,9 @@ enum class dom_stack_direction : std::uint8_t {
 };
 
 struct dom_style {
+    // Absolute placement inside the parent's content area, outside its row or column flow.
+    std::optional<glm::vec2> position;
+
     dom_size_mode width_mode{dom_size_mode::auto_size};
     float         width{0.0f}; // used only when width_mode == fixed
 

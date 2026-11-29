@@ -1,6 +1,7 @@
 #pragma once
 
 #include "perf/capture.hpp"
+#include "log/log_item.hpp"
 #include "ui/canvas.hpp"
 
 #include <optional>
@@ -31,6 +32,8 @@ public:
     auto wz_visible() const noexcept -> bool { return m_visible; }
     auto canvas() const noexcept -> const ui_canvas& { return m_canvas; }
     auto update(const input_state& input, glm::vec2 viewport) -> action;
+    auto set_log_position(std::optional<log_position> position) -> void;
+    auto wz_pointer_captured() const noexcept -> bool { return m_dragging || m_scrollbar_dragging; }
 
 private:
     struct event_ref {
@@ -79,6 +82,8 @@ private:
     auto draw_lanes() -> void;
     auto draw(const input_state& input, bool select) -> void;
     auto draw_details(const std::optional<event_ref>& hover) -> void;
+    auto locate_log() -> void;
+    auto draw_log_marker() -> void;
 
     std::shared_ptr<const perf_capture_snapshot> m_capture;
     std::vector<lane>                            m_lanes;
@@ -86,6 +91,14 @@ private:
     std::vector<hit_box>                         m_hits;
     std::vector<button>                          m_buttons;
     std::optional<event_ref>                     m_selected;
+    std::optional<log_position>                  m_log_position;
+    struct log_marker {
+        std::size_t lane{};
+        double time_ms{};
+        std::optional<std::uint32_t> row;
+    };
+    std::optional<log_marker>                    m_log_marker;
+    bool                                         m_log_position_changed{};
     ui_canvas                                    m_canvas;
     ui_canvas                                    m_lane_canvas;
     struct view_key {

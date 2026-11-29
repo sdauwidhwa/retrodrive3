@@ -26,8 +26,8 @@ struct zone_attributes {
 // capture. Only manually marked scopes participate in the CPU tree; queue/GPU spans are separate.
 struct zone_event {
     const char*                           name{nullptr};
-    std::chrono::steady_clock::time_point start{};
-    std::chrono::steady_clock::time_point end{};
+    perf_clock::time_point                start{};
+    perf_clock::time_point                end{};
     zone_kind                             kind{zone_kind::cpu};
     std::source_location                  location{};
     perf_context                          context{};

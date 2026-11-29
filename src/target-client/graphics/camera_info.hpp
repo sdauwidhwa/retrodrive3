@@ -7,7 +7,7 @@
 #include <glm/ext/vector_double3.hpp>
 #include <glm/ext/vector_float3.hpp>
 
-// A viewpoint + lens, decoupled from render_view (the GPU resource bundle it renders into) and
+// A viewpoint + lens, decoupled from gpu_render_view (the GPU resource bundle it renders into) and
 // render_scene (the object list it renders). render_submit_desc carries render_origin_world,
 // render_to_clip, and camera_render_position separately so a camera, view, and scene can be paired
 // independently at render time, including two views of one scene with different nearby origins. A

@@ -166,29 +166,3 @@ struct fog_frame_data {
     float     min_transmittance{0.05f};
     float     padding{0.0f};
 };
-
-struct external_render_target {
-    VkImage       image{VK_NULL_HANDLE};
-    VkImageView   view{VK_NULL_HANDLE};
-    VkFormat      format{VK_FORMAT_UNDEFINED};
-    VkExtent2D    extent{};
-    VkImageLayout layout{VK_IMAGE_LAYOUT_UNDEFINED};
-};
-
-struct render_view_resources {
-    std::array<VkImageView, k_directional_shadow_cascade_count> shadow_depth{};
-    // Only ids + raw interpolated surface attributes live in the G-buffer; material textures are
-    // sampled bindlessly by material_id in the resolve pass instead of being pre-baked here.
-    VkImageView                                                 gbuffer_ids{VK_NULL_HANDLE};
-    VkImageView                                                 gbuffer_normal{VK_NULL_HANDLE};
-    VkImageView                                                 gbuffer_tangent{VK_NULL_HANDLE};
-    VkImageView                                                 gbuffer_texcoord{VK_NULL_HANDLE};
-    VkImageView                                                 gbuffer_color{VK_NULL_HANDLE};
-    VkImageView                                                 gbuffer_depth{VK_NULL_HANDLE};
-    VkImageView                                                 post_process_temporary{VK_NULL_HANDLE};
-};
-
-struct render_view {
-    VkExtent2D            extent{};
-    render_view_resources resources;
-};

@@ -52,7 +52,7 @@ No application, build, launch, or test code was changed by this audit.
 
 ## Better documented designs retained without code changes
 
-### D1. Caller-selected render views and final targets
+### D1. Caller-selected render views and final targets (resolved after audit)
 
 The original non-owned-final-target design is useful for offscreen previews, multiple views, and
 composition, and should be retained. `gpu_render_view` already owns only intermediate images, and
@@ -61,9 +61,9 @@ composition, and should be retained. `gpu_render_view` already owns only interme
 those fields to `draw_frame`; frame recording selects the renderer's own frame-slot view and window
 image. A caller supplying another target currently gets the window path.
 
-A later fix should either honor those fields with appropriate attachment/lifetime handling or
-explicitly reject unsupported custom submissions. Their presence alone must not be advertised as
-working offscreen/stacked rendering. No rendering code was changed in this audit.
+The renderer now accepts caller-owned views and a color/UI-depth attachment pair for offscreen
+submissions. The [renderer documentation](main.md#submission-synchronization) defines completion,
+image layouts, and caller resource lifetime.
 
 ### D2. Exactly one cursor conversion to framebuffer pixels (resolved after audit)
 
@@ -83,7 +83,7 @@ timeline interaction checks exercise framebuffer-pixel hit tests; they do not ex
 GLFW window with differing logical and framebuffer sizes. After the fix, all four executable
 targets rebuilt, all seven CTest checks passed, and the profiler capture checks passed.
 
-### D3. Join the whole local session before the shutdown capture stops
+### D3. Join the whole local session before the shutdown capture stops (resolved after audit)
 
 The old documented shutdown ordering would give more complete profiling coverage. In
 [`application::run`](../src/target-client/app.cpp), `close_session` closes the client mesh manager and replica
@@ -91,9 +91,9 @@ game-state task groups, then `finish_perf_capture` stops capture. The owning `cl
 remains alive until later. Its local server joins snapshot jobs in
 [`server_session::impl` destruction](../src/network/session.cpp), after capture has already stopped.
 
-A later change should provide an explicit whole-session close/join boundary and use it before
-the final shutdown capture stop. This should not turn an interactive F7 stop into a blocking wait:
-the existing immediate stop/clipping semantics are intentional. No teardown or capture code changed.
+The executable now finalizes the capture after session teardown and worker shutdown. The
+graphical client's F7 action still stops recording immediately. The [profiler documentation](main.md#perf)
+describes the `--profile` startup option for both executables.
 
 ### D4. Planned gameplay integrations remain planned
 
@@ -165,5 +165,4 @@ Checks completed for this audit:
 - `ctest --test-dir build/cmake --output-on-failure`: **7/7 passed**.
 
 No new behavior tests were added for the documentation-only audit. Findings D1–D3 were unfixed at
-that point. The subsequent D2 fix is recorded above; D1 and D3 remain open. The audit's passing
-tests must not be presented as validation of those missing paths.
+that point. The subsequent fixes are recorded above.
