@@ -41,9 +41,10 @@ and build-type variants are included in the fingerprint, even when not compiled 
 It is independent of executable bytes, OS, selected targets, build type, and compiler flags. It
 does not hash the actual compiler, SDK, or fetched dependency contents. Windows/Linux checkouts
 can therefore have the same project fingerprint; that alone does not verify bitwise identical
-floating-point generation across toolchains. Server player registration rejects a mismatched
-build ID or chunk size before allocating an identity. Every peer must use the same chunk size; it is
-fixed at 32 cells in the world format, not a build or per-client rendering option. The TCP handshake enforces these checks before assigning a player ID.
+floating-point generation across toolchains. The build ID is the only compatibility ID: there is no
+separate protocol, save-format, world-generation or chunk-size version. The TCP handshake and server
+player registration reject a mismatched build ID before assigning a player ID. Chunk size is a
+source constant, so changing it changes the build ID.
 
 Both executables support `--headless-simulate <ticks>` for a finite simulation smoke run without a
 window/device. This does not listen on a network socket, request terrain, or enable physics: with
@@ -176,7 +177,7 @@ The client pumps its session each frame. New Game advances the local server on f
 remote client never ticks an authority. Terrain loading generates the replica's unedited base from
 the agreed seed. Client mesh workers and GPU uploads consume the resulting cached terrain data.
 F3 displays the server-assigned player and latest received terrain revision. The host sends
-`player_game_control_mode_allowed` in the protocol v5 welcome message. It specifies which modes
+`player_game_control_mode_allowed` in the welcome message. It specifies which modes
 players may use in the session. Each client stores its chosen `player_game_control_mode` and
 optional vessel ID in its gameplay focus. Vessel membership and ownership come
 from server snapshots. The server also checks ownership and piloting permission on control commands.
@@ -220,17 +221,18 @@ This first transport is IPv4 TCP; account authentication, entity replication, co
 terrain history compaction are future work. Build compatibility binds a connection to a server-assigned
 player; it is not an account login.
 
-The authority writes a world checkpoint to `<slot>/terrain.bin`. It contains the terrain seed
+The authority writes a world checkpoint to `<slot>/world.bin`. It contains the terrain seed
 and edits, one completed simulation tick, physics origin, ID allocator positions, and persistent
 vessels with their welded layouts, poses, and linear and angular velocities. The writer rotates
-the preceding checkpoint to `terrain.bin.bak`. A missing primary can be recovered from that backup.
-An incompatible or damaged primary is reported and left intact.
+the preceding checkpoint to `world.bin.bak`. A missing primary can be recovered from that backup.
+By default, an incompatible or damaged primary is reported and left intact.
 
 **A save can only be loaded by the exact game version that wrote it.** The project build ID,
 shared by Windows and Linux, identifies that version. The loader rejects foreign IDs, older
 formats and unversioned files before restoring gameplay. Saves use explicit little-endian numbers,
-IEEE floating point, stable object and weld IDs, and a checksum. Runtime pointers and physics
-handles are reconstructed. There is no cross-version migration.
+IEEE floating point, stable object and weld IDs, and a checksum. Runtime pointers, physics
+handles and terrain edit IDs are reconstructed. There is no cross-version migration. This also
+refuses saves from builds that only changed unrelated code; that is accepted for now.
 
 A returning single-player user controls the local seat in the slot, including after copying the
 slot to another platform. On a network host the owner's private per-server profile under
@@ -239,6 +241,11 @@ To move the network player to another computer, copy that profile too. The curre
 is intended for trusted playtest networks. Two simultaneous clients need distinct profiles.
 The host autosaves terrain changes and vessel activity at most once per second and saves on
 normal shutdown. Stored throttle is reset on load.
+
+For a disposable development save, add `--dev-wipe-incompatible-version-save` to
+`--headless-server <port> <save_path>`. If the selected checkpoint has a valid checksum
+and a different build ID, the server deletes the slot's checkpoint and backup and starts a
+fresh world. Other files in the directory are preserved.
 
 ### Manual first multiplayer check
 
@@ -256,7 +263,7 @@ Run these in separate terminals with `build/reflection-game/artifacts/RelWithDeb
 ./client.exe --multiplayer-join 127.0.0.1:7777 --path-logs ./logs/client
 ```
 
-1. Use the same build ID and chunk size. Fly to terrain (right mouse look, WASD/Space/Ctrl, wheel for speed).
+1. Use the same build ID. Fly to terrain (right mouse look, WASD/Space/Ctrl, wheel for speed).
 2. Left click extracts, middle click adds solid, eight metres ahead with a three metre radius. Check the
    applied tick/extraction log and eventual mesh update; F3 should show an advancing terrain revision.
 3. Close and reconnect the client to the still-running server. Revisit the same coordinates: the edit
@@ -515,8 +522,8 @@ avoids triangle soup, per-vertex hash allocations, and a separate weld pass.
 
 The world format uses exactly **32 cells per chunk axis**. At LOD0, cells are 0.25 metres
 and chunks span eight metres. LOD distances and interest-root coverage derive from that chunk
-size. There is no 16-cell build option or size-comparison pipeline. Changing chunk size in future
-is a world-generation/format change and must update build compatibility deliberately.
+size. There is no 16-cell build option or size-comparison pipeline. Changing chunk size is a
+source change, so it changes the build ID and makes existing saves and peers incompatible.
 
 ## Rendering
 
@@ -624,12 +631,18 @@ interaction explicitly.
 ### dom_layout
 Two-pass layout: width flows top-down (fixed, fill-parent, or flex-grow/flex-shrink for row children), height flows bottom-up (text wraps against its resolved width; a box sums or maxes its children depending on stack direction). Always a full recompute, never incremental — not needed at this engine's UI scale.
 
+### Bitmap text diagnostics
+Set `warn_fractional_glyphs` on a DOM text style or canvas label to diagnose that section's bitmap
+text alignment. The renderer checks the unclipped glyph origin and size in framebuffer pixels and
+logs the first fractional rectangle per text path. The property defaults to off.
+The Logs pane enables it and uses the atlas's native 16-pixel glyph height on integral
+framebuffer coordinates.
+
 ### dom_interaction
 Hit-tests the pointer once per update for hover/click/drag. Keyboard events target the focused
 node; Tab/Shift+Tab traverse focusable nodes. A single capture listener can hear confirm-button
 state and the hit result before normal dispatch, independent of where the pointer landed. The
-listener itself does not suppress subsequent dispatch. The profiler's modal input gate is handled
-separately by the application.
+listener itself does not suppress subsequent dispatch.
 
 ## Diagnostics
 
@@ -669,13 +682,14 @@ Drop one title onto the other to merge them into a shared frame. **Split** resto
   self times are unaffected; deeper CPU levels remain available by increasing the limit.
 - Click a thread label to collapse/expand its lane. **C**, **G**, and **Q** toggle CPU, GPU, and queue
   lanes; queue lanes start hidden. GPU/async overlaps get separate rows, outside the CPU scope stack.
-- **Home** fits the capture; **F8** or **Esc** closes the inspector. The toolbar provides record/stop,
+- **Home** fits the capture. **F8** toggles the panes from anywhere and **Esc** closes them while the
+  pointer is over a pane. The toolbar provides record/stop,
   fit, lane filters, and close buttons. **F6** starts a new capture and hides the inspector.
 
-The inspector consumes game/menu input while visible, including its closing frame. Camera mouse
-history is maintained so closing it does not cause a look-direction jump; simulation and loading
-continue normally. Input callbacks convert cursor coordinates to framebuffer pixels once; the
-application passes that input directly to the timeline, whose hit tests use the same coordinates.
+Profiler and Logs float above the game and menu. The panes consume input within their bounds and
+keep an active mouse gesture through release. Outside their bounds, gameplay and menu controls
+remain available. Input callbacks convert the pointer to framebuffer pixels, and the timeline
+converts that position to coordinates within its pane.
 Events are indexed by nesting row and time. Drawing skips offscreen rows and scopes already covered
 by a pixel; it reuses lane geometry until the view, filters, or lane layout changes. The footer counts
 pixel-merged scopes. Zooming in reveals their individual intervals; capture data is unchanged.

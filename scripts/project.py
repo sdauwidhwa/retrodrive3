@@ -12,7 +12,6 @@ PLATFORMS = frozenset({"windows", "linux", "macos"})
 BUILD_TYPES = frozenset({"debug", "release", "relwithdebinfo", "minsizerel"})
 SOURCE_SUFFIXES = frozenset({".cpp", ".cc", ".cxx"})
 IDENTITY_SUFFIXES = SOURCE_SUFFIXES | {".h", ".hpp", ".hh", ".hxx", ".inc", ".hlsl"}
-CHUNK_CELLS = 32
 
 # Tags are capabilities, not exclusive binary names: the combined client contains headless logic.
 PROFILES = {
@@ -82,7 +81,8 @@ def identity_files(root: Path) -> list[Path]:
 
 def build_identity(root: Path) -> tuple[str, list[str]]:
     files = identity_files(root)
-    manifest = f"retrodrive-world-v1\nchunk_cells={CHUNK_CELLS}\n"
+    # The only compatibility ID for saves and peers: a hash of every identity input file.
+    manifest = ""
     for path in files:
         digest = hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
         manifest += f"{path.relative_to(root).as_posix()}:{digest}\n"
@@ -165,11 +165,9 @@ def generate_identity(root: Path, output: Path) -> dict:
     root, output = root.resolve(), output.resolve()
     identity, inputs = build_identity(root)
     header = f'''#pragma once
-#include <cstdint>
 #include <string_view>
 namespace build_identity {{
 inline constexpr std::string_view id = "{identity}";
-inline constexpr uint32_t chunk_cells = {CHUNK_CELLS};
 }}
 '''
     write_if_changed(output / "build_identity.hpp", header)
@@ -186,10 +184,7 @@ def main() -> None:
     parser.add_argument("--identity-only", action="store_true", help="Generate the build-time identity header and manifest")
     parser.add_argument("--configurations", default="", help="Semicolon-separated CMake configurations")
     parser.add_argument("--build-type", default="", help="Single-config CMAKE_BUILD_TYPE")
-    parser.add_argument("--obsolete-chunk-cells", default="")
     args = parser.parse_args()
-    if args.obsolete_chunk_cells not in {"", str(CHUNK_CELLS)}:
-        parser.error("Chunk size is fixed at 32 cells; remove RETRODRIVE_TERRAIN_CHUNK_CELLS from the CMake cache")
     if args.identity_only:
         report = generate_identity(args.root, args.output)
         print(f"RetroDrive build ID: {report['build_id']}")

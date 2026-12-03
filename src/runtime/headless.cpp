@@ -11,8 +11,6 @@
 #include <fmt/format.h>
 #include <fmt/std.h>
 
-static_assert(terrain_system::k_chunk_size_in_cells == build_identity::chunk_cells);
-
 namespace {
 volatile std::sig_atomic_t stop_requested{};
 void                       request_stop(int) { stop_requested = 1; }
@@ -29,7 +27,7 @@ auto                       run_network_loop(const launch_options& options, const
     if (host) {
         const auto& save_path = *options.headless_server_save_path;
         try {
-            server = net::server_session::load_world(save_path, 0xC0FFEE1234ULL);
+            server = net::server_session::load_world(save_path, 0xC0FFEE1234ULL, options.dev_wipe_incompatible_version_save);
         } catch (const std::exception& error) {
             log_error("Server refused to start with save directory {}: {}", save_path, error.what());
             throw;
@@ -101,7 +99,7 @@ auto run_shared_launch(launch_configuration& configuration) -> std::optional<int
         game_state state(0xC0FFEE1234ULL);
         for (uint64_t tick = 0; tick < *options.headless_ticks; ++tick)
             gameplay_tick(state, 1.0f / 60.0f);
-        fmt::print("Headless simulation: {} ticks, {}-cell chunks, build {}\n", state.tick_number(), build_identity::chunk_cells, build_identity::id);
+        fmt::print("Headless simulation: {} ticks, {}-cell chunks, build {}\n", state.tick_number(), terrain_system::k_chunk_size_in_cells, build_identity::id);
         return 0;
     }
     case launch_mode::create_saved_game:

@@ -8,6 +8,9 @@ compilation and dependency linking.
 
 ## Reflection compiler for serialization
 
+The game builds only with this reflection compiler. CMake checks for `<clang_reflection.hpp>` at
+configure time and stops with an error under any other compiler; there is no fallback.
+
 RetroDrive records the compiler revision as a Git submodule at `./llvm-reflection`.
 From an existing RetroDrive checkout, run these commands to download that revision and
 verify it. The fork resolves relative to the RetroDrive remote and uses the same Git transport.
@@ -40,7 +43,7 @@ python scripts/build_reflection_toolchain.py
 The script uses the system LLVM tools on `PATH`, CMake, and Ninja. On Windows it uses
 `clang-cl` with the MSVC C++ Build Tools and Windows SDK. Its Ninja files, object files and
 intermediate tools go in `llvm-reflection/build`. LLVM builds its host tools in the bin directory and its resource headers
-in the lib directory under that tree. The bootstrap then checks `examples/simple_json/json_example.cpp` with the resulting compiler.
+in the lib directory under that tree. The bootstrap then checks that the resulting compiler provides `<clang_reflection.hpp>`.
 With `--source`, the build directory defaults to `build` inside that LLVM checkout.
 Use `--build-dir` to select an
 existing build configured for the same source and absolute path. For a Windows
@@ -49,14 +52,22 @@ bootstrap after changing the fork. When replacing an installed compiler, use
 `cmake --build --preset reflection --clean-first` for the next game build to refresh its
 objects and precompiled headers.
 
-`examples/simple_json/` contains the standalone reflection-based JSON serializer and its example.
-To compile and run it on Windows after bootstrapping, use PowerShell from the repository root.
+### Serialization
 
-```powershell
-New-Item -ItemType Directory -Force build/examples/simple_json | Out-Null
-.\llvm-reflection\build\bin\clang++.exe -std=c++23 examples/simple_json/json_example.cpp -o build/examples/simple_json/json_example.exe
-.\build\examples\simple_json\json_example.exe
-```
+`src/serial/` serializes any aggregate through reflection, member by member in declaration order.
+It also handles numbers, enums, strings, glm vectors and quaternions, `std::array`, C arrays,
+`std::vector`, `std::optional`, `std::shared_ptr` and `std::variant`.
+
+| Format | API | Use |
+| --- | --- | --- |
+| Untagged binary | `serial::to_binary` / `from_binary` | Saves and network messages, where the build ID guarantees identical types on both sides. |
+| Tagged binary | `serial::to_tagged_binary` / `from_tagged_binary` | Data that must survive type changes: members are keyed by name hash, unknown ones are skipped, missing ones keep defaults. |
+| JSON | `serial::to_json` / `from_json` | Readable output and input, with the same rules as tagged binary. |
+
+A type customizes serialization with functions declared next to it and found by argument-dependent lookup:
+`serial_valid(const T&) -> bool` rejects a value on write and after read, and
+`constexpr serial_skip(const T*)` returns the names of members to leave out, such as runtime
+pointers. Serialized enums need a `count` enumerator; values at or above it are rejected.
 
 In VS Code, **Run Build Task** (`Ctrl+Shift+B`) uses `.vscode/tasks.json` to pass the
 reflection compiler paths to CMake. The `reflection` preset selects Ninja and the build directory.
@@ -91,8 +102,6 @@ compilation database. **F5** on `launch-client` and the multiplayer compound use
 | `llvm-reflection/build/` | LLVM's disposable Ninja tree. CMake records absolute paths here. Configure a fresh tree when changing its location. |
 | `llvm-reflection/build/bin/` | Reflection compiler, debugger, and language server used by the game and editor. |
 | `build/reflection-game/` | Game preset build, configuration-specific executables, and release ZIPs. |
-| `build/cmake/` | Stock compiler game build. Other builds can reuse its `_deps` source checkouts through `FETCHCONTENT_SOURCE_DIR_*`. |
-| `build/examples/` | Compiled standalone examples. |
 | `build/history/` | Archived local diagnostics and test output from the earlier shared artifact directory. |
 
 `build/source-audit/` was created by a manual run of `scripts/project.py` with

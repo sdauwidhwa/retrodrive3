@@ -37,6 +37,9 @@ auto parse_launch_arguments(int argc, const char* const* argv) -> launch_configu
     };
 
     static constexpr std::array option_specs{
+        option_spec{"--dev-wipe-incompatible-version-save", false, false, [](launch_configuration& app, std::string_view, std::string_view) {
+                        app.options.dev_wipe_incompatible_version_save = true;
+                    }},
         option_spec{"--help",              false, false, [](launch_configuration& app, std::string_view,       std::string_view) { app.options.show_help = true; }          },
         option_spec{"--build-id",          false, false, [](launch_configuration& app, std::string_view,       std::string_view) { app.options.print_build_id = true; }     },
         option_spec{"--profile",           false, false, [](launch_configuration& app, std::string_view,       std::string_view) { app.options.profile = true; }            },
@@ -110,6 +113,8 @@ auto parse_launch_arguments(int argc, const char* const* argv) -> launch_configu
 
 
     configuration.mode = resolve_launch_mode(configuration.options);
+    if (configuration.options.dev_wipe_incompatible_version_save && configuration.mode != launch_mode::headless_server && configuration.mode != launch_mode::help)
+        throw engine_exception(engine_error_code::application_option_value_invalid, "--dev-wipe-incompatible-version-save requires --headless-server <port> <save_path>");
     return configuration;
 }
 
@@ -127,6 +132,7 @@ auto launch_help() noexcept -> std::string_view {
   --create-saved-game <path>               Create a world in a new save directory
   --multiplayer-join <host:port>           Join over IPv4 TCP (headless: observer)
   --headless-server <port> <save_path>     Host, autosave terrain; Ctrl+C stops
+  --dev-wipe-incompatible-version-save    With --headless-server, delete a different-build save and start fresh
   --headless-simulate <ticks>              Run finite simulation without graphics
 With no mode, open the menu (requires client presentation support).
 Modes are mutually exclusive. Values support --option=value; the second

@@ -39,13 +39,10 @@ auto valid_command(const game_command& command) -> bool {
 }
 }
 
-auto game_state::register_player(peer_build peer, owner_key key) -> player_id {
+auto game_state::register_player(std::string_view build, owner_key key) -> player_id {
     if (m_replica)
         throw std::logic_error("replica cannot designate player identities");
-    const auto compatibility = check_peer_build(peer);
-    if (compatibility == peer_compatibility::chunk_size_mismatch)
-        throw std::invalid_argument("peer chunk size does not match");
-    if (compatibility != peer_compatibility::compatible)
+    if (!same_build(build))
         throw std::invalid_argument("peer build ID does not match");
     std::scoped_lock lock(m_command_mutex);
     if (m_closed)

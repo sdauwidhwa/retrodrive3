@@ -19,5 +19,7 @@ struct vessel_snapshot {
     double                    time{};
     std::vector<vessel_state> vessels; // Complete membership, sorted by server ID; absence means despawn.
 };
-auto valid_vessel_snapshot(const vessel_snapshot& value) noexcept -> bool;
+constexpr auto serial_skip(const vessel_state*) { return std::array<std::string_view, 1>{"group"}; }
+auto           valid_vessel_snapshot(const vessel_snapshot& value) noexcept -> bool;
+inline auto    serial_valid(const vessel_snapshot& value) noexcept -> bool { return valid_vessel_snapshot(value); }
 auto interpolate_vessels(const vessel_snapshot& previous, const vessel_snapshot& next, double time) -> std::vector<vessel_state>;

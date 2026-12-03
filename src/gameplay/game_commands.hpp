@@ -64,7 +64,8 @@ enum class command_status { queued,
                             invalid_weld,
                             occupied_space,
                             part_required,
-                            outside_physics_area };
+                            outside_physics_area,
+                            count };
 struct command_receipt {
     command_status    status;
     server_command_id id{};

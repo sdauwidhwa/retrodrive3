@@ -23,7 +23,7 @@ public:
     auto        state() const -> const game_state&;
     auto        save_world(const std::filesystem::path& directory) const -> void;
     static auto create_world(const std::filesystem::path& directory, uint64_t seed) -> std::unique_ptr<server_session>;
-    static auto load_world(const std::filesystem::path& directory, std::optional<uint64_t> new_world_seed = {}) -> std::unique_ptr<server_session>;
+    static auto load_world(const std::filesystem::path& directory, std::optional<uint64_t> new_world_seed = {}, bool wipe_incompatible_build = false) -> std::unique_ptr<server_session>;
 
 private:
     friend class client_session;

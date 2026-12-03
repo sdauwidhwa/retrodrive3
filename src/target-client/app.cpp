@@ -53,8 +53,9 @@ enum class menu_action : std::uint8_t { none,
 
 // Menu-mode's counterpart to render_tick: submits the UI tree and an otherwise-empty render_scene
 // (no 3D camera math — there's nothing to project in 3D while on the menu).
-auto render_menu_frame(renderer& engine, render_scene& scene, const dom_tree& ui_tree, const dom_render& ui_renderer, const ui_canvas* p_canvas = nullptr) -> void {
-    ui_renderer.submit(ui_tree, ui_tree.root(), engine, scene, p_canvas);
+auto render_menu_frame(renderer& engine, render_scene& scene, const dom_tree& ui_tree, const dom_render& ui_renderer,
+                       const ui_canvas* p_canvas, const dom_tree* p_overlay) -> void {
+    ui_renderer.submit(ui_tree, ui_tree.root(), engine, scene, p_canvas, p_overlay);
     const render_submit_desc submit{.p_scene = &scene};
     engine.render_submit(submit);
 }
@@ -346,14 +347,13 @@ void application::run() {
         rendered_window::poll_events();
 
         // Global controls work in both modes. The open frame is clipped to start/stop boundaries.
-        bool timeline_consumed_input = timeline.wz_visible();
+        const bool pointer_over_diagnostics = timeline.wz_visible() && diagnostics.wz_pointer_over(ui_input.mouse_position());
         if (ui_input.wz_key_pressed(GLFW_KEY_F8))
             timeline.toggle();
         if (ui_input.wz_key_pressed(GLFW_KEY_F6))
             begin_perf_capture(timeline);
         if (ui_input.wz_key_pressed(GLFW_KEY_F7) && stop_and_log_perf_capture())
             timeline.show_latest();
-        timeline_consumed_input          |= timeline.wz_visible();
         const VkExtent2D window_extent    = window.extent();
         // Input callbacks already convert cursor coordinates to framebuffer pixels.
         const auto timeline_action = diagnostics.update(timeline, ui_input, {window_extent.width, window_extent.height},
@@ -362,8 +362,9 @@ void application::run() {
             begin_perf_capture(timeline);
         if (timeline_action == perf_timeline::action::stop_capture && stop_and_log_perf_capture())
             timeline.show_latest();
-        timeline_consumed_input       |= timeline.wz_visible() || timeline_action != perf_timeline::action::none;
+        const bool timeline_consumed_input = pointer_over_diagnostics || diagnostics.wz_consumed_input();
         const auto* p_timeline_canvas  = timeline.wz_visible() ? &diagnostics.canvas() : nullptr;
+        const auto* p_diagnostics_tree = timeline.wz_visible() ? &diagnostics.tree() : nullptr;
 
         const auto  now         = smoke_clock::now();
         const float frame_time  = std::min(std::chrono::duration<float>(now - last_time).count(), smoke_max_frame_time);
@@ -386,8 +387,7 @@ void application::run() {
                 explorer.prepare(state->allowed_control_modes, client->player, state->vessels().vessels, client->focus, {window_extent.width, window_extent.height}, ui_interaction);
         }
         explorer_consumed_input |= explorer.open;
-        dom_tree& game_tree = mode_state == app_mode::main_menu ? menu_tree : (explorer.open ? explorer.tree : ui_tree);
-        dom_tree& active_tree = timeline.wz_visible() ? diagnostics.tree() : game_tree;
+        dom_tree& active_tree = mode_state == app_mode::main_menu ? menu_tree : (explorer.open ? explorer.tree : ui_tree);
 
         // Must happen before layout_tree below, not after: layout_tree computes each text node's
         // word-wrap line boundaries from whatever dom_node::text holds *at that call* — updating
@@ -435,17 +435,11 @@ void application::run() {
                 p_debug_text->text = wz_debug_overlay_visible ? build_debug_text(*client, *state, frame_time) : U"";
         }
 
-        if (!timeline.wz_visible()) {
-            layout_tree(
-                active_tree,
-                active_tree.root(),
-                glm::vec2{static_cast<float>(window_extent.width), static_cast<float>(window_extent.height)},
-                ui_renderer.atlas());
-        }
+        layout_tree(active_tree, active_tree.root(), {window_extent.width, window_extent.height}, ui_renderer.atlas());
         if (!timeline_consumed_input)
             ui_interaction.update(active_tree, active_tree.root(), ui_input, ui_actions);
         else
-            ui_interaction.reset(game_tree);
+            ui_interaction.reset(active_tree);
         if (&active_tree == &explorer.tree) {
             explorer.highlight_buttons();
             if (std::exchange(explorer.create_requested, false)) {
@@ -492,7 +486,7 @@ void application::run() {
             }
             pending_menu_action = menu_action::none;
 
-            render_menu_frame(engine, scene, active_tree, ui_renderer, p_timeline_canvas);
+            render_menu_frame(engine, scene, active_tree, ui_renderer, p_timeline_canvas, p_diagnostics_tree);
         } else {
             // Camera navigation is presentation-local (client_state), updated once per rendered
             // frame with real frame time. Updating it before terrain attention keeps streaming on
@@ -563,7 +557,8 @@ void application::run() {
             // last completed tick and the next one this render frame falls.
             const float alpha = accumulator / smoke_fixed_dt;
             update_terrain_loading(*state, background_thread_pool);
-            render_tick(*state, *client, scene, engine, window, background_thread_pool, alpha, active_tree, ui_renderer, p_timeline_canvas);
+            render_tick(*state, *client, scene, engine, window, background_thread_pool, alpha, active_tree, ui_renderer,
+                        p_timeline_canvas, p_diagnostics_tree);
         }
     }
 

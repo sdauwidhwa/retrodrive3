@@ -9,9 +9,7 @@ execute_process(
     --root "${PROJECT_SOURCE_DIR}" --output "${PROJECT_BINARY_DIR}/generated"
     --system "${CMAKE_SYSTEM_NAME}" --configurations "${CMAKE_CONFIGURATION_TYPES}"
     --build-type "${CMAKE_BUILD_TYPE}"
-    --obsolete-chunk-cells "${RETRODRIVE_TERRAIN_CHUNK_CELLS}"
   COMMAND_ERROR_IS_FATAL ANY OUTPUT_VARIABLE project_description OUTPUT_STRIP_TRAILING_WHITESPACE)
-unset(RETRODRIVE_TERRAIN_CHUNK_CELLS CACHE)
 message(STATUS "${project_description}")
 include("${PROJECT_BINARY_DIR}/generated/sources.cmake")
 

@@ -86,7 +86,8 @@ auto render_tick(const game_state& state,
                  float             alpha,
                  const dom_tree&   ui_tree,
                  const dom_render& ui_renderer,
-                 const ui_canvas*  p_canvas = nullptr) -> void;
+                 const ui_canvas*  p_canvas = nullptr,
+                 const dom_tree*   p_overlay = nullptr) -> void;
 
 auto client_fixed_tick(client_state& client, const game_state& state) -> void;
 auto update_client_gameplay(client_state& client, const game_state& state, net::client_session& session, const input_state& input, float dt, bool blocked) -> void;

@@ -24,11 +24,7 @@ class thread_pool;
 
 namespace terrain_system {
 
-// Bump when seeded terrain generation or CSG semantics change incompatibly with saved worlds.
-// This is independent of executable build IDs and the live networking protocol.
-inline constexpr uint32_t k_world_generation_version = 1;
-
-// Part of the world format: generation detail, chunk addresses, and peer compatibility use this.
+// Part of the world format: generation detail and chunk addresses use this. Changing it changes the build ID.
 constexpr size_t        k_chunk_size_in_cells    = 32;
 constexpr size_t        k_chunk_size_in_vertices = k_chunk_size_in_cells + 1;
 constexpr double        k_cell_size_in_meters    = 0.25;
@@ -184,6 +180,7 @@ using terrain_edit_id = uint64_t;
 enum class terraform_operation : uint8_t {
     add_solid,
     remove_solid,
+    count,
 };
 
 // Terraforming is stored as sparse, deterministic CSG commands rather than baked into generated
@@ -210,6 +207,7 @@ enum class chunk_content : uint8_t {
     empty,
     solid,
     surface,
+    count,
 };
 
 // Marching operates on signed values at lattice vertices, while gameplay density is a distinct
@@ -264,6 +262,13 @@ struct authoritative_chunk {
     uint64_t revision{};
     chunk    value;
 };
+auto valid_chunk_id(chunk_id id) noexcept -> bool;
+auto valid_region(const authoritative_region& region) noexcept -> bool;
+inline auto serial_valid(const chunk_id& id) noexcept -> bool { return valid_chunk_id(id); }
+inline auto serial_valid(const authoritative_region& region) noexcept -> bool { return valid_region(region); }
+auto serial_valid(const terrain_edit& edit) noexcept -> bool;
+auto serial_valid(const terrain_extraction_result& result) noexcept -> bool;
+auto serial_valid(const chunk& value) noexcept -> bool;
 class authoritative_chunk_pending : public std::exception {
 public:
     auto what() const noexcept -> const char* override { return "authoritative terrain snapshot pending"; }

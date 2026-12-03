@@ -7,11 +7,11 @@
 #include <variant>
 
 namespace net {
-inline constexpr uint32_t protocol_version = 5;
+// Messages are untagged serial binary; the build ID is the only compatibility check. Fixed across
+// builds: the variant indices of hello (0) and rejected (3) and their leading string, so any build
+// can identify a foreign peer and explain the refusal.
 struct hello {
     std::string build;
-    uint32_t    cells{};
-    uint32_t    protocol{protocol_version};
     owner_key   credential{};
 };
 struct welcome {
@@ -34,9 +34,10 @@ struct vessel_layout {
     vessel_id             vessel{};
     structure_rigid_group group;
 };
+inline auto serial_valid(const welcome& value) noexcept -> bool { return value.player != 0; }
+inline auto serial_valid(const vessel_layout& value) noexcept -> bool { return value.vessel != 0; }
 using message = std::variant<hello, welcome, ready, rejected, terrain_system::authoritative_region, chunk_request, terrain_system::authoritative_chunk, command_request, receipt, command_result, vessel_snapshot, vessel_layout>;
+static_assert(std::is_same_v<std::variant_alternative_t<0, message>, hello> && std::is_same_v<std::variant_alternative_t<3, message>, rejected>);
 auto encode(const message& value) -> packet;
 auto decode(std::span<const uint8_t> bytes) -> message;
-auto valid_chunk_id(terrain_system::chunk_id id) noexcept -> bool;
-auto valid_region(const terrain_system::authoritative_region& region) noexcept -> bool;
 }

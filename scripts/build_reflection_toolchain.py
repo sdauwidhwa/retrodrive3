@@ -88,7 +88,8 @@ def main() -> None:
     version = subprocess.check_output([compiler, "--version"], text=True)
     if revision not in version:
         raise SystemExit(f"Built compiler does not report the requested revision {revision}")
-    subprocess.run([compiler, "-std=c++23", "-fsyntax-only", ROOT / "examples/simple_json/json_example.cpp"], check=True)
+    probe = "#include <clang_reflection.hpp>\nstruct probe { int value; };\nstatic_assert(reflection<probe>::variable_count == 1);\n"
+    subprocess.run([compiler, "-std=c++23", "-fsyntax-only", "-x", "c++", "-"], input=probe, text=True, check=True)
 
 
 if __name__ == "__main__":

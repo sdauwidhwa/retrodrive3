@@ -1,6 +1,7 @@
 #include "perf/capture.hpp"
 #include "core/thread_index.hpp"
 #include "log/log.hpp"
+#include "serial/json.hpp"
 #include "utils/platform_specific.hpp"
 
 #include <atomic>
@@ -46,21 +47,57 @@ auto kind_name(zone_kind kind) noexcept -> const char* {
         return "cpu";
     }
 }
-auto write_json_string(std::ostream& stream, std::string_view value) -> void {
-    constexpr char hex[] = "0123456789abcdef";
-    stream.put('"');
-    for (const unsigned char character : value) {
-        if (character == '"' || character == '\\') {
-            stream.put('\\');
-            stream.put(static_cast<char>(character));
-        } else if (character < 0x20) {
-            stream << "\\u00" << hex[character >> 4] << hex[character & 0xf];
-        } else {
-            stream.put(static_cast<char>(character));
-        }
-    }
-    stream.put('"');
-}
+// Chrome trace event format.
+struct trace_thread_args {
+    std::string name;
+};
+struct trace_metadata {
+    std::string_view  ph{"M"};
+    std::string_view  name{"thread_name"};
+    int               pid{};
+    std::uint32_t     tid{};
+    trace_thread_args args;
+};
+struct trace_args {
+    std::string_view    file;
+    std::string_view    function;
+    std::string_view    path;
+    std::uint_least32_t line{};
+    std::uint_least32_t column{};
+    std::uint64_t       scope_id{};
+    std::uint64_t       parent_scope_id{};
+    double              self_us{};
+    std::string_view    execution;
+    std::uint64_t       unit_id{};
+    std::uint64_t       frame_id{};
+    std::uint64_t       tick_id{};
+    std::string_view    origin_kind;
+    std::uint64_t       origin_unit_id{};
+    bool                clipped_start{};
+    bool                clipped_end{};
+    bool                truncated{};
+    int                 lod{};
+    std::int64_t        chunk_x{};
+    std::int64_t        chunk_y{};
+    std::int64_t        chunk_z{};
+    std::uint64_t       revision{};
+    std::uint64_t       task_id{};
+    std::uint32_t       submit_thread{};
+    std::int32_t        priority{};
+};
+struct trace_event {
+    std::string_view                name;
+    std::string_view                cat;
+    std::string_view                ph;
+    std::optional<std::string_view> bp;
+    std::optional<std::uint64_t>    id;
+    int                             pid{};
+    std::uint32_t                   tid{};
+    double                          ts{};
+    std::optional<double>           dur;
+    std::optional<trace_args>       args;
+};
+auto trace_micros(double value) -> double { return std::round(value * 1000.0) / 1000.0; }
 auto write_csv_string(std::ostream& stream, std::string_view value) -> void {
     stream.put('"');
     for (const char character : value) {
@@ -218,20 +255,23 @@ auto write_reports(capture_session& session, perf_clock::time_point stop, perf_c
     if (!trace || !table || !thread_table)
         return;
     trace << R"({"traceEvents":[)";
-    bool                         first    = true;
-    const auto                   separate = [&] { if (!first) trace << ','; first = false; };
+    bool        first = true;
+    std::string json;
+    const auto  emit = [&](const auto& value) {
+        json.clear();
+        if (!first)
+            json += ',';
+        first = false;
+        serial::append_json(json, value);
+        trace << json;
+    };
     std::vector<accumulated_row> rows;
     std::uint64_t                clipped_count = 0;
     for (const auto& buffer : session.threads) {
         const auto& thread     = *buffer;
         result.dropped_events += thread.dropped;
-        for (const int pid : {0, 1, 2}) {
-            separate();
-            trace << fmt::format(R"({{"ph":"M","name":"thread_name","pid":{},"tid":{},"args":{{"name":)", pid, thread.thread_id);
-            write_json_string(trace, fmt::format("{} {}{}", thread.report_name, thread.thread_id, pid == 1 ? " GPU" : pid == 2 ? " task queue"
-                                                                                                                               : ""));
-            trace << "}}";
-        }
+        for (const int pid : {0, 1, 2})
+            emit(trace_metadata{.pid = pid, .tid = thread.thread_id, .args = {fmt::format("{} {}{}", thread.report_name, thread.thread_id, pid == 1 ? " GPU" : pid == 2 ? " task queue" : "")}});
         std::vector<std::string> paths(thread.nodes.size());
         std::vector<std::string> identities(thread.nodes.size());
         for (std::size_t i = 0; i < thread.nodes.size(); ++i) {
@@ -267,75 +307,45 @@ auto write_reports(capture_session& session, perf_clock::time_point stop, perf_c
             const auto   self          = std::max<std::int64_t>(0, duration - child_ns[i]);
             const double timestamp_us  = std::chrono::duration<double, std::micro>(event.start - session.start).count();
             const double duration_us   = static_cast<double>(duration) / 1000.0;
-            separate();
-            trace << R"({"name":)";
-            write_json_string(trace, event.name ? event.name : "");
-            const int pid = event.kind == zone_kind::gpu ? 1 : event.kind == zone_kind::task_queue ? 2
-                                                                                                   : 0;
-            if (event.kind == zone_kind::task_queue) {
-                trace << fmt::format(R"(,"cat":"task_queue","ph":"b","id":{},"pid":{},"tid":{},"ts":{:.3f})",
-                                     event.attributes.task_id,
-                                     pid,
-                                     thread.thread_id,
-                                     timestamp_us);
-            } else {
-                trace << fmt::format(R"(,"cat":"{}","ph":"X","pid":{},"tid":{},"ts":{:.3f},"dur":{:.3f})",
-                                     kind_name(event.kind),
-                                     pid,
-                                     thread.thread_id,
-                                     timestamp_us,
-                                     duration_us);
-            }
-            trace << R"(,"args":{"file":)";
-            write_json_string(trace, event.location.file_name());
-            trace << R"(,"function":)";
-            write_json_string(trace, event.location.function_name());
-            trace << R"(,"path":)";
-            write_json_string(trace, paths[event.path_node - 1]);
-            trace << fmt::format(
-                R"(,"line":{},"column":{},"scope_id":{},"parent_scope_id":{},"self_us":{:.3f},"execution":"{}","unit_id":{},"frame_id":{},"tick_id":{},"origin_kind":"{}","origin_unit_id":{},"clipped_start":{},"clipped_end":{},"truncated":{},"lod":{},"chunk_x":{},"chunk_y":{},"chunk_z":{},"revision":{},"task_id":{},"submit_thread":{},"priority":{}}}}})",
-                event.location.line(),
-                event.location.column(),
-                i + 1,
-                event.parent_event,
-                static_cast<double>(self) / 1000.0,
-                execution_name(event.context.kind),
-                event.context.unit_id,
-                event.context.frame_id,
-                event.context.tick_id,
-                execution_name(event.context.origin_kind),
-                event.context.origin_unit_id,
-                event.clipped_start,
-                event.clipped_end,
-                thread.dropped != 0,
-                event.attributes.lod,
-                event.attributes.chunk_x,
-                event.attributes.chunk_y,
-                event.attributes.chunk_z,
-                event.attributes.revision,
-                event.attributes.task_id,
-                event.attributes.submit_thread,
-                event.attributes.priority);
-            if (event.kind == zone_kind::task_queue) {
-                separate();
-                trace << R"({"name":)";
-                write_json_string(trace, event.name ? event.name : "");
-                trace << fmt::format(R"(,"cat":"task_queue","ph":"e","id":{},"pid":2,"tid":{},"ts":{:.3f}}})",
-                                     event.attributes.task_id,
-                                     thread.thread_id,
-                                     timestamp_us + duration_us);
+            const std::string_view name = event.name ? event.name : "";
+            const bool             queue = event.kind == zone_kind::task_queue;
+            const auto&            a     = event.attributes;
+            const trace_args       args{
+                .file            = event.location.file_name(),
+                .function        = event.location.function_name(),
+                .path            = paths[event.path_node - 1],
+                .line            = event.location.line(),
+                .column          = event.location.column(),
+                .scope_id        = i + 1,
+                .parent_scope_id = event.parent_event,
+                .self_us         = trace_micros(static_cast<double>(self) / 1000.0),
+                .execution       = execution_name(event.context.kind),
+                .unit_id         = event.context.unit_id,
+                .frame_id        = event.context.frame_id,
+                .tick_id         = event.context.tick_id,
+                .origin_kind     = execution_name(event.context.origin_kind),
+                .origin_unit_id  = event.context.origin_unit_id,
+                .clipped_start   = event.clipped_start,
+                .clipped_end     = event.clipped_end,
+                .truncated       = thread.dropped != 0,
+                .lod             = a.lod,
+                .chunk_x         = a.chunk_x,
+                .chunk_y         = a.chunk_y,
+                .chunk_z         = a.chunk_z,
+                .revision        = a.revision,
+                .task_id         = a.task_id,
+                .submit_thread   = a.submit_thread,
+                .priority        = a.priority,
+            };
+            const auto start_us = trace_micros(timestamp_us), end_us = trace_micros(timestamp_us + duration_us);
+            if (queue) {
+                emit(trace_event{.name = name, .cat = "task_queue", .ph = "b", .id = a.task_id, .pid = 2, .tid = thread.thread_id, .ts = start_us, .args = args});
+                emit(trace_event{.name = name, .cat = "task_queue", .ph = "e", .id = a.task_id, .pid = 2, .tid = thread.thread_id, .ts = end_us});
                 // Causality is separate from the synchronous marked stack on either thread.
-                separate();
-                trace << fmt::format(R"({{"name":"task","cat":"task_flow","ph":"s","id":{},"pid":0,"tid":{},"ts":{:.3f}}})",
-                                     event.attributes.task_id,
-                                     event.attributes.submit_thread,
-                                     timestamp_us);
-                separate();
-                trace << fmt::format(R"({{"name":"task","cat":"task_flow","ph":"f","bp":"e","id":{},"pid":0,"tid":{},"ts":{:.3f}}})",
-                                     event.attributes.task_id,
-                                     thread.thread_id,
-                                     timestamp_us + duration_us);
-            }
+                emit(trace_event{.name = "task", .cat = "task_flow", .ph = "s", .id = a.task_id, .tid = a.submit_thread, .ts = start_us});
+                emit(trace_event{.name = "task", .cat = "task_flow", .ph = "f", .bp = "e", .id = a.task_id, .tid = thread.thread_id, .ts = end_us});
+            } else
+                emit(trace_event{.name = name, .cat = kind_name(event.kind), .ph = "X", .pid = event.kind == zone_kind::gpu ? 1 : 0, .tid = thread.thread_id, .ts = start_us, .dur = trace_micros(duration_us), .args = args});
             const row_key key{event.path_node, event.kind, event.context.kind};
             auto [found, inserted] = row_indices.try_emplace(key, rows.size());
             if (inserted) {

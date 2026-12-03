@@ -64,6 +64,19 @@ public:
         m_v_mouse_button_released.fill(false);
     }
 
+    auto wz_any_mouse_button_down() const noexcept -> bool {
+        for (bool down : m_v_mouse_button_down)
+            if (down)
+                return true;
+        return false;
+    }
+
+    auto clear_keyboard() noexcept -> void {
+        m_v_key_down.fill(false);
+        m_v_key_pressed.fill(false);
+        m_v_key_released.fill(false);
+    }
+
     // True if either shift key is held — e.g. dom_interaction's Shift+Tab focus-navigation check.
     // Declared here rather than inlined so callers never need their own GLFW_KEY_LEFT/RIGHT_SHIFT
     // constant (defined in input_state.cpp, the one place this class touches real GLFW key codes

@@ -1204,5 +1204,39 @@ auto world_partition::update(world& target_world, thread_pool& workers) -> void 
     m_seen_completion_revision = completion_revision;
 }
 
-
+auto valid_chunk_id(chunk_id id) noexcept -> bool {
+    if (id.lod < 0 || id.lod > 15)
+        return false;
+    const int64_t span  = int64_t{1} << id.lod;
+    // Keep generation inside the topology grid's supported coordinate range, with headroom.
+    const auto    limit = static_cast<int64_t>((static_cast<double>(INT32_MAX) - 32) * k_junction_grid_cell_size / k_lod0_chunk_size_in_meters);
+    for (const auto v : {id.x, id.y, id.z})
+        if (v < -limit || v > limit - span || v % span != 0)
+            return false;
+    return true;
+}
+auto valid_region(const authoritative_region& r) noexcept -> bool {
+    if (!r.revision)
+        return false;
+    const double limit = (static_cast<double>(INT32_MAX) - 32) * k_junction_grid_cell_size;
+    for (int i = 0; i < 3; ++i)
+        if (!std::isfinite(r.minimum[i]) || !std::isfinite(r.maximum[i]) || r.minimum[i] > r.maximum[i] || std::abs(r.minimum[i]) > limit || std::abs(r.maximum[i]) > limit || r.maximum[i] - r.minimum[i] > 2 * chunk_span_in_meters(15))
+            return false;
+    return true;
+}
+auto serial_valid(const terrain_edit& edit) noexcept -> bool {
+    const double limit = (static_cast<double>(INT32_MAX) - 32) * k_junction_grid_cell_size;
+    if (!std::isfinite(edit.radius) || edit.radius <= 0 || edit.radius > chunk_span_in_meters(15))
+        return false;
+    for (int axis = 0; axis < 3; ++axis)
+        if (!std::isfinite(edit.center[axis]) || std::abs(edit.center[axis]) + edit.radius > limit)
+            return false;
+    return true;
+}
+auto serial_valid(const terrain_extraction_result& e) noexcept -> bool {
+    return std::isfinite(e.estimated_removed_volume_m3) && std::isfinite(e.sample_spacing_meters) && e.estimated_removed_volume_m3 >= 0 && e.sample_spacing_meters > 0;
+}
+auto serial_valid(const chunk& value) noexcept -> bool {
+    return (value.m_content == chunk_content::surface) == static_cast<bool>(value.m_surface) && value.m_version && !(value.m_version >> 63);
+}
 } // namespace terrain_system

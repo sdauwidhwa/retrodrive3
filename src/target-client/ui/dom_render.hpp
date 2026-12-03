@@ -3,9 +3,11 @@
 #include "graphics/cpu/text.hpp"
 #include "graphics/render_scene.hpp"
 #include "graphics/renderer.hpp"
+#include "log/log.hpp"
 #include "ui/canvas.hpp"
 #include "ui/dom_node.hpp"
 #include "ui/dom_text_layout.hpp"
+#include <cmath>
 
 
 // Turns a laid-out dom_tree into GPU draw data every frame: walks the tree emitting one quad per
@@ -19,6 +21,8 @@
 class dom_render {
 public:
     auto initialize(renderer& engine, const std::filesystem::path& unifont_path) -> void {
+        m_warned_dom_glyph = false;
+        m_warned_canvas_glyph = false;
         m_atlas         = unifont_atlas::load(unifont_path);
         // Nearest-neighbor: same reasoning as the old ui_text_crude call site this replaces — a
         // monochrome bitmap font atlas has no business being blurred.
@@ -36,7 +40,8 @@ public:
                 handle_dom_node  root,
                 renderer&        engine,
                 render_scene&    scene,
-                const ui_canvas* p_canvas = nullptr) const -> void {
+                const ui_canvas* p_canvas = nullptr,
+                const dom_tree* p_overlay = nullptr) const -> void {
         perf_zone_cpu zone("ui:submit");
         scene.clear_dynamic_simple_draws();
 
@@ -52,6 +57,8 @@ public:
 
         if (!p_canvas || !p_canvas->wz_replace_dom)
             collect(tree, root, background_vertices, background_indices, glyph_vertices, glyph_indices);
+        if (p_overlay)
+            collect(*p_overlay, p_overlay->root(), background_vertices, background_indices, glyph_vertices, glyph_indices);
         if (p_canvas)
             collect_canvas(*p_canvas, background_vertices, background_indices, glyph_vertices, glyph_indices);
 
@@ -85,6 +92,8 @@ private:
                 };
                 const auto clipped = full.intersect(label.bounds);
                 if (width > 0 && clipped.size.x > 0 && clipped.size.y > 0) {
+                    if (label.warn_fractional_glyphs)
+                        warn_fractional_glyph(full, codepoint, "canvas", m_warned_canvas_glyph);
                     const glm::vec2 uv_span = glyph.uv_max - glyph.uv_min;
                     const glm::vec2 first   = (clipped.position - full.position) / full.size;
                     const glm::vec2 last    = (clipped.position + clipped.size - full.position) / full.size;
@@ -138,6 +147,9 @@ private:
                 const float                      glyph_width = node.text_style.glyph_height * info.advance;
 
                 if (glyph_width > 0.0f) {
+                    if (node.text_style.warn_fractional_glyphs)
+                        warn_fractional_glyph({{cursor_x, line_y}, {glyph_width, node.text_style.glyph_height}},
+                                              node.text[i], "DOM", m_warned_dom_glyph);
                     push_quad(
                         vertices,
                         indices,
@@ -151,6 +163,18 @@ private:
                 cursor_x += glyph_width;
             }
         }
+    }
+
+    auto warn_fractional_glyph(ui_rect rect, char32_t codepoint, const char* path, bool& warned) const noexcept -> void {
+        if (warned)
+            return;
+        const auto fractional = [](float value) { return std::abs(value - std::round(value)) > 0.001f; };
+        if (!fractional(rect.position.x) && !fractional(rect.position.y) &&
+            !fractional(rect.size.x) && !fractional(rect.size.y))
+            return;
+        warned = true;
+        log_warn("Fractional bitmap glyph in {} text: U+{:04X}, origin ({}, {}), size {} x {} framebuffer pixels",
+                 path, static_cast<std::uint32_t>(codepoint), rect.position.x, rect.position.y, rect.size.x, rect.size.y);
     }
 
     // `depth` is the node's computed_depth (see dom_node.hpp) written straight into each vertex's
@@ -219,6 +243,8 @@ private:
     unifont_atlas                                      m_atlas;
     handle_bindless_texture                            m_atlas_texture;
     handle_bindless_texture                            m_white_texture;
+    mutable bool                                       m_warned_dom_glyph{};
+    mutable bool                                       m_warned_canvas_glyph{};
     mutable std::vector<rendered_object_simple_vertex> m_background_vertices, m_glyph_vertices;
     mutable std::vector<std::uint32_t>                 m_background_indices, m_glyph_indices;
 };

@@ -152,7 +152,8 @@ auto render_tick(const game_state& state,
                  float             alpha,
                  const dom_tree&   ui_tree,
                  const dom_render& ui_renderer,
-                 const ui_canvas*  p_canvas) -> void {
+                 const ui_canvas*  p_canvas,
+                 const dom_tree*   p_overlay) -> void {
     perf_zone_cpu zone("render_tick");
     sync_vessel_visuals(client, engine, scene);
     client.object_registry.tick();
@@ -161,7 +162,7 @@ auto render_tick(const game_state& state,
         client.terrain_renderer.update(engine, scene, workers, state.terrain_world(), *p_interest);
 
     const VkExtent2D extent = window.extent();
-    ui_renderer.submit(ui_tree, ui_tree.root(), engine, scene, p_canvas);
+    ui_renderer.submit(ui_tree, ui_tree.root(), engine, scene, p_canvas, p_overlay);
     const float              aspect = extent.height == 0 ? 1.0f : static_cast<float>(extent.width) / static_cast<float>(extent.height);
     const render_submit_desc submit{
         .p_scene                = &scene,

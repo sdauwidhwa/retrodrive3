@@ -19,3 +19,4 @@ struct vessel_checkpoint {
     glm::dvec3                physics_origin{};
     std::vector<saved_vessel> vessels;
 };
+inline auto serial_valid(const vessel_checkpoint& value) noexcept -> bool { return value.vessels.size() <= k_max_vessels; }

@@ -1,6 +1,6 @@
 #include "network/session.hpp"
 #include "core/thread_pool.hpp"
-#include "gameplay/terrain_checkpoint.hpp"
+#include "gameplay/world_checkpoint.hpp"
 #include "log/log.hpp"
 #include "perf/zone_marker.hpp"
 #include "utils/defer.hpp"
@@ -107,20 +107,20 @@ auto server_session::tick(float dt) -> void { gameplay_tick(m_impl->game, dt); }
 auto server_session::save_world(const std::filesystem::path& directory) const -> void {
     perf_zone_cpu zone("server:save_world");
     std::filesystem::create_directories(directory);
-    const auto                   path = directory / "terrain.bin";
+    const auto                   path = directory / "world.bin";
     static std::atomic<uint64_t> sequence{};
     const auto                   suffix   = fmt::format(".{}.{}.tmp", process_run_id(), sequence++);
-    const auto                   staged   = directory / ("terrain.bin" + suffix);
-    const auto                   previous = directory / ("terrain.bin.bak" + suffix);
+    const auto                   staged   = directory / ("world.bin" + suffix);
+    const auto                   previous = directory / ("world.bin.bak" + suffix);
     defer                        cleanup([&] {
         std::error_code ignored;
         std::filesystem::remove(staged, ignored);
         std::filesystem::remove(previous, ignored);
     });
-    terrain_system::write_terrain_checkpoint(staged, state().terrain_world().seed(), state().terrain_world().edits_snapshot(), state().save_vessels());
+    write_world_checkpoint(staged, {state().terrain_world().seed(), state().terrain_world().edits_snapshot(), state().save_vessels()});
     if (std::filesystem::exists(path)) {
         std::filesystem::copy_file(path, previous);
-        replace_file(previous, directory / "terrain.bin.bak");
+        replace_file(previous, directory / "world.bin.bak");
     }
     replace_file(staged, path);
 }
@@ -133,18 +133,36 @@ auto server_session::create_world(const std::filesystem::path& directory, uint64
     game->save_world(directory);
     return game;
 }
-auto server_session::load_world(const std::filesystem::path& directory, std::optional<uint64_t> new_world_seed) -> std::unique_ptr<server_session> {
+auto server_session::load_world(const std::filesystem::path& directory, std::optional<uint64_t> new_world_seed, bool wipe_incompatible_build) -> std::unique_ptr<server_session> {
     perf_zone_cpu zone("server:load_world");
-    auto path = directory / "terrain.bin";
+    const auto primary = directory / "world.bin";
+    const auto backup  = directory / "world.bin.bak";
+    auto path = primary;
     if (!std::filesystem::exists(path)) {
-        if (std::filesystem::exists(directory / "terrain.bin.bak"))
-            path = directory / "terrain.bin.bak";
+        if (std::filesystem::exists(backup))
+            path = backup;
         else if (new_world_seed)
             return std::make_unique<server_session>(*new_world_seed);
         else
             throw std::runtime_error("no saved game in " + directory.string());
     }
-    const auto checkpoint = terrain_system::read_terrain_checkpoint(path);
+    world_checkpoint checkpoint;
+    try {
+        checkpoint = read_world_checkpoint(path);
+    } catch (const checkpoint_build_mismatch& error) {
+        if (!wipe_incompatible_build || !new_world_seed)
+            throw;
+        for (const auto& file : {primary, backup}) {
+            const auto status = std::filesystem::symlink_status(file);
+            if (std::filesystem::exists(status) && !std::filesystem::is_regular_file(status))
+                throw std::runtime_error("save checkpoint is not a regular file: " + file.string());
+        }
+        auto result = std::make_unique<server_session>(*new_world_seed);
+        log_warn("Wiping incompatible saved game in {}: {}", directory.string(), error.what());
+        std::filesystem::remove(backup);
+        std::filesystem::remove(primary);
+        return result;
+    }
     auto       result     = std::make_unique<server_session>(checkpoint.seed);
     auto&      game       = result->m_impl->game;
     game.restore_world(checkpoint.simulation, checkpoint.edits);
@@ -180,8 +198,8 @@ auto server_session::pump(thread_pool& workers) -> void {
                     const auto* greeting = std::get_if<hello>(&value);
                     if (!greeting)
                         throw std::runtime_error("expected build handshake");
-                    if (greeting->protocol != protocol_version || check_peer_build({greeting->build, greeting->cells}) != peer_compatibility::compatible) {
-                        peer.connection->queue(rejected{"Server requires matching build ID, protocol, and chunk size"});
+                    if (!same_build(greeting->build)) {
+                        peer.connection->queue(rejected{"Server requires the same build ID (" + std::string{build_identity::id} + ")"});
                         peer.rejected = true;
                         continue;
                     }
@@ -190,7 +208,7 @@ auto server_session::pump(thread_pool& workers) -> void {
                     if (!self.next_connection_id)
                         throw std::overflow_error("connection identities exhausted");
                     peer.connection_id = self.next_connection_id++;
-                    peer.player        = self.game.register_player({greeting->build, greeting->cells}, greeting->credential);
+                    peer.player        = self.game.register_player(greeting->build, greeting->credential);
                     peer.connection->queue(welcome{peer.player, self.game.terrain_world().seed(), self.game.allowed_control_modes});
                     const auto vessels = self.game.vessels();
                     peer.send_vessels(vessels);
@@ -298,8 +316,7 @@ auto client_session::local(std::unique_ptr<server_session> authority) -> std::un
     peer->connection->local  = pipe;
     peer->connection->side   = 1;
     value->local_server->m_impl->peers.push_back(std::move(peer));
-    const auto build = local_peer_build();
-    value->connection->queue(hello{.build = std::string{build.id}, .cells = build.chunk_cells, .credential = local_owner_key});
+    value->connection->queue(hello{.build = std::string{build_identity::id}, .credential = local_owner_key});
     return std::unique_ptr<client_session>(new client_session(std::move(value)));
 }
 auto client_session::connect(std::string_view endpoint, owner_key credential) -> std::unique_ptr<client_session> {
@@ -307,8 +324,7 @@ auto client_session::connect(std::string_view endpoint, owner_key credential) ->
     auto value             = std::make_unique<impl>();
     value->connection      = std::make_unique<channel>();
     value->connection->tcp = tcp_channel::connect(endpoint);
-    const auto build       = local_peer_build();
-    value->connection->queue(hello{.build = std::string{build.id}, .cells = build.chunk_cells, .credential = credential});
+    value->connection->queue(hello{.build = std::string{build_identity::id}, .credential = credential});
     return std::unique_ptr<client_session>(new client_session(std::move(value)));
 }
 auto client_session::ready() const noexcept -> bool { return m_impl->ready; }

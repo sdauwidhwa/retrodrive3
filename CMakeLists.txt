@@ -7,6 +7,19 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# Serialization requires the reflection compiler built from ./llvm-reflection (docs/build.md).
+include(CheckCXXSourceCompiles)
+check_cxx_source_compiles([[
+#include <clang_reflection.hpp>
+struct probe { int value; };
+static_assert(reflection<probe>::variable_count == 1);
+int main() {}
+]] RETRODRIVE_REFLECTION_COMPILER)
+if(NOT RETRODRIVE_REFLECTION_COMPILER)
+  message(FATAL_ERROR "RetroDrive requires the reflection compiler: run scripts/build_reflection_toolchain.py, "
+    "then configure with -DCMAKE_CXX_COMPILER=<repo>/llvm-reflection/build/bin/clang++ (see docs/build.md).")
+endif()
+
 # Each game build tree and configuration owns its binaries and runtime resources.
 set(RETRODRIVE_ARTIFACT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/artifacts/$<CONFIG>")
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${RETRODRIVE_ARTIFACT_DIRECTORY}")

@@ -71,6 +71,7 @@ struct dom_style {
 struct dom_text_style {
     float     glyph_height{20.0f};
     glm::vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
+    bool      warn_fractional_glyphs{};
 };
 
 struct dom_node {

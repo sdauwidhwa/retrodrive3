@@ -1,4 +1,5 @@
 #include "ui/floating_window.hpp"
+#include <glm/common.hpp>
 
 auto floating_window::create(dom_tree& tree, handle_dom_node parent, std::u32string title, float layer,
                              std::function<void(glm::vec2)> on_drop, std::function<void()> on_split) -> void {
@@ -48,11 +49,18 @@ auto floating_window::layout(dom_tree& tree, glm::vec2 viewport) -> void {
     viewport = glm::max(viewport, glm::vec2{0});
     bounds.size = glm::clamp(bounds.size, glm::min(minimum, viewport), viewport);
     bounds.position = glm::clamp(bounds.position, glm::vec2{0}, viewport - bounds.size);
+    const auto pixels = pixel_bounds();
     auto& frame = tree.get(m_frame)->style;
-    frame.position = bounds.position;
-    frame.width = bounds.size.x;
-    frame.height = bounds.size.y;
-    tree.get(m_grip)->style.position = glm::max(glm::vec2{0}, bounds.size - glm::vec2{grip_size});
+    frame.position = pixels.position;
+    frame.width = pixels.size.x;
+    frame.height = pixels.size.y;
+    tree.get(m_grip)->style.position = glm::max(glm::vec2{0}, pixels.size - glm::vec2{grip_size});
     if (auto* split = tree.get(m_split))
-        split->style.position = {std::max(0.0f, bounds.size.x - 70), 3};
+        split->style.position = {std::max(0.0f, pixels.size.x - 70), 3};
+}
+
+auto floating_window::pixel_bounds() const noexcept -> ui_rect {
+    // Keep subpixel drag deltas in bounds, and snap only the visible and hit-tested edges.
+    const auto start = glm::round(bounds.position);
+    return {start, glm::round(bounds.position + bounds.size) - start};
 }

@@ -8,7 +8,7 @@
 
 class input_state;
 
-// Native, modal inspector of an immutable stopped capture. Recording never exposes live worker
+// Native inspector of an immutable stopped capture. Recording never exposes live worker
 // storage to this class. It builds screen-space commands consumed by the existing UI renderer.
 class perf_timeline {
 public:

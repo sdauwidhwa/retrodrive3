@@ -45,6 +45,7 @@ public:
         glm::vec4      color;
         float          height;
         float          depth;
+        bool           warn_fractional_glyphs{};
     };
 
     bool                   wz_replace_dom{true};
@@ -61,7 +62,8 @@ public:
             rectangles.push_back({bounds, color, depth});
     }
 
-    auto text(ui_rect bounds, std::string_view utf8, float height = 16.0f, glm::vec4 color = {0.88f, 0.91f, 0.96f, 1.0f}, float depth = 410.0f) -> void {
+    auto text(ui_rect bounds, std::string_view utf8, float height = 16.0f, glm::vec4 color = {0.88f, 0.91f, 0.96f, 1.0f},
+              float depth = 410.0f, bool warn_fractional_glyphs = false) -> void {
         if (bounds.size.x <= 0 || bounds.size.y <= 0 || utf8.empty())
             return;
         std::u32string decoded;
@@ -97,6 +99,6 @@ public:
                 codepoint = U'\ufffd';
             decoded.push_back(codepoint < U' ' ? U' ' : codepoint);
         }
-        labels.push_back({bounds, std::move(decoded), color, height, depth});
+        labels.push_back({bounds, std::move(decoded), color, height, depth, warn_fractional_glyphs});
     }
 };
