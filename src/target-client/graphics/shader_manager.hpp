@@ -6,6 +6,8 @@
 #include <vector>
 #include <vulkan/vulkan.h>
 
+namespace graphics {
+
 class shader_manager {
 public:
     shader_manager() = default;
@@ -23,3 +25,4 @@ public:
 private:
     std::vector<vk_shader_module> m_v_modules;
 };
+} // namespace graphics

@@ -7,6 +7,8 @@
 #include <glm/ext/vector_double3.hpp>
 #include <glm/ext/vector_float3.hpp>
 
+namespace graphics {
+
 // A viewpoint + lens, decoupled from gpu_render_view (the GPU resource bundle it renders into) and
 // render_scene (the object list it renders). render_submit_desc carries render_origin_world,
 // render_to_clip, and camera_render_position separately so a camera, view, and scene can be paired
@@ -48,3 +50,4 @@ struct camera_info {
         return glm::vec3{position - render_origin};
     }
 };
+} // namespace graphics

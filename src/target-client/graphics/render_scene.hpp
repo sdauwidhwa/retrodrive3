@@ -13,6 +13,8 @@
 #include <utility>
 #include <vector>
 
+namespace graphics {
+
 class render_scene {
 public:
     auto create_simple(rendered_object_simple object) -> handle_rendered_object_simple {
@@ -148,19 +150,20 @@ class gpu_render_view;
 class gpu_image;
 
 struct render_submit_desc {
-    render_scene*     p_scene{nullptr};
-    gpu_render_view* p_view{nullptr};
+    render_scene*       p_scene{nullptr};
+    gpu_render_view*    p_view{nullptr};
     // Supply all three resources for an offscreen submission. The depth target is for UI.
-    gpu_image*       color_target{nullptr};
-    gpu_image*       depth_target{nullptr};
-    lighting_frame_data                     lighting;
-    fog_frame_data                          fog;
+    gpu_image*          color_target{nullptr};
+    gpu_image*          depth_target{nullptr};
+    lighting_frame_data lighting;
+    fog_frame_data      fog;
     // All primary 3D positions are relative to this high-precision origin. Screen-space simple/UI
     // draws keep their pixel coordinate system. A render_scene is not itself rebased, so two views
     // may submit the same scene with different origins.
-    glm::dvec3                              render_origin_world{0.0};
-    glm::mat4                               render_to_clip{1.0f};
-    glm::vec3                               camera_render_position{0.0f};
-    float                                   camera_near_z{0.1f};
-    float                                   camera_far_z{500000.0f};
+    glm::dvec3          render_origin_world{0.0};
+    glm::mat4           render_to_clip{1.0f};
+    glm::vec3           camera_render_position{0.0f};
+    float               camera_near_z{0.1f};
+    float               camera_far_z{500000.0f};
 };
+} // namespace graphics

@@ -3,6 +3,8 @@
 #include "graphics/render_common.hpp"
 #include "pch.hpp"
 
+namespace graphics {
+
 
 
 class renderer;
@@ -15,9 +17,9 @@ class cpu_mesh;
 // the same "1x1 solid pixel" boilerplate every time it wants a flat-colored placeholder material).
 // No caching yet — nothing today uploads the same asset twice — but every upload already funnels
 // through here, so adding one later (e.g. keyed by source path) won't need to change any call site.
-class graphics_asset_manager {
+class asset_manager {
 public:
-    explicit graphics_asset_manager(renderer& engine) noexcept
+    explicit asset_manager(renderer& engine) noexcept
         : m_p_engine(&engine) {}
 
     // Converts cpu_mesh's pipeline-agnostic channels into pipeline_primary's concrete vertex
@@ -37,3 +39,4 @@ public:
 private:
     renderer* m_p_engine;
 };
+} // namespace graphics

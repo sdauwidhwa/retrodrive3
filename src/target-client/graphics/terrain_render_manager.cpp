@@ -2,13 +2,15 @@
 
 #include "core/frame_work_budget.hpp"
 #include "gameplay/terrain_cover.hpp"
+#include "graphics/asset_manager.hpp"
 #include "graphics/cpu/mesh.hpp"
-#include "graphics/graphics_asset_manager.hpp"
 #include "graphics/render_scene.hpp"
 #include "graphics/renderer.hpp"
 #include "graphics/terrain_mesh.hpp"
 #include "log/log.hpp"
 #include "perf/zone_marker.hpp"
+
+namespace graphics {
 
 namespace {
 
@@ -278,7 +280,7 @@ static_assert(!cover_changes_affect_mesh_plan({.lod = 0, .z = 0, .y = 0, .x = 2}
 auto terrain_render_manager::material_for(renderer& engine, int lod) -> handle_primary_pbr_material {
     if (!m_color_by_lod) {
         if (!m_default_material) {
-            graphics_asset_manager assets(engine);
+            asset_manager assets(engine);
             m_default_material = assets.upload_solid_material({0.55f, 0.55f, 0.58f, 1.0f}, 0.0f, 0.9f);
         }
         return *m_default_material;
@@ -286,7 +288,7 @@ auto terrain_render_manager::material_for(renderer& engine, int lod) -> handle_p
 
     const size_t index = static_cast<size_t>(std::clamp(lod, 0, 15));
     if (!m_lod_materials[index]) {
-        graphics_asset_manager assets(engine);
+        asset_manager assets(engine);
         m_lod_materials[index] = assets.upload_solid_material(lod_debug_color(lod), 0.0f, 0.82f);
     }
     return *m_lod_materials[index];
@@ -1063,3 +1065,4 @@ auto terrain_render_manager::close(renderer& engine, render_scene& scene) noexce
     m_prepared.reset();
     m_prepared_result.reset();
 }
+} // namespace graphics

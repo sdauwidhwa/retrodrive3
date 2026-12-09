@@ -6,8 +6,7 @@
 
 class diagnostic_windows {
 public:
-    auto update(perf_timeline& timeline, const input_state& input, glm::vec2 viewport,
-                const unifont_atlas& atlas, const ui_action_map& actions) -> perf_timeline::action;
+    auto update(perf_timeline& timeline, const input_state& input, glm::vec2 viewport, const graphics::unifont_atlas& atlas, const ui_action_map& actions) -> perf_timeline::action;
     auto tree() noexcept -> dom_tree& { return m_tree; }
     auto canvas() const noexcept -> const ui_canvas& { return m_canvas; }
     auto wz_consumed_input() const noexcept -> bool { return m_consumed_input; }
@@ -15,7 +14,7 @@ public:
 
 private:
     auto rebuild() -> void;
-    auto layout(glm::vec2 viewport, const unifont_atlas& atlas) -> void;
+    auto layout(glm::vec2 viewport, const graphics::unifont_atlas& atlas) -> void;
     auto render_logs(ui_rect bounds, const input_state& input, bool pointer_over_logs) -> std::optional<log_position>;
 
     dom_tree              m_tree;

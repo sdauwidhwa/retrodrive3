@@ -26,6 +26,8 @@
 #include <utility>
 #include <vector>
 
+namespace graphics {
+
 namespace rendered_window_detail {
 
 inline auto check(VkResult result, std::string_view operation) -> void {
@@ -302,3 +304,4 @@ private:
 
     std::vector<gpu_image> m_v_images;
 };
+} // namespace graphics

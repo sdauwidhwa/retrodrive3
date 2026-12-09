@@ -25,6 +25,8 @@
 #include <vector>
 #include <vulkan/vulkan.h>
 
+namespace graphics {
+
 class device_context {
 public:
     static auto instance() -> device_context& {
@@ -326,3 +328,4 @@ private:
     uint32_t                 m_queue_count{0};
     std::string              m_device_name;
 };
+} // namespace graphics

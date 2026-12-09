@@ -19,6 +19,16 @@ auto valid_command(const game_command& command) -> bool {
             return value.vessel && value.revision && value.part;
         } else if constexpr (std::is_same_v<T, despawn_vessel_command>) {
             return value.vessel != 0;
+        } else if constexpr (std::is_same_v<T, spawn_character_walker_command>) {
+            for (int i = 0; i < 3; ++i)
+                if (!std::isfinite(value.position[i]) || std::abs(value.position[i]) > 1.0e12)
+                    return false;
+            return true;
+        } else if constexpr (std::is_same_v<T, despawn_character_walker_command>) {
+            return value.character != 0;
+        } else if constexpr (std::is_same_v<T, control_character_walker_command>) {
+            return value.character && std::isfinite(value.yaw) && std::isfinite(value.pitch) && std::isfinite(value.move.x) && std::isfinite(value.move.y) &&
+                   std::isfinite(value.move.z);
         } else {
             if (!std::isfinite(value.center.x) || !std::isfinite(value.center.y) || !std::isfinite(value.center.z) || !std::isfinite(value.radius) || value.radius <= 0)
                 return false;
@@ -68,7 +78,8 @@ auto game_state::register_player(std::string_view build, owner_key key) -> playe
 auto game_state::disconnect_player(player_id player) -> void {
     std::scoped_lock lock(m_command_mutex);
     m_players.erase(player);
-    if (std::ranges::find(m_vessel_snapshot.vessels, player, &vessel_state::owner) == m_vessel_snapshot.vessels.end())
+    if (std::ranges::find(m_vessel_snapshot.vessels, player, &vessel_state::owner) == m_vessel_snapshot.vessels.end() &&
+        std::ranges::find(m_vessel_snapshot.character_walkers, player, &character_walker_state::owner) == m_vessel_snapshot.character_walkers.end())
         m_owner_keys.erase(player);
     std::erase_if(m_pending_commands, [=](const auto& value) { return value.player == player; });
     std::erase_if(m_results, [=](const auto& value) { return value.player == player; });
@@ -108,9 +119,9 @@ auto game_state::take_command_results(player_id player) -> std::vector<command_r
     }
     return results;
 }
-auto game_state::tick_number() const -> uint64_t {
+auto game_state::tick_game_head() const -> uint64_t {
     std::scoped_lock lock(m_command_mutex);
-    return m_tick;
+    return m_tick_game_head;
 }
 auto game_state::apply_tick_commands() -> bool {
     std::vector<pending_command> commands;
@@ -119,7 +130,7 @@ auto game_state::apply_tick_commands() -> bool {
         std::scoped_lock lock(m_command_mutex);
         if (m_closed)
             return false;
-        tick = ++m_tick;
+        tick = ++m_tick_game_head;
         commands.swap(m_pending_commands);
     }
     perf_zone_cpu zone("game:apply_commands");
@@ -131,8 +142,12 @@ auto game_state::apply_tick_commands() -> bool {
         }
         command_result                                      result{.id = command.id, .player = command.player, .request_sequence = command.request.sequence, .tick = tick, .status = command_status::applied};
         std::optional<terrain_system::authoritative_region> region;
-        if (!is_terrain_command(command.request.payload)) {
-            apply_vessel_command(command.player, command.request.payload, result);
+        const auto&                                         payload = command.request.payload;
+        if (std::holds_alternative<spawn_character_walker_command>(payload) || std::holds_alternative<despawn_character_walker_command>(payload) ||
+            std::holds_alternative<control_character_walker_command>(payload)) {
+            apply_character_walker_command(command.player, payload, result);
+        } else if (!is_terrain_command(payload)) {
+            apply_vessel_command(command.player, payload, result);
         } else {
             std::visit([&](const auto& value) {
                 using T = std::decay_t<decltype(value)>;
@@ -147,10 +162,9 @@ auto game_state::apply_tick_commands() -> bool {
             },
                        command.request.payload);
         }
-        if (!std::holds_alternative<control_vessel_command>(command.request.payload)) {
+        if (!std::holds_alternative<control_vessel_command>(payload) && !std::holds_alternative<control_character_walker_command>(payload)) {
             const auto level = result.status == command_status::applied ? log_level::message : log_level::error;
-            log_gameplay(level, "Command {} from player {} at tick {} (result {}, vessel {}, terrain edit {})",
-                         result.id, result.player, tick, static_cast<int>(result.status), result.vessel, result.edit);
+            log_gameplay(level, "Command {} from player {} at tick {} (result {}, vessel {}, character {}, terrain edit {})", result.id, result.player, tick, static_cast<int>(result.status), result.vessel, result.character, result.edit);
         }
         std::scoped_lock lock(m_command_mutex);
         if (region)
@@ -171,21 +185,29 @@ auto game_state::close() noexcept -> void {
     m_session_jobs.cancel_and_wait();
     terrain_loading.close();
     std::scoped_lock lock(m_command_mutex);
-    m_vessels.clear();
-    m_physics.reset();
+    for (auto& tick_group : m_v_group_sim_tick)
+        for (auto& physics : tick_group.v_group_sim_physics) {
+            physics.vessels.clear();
+            physics.character_walkers.clear();
+            physics.world.reset();
+        }
     m_vessel_history.clear();
     m_vessel_snapshot.vessels.clear();
 }
-auto gameplay_tick(game_state& state, float fixed_dt) -> void {
+auto gameplay_tick(game_state& state) -> void {
     perf_execution_scope execution(perf_execution_kind::tick);
     perf_zone_cpu        zone("gameplay_tick");
     if (state.is_replica())
         throw std::logic_error("a client replica is not a simulation authority");
-    if (!std::isfinite(fixed_dt) || fixed_dt <= 0 || fixed_dt > 0.25f)
-        throw std::invalid_argument("invalid fixed simulation step");
     if (!state.apply_tick_commands())
         return;
-    state.step_vessels(fixed_dt);
+    const auto head = state.tick_game_head();
+    for (auto& tick_group : state.m_v_group_sim_tick) {
+        for (auto& physics : tick_group.v_group_sim_physics)
+            state.tick_game_physics(tick_group, physics);
+        tick_group.tick = head;
+    }
+    state.publish_vessels();
 }
 auto update_terrain_loading(game_state& state, thread_pool& workers) -> void {
     perf_zone_cpu zone("terrain_loading");

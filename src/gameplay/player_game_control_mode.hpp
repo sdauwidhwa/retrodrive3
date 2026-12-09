@@ -8,7 +8,8 @@ enum class player_game_control_mode {
     spectator,
     build,
     pilot,
-    rts
+    rts,
+    walker
 };
 
 // The host sends these permissions to each player in the welcome message.

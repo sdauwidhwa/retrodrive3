@@ -47,8 +47,11 @@ player registration reject a mismatched build ID before assigning a player ID. C
 source constant, so changing it changes the build ID.
 
 Both executables support `--headless-simulate <ticks>` for a finite simulation smoke run without a
-window/device. This does not listen on a network socket, request terrain, or enable physics: with
-no commands it advances an otherwise empty game state. Game executable examples below use
+window/device. It does not listen on a network socket or request terrain. Everything drifts at
+3 km/s, so the physics origin must follow. Vessel 1 thrusts and spins with a character walker on
+its deck, and vessels 2 and 3 collide. The run prints a state hash, how far the walker slid on the
+deck, and a save round trip check. Equal tick counts must print equal hashes on every run and from
+both executables. Game executable examples below use
 `build/reflection-game/artifacts/RelWithDebInfo` as the shell working directory. Run CMake from the
 repository root:
 
@@ -183,8 +186,10 @@ optional vessel ID in its gameplay focus. Vessel membership and ownership come
 from server snapshots. The server also checks ownership and piloting permission on control commands.
 
 Open **Gameplay assets** with its HUD button or **F2**. Choose **Free spectator** to fly with RMB
-and WASD, **RTS overview** to pan with WASD and zoom with the wheel, or a vessel to observe or pilot.
-Piloting requires ownership. The explorer supports mouse selection, Tab/Shift+Tab and Enter. Esc
+and WASD, **RTS overview** to pan with WASD and zoom with the wheel, a vessel to observe or pilot,
+or your character to walk. Piloting and walking require ownership. **Simulation groups** lists each
+`group_sim_tick` with its lag and each `group_sim_physics` with its origin speed, member vessels and
+characters. `(in N)` after a member means vessel N carries it. The explorer supports mouse selection, Tab/Shift+Tab and Enter. Esc
 closes it. Opening the explorer suppresses gameplay input while the simulation continues. If the
 focused vessel disappears, the camera falls back to free spectator, RTS, or a fixed view according
 to session permissions. Terrain editing uses the free spectator view.
@@ -222,8 +227,9 @@ terrain history compaction are future work. Build compatibility binds a connecti
 player; it is not an account login.
 
 The authority writes a world checkpoint to `<slot>/world.bin`. It contains the terrain seed
-and edits, one completed simulation tick, physics origin, ID allocator positions, and persistent
-vessels with their welded layouts, poses, and linear and angular velocities. The writer rotates
+and edits, one completed simulation tick, physics origin and origin velocity, ID allocator
+positions, persistent vessels with their welded layouts, poses, and linear and angular velocities,
+and character walkers with their pose, velocity and look. The writer rotates
 the preceding checkpoint to `world.bin.bak`. A missing primary can be recovered from that backup.
 By default, an incompatible or damaged primary is reported and left intact.
 
@@ -311,13 +317,16 @@ RAII task-group cancellation remains the fallback on all destruction paths.
 
 ### Physics and origins
 
-`game_state::request_physics()` lazily creates the server Jolt world; replicas and closed sessions
-reject this request. Spawning the first vessel enables physics in local or dedicated-server play.
-Sessions that never spawn a vessel leave physics uninitialized. Jolt runs synchronously on the
+The authority holds one `group_sim_tick` with one `group_sim_physics` (see
+[simulation.md](simulation.md)). Its Jolt world is created on first use; replicas reject this.
+Spawning the first vessel or character enables physics in local or dedicated-server play. Sessions
+that never spawn one leave physics uninitialized. Jolt runs synchronously on the
 simulation thread with its single-threaded job system, sharing no bodies with the client and
 creating no extra worker pool. The wrapper uses zero gravity and zero body damping, local float Jolt coordinates, and a
-separate absolute double-precision world origin with explicit rebasing. Client render origins do not
-move that simulation origin. Terrain collision integration, gravity fields, and temperature
+separate absolute double-precision world origin. The origin moves with the group's mean velocity
+and is rebased onto its centre, so fast fleets keep small Jolt coordinates. Vessels carry actors
+inside their influence and give them local gravity. Client render origins do not move that
+simulation origin. Terrain collision integration, gravity fields, and temperature
 simulation remain unimplemented.
 
 ### Building and piloting a vessel
@@ -348,38 +357,41 @@ The part catalogue in `src/gameplay/structure.cpp` defines convex pieces, densit
 thrust. Picking, rendering and physics use the same geometry. Each vessel currently has one
 `structure_rigid_group`. Welds reference stable part IDs and allow arbitrary position and rotation.
 The server checks ownership, layout revision, surface contact, and penetration on the fixed tick.
-The session supports 64 vessels with up to 64 parts each. The first vessel establishes the local
-physics origin. Further spawns must lie within 32,768 metres of that origin. Vessels collide with
+The session supports 64 vessels with up to 64 parts each, and 64 characters. The first vessel or
+character establishes the physics origin. Further spawns must lie within 32,768 metres of the
+current origin, which follows the group; this limit stays until there are several tick groups. Vessels collide with
 other vessels. Terrain colliders are pending. Vessels persist across owner disconnects and world saves.
 
 Protocol v5 sends the complete layout at join and on revision changes, before its matching motion
 snapshot. Motion normally publishes at 20 Hz with a 100 ms presentation delay. Throttle expires
-after 0.25 simulation seconds without refresh.
+after 15 `tick_game` (0.25 s) without refresh.
 
-### Planned playable interiors and simulation partitions
+### Character walkers
 
-A playable interior has a Jolt physics world whose frame is fixed to the vessel's
-`structure_rigid_group`. Decks, fixtures and characters simulate in that frame. A character
-standing on a deck stays in place relative to it while the exterior vessel accelerates or rotates.
-Compose the rigid group's exterior pose with the character's local pose for rendering. Boarding
-and leaving transfer a body at a common tick, converting position, orientation and velocity
-between frames once. Exterior vessel physics and the existing single rigid group are implemented.
-Interior worlds, characters and frame transfers are planned.
+From **Free spectator**, open **Gameplay assets (F2)** and select **Create character here**, or press
+**F8**. Each player can own one character. F8 enters and leaves the character view.
 
-World simulation may later advance spatial partitions in parallel at different completed ticks.
-A target workload is to advance a distant partition by 100 fixed ticks per batch, allowing it
-to trail by a few hundred ticks (a few seconds). Before bodies can interact, bring them to a common tick.
-A contact across a partition boundary has one physics owner. Both bodies may keep their partition
-membership. A fast vessel's swept bounds can enlarge its active partition or shorten a batch.
-Simulated objects retain stable IDs across moves and merges.
-Persist and replicate references by ID, including the parent rigid group of an interior object.
-Rebuild runtime pointers and Jolt handles on load. The initial simulation uses one authority tick.
+| While walking | Action |
+| --- | --- |
+| RMB drag | Look around. Look is relative to the carrying vessel. |
+| WASD | Walk when grounded, thrust with the EVA backpack when floating. |
+| Space / Ctrl | Jump when grounded. When floating, thrust up or down. |
+
+Inside a vessel's influence the character is carried: it follows the vessel's thrust and spin and
+falls toward the vessel's local -Y at 9.81 m/s². Outside, it floats. The HUD shows the carrier.
+Characters are yellow boxes; the visor marks the front. Your own character is hidden in first
+person.
+
+### Planned simulation architecture
+
+Parallel and lagging simulation groups, fluid and heat circuits, gravity and time warp are planned
+in [simulation.md](simulation.md). The current simulation uses one authority tick.
 
 ## Gameplay world and terrain
 The world is generated by a seed.  
 The topology is a web of capsule-shaped links (15 km radius) and spherical junctions (25 km
 radius), with one deterministic jittered junction per 150 km grid cell. Candidate links are
-limited to 220 km and selected by a seeded 0.5 spawn probability. There is no world gravity field.
+limited to 220 km and selected by a seeded 0.5 spawn probability. A gravity field derived from blurred material density is designed but not implemented yet.
 
 Current attempt is v4 direct cascade compute.
 

@@ -4,6 +4,8 @@
 #include <limits>
 #include <vulkan/vulkan.h>
 
+namespace graphics {
+
 struct gpu_queue {
     VkQueue       handle{VK_NULL_HANDLE};
     std::uint32_t family{std::numeric_limits<std::uint32_t>::max()};
@@ -13,3 +15,4 @@ struct gpu_queue {
         return handle != VK_NULL_HANDLE && family != std::numeric_limits<std::uint32_t>::max();
     }
 };
+} // namespace graphics

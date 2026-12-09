@@ -29,12 +29,14 @@ struct structure_rigid_group {
     uint32_t                    revision{1};
     std::vector<structure_part> parts{{.id = 1}}; // Root followed by welded children in creation order.
 };
-auto valid_part_pose(const structure_part& part) -> bool;
-auto valid_structure(const structure_rigid_group& group) -> bool;
+auto        valid_part_pose(const structure_part& part) -> bool;
+auto        valid_structure(const structure_rigid_group& group) -> bool;
 inline auto serial_valid(const structure_rigid_group& group) -> bool { return valid_structure(group); }
-auto structure_radius(const structure_rigid_group& group) -> float;
-auto overlaps_structure(const structure_part& part, glm::dvec3 origin, glm::quat rotation, const structure_rigid_group& other, glm::dvec3 other_origin, glm::quat other_rotation) -> bool;
-auto can_weld(const structure_rigid_group& group, const structure_part& candidate) -> bool;
+auto        structure_radius(const structure_rigid_group& group) -> float;
+// Axis-aligned bounds of every part piece, in structure coordinates.
+auto        structure_bounds(const structure_rigid_group& group) -> std::pair<glm::vec3, glm::vec3>;
+auto        overlaps_structure(const structure_part& part, glm::dvec3 origin, glm::quat rotation, const structure_rigid_group& other, glm::dvec3 other_origin, glm::quat other_rotation) -> bool;
+auto        can_weld(const structure_rigid_group& group, const structure_part& candidate) -> bool;
 
 struct structure_hit {
     structure_part_id part{};

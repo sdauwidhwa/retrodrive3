@@ -2,7 +2,13 @@
 
 #include "core/handle_pool.hpp"
 #include <Jolt/Core/JobSystemSingleThreaded.h>
+#include <Jolt/Physics/Body/BodyFilter.h>
+#include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/NarrowPhaseQuery.h>
+#include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 
 
 
@@ -145,11 +151,30 @@ inline auto make_static_plane_shape(glm::vec3 normal, float plane_constant) -> J
 }
 
 // Thin wrapper around a Jolt JPH::PhysicsSystem. Jolt coordinates are deliberately local floats
-// (JPH_DOUBLE_PRECISION is off); m_world_origin supplies their absolute double-precision origin.
-// All mutation is synchronous and must happen on the physics thread, outside step(). Applies zero
-// gravity; gravity fields and terrain collision integration remain deferred in docs/main.md.
+// (JPH_DOUBLE_PRECISION is off). The local frame moves: m_world_origin is its absolute
+// double-precision position and m_origin_velocity its velocity, so Jolt positions and velocities are
+// relative to a frame travelling with the bodies. A uniformly moving frame is inertial, so advancing
+// it each step changes no outcome. All mutation is synchronous and must happen on the physics
+// thread, outside step(). Applies zero gravity; callers apply gravity as velocity changes.
 class physics_world {
 public:
+    static constexpr float k_max_linear_velocity = 3000.0f; // Relative to the frame.
+
+    // World-space motion of a body; linear_velocity is absolute, at the center of mass.
+    struct rigid_body_motion {
+        glm::dvec3 center_of_mass{0.0};
+        glm::dvec3 linear_velocity{0.0};
+        glm::vec3  angular_velocity{0.0f};
+        float      inverse_mass{};
+        glm::mat3  inverse_inertia{0.0f};
+    };
+
+    struct ray_hit {
+        float             fraction{};
+        glm::vec3         normal{0.0f};
+        handle_rigid_body body; // Invalid for static colliders.
+    };
+
     struct rigid_body_transform {
         glm::vec3 position{0.0f};
         glm::quat rotation{1.0f, 0.0f, 0.0f, 0.0f};
@@ -211,6 +236,26 @@ public:
 
     auto world_origin() const noexcept -> const glm::dvec3& {
         return m_world_origin;
+    }
+
+    auto origin_velocity() const noexcept -> const glm::dvec3& {
+        return m_origin_velocity;
+    }
+
+    // Changes the frame's velocity while keeping every body's absolute velocity. A static body
+    // cannot follow a moving frame, so a world holding one keeps a frame at rest.
+    auto set_origin_velocity(const glm::dvec3& velocity) -> bool {
+        if (!wz_finite(velocity))
+            return false;
+        if (velocity == m_origin_velocity)
+            return true;
+        if (!m_static_triangle_mesh_collisions.items().empty() || std::ranges::any_of(m_bodies.items(), [](const auto& entry) { return !entry.dynamic; }))
+            return false;
+        const JPH::Vec3 shift = to_jolt(m_origin_velocity - velocity);
+        for (const rigid_body_entry& entry : m_bodies.items())
+            m_body_interface->SetLinearVelocity(entry.id, m_body_interface->GetLinearVelocity(entry.id) + shift);
+        m_origin_velocity = velocity;
+        return true;
     }
 
     auto world_to_local(const glm::dvec3& world_position) const -> glm::vec3 {
@@ -283,6 +328,7 @@ public:
         if (!m_physics_system || !std::isfinite(dt) || dt <= 0.0f)
             return;
         m_physics_system->Update(dt, 1, m_temp_allocator.get(), m_job_system.get());
+        m_world_origin += m_origin_velocity * static_cast<double>(dt);
     }
 
     // shape is non-owning to store beyond this call (see make_*_shape above: Jolt shapes are
@@ -294,7 +340,9 @@ public:
                            float             mass,
                            const glm::vec3&  position,
                            const glm::quat&  rotation,
-                           const glm::vec3&  linear_velocity = glm::vec3{0.0f}) -> handle_rigid_body {
+                           const glm::vec3&  linear_velocity    = glm::vec3{0.0f},
+                           bool              wz_rotation_locked = false,
+                           float             friction           = 0.2f) -> handle_rigid_body {
         if (!m_physics_system || !shape || !std::isfinite(mass) || mass < 0.0f || !wz_finite(position) || !wz_valid_rotation(rotation) ||
             !wz_finite(linear_velocity))
             return {};
@@ -322,7 +370,11 @@ public:
             settings.mMotionQuality                = JPH::EMotionQuality::LinearCast;
             settings.mOverrideMassProperties       = JPH::EOverrideMassProperties::CalculateInertia;
             settings.mMassPropertiesOverride.mMass = mass;
+            settings.mMaxLinearVelocity            = k_max_linear_velocity;
+            if (wz_rotation_locked)
+                settings.mAllowedDOFs = JPH::EAllowedDOFs::TranslationX | JPH::EAllowedDOFs::TranslationY | JPH::EAllowedDOFs::TranslationZ;
         }
+        settings.mFriction       = friction;
         settings.mLinearVelocity = JPH::Vec3(linear_velocity.x, linear_velocity.y, linear_velocity.z);
         settings.mLinearDamping  = 0;
         settings.mAngularDamping = 0;
@@ -332,6 +384,7 @@ public:
             return {};
 
         const handle_rigid_body handle = m_bodies.create({.id = body->GetID(), .dynamic = wz_dynamic});
+        body->SetUserData((static_cast<JPH::uint64>(handle.index) << 32) | handle.generation);
         m_body_interface->AddBody(body->GetID(), wz_dynamic ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
         return handle;
     }
@@ -340,11 +393,91 @@ public:
                                  float             mass,
                                  const glm::dvec3& world_position,
                                  const glm::quat&  rotation,
-                                 const glm::vec3&  linear_velocity = glm::vec3{0.0f}) -> handle_rigid_body {
+                                 const glm::vec3&  linear_velocity    = glm::vec3{0.0f},
+                                 bool              wz_rotation_locked = false,
+                                 float             friction           = 0.2f) -> handle_rigid_body {
         glm::vec3 local_position;
         if (!try_world_to_local(world_position, local_position))
             return {};
-        return create_rigid_body(shape, mass, local_position, rotation, linear_velocity);
+        return create_rigid_body(shape, mass, local_position, rotation, glm::vec3{glm::dvec3{linear_velocity} - m_origin_velocity}, wz_rotation_locked, friction);
+    }
+
+    // World-space force and torque that apply_local_force would add, for callers that must know
+    // the accelerations they cause.
+    auto local_force_and_torque(handle_rigid_body handle, glm::vec3 force, glm::vec3 application_point) const -> std::pair<glm::vec3, glm::vec3> {
+        const auto* entry = m_bodies.get(handle);
+        if (!entry || !entry->dynamic)
+            return {};
+        const auto      rotation = m_body_interface->GetRotation(entry->id);
+        const auto      arm      = JPH::Vec3(application_point.x, application_point.y, application_point.z) - m_body_interface->GetShape(entry->id)->GetCenterOfMass();
+        const JPH::Vec3 local_force{force.x, force.y, force.z};
+        return {to_glm(rotation * local_force), to_glm(rotation * arm.Cross(local_force))};
+    }
+
+    auto add_force_and_torque(handle_rigid_body handle, glm::vec3 force, glm::vec3 torque) -> void {
+        if (const auto* entry = m_bodies.get(handle); entry && entry->dynamic)
+            m_body_interface->AddForceAndTorque(entry->id, to_jolt(force), to_jolt(torque));
+    }
+
+    // Velocity changes are frame independent, so callers pass absolute deltas.
+    auto add_velocity(handle_rigid_body handle, glm::vec3 linear, glm::vec3 angular) -> void {
+        if (const auto* entry = m_bodies.get(handle); entry && entry->dynamic) {
+            m_body_interface->SetLinearAndAngularVelocity(entry->id, m_body_interface->GetLinearVelocity(entry->id) + to_jolt(linear), m_body_interface->GetAngularVelocity(entry->id) + to_jolt(angular));
+            m_body_interface->ActivateBody(entry->id);
+        }
+    }
+
+    auto set_rotation(handle_rigid_body handle, glm::quat rotation) -> void {
+        if (const auto* entry = m_bodies.get(handle); entry && wz_valid_rotation(rotation)) {
+            const auto q = normalize_rotation(rotation);
+            m_body_interface->SetRotation(entry->id, JPH::Quat{q.x, q.y, q.z, q.w}, JPH::EActivation::DontActivate);
+        }
+    }
+
+    auto motion(handle_rigid_body handle) const -> rigid_body_motion {
+        const auto* entry = m_bodies.get(handle);
+        if (!entry || !m_physics_system)
+            return {};
+        JPH::BodyLockRead lock(m_physics_system->GetBodyLockInterface(), entry->id);
+        if (!lock.Succeeded())
+            return {};
+        const JPH::Body&  body = lock.GetBody();
+        rigid_body_motion out{
+            .center_of_mass   = local_to_world_unchecked(to_glm(body.GetCenterOfMassPosition())),
+            .linear_velocity  = m_origin_velocity + glm::dvec3{to_glm(body.GetLinearVelocity())},
+            .angular_velocity = to_glm(body.GetAngularVelocity()),
+        };
+        if (const auto* properties = body.GetMotionPropertiesUnchecked(); properties && entry->dynamic) {
+            out.inverse_mass         = properties->GetInverseMass();
+            const JPH::Mat44 inertia = body.GetInverseInertia();
+            for (int c = 0; c < 3; ++c)
+                out.inverse_inertia[c] = to_glm(inertia.GetColumn3(c));
+        }
+        return out;
+    }
+
+    // Closest hit of a segment from world_origin along direction (its length is the range).
+    auto cast_ray(const glm::dvec3& world_origin, glm::vec3 direction, handle_rigid_body ignore = {}) const -> std::optional<ray_hit> {
+        glm::vec3 origin;
+        if (!m_physics_system || !try_world_to_local(world_origin, origin))
+            return std::nullopt;
+        const JPH::RRayCast         ray{to_jolt(origin), to_jolt(direction)};
+        JPH::RayCastResult          result;
+        const auto*                 ignored = m_bodies.get(ignore);
+        JPH::IgnoreSingleBodyFilter filter(ignored ? ignored->id : JPH::BodyID{});
+        if (!m_physics_system->GetNarrowPhaseQuery().CastRay(ray, result, {}, {}, filter))
+            return std::nullopt;
+        ray_hit           hit{.fraction = result.mFraction};
+        JPH::BodyLockRead lock(m_physics_system->GetBodyLockInterface(), result.mBodyID);
+        if (lock.Succeeded()) {
+            const JPH::Body& body        = lock.GetBody();
+            hit.normal                   = to_glm(body.GetWorldSpaceSurfaceNormal(result.mSubShapeID2, ray.GetPointOnRay(result.mFraction)));
+            const auto              data = body.GetUserData();
+            const handle_rigid_body candidate{.index = static_cast<std::uint32_t>(data >> 32), .generation = static_cast<std::uint32_t>(data)};
+            if (const auto* entry = m_bodies.get(candidate); entry && entry->id == result.mBodyID)
+                hit.body = candidate;
+        }
+        return hit;
     }
 
     // Immediate, unlike render_scene::destroy() — a physics body has no in-flight-GPU-style hazard
@@ -373,14 +506,12 @@ public:
         m_body_interface->SetAngularVelocity(m_bodies.get(handle)->id, {velocity.x, velocity.y, velocity.z});
     }
 
+    // Absolute linear velocity of the body origin's center of mass, and angular velocity.
     auto velocities(handle_rigid_body handle) const -> std::pair<glm::vec3, glm::vec3> {
         JPH::Vec3 linear = JPH::Vec3::sZero(), angular = JPH::Vec3::sZero();
         if (const auto* entry = m_bodies.get(handle); entry && m_body_interface)
             m_body_interface->GetLinearAndAngularVelocity(entry->id, linear, angular);
-        return {
-            {linear.GetX(),  linear.GetY(),  linear.GetZ() },
-            {angular.GetX(), angular.GetY(), angular.GetZ()}
-        };
+        return {glm::vec3{m_origin_velocity + glm::dvec3{to_glm(linear)}}, to_glm(angular)};
     }
 
     auto destroy(handle_rigid_body handle) noexcept -> void {
@@ -573,7 +704,8 @@ public:
         m_broad_phase_layer_interface.reset();
         m_job_system.reset();
         m_temp_allocator.reset();
-        m_world_origin = glm::dvec3{0.0};
+        m_world_origin    = glm::dvec3{0.0};
+        m_origin_velocity = glm::dvec3{0.0};
     }
 
 private:
@@ -595,6 +727,14 @@ private:
 
     static auto to_jolt(const glm::dvec3& value) noexcept -> JPH::Vec3 {
         return JPH::Vec3{static_cast<float>(value.x), static_cast<float>(value.y), static_cast<float>(value.z)};
+    }
+
+    static auto to_jolt(const glm::vec3& value) noexcept -> JPH::Vec3 {
+        return JPH::Vec3{value.x, value.y, value.z};
+    }
+
+    static auto to_glm(const JPH::Vec3& value) noexcept -> glm::vec3 {
+        return glm::vec3{value.GetX(), value.GetY(), value.GetZ()};
     }
 
     static auto to_double(const JPH::Vec3& value) noexcept -> glm::dvec3 {
@@ -718,4 +858,5 @@ private:
     object_pool<static_triangle_mesh_collision_entry, handle_static_triangle_mesh_collision>
                m_static_triangle_mesh_collisions;
     glm::dvec3 m_world_origin{0.0};
+    glm::dvec3 m_origin_velocity{0.0};
 };

@@ -6,6 +6,7 @@
 struct gameplay_focus {
     player_game_control_mode mode{player_game_control_mode::spectator};
     vessel_id                vessel{}; // Spectator may follow a vessel. Pilot requires one.
+    character_walker_id      character{};
     bool                     operator==(const gameplay_focus&) const = default;
 };
 
@@ -17,7 +18,14 @@ inline auto default_gameplay_focus(player_game_control_mode_allowed allowed_cont
     return {player_game_control_mode::fixed};
 }
 
-inline auto allows_focus(player_game_control_mode_allowed allowed_control_modes, uint64_t player, std::span<const vessel_state> vessels, gameplay_focus focus) -> bool {
+inline auto allows_focus(player_game_control_mode_allowed allowed_control_modes, uint64_t player, const vessel_snapshot& snapshot, gameplay_focus focus) -> bool {
+    const auto& vessels = snapshot.vessels;
+    if (focus.mode == player_game_control_mode::walker) {
+        const auto walker = std::ranges::find(snapshot.character_walkers, focus.character, &character_walker_state::id);
+        return !focus.vessel && walker != snapshot.character_walkers.end() && allowed_control_modes.may_pilot(player, walker->owner);
+    }
+    if (focus.character)
+        return false;
     if (focus.vessel) {
         const auto vessel = std::ranges::find(vessels, focus.vessel, &vessel_state::id);
         if (vessel == vessels.end())
@@ -44,6 +52,8 @@ inline auto focus_label(gameplay_focus focus) -> std::string {
         return "RTS overview";
     case player_game_control_mode::fixed:
         return "Fixed view";
+    case player_game_control_mode::walker:
+        return fmt::format("Walk as character {}", focus.character);
     }
     throw std::logic_error("unknown gameplay mode");
 }

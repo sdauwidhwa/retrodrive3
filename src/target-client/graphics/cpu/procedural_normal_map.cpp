@@ -1,5 +1,7 @@
 #include "graphics/cpu/procedural_normal_map.hpp"
 
+namespace graphics {
+
 
 namespace {
 
@@ -64,3 +66,4 @@ auto generate_normal_map_from_albedo(const cpu_image& albedo, float strength) ->
 
     return cpu_image(width, height, 4, std::move(normal_pixels));
 }
+} // namespace graphics

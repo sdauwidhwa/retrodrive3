@@ -1,7 +1,7 @@
 #include "gameplay/client_state.hpp"
 #include "gameplay/game_state.hpp"
+#include "graphics/asset_manager.hpp"
 #include "graphics/cpu/mesh.hpp"
-#include "graphics/graphics_asset_manager.hpp"
 #include "graphics/renderer.hpp"
 #include "input/input_state.hpp"
 #include "log/log.hpp"
@@ -122,7 +122,7 @@ auto update_rts_camera(client_state& client, const input_state& input, float dt,
 } // namespace
 
 auto select_gameplay_focus(client_state& client, const game_state& state, gameplay_focus choice) -> bool {
-    if (!allows_focus(state.allowed_control_modes, client.player, state.vessels().vessels, choice))
+    if (!allows_focus(state.allowed_control_modes, client.player, state.vessels(), choice))
         return false;
     client.build_on_spawn = false;
     client.focus          = choice;
@@ -143,17 +143,17 @@ auto select_gameplay_focus(client_state& client, const game_state& state, gamepl
     return true;
 }
 
-auto render_tick(const game_state& state,
-                 client_state&     client,
-                 render_scene&     scene,
-                 renderer&         engine,
-                 rendered_window&  window,
-                 thread_pool&      workers,
-                 float             alpha,
-                 const dom_tree&   ui_tree,
-                 const dom_render& ui_renderer,
-                 const ui_canvas*  p_canvas,
-                 const dom_tree*   p_overlay) -> void {
+auto render_tick(const game_state&          state,
+                 client_state&              client,
+                 graphics::render_scene&    scene,
+                 graphics::renderer&        engine,
+                 graphics::rendered_window& window,
+                 thread_pool&               workers,
+                 float                      alpha,
+                 const dom_tree&            ui_tree,
+                 const dom_render&          ui_renderer,
+                 const ui_canvas*           p_canvas,
+                 const dom_tree*            p_overlay) -> void {
     perf_zone_cpu zone("render_tick");
     sync_vessel_visuals(client, engine, scene);
     client.object_registry.tick();
@@ -163,8 +163,8 @@ auto render_tick(const game_state& state,
 
     const VkExtent2D extent = window.extent();
     ui_renderer.submit(ui_tree, ui_tree.root(), engine, scene, p_canvas, p_overlay);
-    const float              aspect = extent.height == 0 ? 1.0f : static_cast<float>(extent.width) / static_cast<float>(extent.height);
-    const render_submit_desc submit{
+    const float                        aspect = extent.height == 0 ? 1.0f : static_cast<float>(extent.width) / static_cast<float>(extent.height);
+    const graphics::render_submit_desc submit{
         .p_scene                = &scene,
         .lighting               = {.ambient_radiance            = {0.06f, 0.07f, 0.08f, 1.0f},
                                    .directional_light_direction = {-0.35f, -0.8f, -0.45f, 0.0f},
@@ -190,40 +190,86 @@ auto update_client_gameplay(client_state& client, const game_state& state, net::
     const auto latest = state.vessels();
     // Run the presentation clock behind the server. Catch up after stalls, but never extrapolate.
     if (!client.vessel_clock_started) {
-        client.vessel_render_time   = latest.time - 0.1;
+        client.vessel_render_time   = tick_game_to_seconds(latest.tick) - 0.1;
         client.vessel_clock_started = true;
     } else {
-        client.vessel_render_time = std::clamp(client.vessel_render_time + dt, latest.time - 0.1, latest.time);
+        client.vessel_render_time = std::clamp(client.vessel_render_time + dt, tick_game_to_seconds(latest.tick) - 0.1, tick_game_to_seconds(latest.tick));
     }
-    client.displayed_vessels = state.sample_vessels(client.vessel_render_time);
-    const auto owned         = std::ranges::find_if(latest.vessels, [&](const auto& vessel) { return vessel.owner == client.player; });
-    if (!allows_focus(state.allowed_control_modes, client.player, latest.vessels, client.focus))
+    client.displayed_vessels           = state.sample_vessels(client.vessel_render_time);
+    client.displayed_character_walkers = state.sample_character_walkers(client.vessel_render_time, client.displayed_vessels);
+    const auto owned                   = std::ranges::find_if(latest.vessels, [&](const auto& vessel) { return vessel.owner == client.player; });
+    const auto owned_walker            = std::ranges::find(latest.character_walkers, client.player, &character_walker_state::owner);
+    if (!allows_focus(state.allowed_control_modes, client.player, latest, client.focus))
         client.focus = default_gameplay_focus(state.allowed_control_modes);
     if (client.build_on_spawn && owned != latest.vessels.end())
         select_gameplay_focus(client, state, {player_game_control_mode::build, owned->id});
+    if (client.walk_on_spawn && owned_walker != latest.character_walkers.end()) {
+        client.walk_on_spawn = false;
+        select_gameplay_focus(client, state, {.mode = player_game_control_mode::walker, .character = owned_walker->id});
+    }
     if (!blocked && input.wz_key_pressed(GLFW_KEY_F9) && owned == latest.vessels.end())
         request_vessel_creation(client, session);
     if (!blocked && input.wz_key_pressed(GLFW_KEY_F10) && owned != latest.vessels.end()) {
         const auto choice = client.focus.mode == player_game_control_mode::pilot ? default_gameplay_focus(state.allowed_control_modes) : gameplay_focus{player_game_control_mode::pilot, owned->id};
         select_gameplay_focus(client, state, choice);
     }
-    const vessel_id controlled = !blocked && client.focus.mode == player_game_control_mode::pilot ? client.focus.vessel : 0;
-    if (client.last_controlled_vessel && client.last_controlled_vessel != controlled &&
-        allows_focus(state.allowed_control_modes, client.player, latest.vessels, {player_game_control_mode::pilot, client.last_controlled_vessel})) {
-        const control_vessel_command stop{.vessel = client.last_controlled_vessel};
-        if (controlled)
-            session.submit(stop);             // Ordered before the next vessel's coalesced controls.
+    if (!blocked && input.wz_key_pressed(GLFW_KEY_F8)) {
+        if (owned_walker == latest.character_walkers.end())
+            request_character_walker_creation(client, session);
         else
-            session.set_vessel_control(stop); // Replace any unsent thrust when entering a view or modal.
+            select_gameplay_focus(client, state, client.focus.mode == player_game_control_mode::walker ? default_gameplay_focus(state.allowed_control_modes) : gameplay_focus{.mode = player_game_control_mode::walker, .character = owned_walker->id});
     }
-    client.last_controlled_vessel = controlled;
+    const vessel_id           controlled = !blocked && client.focus.mode == player_game_control_mode::pilot ? client.focus.vessel : 0;
+    const character_walker_id walking    = !blocked && client.focus.mode == player_game_control_mode::walker ? client.focus.character : 0;
+    // A stop is ordered before the next coalesced control, or replaces unsent control when entering a view or modal.
+    const auto                stop       = [&](game_command command) {
+        if (controlled || walking)
+            session.submit(std::move(command));
+        else
+            session.set_control(std::move(command));
+    };
+    if (client.last_controlled_vessel && client.last_controlled_vessel != controlled &&
+        allows_focus(state.allowed_control_modes, client.player, latest, {player_game_control_mode::pilot, client.last_controlled_vessel}))
+        stop(control_vessel_command{.vessel = client.last_controlled_vessel});
+    if (client.last_controlled_character && client.last_controlled_character != walking &&
+        allows_focus(state.allowed_control_modes, client.player, latest, {.mode = player_game_control_mode::walker, .character = client.last_controlled_character}))
+        stop(control_character_walker_command{.character = client.last_controlled_character, .yaw = client.walker_yaw, .pitch = client.walker_pitch, .reference_epoch = client.walker_reference_epoch});
+    client.last_controlled_vessel    = controlled;
+    client.last_controlled_character = walking;
     if (controlled) {
-        session.set_vessel_control({controlled, input.wz_key_down(GLFW_KEY_W) ? 1.f : 0.f});
+        session.set_control(control_vessel_command{controlled, input.wz_key_down(GLFW_KEY_W) ? 1.f : 0.f});
     }
     const auto mouse_delta         = input.mouse_position() - client.previous_mouse_position;
     client.previous_mouse_position = input.mouse_position();
     const auto shown               = std::ranges::find(client.displayed_vessels, client.focus.vessel, &vessel_state::id);
-    if (shown != client.displayed_vessels.end() && client.focus.mode != player_game_control_mode::build) {
+    const auto walker              = std::ranges::find(latest.character_walkers, client.focus.character, &character_walker_state::id);
+    const auto walker_shown        = std::ranges::find(client.displayed_character_walkers, client.focus.character, &character_walker_state::id);
+    if (client.focus.mode == player_game_control_mode::walker && walker != latest.character_walkers.end() && walker_shown != client.displayed_character_walkers.end()) {
+        if (client.walker_look_character != walker->id || client.walker_reference_epoch != walker->reference_epoch) {
+            client.walker_look_character  = walker->id;
+            client.walker_reference_epoch = walker->reference_epoch;
+            client.walker_yaw             = walker->yaw;
+            client.walker_pitch           = walker->pitch;
+        }
+        glm::vec3 move{};
+        if (!blocked) {
+            if (input.wz_mouse_button_down(GLFW_MOUSE_BUTTON_RIGHT)) {
+                client.walker_yaw   = std::remainder(client.walker_yaw - mouse_delta.x * k_look_sensitivity, 2 * std::numbers::pi_v<float>);
+                client.walker_pitch = std::clamp(client.walker_pitch - mouse_delta.y * k_look_sensitivity, -1.5f, 1.5f);
+            }
+            const auto axis = [&](int positive, int negative) { return float(input.wz_key_down(positive)) - float(input.wz_key_down(negative)); };
+            move            = {axis(GLFW_KEY_D, GLFW_KEY_A), axis(GLFW_KEY_SPACE, GLFW_KEY_LEFT_CONTROL), axis(GLFW_KEY_W, GLFW_KEY_S)};
+        }
+        if (walking)
+            session.set_control(control_character_walker_command{.character = walking, .move = move, .yaw = client.walker_yaw, .pitch = client.walker_pitch, .reference_epoch = client.walker_reference_epoch});
+        const auto reference   = walker_shown->reference;
+        const auto eye         = walker_shown->position + glm::dvec3{
+                                                              reference * glm::vec3{0, k_character_walker_eye_height, 0}
+        };
+        client.camera.position = eye;
+        client.camera.target   = eye + glm::dvec3{reference * forward_from_yaw_pitch(client.walker_yaw, client.walker_pitch)};
+        client.camera.up       = reference * k_world_up;
+    } else if (shown != client.displayed_vessels.end() && client.focus.mode != player_game_control_mode::build) {
         const glm::quat basis       = client.focus.mode == player_game_control_mode::pilot ? shown->rotation : glm::quat{1, 0, 0, 0};
         const auto      chase_scale = std::max(1.f, structure_radius(*shown->group) * .25f);
         client.camera.position      = shown->position + glm::dvec3{basis * (glm::vec3{0, 3, 9} * chase_scale)};
@@ -237,7 +283,7 @@ auto update_client_gameplay(client_state& client, const game_state& state, net::
         client.camera.up = k_world_up;
         update_spectator_camera(client, input, mouse_delta, dt);
     }
-    if (client.focus.vessel || client.focus.mode == player_game_control_mode::rts) {
+    if (client.focus.vessel || client.focus.mode == player_game_control_mode::rts || client.focus.mode == player_game_control_mode::walker) {
         const auto forward  = glm::normalize(glm::vec3{client.camera.target - client.camera.position});
         client.camera_pitch = std::clamp(std::asin(std::clamp(forward.y, -1.0f, 1.0f)), -k_pitch_limit, k_pitch_limit);
         client.camera_yaw   = std::atan2(forward.x, forward.z);
@@ -251,4 +297,12 @@ auto request_vessel_creation(client_state& client, net::client_session& session)
     session.submit(spawn_vessel_command{client.camera.position});
     client.build_on_spawn = true;
     client.build_status   = "Creating vessel here...";
+}
+
+auto request_character_walker_creation(client_state& client, net::client_session& session) -> void {
+    if (client.walk_on_spawn || client.focus != gameplay_focus{player_game_control_mode::spectator})
+        return;
+    session.submit(spawn_character_walker_command{client.camera.position});
+    client.walk_on_spawn = true;
+    client.build_status  = "Creating character here...";
 }

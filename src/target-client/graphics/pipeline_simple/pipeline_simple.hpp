@@ -23,6 +23,8 @@
 #include <glm/ext/vector_float4.hpp>
 #include <glm/matrix.hpp>
 
+namespace graphics {
+
 struct rendered_object_simple {
     glm::mat4            local_to_world{1.0f};
     handle_mesh_asset    mesh;
@@ -502,3 +504,4 @@ private:
     vk_pipeline_layout                                       m_pipeline_layout;
     vk_pipeline                                              m_pipeline;
 };
+} // namespace graphics

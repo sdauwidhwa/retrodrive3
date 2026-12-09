@@ -5,6 +5,8 @@
 
 #include <vulkan/vulkan.h>
 
+namespace graphics {
+
 struct render_view_formats {
     VkFormat shadow_depth{VK_FORMAT_D32_SFLOAT};
     // The G-buffer only carries geometric/interpolated attributes plus two small id channels
@@ -133,3 +135,4 @@ private:
     gpu_image                                                 m_gbuffer_depth;
     gpu_image                                                 m_post_process_temporary;
 };
+} // namespace graphics

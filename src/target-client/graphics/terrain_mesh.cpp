@@ -8,6 +8,8 @@
 #include <limits>
 #include <map>
 
+namespace graphics {
+
 namespace terrain_render {
 
 namespace {
@@ -643,3 +645,4 @@ auto build_terrain_mesh(const terrain_mesh_input& input, int lod, terrain_mesh_a
 
 
 } // namespace terrain_render
+} // namespace graphics

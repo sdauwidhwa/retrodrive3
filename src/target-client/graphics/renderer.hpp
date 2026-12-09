@@ -46,6 +46,8 @@
 #include <glm/ext/matrix_float4x4.hpp>
 #include <glm/ext/vector_float3.hpp>
 
+namespace graphics {
+
 
 
 
@@ -513,7 +515,7 @@ private:
     std::vector<std::unique_ptr<frame_upload_buffer>> m_v_frame_uploads;
     gpu_zone_recorder                                 m_gpu_zones;
     std::filesystem::path                             m_shader_directory;
-    bool m_wz_frame_uploads_begun{false};
+    bool                                              m_wz_frame_uploads_begun{false};
 
     auto window() noexcept -> rendered_window& {
         return *m_p_window;
@@ -723,7 +725,7 @@ private:
         if (!view || !color || !depth)
             throw std::invalid_argument("offscreen rendering requires a view, color target and UI depth target");
 
-        const auto extent = view->extent();
+        const auto extent       = view->extent();
         const auto valid_target = [extent](const gpu_image& image, VkFormat format, VkImageAspectFlags aspect, VkImageUsageFlags usage) {
             const auto& meta = image.metadata();
             return image.handle() && image.view() && meta.format == format && meta.aspect_mask == aspect &&
@@ -731,17 +733,14 @@ private:
                    meta.mip_levels == 1 && meta.array_layers == 1 && (meta.usage & usage) == usage;
         };
         if (!extent.width || !extent.height || view->formats() != m_v_deferred_view.front()->formats() ||
-            !valid_target(*color, window().format(), VK_IMAGE_ASPECT_COLOR_BIT,
-                          VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT) ||
+            !valid_target(*color, window().format(), VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT) ||
             !valid_target(*depth, k_depth_format, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) ||
             color->handle() == depth->handle())
             throw std::invalid_argument("offscreen targets require the active pipeline formats, compatible usage and matching extents");
     }
 
-    static auto image_dependency(VkCommandBuffer command_buffer, gpu_image& image, VkImageLayout layout,
-                                 VkPipelineStageFlags source_stages, VkAccessFlags source_access,
-                                 VkPipelineStageFlags destination_stages, VkAccessFlags destination_access) -> void {
-        const auto& meta = image.metadata();
+    static auto image_dependency(VkCommandBuffer command_buffer, gpu_image& image, VkImageLayout layout, VkPipelineStageFlags source_stages, VkAccessFlags source_access, VkPipelineStageFlags destination_stages, VkAccessFlags destination_access) -> void {
+        const auto&                meta = image.metadata();
         const VkImageMemoryBarrier barrier{
             .sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
             .srcAccessMask       = source_access,
@@ -757,12 +756,11 @@ private:
         image.set_layout(layout);
     }
 
-    auto record_commands(uint32_t frame_in_flight_index, const render_submit_desc& submit,
-                         gpu_render_view& view, gpu_image& target_image, gpu_image& depth_image, bool offscreen) -> void {
+    auto record_commands(uint32_t frame_in_flight_index, const render_submit_desc& submit, gpu_render_view& view, gpu_image& target_image, gpu_image& depth_image, bool offscreen) -> void {
         perf_zone_cpu cpu_zone("record_commands");
-        const auto& scene          = *submit.p_scene;
-        const auto& image_metadata = target_image.metadata();
-        const auto  command_buffer = m_v_command_lists[frame_in_flight_index]->get();
+        const auto&   scene          = *submit.p_scene;
+        const auto&   image_metadata = target_image.metadata();
+        const auto    command_buffer = m_v_command_lists[frame_in_flight_index]->get();
 
         const VkCommandBufferBeginInfo begin_info{
             .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
@@ -773,30 +771,29 @@ private:
         m_gpu_zones.reset(command_buffer, frame_in_flight_index);
         m_gpu_zones.write_begin(command_buffer, frame_in_flight_index, gpu_zone_id::frame);
 
-        image_dependency(command_buffer, target_image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                         offscreen ? VK_PIPELINE_STAGE_ALL_COMMANDS_BIT : VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                         offscreen && target_image.get_layout() != VK_IMAGE_LAYOUT_UNDEFINED
-                             ? VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT
-                             : 0,
-                         VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+        image_dependency(command_buffer, target_image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, offscreen ? VK_PIPELINE_STAGE_ALL_COMMANDS_BIT : VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, offscreen && target_image.get_layout() != VK_IMAGE_LAYOUT_UNDEFINED ? VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT : 0, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
         const bool primary_rendered = m_primary_pipeline.render_deferred(
-            command_buffer, frame_in_flight_index, scene.primary_objects(),
-            submit.render_origin_world, submit.render_to_clip, submit.camera_render_position,
-            submit.lighting, submit.fog, submit.camera_near_z, submit.camera_far_z, view, target_image, m_gpu_zones);
+            command_buffer,
+            frame_in_flight_index,
+            scene.primary_objects(),
+            submit.render_origin_world,
+            submit.render_to_clip,
+            submit.camera_render_position,
+            submit.lighting,
+            submit.fog,
+            submit.camera_near_z,
+            submit.camera_far_z,
+            view,
+            target_image,
+            m_gpu_zones);
 
         m_gpu_zones.write_begin(command_buffer, frame_in_flight_index, gpu_zone_id::swapchain_pass);
         if (offscreen || !scene.simple_objects().empty() || !scene.dynamic_simple_draws().empty() || !primary_rendered) {
             if (primary_rendered)
-                image_dependency(command_buffer, target_image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                                 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-                                 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                                 VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+                image_dependency(command_buffer, target_image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
 
             constexpr auto depth_stages = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-            image_dependency(command_buffer, depth_image, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-                             VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                             depth_image.get_layout() == VK_IMAGE_LAYOUT_UNDEFINED ? 0 : VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
-                             depth_stages, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+            image_dependency(command_buffer, depth_image, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, depth_image.get_layout() == VK_IMAGE_LAYOUT_UNDEFINED ? 0 : VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, depth_stages, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
 
             const VkClearValue clear_color{
                 .color = {{submit.fog.color.r, submit.fog.color.g, submit.fog.color.b, submit.fog.color.a}},
@@ -881,11 +878,7 @@ private:
         }
         m_gpu_zones.write_end(command_buffer, frame_in_flight_index, gpu_zone_id::swapchain_pass);
 
-        image_dependency(command_buffer, target_image,
-                         offscreen ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-                         VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-                         offscreen ? VK_PIPELINE_STAGE_ALL_COMMANDS_BIT : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-                         offscreen ? VK_ACCESS_SHADER_READ_BIT : 0);
+        image_dependency(command_buffer, target_image, offscreen ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, offscreen ? VK_PIPELINE_STAGE_ALL_COMMANDS_BIT : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, offscreen ? VK_ACCESS_SHADER_READ_BIT : 0);
         m_gpu_zones.write_end(command_buffer, frame_in_flight_index, gpu_zone_id::frame);
         throw_if_vk_fail(vkEndCommandBuffer(command_buffer), "vkEndCommandBuffer");
     }
@@ -921,7 +914,7 @@ private:
 
         uint32_t          image_index{0};
         const VkSemaphore image_available = m_v_image_available[current].get();
-        VkResult acquire_result = VK_SUCCESS;
+        VkResult          acquire_result  = VK_SUCCESS;
         if (!offscreen) {
             perf_zone_cpu wait_zone("swapchain_acquire", std::source_location::current(), {}, zone_kind::cpu_wait);
             acquire_result = vkAcquireNextImageKHR(device, window().swapchain(), UINT64_MAX, image_available, VK_NULL_HANDLE, &image_index);
@@ -937,10 +930,7 @@ private:
         submit.p_scene->flush_pending_destructions(m_max_frames_in_flight);
         const VkCommandBuffer command_buffer = m_v_command_lists[current]->get();
         throw_if_vk_fail(vkResetCommandBuffer(command_buffer, 0), "vkResetCommandBuffer");
-        record_commands(current, submit,
-                        offscreen ? *submit.p_view : *m_v_deferred_view[current],
-                        offscreen ? *submit.color_target : window().image(image_index),
-                        offscreen ? *submit.depth_target : m_v_depth_image[current], offscreen);
+        record_commands(current, submit, offscreen ? *submit.p_view : *m_v_deferred_view[current], offscreen ? *submit.color_target : window().image(image_index), offscreen ? *submit.depth_target : m_v_depth_image[current], offscreen);
 
         // render_finished stays indexed by swapchain image (not frame-in-flight slot) — signaling
         // per presented image, rather than per frame-in-flight slot, is what avoids a semaphore
@@ -948,7 +938,7 @@ private:
         // the two counts differ from each other.
         const VkSemaphore          render_finished = offscreen ? VK_NULL_HANDLE : m_v_render_finished[image_index].get();
         const VkPipelineStageFlags wait_stage{VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
-        const VkSubmitInfo submit_info{
+        const VkSubmitInfo         submit_info{
             .sType                = VK_STRUCTURE_TYPE_SUBMIT_INFO,
             .waitSemaphoreCount   = offscreen ? 0u : 1u,
             .pWaitSemaphores      = offscreen ? nullptr : &image_available,
@@ -960,9 +950,9 @@ private:
         };
         throw_if_vk_fail(vkResetFences(device, 1, &frame_finished), "vkResetFences");
         throw_if_vk_fail(vkQueueSubmit(m_render_queue.handle, 1, &submit_info, frame_finished), "vkQueueSubmit");
-        const auto serial = ++m_last_submitted_serial;
+        const auto serial                    = ++m_last_submitted_serial;
         m_v_frame_submission_serial[current] = serial;
-        m_current_frame_in_flight = (current + 1) % m_max_frames_in_flight;
+        m_current_frame_in_flight            = (current + 1) % m_max_frames_in_flight;
         if (offscreen)
             return serial;
 
@@ -1075,3 +1065,4 @@ private:
         context.reset();
     }
 };
+} // namespace graphics

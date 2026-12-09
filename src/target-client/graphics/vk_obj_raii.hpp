@@ -3,6 +3,8 @@
 #include <utility>
 #include <vulkan/vulkan.h>
 
+namespace graphics {
+
 template <typename THandle, typename TOwner, auto TDestroy>
 class vk_owned_object {
 public:
@@ -104,3 +106,4 @@ using vk_semaphore             = vk_device_object<VkSemaphore, vkDestroySemaphor
 using vk_shader_module         = vk_device_object<VkShaderModule, vkDestroyShaderModule>;
 using vk_swapchain             = vk_device_object<VkSwapchainKHR, vkDestroySwapchainKHR>;
 using vk_surface               = vk_owned_object<VkSurfaceKHR, VkInstance, vkDestroySurfaceKHR>;
+} // namespace graphics

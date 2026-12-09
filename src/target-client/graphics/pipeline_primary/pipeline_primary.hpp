@@ -35,6 +35,8 @@
 #include <glm/ext/vector_float4.hpp>
 #include <glm/matrix.hpp>
 
+namespace graphics {
+
 enum class primary_meshing_kind : std::uint8_t {
     simple,
     skinned,
@@ -1652,3 +1654,4 @@ private:
     vk_pipeline                                                        m_shadow_pipeline;
     vk_pipeline                                                        m_resolve_pipeline;
 };
+} // namespace graphics

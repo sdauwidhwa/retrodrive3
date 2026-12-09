@@ -15,6 +15,8 @@
 
 #include <dxc/dxcapi.h>
 
+namespace graphics {
+
 namespace {
 
 template <typename T>
@@ -151,3 +153,4 @@ auto shader_manager::load(const std::filesystem::path& path, const wchar_t* p_pr
 auto shader_manager::reset() noexcept -> void {
     m_v_modules.clear();
 }
+} // namespace graphics

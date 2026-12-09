@@ -1,23 +1,22 @@
 #include "gameplay/client_state.hpp"
+#include "graphics/asset_manager.hpp"
 #include "graphics/cpu/mesh.hpp"
-#include "graphics/graphics_asset_manager.hpp"
 #include "graphics/renderer.hpp"
 
 namespace {
-auto part_mesh(part_kind kind) -> cpu_mesh {
-    const auto& def = part_definition(kind);
-    size_t      count{};
-    for (const auto& hull : def.pieces)
+auto pieces_mesh(std::span<const convex_piece> pieces) -> graphics::cpu_mesh {
+    size_t count{};
+    for (const auto& hull : pieces)
         for (const auto& face : hull.faces)
             count += face.size();
-    cpu_mesh mesh;
+    graphics::cpu_mesh mesh;
     mesh.vertices().resize(count);
     auto     points   = mesh.vertices().enable_positions();
     auto     normals  = mesh.vertices().enable_normals();
     auto     tangents = mesh.vertices().enable_tangents();
     auto     uv       = mesh.vertices().enable_texcoords0();
     uint32_t index{};
-    for (const auto& hull : def.pieces) {
+    for (const auto& hull : pieces) {
         for (const auto& face : hull.faces) {
             const auto  first   = index;
             const auto& p       = hull.vertices;
@@ -35,14 +34,65 @@ auto part_mesh(part_kind kind) -> cpu_mesh {
     }
     return mesh;
 }
+
+auto box_piece(glm::vec3 center, glm::vec3 half) -> convex_piece {
+    convex_piece box;
+    for (unsigned i = 0; i < 8; ++i)
+        box.vertices.push_back(center + half * glm::vec3{i & 1 ? 1 : -1, i & 2 ? 1 : -1, i & 4 ? 1 : -1});
+    box.faces = {
+        {0, 4, 6, 2},
+        {1, 3, 7, 5},
+        {0, 1, 5, 4},
+        {2, 6, 7, 3},
+        {0, 2, 3, 1},
+        {4, 5, 7, 6}
+    };
+    return box;
 }
 
-auto sync_vessel_visuals(client_state& client, renderer& engine, render_scene& scene) -> void {
+auto character_walker_mesh() -> graphics::cpu_mesh {
+    const std::array pieces{box_piece({}, {0.3f, 0.9f, 0.2f}), box_piece({0, 0.6f, 0.22f}, {0.22f, 0.08f, 0.05f})};
+    return pieces_mesh(pieces);
+}
+
+auto sync_character_walker_visuals(client_state& client, graphics::renderer& engine, graphics::render_scene& scene) -> void {
+    auto& registry = client.object_registry;
+    if (!client.displayed_character_walkers.empty() && !client.character_walker_mesh) {
+        graphics::asset_manager assets(engine);
+        client.character_walker_mesh     = assets.upload_mesh(character_walker_mesh());
+        client.character_walker_material = assets.upload_solid_material({.92f, .82f, .25f, 1}, 0, .6f);
+    }
+    const auto hidden = [&](character_walker_id id) { return client.focus.mode == player_game_control_mode::walker && client.focus.character == id; };
+    std::erase_if(client.character_walker_objects, [&](const auto& item) {
+        if (!hidden(item.first) && std::ranges::find(client.displayed_character_walkers, item.first, &character_walker_state::id) != client.displayed_character_walkers.end())
+            return false;
+        registry.destroy(item.second, scene);
+        return true;
+    });
+    for (const auto& walker : client.displayed_character_walkers) {
+        if (hidden(walker.id))
+            continue;
+        auto& handle = client.character_walker_objects[walker.id];
+        if (!handle) {
+            handle                     = registry.create();
+            auto& render               = registry.get(handle)->render_primary;
+            render                     = scene.create_primary({});
+            auto& object               = *scene.get(render);
+            object.simple_mesh         = {.mesh = client.character_walker_mesh, .mesh_state = graphics::render_asset_state::ready};
+            object.simple_pbr.material = {.handle = client.character_walker_material, .state = graphics::render_asset_state::ready};
+        }
+        registry.set_world_anchor(handle, walker.position, transform_change_kind::teleport);
+        registry.set_local_transform(handle, {.rotation = walker.reference * glm::angleAxis(walker.yaw, glm::vec3{0, 1, 0})}, transform_change_kind::teleport);
+    }
+}
+}
+
+auto sync_vessel_visuals(client_state& client, graphics::renderer& engine, graphics::render_scene& scene) -> void {
     auto& registry = client.object_registry;
     if (!client.displayed_vessels.empty() && !client.part_meshes.front()) {
-        graphics_asset_manager assets(engine);
+        graphics::asset_manager assets(engine);
         for (size_t i = 0; i < client.part_meshes.size(); ++i)
-            client.part_meshes[i] = assets.upload_mesh(part_mesh(static_cast<part_kind>(i)));
+            client.part_meshes[i] = assets.upload_mesh(pieces_mesh(part_definition(static_cast<part_kind>(i)).pieces));
         client.part_materials[0]        = assets.upload_solid_material({0.22f, .45f, .69f, 1}, .45f, .48f);
         client.part_materials[1]        = assets.upload_solid_material({.96f, .38f, .08f, 1}, .55f, .38f);
         client.valid_preview_material   = assets.upload_solid_material({.18f, .92f, .54f, 1}, 0, .65f);
@@ -53,8 +103,8 @@ auto sync_vessel_visuals(client_state& client, renderer& engine, render_scene& s
         if (!render)
             render = scene.create_primary({});
         auto& object               = *scene.get(render);
-        object.simple_mesh         = {.mesh = client.part_meshes[static_cast<size_t>(kind)], .mesh_state = render_asset_state::ready};
-        object.simple_pbr.material = {.handle = material, .state = render_asset_state::ready};
+        object.simple_mesh         = {.mesh = client.part_meshes[static_cast<size_t>(kind)], .mesh_state = graphics::render_asset_state::ready};
+        object.simple_pbr.material = {.handle = material, .state = graphics::render_asset_state::ready};
     };
     std::erase_if(client.vessel_objects, [&](const auto& item) {
         if (std::ranges::find(client.displayed_vessels, item.first, &vessel_state::id) != client.displayed_vessels.end())
@@ -91,15 +141,22 @@ auto sync_vessel_visuals(client_state& client, renderer& engine, render_scene& s
         registry.destroy(client.preview_object, scene);
         client.preview_object = {};
     }
+    sync_character_walker_visuals(client, engine, scene);
 }
 
-auto close_client_vessels(client_state& client, renderer& engine, render_scene& scene) -> void {
+auto close_client_vessels(client_state& client, graphics::renderer& engine, graphics::render_scene& scene) -> void {
     if (client.preview_object)
         client.object_registry.destroy(client.preview_object, scene);
     client.preview_object = {};
     for (const auto& [id, visual] : client.vessel_objects)
         client.object_registry.destroy(visual.root, scene);
     client.vessel_objects.clear();
+    for (const auto& [id, handle] : client.character_walker_objects)
+        client.object_registry.destroy(handle, scene);
+    client.character_walker_objects.clear();
+    if (client.character_walker_mesh)
+        engine.destroy_primary_mesh(client.character_walker_mesh);
+    client.character_walker_mesh = {};
     for (auto& mesh : client.part_meshes) {
         if (mesh)
             engine.destroy_primary_mesh(mesh);

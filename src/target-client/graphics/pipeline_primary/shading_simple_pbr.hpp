@@ -4,6 +4,8 @@
 
 #include <glm/ext/vector_float4.hpp>
 
+namespace graphics {
+
 // GPU-resident per-material constants. Uploaded once when the material is created and fetched at
 // resolve time by the same material_id that selects the material's bindless texture slot — the
 // G-buffer never carries these values, only the id.
@@ -28,3 +30,4 @@ struct primary_pbr_material_ref {
 struct primary_shading_simple_pbr {
     primary_pbr_material_ref material;
 };
+} // namespace graphics

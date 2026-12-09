@@ -7,6 +7,8 @@
 #include <cstddef>
 #include <vulkan/vulkan.h>
 
+namespace graphics {
+
 class frame_upload_buffer {
 public:
     frame_upload_buffer() = default;
@@ -67,3 +69,4 @@ private:
     std::byte*        m_p_mapped{nullptr};
     frame_upload_ring m_ring;
 };
+} // namespace graphics

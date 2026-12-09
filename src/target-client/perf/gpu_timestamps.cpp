@@ -32,7 +32,7 @@ auto gpu_zone_recorder::initialize(VkPhysicalDevice physical_device, std::uint32
     m_wz_supported = false;
     m_v_query_pool.clear();
 
-    const auto queue_families = vk_enum(vkGetPhysicalDeviceQueueFamilyProperties, physical_device);
+    const auto queue_families = graphics::vk_enum(vkGetPhysicalDeviceQueueFamilyProperties, physical_device);
     if (queue_family >= queue_families.size() || queue_families[queue_family].timestampValidBits == 0)
         return; // this device/queue can't time anything — GPU zones silently stay disabled
 
@@ -42,7 +42,7 @@ auto gpu_zone_recorder::initialize(VkPhysicalDevice physical_device, std::uint32
     if (m_timestamp_period_ns <= 0.0)
         return;
 
-    const VkDevice device = device_context::instance().device();
+    const VkDevice device = graphics::device_context::instance().device();
     m_v_query_pool.reserve(frame_in_flight_count);
     for (std::uint32_t i = 0; i < frame_in_flight_count; ++i) {
         const VkQueryPoolCreateInfo pool_info{
@@ -51,7 +51,7 @@ auto gpu_zone_recorder::initialize(VkPhysicalDevice physical_device, std::uint32
             .queryCount = k_query_count,
         };
         auto& pool = m_v_query_pool.emplace_back();
-        throw_if_vk_fail(vkCreateQueryPool(device, &pool_info, nullptr, pool.put(device)), "vkCreateQueryPool");
+        graphics::throw_if_vk_fail(vkCreateQueryPool(device, &pool_info, nullptr, pool.put(device)), "vkCreateQueryPool");
     }
     m_v_primed.assign(frame_in_flight_count, false);
     m_v_capture_ids.assign(frame_in_flight_count, 0);

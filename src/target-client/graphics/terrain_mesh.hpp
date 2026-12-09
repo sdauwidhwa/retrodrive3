@@ -2,6 +2,8 @@
 
 #include "gameplay/terrain.hpp"
 
+namespace graphics {
+
 class cpu_mesh;
 
 namespace terrain_render {
@@ -42,3 +44,4 @@ struct terrain_mesh_input {
     -> cpu_mesh;
 
 } // namespace terrain_render
+} // namespace graphics

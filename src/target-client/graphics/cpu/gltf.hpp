@@ -10,6 +10,8 @@
 #include <glm/ext/vector_float4.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+namespace graphics {
+
 struct cpu_gltf_node_transform {
     glm::vec3 translation{0.0f, 0.0f, 0.0f};
     glm::quat rotation{1.0f, 0.0f, 0.0f, 0.0f};
@@ -40,3 +42,4 @@ struct cpu_gltf_scene {
 };
 
 auto load_gltf_scene(const std::filesystem::path& manifest_path) -> cpu_gltf_scene;
+} // namespace graphics

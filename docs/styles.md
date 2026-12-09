@@ -22,6 +22,15 @@ ppv_users // a pointer to pointer of array of consecutive user objects.
 
 
 
+Compound names are semantic big-endian: the family first, then refinements.
+```
+tick_game, tick_game_glide, group_sim_physics, pipeline_primary, shading_simple_pbr
+```
+
+Each area gets its own namespace, so names inside it drop the area prefix
+(`graphics::asset_manager`, not `graphics_asset_manager`). Graphics code is in `graphics`;
+other areas move as they are touched.
+
 c++ functions uses auto and return type declared on the right  
 ```
 auto method(int a) -> int;  

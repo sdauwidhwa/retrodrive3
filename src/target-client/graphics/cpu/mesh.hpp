@@ -14,6 +14,8 @@
 #include <glm/ext/vector_float4.hpp>
 #include <glm/ext/vector_uint4.hpp>
 
+namespace graphics {
+
 class cpu_mesh_index {
 public:
     using value_type = std::uint32_t;
@@ -693,3 +695,4 @@ private:
     vert_ptr              m_p_vert;
     std::vector<vert_ptr> m_v_morph_targets;
 };
+} // namespace graphics

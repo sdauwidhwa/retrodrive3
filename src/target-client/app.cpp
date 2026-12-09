@@ -33,7 +33,7 @@ constexpr std::uint32_t smoke_window_height{720};
 // smoke_max_frame_time clamps how much *real* time one rendered frame is allowed to feed into the
 // accumulator, so a stall (e.g. a debugger pause) can't force a long burst of catch-up ticks that
 // takes even longer to render, digging the delay deeper (the classic "spiral of death").
-constexpr float smoke_fixed_dt{1.0f / 60.0f};
+constexpr float smoke_fixed_dt{k_tick_game_seconds};
 constexpr float smoke_max_frame_time{0.25f};
 
 // Fixed world seed for New Game until save creation picks/persists one. The procedural field is a
@@ -53,10 +53,9 @@ enum class menu_action : std::uint8_t { none,
 
 // Menu-mode's counterpart to render_tick: submits the UI tree and an otherwise-empty render_scene
 // (no 3D camera math — there's nothing to project in 3D while on the menu).
-auto render_menu_frame(renderer& engine, render_scene& scene, const dom_tree& ui_tree, const dom_render& ui_renderer,
-                       const ui_canvas* p_canvas, const dom_tree* p_overlay) -> void {
+auto render_menu_frame(graphics::renderer& engine, graphics::render_scene& scene, const dom_tree& ui_tree, const dom_render& ui_renderer, const ui_canvas* p_canvas, const dom_tree* p_overlay) -> void {
     ui_renderer.submit(ui_tree, ui_tree.root(), engine, scene, p_canvas, p_overlay);
-    const render_submit_desc submit{.p_scene = &scene};
+    const graphics::render_submit_desc submit{.p_scene = &scene};
     engine.render_submit(submit);
 }
 
@@ -134,14 +133,14 @@ void application::run() {
     if (slot)
         loaded = net::server_session::load_world(*slot);
     // Menu mode renders DOM content but does not run gameplay ticks.
-    rendered_window window;
+    graphics::rendered_window window;
     window.initialize(smoke_window_width, smoke_window_height, "RetroDrive - Smoke Test");
 
     input_state ui_input;
     install_input_state(window.native(), ui_input);
     const ui_action_map ui_actions = make_default_ui_action_map();
 
-    renderer              engine;
+    graphics::renderer    engine;
     std::filesystem::path shader_dir;
     {
         // Resolve the shader source directory.
@@ -157,7 +156,7 @@ void application::run() {
     }
     engine.initialize(window, shader_dir);
 
-    render_scene scene;
+    graphics::render_scene scene;
 
     dom_render ui_renderer;
     {
@@ -310,7 +309,7 @@ void application::run() {
 
     const auto enter_session = [&] {
         while (!session->ready()) {
-            rendered_window::poll_events();
+            graphics::rendered_window::poll_events();
             if (window.wz_should_close())
                 return;
             session->pump(background_thread_pool);
@@ -344,7 +343,7 @@ void application::run() {
         // frame's press/release edges rather than being cleared again before anything reads them
         // (see input_state::new_frame's own comment).
         ui_input.new_frame();
-        rendered_window::poll_events();
+        graphics::rendered_window::poll_events();
 
         // Global controls work in both modes. The open frame is clipped to start/stop boundaries.
         const bool pointer_over_diagnostics = timeline.wz_visible() && diagnostics.wz_pointer_over(ui_input.mouse_position());
@@ -354,17 +353,16 @@ void application::run() {
             begin_perf_capture(timeline);
         if (ui_input.wz_key_pressed(GLFW_KEY_F7) && stop_and_log_perf_capture())
             timeline.show_latest();
-        const VkExtent2D window_extent    = window.extent();
+        const VkExtent2D window_extent   = window.extent();
         // Input callbacks already convert cursor coordinates to framebuffer pixels.
-        const auto timeline_action = diagnostics.update(timeline, ui_input, {window_extent.width, window_extent.height},
-                                                        ui_renderer.atlas(), ui_actions);
+        const auto       timeline_action = diagnostics.update(timeline, ui_input, {window_extent.width, window_extent.height}, ui_renderer.atlas(), ui_actions);
         if (timeline_action == perf_timeline::action::start_capture)
             begin_perf_capture(timeline);
         if (timeline_action == perf_timeline::action::stop_capture && stop_and_log_perf_capture())
             timeline.show_latest();
-        const bool timeline_consumed_input = pointer_over_diagnostics || diagnostics.wz_consumed_input();
-        const auto* p_timeline_canvas  = timeline.wz_visible() ? &diagnostics.canvas() : nullptr;
-        const auto* p_diagnostics_tree = timeline.wz_visible() ? &diagnostics.tree() : nullptr;
+        const bool  timeline_consumed_input = pointer_over_diagnostics || diagnostics.wz_consumed_input();
+        const auto* p_timeline_canvas       = timeline.wz_visible() ? &diagnostics.canvas() : nullptr;
+        const auto* p_diagnostics_tree      = timeline.wz_visible() ? &diagnostics.tree() : nullptr;
 
         const auto  now         = smoke_clock::now();
         const float frame_time  = std::min(std::chrono::duration<float>(now - last_time).count(), smoke_max_frame_time);
@@ -384,10 +382,10 @@ void application::run() {
                     explorer.open = false;
             }
             if (explorer.open)
-                explorer.prepare(state->allowed_control_modes, client->player, state->vessels().vessels, client->focus, {window_extent.width, window_extent.height}, ui_interaction);
+                explorer.prepare(state->allowed_control_modes, client->player, state->vessels(), client->focus, {window_extent.width, window_extent.height}, ui_interaction);
         }
         explorer_consumed_input |= explorer.open;
-        dom_tree& active_tree = mode_state == app_mode::main_menu ? menu_tree : (explorer.open ? explorer.tree : ui_tree);
+        dom_tree& active_tree    = mode_state == app_mode::main_menu ? menu_tree : (explorer.open ? explorer.tree : ui_tree);
 
         // Must happen before layout_tree below, not after: layout_tree computes each text node's
         // word-wrap line boundaries from whatever dom_node::text holds *at that call* — updating
@@ -415,8 +413,16 @@ void application::run() {
                                        client->build_part == part_kind::frame ? "Frame" : "Main engine");
             else if (client->focus.mode == player_game_control_mode::rts)
                 controls = "WASD pan | Wheel zoom";
-            else if (client->focus == gameplay_focus{player_game_control_mode::spectator})
-                controls = "RMB look | WASD move | Wheel speed | F9 Create vessel here";
+            else if (client->focus.mode == player_game_control_mode::walker) {
+                const auto shown = std::ranges::find(client->displayed_character_walkers, client->focus.character, &character_walker_state::id);
+                if (shown != client->displayed_character_walkers.end())
+                    controls = fmt::format("{} | {}\nRMB look | WASD {} | Space {} | F8 Leave",
+                                           shown->carrier ? fmt::format("Carried by vessel {}", shown->carrier) : "Free",
+                                           shown->grounded ? "Grounded" : "EVA",
+                                           shown->grounded ? "walk" : "thrust",
+                                           shown->grounded ? "jump" : "up, Ctrl down");
+            } else if (client->focus == gameplay_focus{player_game_control_mode::spectator})
+                controls = "RMB look | WASD move | Wheel speed | F9 Create vessel here | F8 Create character here";
             ui_tree.get(focus_help)->text = to_u32string(fmt::format("{}\n{}\n{}", focus_label(client->focus), controls + (slot ? "\nF11 Save game" : ""), client->build_status));
             if (!timeline_consumed_input && ui_input.wz_key_pressed(GLFW_KEY_F3))
                 wz_debug_overlay_visible = !wz_debug_overlay_visible;
@@ -425,9 +431,9 @@ void application::run() {
                 log_info("terrain LOD coloring {} (F4)", enabled ? "enabled" : "disabled");
             }
             if (!timeline_consumed_input && ui_input.wz_key_pressed(GLFW_KEY_F5)) {
-                const terrain_render::terrain_mesh_algorithm algorithm = client->terrain_renderer.toggle_mesh_algorithm();
+                const graphics::terrain_render::terrain_mesh_algorithm algorithm = client->terrain_renderer.toggle_mesh_algorithm();
                 log_info("terrain mesh algorithm switched to {} (F5)",
-                         algorithm == terrain_render::terrain_mesh_algorithm::smooth ? "smooth" : "cubic");
+                         algorithm == graphics::terrain_render::terrain_mesh_algorithm::smooth ? "smooth" : "cubic");
             }
             if (dom_node* p_debug_panel = ui_tree.get(debug_panel))
                 p_debug_panel->style.background_color = wz_debug_overlay_visible ? k_debug_panel_background : glm::vec4{0.0f};
@@ -444,6 +450,10 @@ void application::run() {
             explorer.highlight_buttons();
             if (std::exchange(explorer.create_requested, false)) {
                 request_vessel_creation(*client, *session);
+                explorer.open = false;
+            }
+            if (std::exchange(explorer.create_character_requested, false)) {
+                request_character_walker_creation(*client, *session);
                 explorer.open = false;
             }
             if (const auto choice = std::exchange(explorer.selection, std::nullopt))
@@ -510,7 +520,7 @@ void application::run() {
 
             while (accumulator >= smoke_fixed_dt) {
                 client->object_registry.snapshot_previous_transforms();
-                session->tick_local(smoke_fixed_dt);
+                session->tick_local();
                 client_fixed_tick(*client, *state);
                 accumulator -= smoke_fixed_dt;
             }
@@ -520,6 +530,8 @@ void application::run() {
                 if (receipt.value.status != command_status::queued) {
                     if (std::holds_alternative<spawn_vessel_command>(receipt.submitted))
                         client->build_on_spawn = false;
+                    if (std::holds_alternative<spawn_character_walker_command>(receipt.submitted))
+                        client->walk_on_spawn = false;
                     if (!is_terrain_command(receipt.submitted))
                         client->build_status = vessel_status_text(receipt.value.status);
                     log_gameplay(log_level::error, "Command {} rejected (status {})", receipt.sequence, static_cast<int>(receipt.value.status));
@@ -527,13 +539,13 @@ void application::run() {
             for (const auto& result : session->take_results()) {
                 if (result.status != command_status::applied) {
                     client->build_status = vessel_status_text(result.status);
-                    if (!result.vessel)
-                        client->build_on_spawn = false;
+                    if (!result.vessel && !result.character)
+                        client->build_on_spawn = client->walk_on_spawn = false;
                     log_gameplay(log_level::error, "Command {} failed (status {})", result.id, static_cast<int>(result.status));
                     continue;
                 }
-                if (result.vessel)
-                    continue; // Continuous vessel controls have no per-frame log output.
+                if (result.vessel || result.character)
+                    continue; // Continuous controls have no per-frame log output.
                 if (result.extraction)
                     log_gameplay(log_level::message, "Terrain extraction {} applied on tick {}: {:.2f} m^3", result.edit, result.tick, result.extraction->estimated_removed_volume_m3);
                 else
@@ -557,8 +569,7 @@ void application::run() {
             // last completed tick and the next one this render frame falls.
             const float alpha = accumulator / smoke_fixed_dt;
             update_terrain_loading(*state, background_thread_pool);
-            render_tick(*state, *client, scene, engine, window, background_thread_pool, alpha, active_tree, ui_renderer,
-                        p_timeline_canvas, p_diagnostics_tree);
+            render_tick(*state, *client, scene, engine, window, background_thread_pool, alpha, active_tree, ui_renderer, p_timeline_canvas, p_diagnostics_tree);
         }
     }
 

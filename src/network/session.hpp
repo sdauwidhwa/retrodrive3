@@ -19,7 +19,7 @@ public:
     auto        listen(uint16_t port) -> void;
     auto        port() const -> uint16_t;
     auto        pump(thread_pool& workers) -> void;
-    auto        tick(float dt) -> void;
+    auto        tick() -> void;
     auto        state() const -> const game_state&;
     auto        save_world(const std::filesystem::path& directory) const -> void;
     static auto create_world(const std::filesystem::path& directory, uint64_t seed) -> std::unique_ptr<server_session>;
@@ -38,13 +38,13 @@ public:
     ~client_session();
     auto pump(thread_pool& workers) -> void;
     auto save_local(const std::filesystem::path& directory) const -> void;
-    auto tick_local(float dt) -> void;
+    auto tick_local() -> void;
     auto ready() const noexcept -> bool;
     auto player() const -> player_id;
     auto state() -> game_state&;
     // Intent only. Receipt/result arrive asynchronously through pump; IDs come from the server.
     auto submit(game_command command) -> void;
-    auto set_vessel_control(control_vessel_command command) -> void;
+    auto set_control(game_command command) -> void; // Coalesced: the latest replaces any unsent control.
     auto take_receipts() -> std::vector<client_receipt>;
     auto take_results() -> std::vector<command_result>;
     auto request_chunk(terrain_system::chunk_id id) -> void;

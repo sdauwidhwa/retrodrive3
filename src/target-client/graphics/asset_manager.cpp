@@ -1,8 +1,10 @@
-#include "graphics/graphics_asset_manager.hpp"
+#include "graphics/asset_manager.hpp"
 #include "graphics/cpu/image.hpp"
 #include "graphics/cpu/mesh.hpp"
 #include "graphics/cpu/procedural_normal_map.hpp"
 #include "graphics/renderer.hpp"
+
+namespace graphics {
 
 
 namespace {
@@ -45,7 +47,7 @@ auto to_primary_vertices(const cpu_mesh& mesh) -> std::vector<primary_meshing_si
 
 } // namespace
 
-auto graphics_asset_manager::upload_mesh(const cpu_mesh& mesh) -> handle_mesh_asset {
+auto asset_manager::upload_mesh(const cpu_mesh& mesh) -> handle_mesh_asset {
     const std::vector<primary_meshing_simple_vertex> vertices = to_primary_vertices(mesh);
     return m_p_engine->upload_primary_mesh_blocking(vertices, mesh.indices().data());
 }
@@ -71,7 +73,7 @@ auto as_texture_descs(const std::vector<cpu_image>& mip_chain) -> std::vector<te
 
 } // namespace
 
-auto graphics_asset_manager::upload_solid_material(glm::vec4 base_color, float metallic_factor, float roughness_factor)
+auto asset_manager::upload_solid_material(glm::vec4 base_color, float metallic_factor, float roughness_factor)
     -> handle_primary_pbr_material {
     constexpr std::array<std::byte, 4> k_white_pixel{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}};
     constexpr std::array<std::byte, 4> k_flat_normal_pixel{std::byte{128}, std::byte{128}, std::byte{255}, std::byte{255}};
@@ -93,7 +95,7 @@ auto graphics_asset_manager::upload_solid_material(glm::vec4 base_color, float m
         {.base_color_factor = base_color, .metallic_factor = metallic_factor, .roughness_factor = roughness_factor});
 }
 
-auto graphics_asset_manager::upload_photo_material(const std::filesystem::path& albedo_path, float metallic_factor, float roughness_factor, float normal_strength) -> handle_primary_pbr_material {
+auto asset_manager::upload_photo_material(const std::filesystem::path& albedo_path, float metallic_factor, float roughness_factor, float normal_strength) -> handle_primary_pbr_material {
     constexpr std::array<std::byte, 4> k_white_pixel{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}};
 
     // Full CPU-side mip chains for both albedo and normal — every level's normal map is derived
@@ -129,3 +131,4 @@ auto graphics_asset_manager::upload_photo_material(const std::filesystem::path& 
             .roughness_factor  = roughness_factor
     });
 }
+} // namespace graphics

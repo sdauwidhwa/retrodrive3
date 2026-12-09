@@ -2,6 +2,8 @@
 
 #include "graphics/cpu/image.hpp"
 
+namespace graphics {
+
 // Derives a tangent-space normal map from an albedo photo that never shipped with one — see
 // procedural_normal_map.cpp for the actual method (perceptual luminance as a stand-in height
 // field, Sobel gradient, tileable at the image's own wrap boundary). Content/approximation, not a
@@ -12,3 +14,4 @@
 // luminance varies gently pixel-to-pixel, so the raw gradient alone reads as almost flat; this is
 // a content/tuning knob, freely adjustable per material, not a physically-derived constant.
 auto generate_normal_map_from_albedo(const cpu_image& albedo, float strength = 6.0f) -> cpu_image;
+} // namespace graphics

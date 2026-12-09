@@ -8,6 +8,8 @@
 #include <vector>
 #include <vulkan/vulkan.h>
 
+namespace graphics {
+
 
 template <typename TFunc>
 using vk_enum_last_arg_type_derefed = std::remove_cv_t<std::remove_pointer_t<typename detail::fn_traits<TFunc>::last_arg>>;
@@ -50,3 +52,4 @@ inline auto vk_find_memory_type(VkPhysicalDevice physical_device, std::uint32_t 
 
     throw engine_exception(engine_error_code::vulkan_call_failed, "vk_find_memory_type");
 }
+} // namespace graphics

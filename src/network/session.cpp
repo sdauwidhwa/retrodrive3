@@ -103,7 +103,7 @@ server_session::~server_session() = default;
 auto server_session::listen(uint16_t port) -> void { m_impl->listener = std::make_unique<tcp_listener>(port); }
 auto server_session::port() const -> uint16_t { return m_impl->listener ? m_impl->listener->port() : 0; }
 auto server_session::state() const -> const game_state& { return m_impl->game; }
-auto server_session::tick(float dt) -> void { gameplay_tick(m_impl->game, dt); }
+auto server_session::tick() -> void { gameplay_tick(m_impl->game); }
 auto server_session::save_world(const std::filesystem::path& directory) const -> void {
     perf_zone_cpu zone("server:save_world");
     std::filesystem::create_directories(directory);
@@ -135,9 +135,9 @@ auto server_session::create_world(const std::filesystem::path& directory, uint64
 }
 auto server_session::load_world(const std::filesystem::path& directory, std::optional<uint64_t> new_world_seed, bool wipe_incompatible_build) -> std::unique_ptr<server_session> {
     perf_zone_cpu zone("server:load_world");
-    const auto primary = directory / "world.bin";
-    const auto backup  = directory / "world.bin.bak";
-    auto path = primary;
+    const auto    primary = directory / "world.bin";
+    const auto    backup  = directory / "world.bin.bak";
+    auto          path    = primary;
     if (!std::filesystem::exists(path)) {
         if (std::filesystem::exists(backup))
             path = backup;
@@ -163,8 +163,8 @@ auto server_session::load_world(const std::filesystem::path& directory, std::opt
         std::filesystem::remove(primary);
         return result;
     }
-    auto       result     = std::make_unique<server_session>(checkpoint.seed);
-    auto&      game       = result->m_impl->game;
+    auto  result = std::make_unique<server_session>(checkpoint.seed);
+    auto& game   = result->m_impl->game;
     game.restore_world(checkpoint.simulation, checkpoint.edits);
     return result;
 }
@@ -287,7 +287,7 @@ struct client_session::impl {
     bool                                                                        awaiting_receipt{};
     std::deque<game_command>                                                    commands;
     std::unordered_map<vessel_id, std::shared_ptr<const structure_rigid_group>> layouts;
-    std::optional<control_vessel_command>                                       control;
+    std::optional<game_command>                                                 control;
     std::chrono::steady_clock::time_point                                       next_control{};
     std::vector<client_receipt>                                                 receipts;
     std::vector<command_result>                                                 results;
@@ -339,9 +339,9 @@ auto client_session::save_local(const std::filesystem::path& directory) const ->
         throw std::logic_error("only the authority may save a game");
     m_impl->local_server->save_world(directory);
 }
-auto client_session::tick_local(float dt) -> void {
+auto client_session::tick_local() -> void {
     if (m_impl->local_server)
-        m_impl->local_server->tick(dt);
+        m_impl->local_server->tick();
 }
 auto client_session::submit(game_command command) -> void {
     if (!ready())
@@ -350,10 +350,10 @@ auto client_session::submit(game_command command) -> void {
         throw std::runtime_error("client command queue full");
     m_impl->commands.push_back(std::move(command));
 }
-auto client_session::set_vessel_control(control_vessel_command command) -> void {
+auto client_session::set_control(game_command command) -> void {
     if (!ready())
         throw std::logic_error("client handshake incomplete");
-    m_impl->control = command;
+    m_impl->control = std::move(command);
 }
 
 auto client_session::take_receipts() -> std::vector<client_receipt> { return std::exchange(m_impl->receipts, {}); }

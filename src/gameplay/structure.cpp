@@ -155,6 +155,17 @@ auto structure_radius(const structure_rigid_group& group) -> float {
         radius = std::max(radius, glm::length(p.position) + part_radius(p.kind));
     return radius;
 }
+auto structure_bounds(const structure_rigid_group& group) -> std::pair<glm::vec3, glm::vec3> {
+    glm::vec3 lo{std::numeric_limits<float>::max()}, hi{std::numeric_limits<float>::lowest()};
+    for (const auto& part : group.parts)
+        for (const auto& piece : part_definition(part.kind).pieces)
+            for (const auto& vertex : piece.vertices) {
+                const auto point = part.position + part.rotation * vertex;
+                lo               = glm::min(lo, point);
+                hi               = glm::max(hi, point);
+            }
+    return {lo, hi};
+}
 auto overlaps_structure(const structure_part& part, glm::dvec3 origin, glm::quat rotation, const structure_rigid_group& other, glm::dvec3 other_origin, glm::quat other_rotation) -> bool {
     const auto delta = (origin - other_origin) + glm::dvec3{rotation * part.position};
     if (glm::length(delta) > structure_radius(other) + part_radius(part.kind))

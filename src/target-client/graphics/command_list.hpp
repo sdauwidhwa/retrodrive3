@@ -9,6 +9,8 @@
 #include <utility>
 #include <vulkan/vulkan.h>
 
+namespace graphics {
+
 class command_list {
 public:
     command_list() = default;
@@ -163,3 +165,4 @@ inline auto handle_command_list::get() noexcept -> command_list* {
 inline auto handle_command_list::get() const noexcept -> const command_list* {
     return m_p_pool ? m_p_pool->get(m_id) : nullptr;
 }
+} // namespace graphics

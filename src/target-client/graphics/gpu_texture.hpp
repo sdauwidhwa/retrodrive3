@@ -18,6 +18,8 @@
 #include <vector>
 #include <vulkan/vulkan.h>
 
+namespace graphics {
+
 class gpu_texture {
 public:
     gpu_texture() = default;
@@ -296,3 +298,4 @@ private:
     gpu_image  m_image;
     vk_sampler m_sampler;
 };
+} // namespace graphics

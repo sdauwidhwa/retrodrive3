@@ -13,6 +13,8 @@
 #include <glm/ext/vector_float3.hpp>
 #include <glm/ext/vector_float4.hpp>
 
+namespace graphics {
+
 // Per-vertex material slots refer to the renderer's transient bindless atlas. This sentinel
 // preserves the existing object-level material path for ordinary meshes. Extraction must duplicate
 // vertices at categorical material boundaries so every triangle's three material_slot values agree.
@@ -127,3 +129,4 @@ struct primary_meshing_simple {
     render_asset_state  mesh_state{render_asset_state::missing};
     async_upload_ticket mesh_upload;
 };
+} // namespace graphics

@@ -9,6 +9,8 @@
 
 #include <utility>
 
+namespace graphics {
+
 struct gpu_image_metadata {
     VkFormat           format{VK_FORMAT_UNDEFINED};
     VkExtent2D         extent{};
@@ -183,3 +185,4 @@ private:
     vk_device_memory   m_memory;
     gpu_image_metadata m_metadata{};
 };
+} // namespace graphics

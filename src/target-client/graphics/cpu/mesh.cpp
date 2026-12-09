@@ -1,5 +1,7 @@
 #include "graphics/cpu/mesh.hpp"
 
+namespace graphics {
+
 
 namespace {
 
@@ -302,3 +304,4 @@ auto cpu_mesh::make_sphere_octa(float radius, std::uint32_t trig_face_subdivisio
 
     return mesh;
 }
+} // namespace graphics

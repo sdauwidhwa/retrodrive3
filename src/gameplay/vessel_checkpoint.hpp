@@ -13,10 +13,22 @@ struct saved_vessel {
     structure_rigid_group group;
 };
 
-struct vessel_checkpoint {
-    uint64_t                  tick{}, next_vessel{1}, next_player{1};
-    double                    time{};
-    glm::dvec3                physics_origin{};
-    std::vector<saved_vessel> vessels;
+struct saved_character_walker {
+    character_walker_id id{};
+    uint64_t            owner{};
+    owner_key           credential{};
+    glm::dvec3          position{};
+    glm::vec3           linear_velocity{};
+    glm::quat           reference{1, 0, 0, 0};
+    float               yaw{}, pitch{};
 };
-inline auto serial_valid(const vessel_checkpoint& value) noexcept -> bool { return value.vessels.size() <= k_max_vessels; }
+
+struct vessel_checkpoint {
+    uint64_t                            tick{}, next_vessel{1}, next_player{1}, next_character_walker{1};
+    glm::dvec3                          physics_origin{}, physics_velocity{};
+    std::vector<saved_vessel>           vessels;
+    std::vector<saved_character_walker> character_walkers;
+};
+inline auto serial_valid(const vessel_checkpoint& value) noexcept -> bool {
+    return value.vessels.size() <= k_max_vessels && value.character_walkers.size() <= k_max_character_walkers;
+}

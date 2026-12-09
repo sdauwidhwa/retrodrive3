@@ -30,6 +30,20 @@ struct control_vessel_command {
     vessel_id vessel{};
     float     throttle{}; // Main engines only, from zero to full thrust.
 };
+struct spawn_character_walker_command {
+    glm::dvec3 position{};
+};
+struct despawn_character_walker_command {
+    character_walker_id character{};
+};
+// move is in the walker's heading frame: x right, y up (jump or thrust), z forward, each -1..1.
+// yaw and pitch are absolute in the frame named by reference_epoch; a stale epoch keeps the old look.
+struct control_character_walker_command {
+    character_walker_id character{};
+    glm::vec3           move{};
+    float               yaw{}, pitch{};
+    uint32_t            reference_epoch{};
+};
 struct weld_part_command {
     vessel_id      vessel{};
     uint32_t       revision{};
@@ -40,7 +54,7 @@ struct remove_part_command {
     uint32_t          revision{};
     structure_part_id part{};
 };
-using game_command = std::variant<terraform_command, extract_terrain_command, spawn_vessel_command, despawn_vessel_command, control_vessel_command, weld_part_command, remove_part_command>;
+using game_command = std::variant<terraform_command, extract_terrain_command, spawn_vessel_command, despawn_vessel_command, control_vessel_command, weld_part_command, remove_part_command, spawn_character_walker_command, despawn_character_walker_command, control_character_walker_command>;
 inline auto is_terrain_command(const game_command& c) -> bool {
     return std::holds_alternative<terraform_command>(c) || std::holds_alternative<extract_terrain_command>(c);
 }
@@ -65,6 +79,8 @@ enum class command_status { queued,
                             occupied_space,
                             part_required,
                             outside_physics_area,
+                            unknown_character,
+                            character_limit,
                             count };
 struct command_receipt {
     command_status    status;
@@ -79,4 +95,5 @@ struct command_result {
     terrain_system::terrain_edit_id                          edit{};
     std::optional<terrain_system::terrain_extraction_result> extraction;
     vessel_id                                                vessel{};
+    character_walker_id                                      character{};
 };

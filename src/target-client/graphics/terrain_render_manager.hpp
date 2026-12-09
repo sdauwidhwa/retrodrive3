@@ -12,6 +12,8 @@
 #include <mutex>
 #include <unordered_set>
 
+namespace graphics {
+
 class renderer;
 class render_scene;
 
@@ -192,3 +194,4 @@ private:
     bool                                                                                              m_replan_requested{true};
     task_group                                                                                        m_jobs;
 };
+} // namespace graphics

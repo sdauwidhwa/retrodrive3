@@ -22,7 +22,7 @@ struct child_metrics {
 // for a column parent, or flex distribution for a row parent — see layout_tree's own comment).
 // `depth` is the parent's own computed_depth plus 1.0 (see dom_node::computed_depth) — every
 // level of nesting adds 1.0 before this node's own style.depth_offset is applied on top.
-inline auto layout_node(dom_tree& tree, handle_dom_node handle, glm::vec2 origin, float resolved_width, float depth, const unifont_atlas& atlas)
+inline auto layout_node(dom_tree& tree, handle_dom_node handle, glm::vec2 origin, float resolved_width, float depth, const graphics::unifont_atlas& atlas)
     -> float {
     dom_node* p_node = tree.get(handle);
     if (!p_node)
@@ -142,7 +142,7 @@ inline auto layout_node(dom_tree& tree, handle_dom_node handle, glm::vec2 origin
 // incremental — this engine's UI scale (a handful to a few dozen nodes) doesn't justify
 // dirty-flagging yet, the same reasoning client_game_object_registry::tick() gives for always
 // recomputing every object's object_to_anchor transform from scratch rather than dirty-tracking.
-inline auto layout_tree(dom_tree& tree, handle_dom_node root, glm::vec2 available_size, const unifont_atlas& atlas) -> void {
+inline auto layout_tree(dom_tree& tree, handle_dom_node root, glm::vec2 available_size, const graphics::unifont_atlas& atlas) -> void {
     const dom_node* p_root = tree.get(root);
     if (!p_root)
         return;

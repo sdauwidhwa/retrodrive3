@@ -24,6 +24,10 @@ auto vessel_status_text(command_status status) -> std::string_view {
         return "Remove attached parts first.";
     case command_status::unknown_vessel:
         return "This vessel no longer exists.";
+    case command_status::unknown_character:
+        return "This character no longer exists.";
+    case command_status::character_limit:
+        return "You already have a character, or the session is full.";
     case command_status::queue_full:
         return "The server is busy. Try again.";
     case command_status::invalid_payload:

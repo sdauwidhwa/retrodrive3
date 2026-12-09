@@ -20,28 +20,28 @@
 // the white pixel while every glyph shares the atlas.
 class dom_render {
 public:
-    auto initialize(renderer& engine, const std::filesystem::path& unifont_path) -> void {
-        m_warned_dom_glyph = false;
+    auto initialize(graphics::renderer& engine, const std::filesystem::path& unifont_path) -> void {
+        m_warned_dom_glyph    = false;
         m_warned_canvas_glyph = false;
-        m_atlas         = unifont_atlas::load(unifont_path);
+        m_atlas               = graphics::unifont_atlas::load(unifont_path);
         // Nearest-neighbor: same reasoning as the old ui_text_crude call site this replaces — a
         // monochrome bitmap font atlas has no business being blurred.
-        m_atlas_texture = engine.upload_simple_texture_blocking(m_atlas.width(), m_atlas.height(), m_atlas.pixels(), VK_FILTER_NEAREST);
+        m_atlas_texture       = engine.upload_simple_texture_blocking(m_atlas.width(), m_atlas.height(), m_atlas.pixels(), VK_FILTER_NEAREST);
 
         constexpr std::array<std::byte, 4> k_white_pixel{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}};
         m_white_texture = engine.upload_simple_texture_blocking(1, 1, k_white_pixel);
     }
 
-    auto atlas() const noexcept -> const unifont_atlas& {
+    auto atlas() const noexcept -> const graphics::unifont_atlas& {
         return m_atlas;
     }
 
-    auto submit(const dom_tree&  tree,
-                handle_dom_node  root,
-                renderer&        engine,
-                render_scene&    scene,
-                const ui_canvas* p_canvas = nullptr,
-                const dom_tree* p_overlay = nullptr) const -> void {
+    auto submit(const dom_tree&         tree,
+                handle_dom_node         root,
+                graphics::renderer&     engine,
+                graphics::render_scene& scene,
+                const ui_canvas*        p_canvas  = nullptr,
+                const dom_tree*         p_overlay = nullptr) const -> void {
         perf_zone_cpu zone("ui:submit");
         scene.clear_dynamic_simple_draws();
 
@@ -64,7 +64,7 @@ public:
 
         // Preflight before any allocations or draw references: growth is safe only after the
         // current frame slot's fence, and must retain every rectangle and clipped glyph.
-        const VkDeviceSize required = (background_vertices.size() + glyph_vertices.size()) * sizeof(rendered_object_simple_vertex) +
+        const VkDeviceSize required = (background_vertices.size() + glyph_vertices.size()) * sizeof(graphics::rendered_object_simple_vertex) +
                                       (background_indices.size() + glyph_indices.size()) * sizeof(std::uint32_t) + 128;
         auto&              ring     = engine.begin_frame_uploads(required);
 
@@ -73,7 +73,7 @@ public:
     }
 
 private:
-    auto collect_canvas(const ui_canvas& canvas, std::vector<rendered_object_simple_vertex>& background_vertices, std::vector<std::uint32_t>& background_indices, std::vector<rendered_object_simple_vertex>& glyph_vertices, std::vector<std::uint32_t>& glyph_indices) const -> void {
+    auto collect_canvas(const ui_canvas& canvas, std::vector<graphics::rendered_object_simple_vertex>& background_vertices, std::vector<std::uint32_t>& background_indices, std::vector<graphics::rendered_object_simple_vertex>& glyph_vertices, std::vector<std::uint32_t>& glyph_indices) const -> void {
         background_vertices.reserve(background_vertices.size() + canvas.rectangles.size() * 4);
         background_indices.reserve(background_indices.size() + canvas.rectangles.size() * 6);
         for (const auto& rectangle : canvas.rectangles) {
@@ -104,12 +104,12 @@ private:
         }
     }
 
-    auto collect(const dom_tree&                             tree,
-                 handle_dom_node                             handle,
-                 std::vector<rendered_object_simple_vertex>& background_vertices,
-                 std::vector<std::uint32_t>&                 background_indices,
-                 std::vector<rendered_object_simple_vertex>& glyph_vertices,
-                 std::vector<std::uint32_t>&                 glyph_indices) const -> void {
+    auto collect(const dom_tree&                                       tree,
+                 handle_dom_node                                       handle,
+                 std::vector<graphics::rendered_object_simple_vertex>& background_vertices,
+                 std::vector<std::uint32_t>&                           background_indices,
+                 std::vector<graphics::rendered_object_simple_vertex>& glyph_vertices,
+                 std::vector<std::uint32_t>&                           glyph_indices) const -> void {
         const dom_node* p_node = tree.get(handle);
         if (!p_node)
             return;
@@ -133,7 +133,7 @@ private:
             collect(tree, child, background_vertices, background_indices, glyph_vertices, glyph_indices);
     }
 
-    auto emit_text(const dom_node& node, std::vector<rendered_object_simple_vertex>& vertices, std::vector<std::uint32_t>& indices) const
+    auto emit_text(const dom_node& node, std::vector<graphics::rendered_object_simple_vertex>& vertices, std::vector<std::uint32_t>& indices) const
         -> void {
         const auto& lines = node.v_computed_lines;
         for (std::size_t line_index = 0; line_index < lines.size(); ++line_index) {
@@ -143,13 +143,18 @@ private:
             const float line_y   = node.computed_position.y + static_cast<float>(line_index) * node.text_style.glyph_height;
 
             for (std::uint32_t i = line.begin; i < line.end; ++i) {
-                const unifont_atlas::glyph_info& info        = m_atlas.glyph(node.text[i]);
-                const float                      glyph_width = node.text_style.glyph_height * info.advance;
+                const graphics::unifont_atlas::glyph_info& info        = m_atlas.glyph(node.text[i]);
+                const float                                glyph_width = node.text_style.glyph_height * info.advance;
 
                 if (glyph_width > 0.0f) {
                     if (node.text_style.warn_fractional_glyphs)
-                        warn_fractional_glyph({{cursor_x, line_y}, {glyph_width, node.text_style.glyph_height}},
-                                              node.text[i], "DOM", m_warned_dom_glyph);
+                        warn_fractional_glyph({
+                                                  {cursor_x,    line_y                      },
+                                                  {glyph_width, node.text_style.glyph_height}
+                        },
+                                              node.text[i],
+                                              "DOM",
+                                              m_warned_dom_glyph);
                     push_quad(
                         vertices,
                         indices,
@@ -174,7 +179,12 @@ private:
             return;
         warned = true;
         log_warn("Fractional bitmap glyph in {} text: U+{:04X}, origin ({}, {}), size {} x {} framebuffer pixels",
-                 path, static_cast<std::uint32_t>(codepoint), rect.position.x, rect.position.y, rect.size.x, rect.size.y);
+                 path,
+                 static_cast<std::uint32_t>(codepoint),
+                 rect.position.x,
+                 rect.position.y,
+                 rect.size.x,
+                 rect.size.y);
     }
 
     // `depth` is the node's computed_depth (see dom_node.hpp) written straight into each vertex's
@@ -183,14 +193,14 @@ private:
     // overlapping nodes resolve correctly regardless of which of the two batches (background,
     // glyph) or which draw call within a batch happens to submit them first — see
     // renderer.hpp's screen_to_clip/depth-stencil-state comments for the exact mapping.
-    static auto push_quad(std::vector<rendered_object_simple_vertex>& vertices,
-                          std::vector<std::uint32_t>&                 indices,
-                          glm::vec2                                   position,
-                          glm::vec2                                   size,
-                          float                                       depth,
-                          glm::vec4                                   color,
-                          glm::vec2                                   uv_min,
-                          glm::vec2                                   uv_max) -> void {
+    static auto push_quad(std::vector<graphics::rendered_object_simple_vertex>& vertices,
+                          std::vector<std::uint32_t>&                           indices,
+                          glm::vec2                                             position,
+                          glm::vec2                                             size,
+                          float                                                 depth,
+                          glm::vec4                                             color,
+                          glm::vec2                                             uv_min,
+                          glm::vec2                                             uv_max) -> void {
         const auto base = static_cast<std::uint32_t>(vertices.size());
         vertices.push_back({
             .position = {position.x, position.y, depth},
@@ -216,16 +226,16 @@ private:
         indices.insert(indices.end(), {base + 0, base + 1, base + 2, base + 0, base + 2, base + 3});
     }
 
-    static auto queue_batch(render_scene&                                     scene,
-                            frame_upload_ring&                                ring,
-                            const std::vector<rendered_object_simple_vertex>& vertices,
-                            const std::vector<std::uint32_t>&                 indices,
-                            handle_bindless_texture                           texture) -> void {
+    static auto queue_batch(graphics::render_scene&                                     scene,
+                            graphics::frame_upload_ring&                                ring,
+                            const std::vector<graphics::rendered_object_simple_vertex>& vertices,
+                            const std::vector<std::uint32_t>&                           indices,
+                            handle_bindless_texture                                     texture) -> void {
         if (vertices.empty())
             return;
 
-        const frame_upload_allocation vertex_alloc = ring.push_span<rendered_object_simple_vertex>(vertices);
-        const frame_upload_allocation index_alloc  = ring.push_span<std::uint32_t>(indices);
+        const graphics::frame_upload_allocation vertex_alloc = ring.push_span<graphics::rendered_object_simple_vertex>(vertices);
+        const graphics::frame_upload_allocation index_alloc  = ring.push_span<std::uint32_t>(indices);
         if (!vertex_alloc || !index_alloc)
             throw std::runtime_error("UI upload preflight underestimated batch size");
 
@@ -240,11 +250,11 @@ private:
         });
     }
 
-    unifont_atlas                                      m_atlas;
-    handle_bindless_texture                            m_atlas_texture;
-    handle_bindless_texture                            m_white_texture;
-    mutable bool                                       m_warned_dom_glyph{};
-    mutable bool                                       m_warned_canvas_glyph{};
-    mutable std::vector<rendered_object_simple_vertex> m_background_vertices, m_glyph_vertices;
-    mutable std::vector<std::uint32_t>                 m_background_indices, m_glyph_indices;
+    graphics::unifont_atlas                                      m_atlas;
+    handle_bindless_texture                                      m_atlas_texture;
+    handle_bindless_texture                                      m_white_texture;
+    mutable bool                                                 m_warned_dom_glyph{};
+    mutable bool                                                 m_warned_canvas_glyph{};
+    mutable std::vector<graphics::rendered_object_simple_vertex> m_background_vertices, m_glyph_vertices;
+    mutable std::vector<std::uint32_t>                           m_background_indices, m_glyph_indices;
 };

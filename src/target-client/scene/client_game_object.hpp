@@ -114,7 +114,7 @@ public:
     // render_primary/render_simple field is invalidated right here, immediately, so
     // anything that reaches a render object or rigid body *through* client_game_object (the intended
     // path) sees the detachment as final the instant this call returns.
-    auto destroy(handle_client_game_object handle, render_scene& scene) noexcept -> void {
+    auto destroy(handle_client_game_object handle, graphics::render_scene& scene) noexcept -> void {
         if (!m_objects.wz_alive(handle))
             return;
 
@@ -219,7 +219,7 @@ public:
     // interpolated data back into gameplay's own state. Recomposes the tree fresh each call rather
     // than decomposing object_to_anchor's mat4, which can hold shear (rotated parent + non-uniform
     // scale) that a TRS lerp/slerp couldn't reconstruct correctly.
-    auto sync_render_transforms(render_scene& scene, float alpha) const noexcept -> void {
+    auto sync_render_transforms(graphics::render_scene& scene, float alpha) const noexcept -> void {
         for (handle_client_game_object root : m_roots) {
             if (const client_game_object* p_root = m_objects.get(root)) {
                 const glm::dvec3 interpolated_anchor =
@@ -247,7 +247,7 @@ private:
                                           const glm::mat4&          parent_to_anchor,
                                           const glm::dvec3&         world_anchor,
                                           float                     alpha,
-                                          render_scene&             scene) const noexcept -> void {
+                                          graphics::render_scene&   scene) const noexcept -> void {
         const client_game_object* p_object = m_objects.get(handle);
         if (!p_object)
             return;
@@ -259,11 +259,11 @@ private:
         };
         const glm::mat4 object_to_anchor = parent_to_anchor * interpolated.matrix();
 
-        if (rendered_object_primary* p_render = scene.get(p_object->render_primary)) {
+        if (graphics::rendered_object_primary* p_render = scene.get(p_object->render_primary)) {
             p_render->world_anchor    = world_anchor;
             p_render->local_to_anchor = object_to_anchor;
         }
-        if (rendered_object_simple* p_render = scene.get(p_object->render_simple))
+        if (graphics::rendered_object_simple* p_render = scene.get(p_object->render_simple))
             p_render->local_to_world = object_to_anchor;
 
         for (handle_client_game_object child : p_object->children)

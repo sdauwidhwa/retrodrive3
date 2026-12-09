@@ -13,6 +13,8 @@
 #include <glm/ext/vector_float4.hpp>
 #include <glm/geometric.hpp>
 
+namespace graphics {
+
 // A negative half-extent deliberately means "unbounded". Existing render objects therefore
 // remain visible until a mesh producer supplies real local-space bounds.
 struct axis_aligned_bounds {
@@ -121,3 +123,4 @@ private:
 
     std::array<glm::vec4, 6> m_planes{};
 };
+} // namespace graphics

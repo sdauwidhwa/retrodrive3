@@ -1,6 +1,8 @@
 #include "graphics/cpu/text.hpp"
 #include "graphics/cpu/image.hpp"
 
+namespace graphics {
+
 namespace {
 constexpr char32_t k_replacement_character{0xFFFD};
 
@@ -79,3 +81,4 @@ auto unifont_atlas::glyph(char32_t codepoint) const noexcept -> const glyph_info
         return m_glyphs[k_replacement_character];
     return m_glyphs[codepoint];
 }
+} // namespace graphics

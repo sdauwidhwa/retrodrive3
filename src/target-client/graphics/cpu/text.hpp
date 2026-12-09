@@ -8,6 +8,8 @@
 
 #include <glm/ext/vector_float2.hpp>
 
+namespace graphics {
+
 // Loads GNU Unifont's "full Unicode BMP map" reference image (assets/Unifont_Full_Map.png) as a
 // bindless-texture-ready RGBA8 ink/alpha mask, and answers the per-codepoint questions needed to
 // lay out text: each glyph's UV rect, and how many pixels of its cell it actually uses.
@@ -56,3 +58,4 @@ private:
     std::vector<std::uint8_t> m_pixels;
     std::vector<glyph_info>   m_glyphs; // one entry per codepoint 0..0xFFFF, precomputed at load()
 };
+} // namespace graphics

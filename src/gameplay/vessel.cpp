@@ -1,10 +1,34 @@
 #include "gameplay/vessel.hpp"
 
 auto valid_vessel_snapshot(const vessel_snapshot& value) noexcept -> bool {
-    if (!std::isfinite(value.time) || value.time < 0 || value.vessels.size() > k_max_vessels)
+    if (value.vessels.size() > k_max_vessels || value.character_walkers.size() > k_max_character_walkers || value.groups_sim_tick.size() > k_max_vessels + 1 ||
+        value.groups_sim_physics.size() > k_max_vessels + 1)
         return false;
-    vessel_id last{};
+    group_sim_tick_id last_tick{};
+    for (const auto& group : value.groups_sim_tick) {
+        if (group.id <= last_tick || group.tick > value.tick)
+            return false;
+        last_tick = group.id;
+    }
+    const auto           find_tick = [&](group_sim_tick_id id) { return std::ranges::binary_search(value.groups_sim_tick, id, {}, &group_sim_tick_state::id); };
+    group_sim_physics_id last_physics{};
+    for (const auto& group : value.groups_sim_physics) {
+        if (group.id <= last_physics || !find_tick(group.group_sim_tick) || !std::isfinite(glm::length(group.origin_velocity)))
+            return false;
+        last_physics = group.id;
+    }
+    const auto in_groups = [&](group_sim_tick_id tick, group_sim_physics_id id) {
+        const auto physics = std::ranges::lower_bound(value.groups_sim_physics, id, {}, &group_sim_physics_state::id);
+        return physics != value.groups_sim_physics.end() && physics->id == id && physics->group_sim_tick == tick;
+    };
+    const auto valid_carrier = [&](vessel_id carrier, vessel_id self) {
+        return !carrier || (carrier != self && std::ranges::binary_search(value.vessels, carrier, {}, &vessel_state::id));
+    };
+    const auto unit = [](glm::quat q) { return std::isfinite(glm::dot(q, q)) && std::abs(glm::dot(q, q) - 1) <= 0.001f; };
+    vessel_id  last{};
     for (const auto& vessel : value.vessels) {
+        if (!in_groups(vessel.group_sim_tick, vessel.group_sim_physics) || !valid_carrier(vessel.carrier, vessel.id))
+            return false;
         if (!vessel.id || vessel.id <= last || !vessel.owner || !vessel.layout_revision || !std::isfinite(glm::dot(vessel.rotation, vessel.rotation)) ||
             std::abs(glm::dot(vessel.rotation, vessel.rotation) - 1) > 0.001f)
             return false;
@@ -13,13 +37,50 @@ auto valid_vessel_snapshot(const vessel_snapshot& value) noexcept -> bool {
                 return false;
         last = vessel.id;
     }
+    character_walker_id last_walker{};
+    for (const auto& walker : value.character_walkers) {
+        if (!walker.id || walker.id <= last_walker || !walker.owner || !in_groups(walker.group_sim_tick, walker.group_sim_physics) ||
+            !valid_carrier(walker.carrier, 0) || !unit(walker.reference) || !std::isfinite(walker.yaw) || !std::isfinite(walker.pitch))
+            return false;
+        for (int i = 0; i < 3; ++i)
+            if (!std::isfinite(walker.position[i]) || !std::isfinite(walker.linear_velocity[i]) || !std::isfinite(walker.carrier_position[i]))
+                return false;
+        last_walker = walker.id;
+    }
     return true;
+}
+
+auto interpolate_character_walkers(const vessel_snapshot& previous, const vessel_snapshot& next, double time, std::span<const vessel_state> vessels)
+    -> std::vector<character_walker_state> {
+    auto        result = next.character_walkers;
+    const auto  begin = tick_game_to_seconds(previous.tick), end = tick_game_to_seconds(next.tick);
+    const float alpha = end > begin ? static_cast<float>(std::clamp((time - begin) / (end - begin), 0.0, 1.0)) : 1.0f;
+    for (auto& walker : result) {
+        const auto old = std::ranges::lower_bound(previous.character_walkers, walker.id, {}, &character_walker_state::id);
+        if (old != previous.character_walkers.end() && old->id == walker.id && old->carrier == walker.carrier) {
+            walker.position         = glm::mix(old->position, walker.position, static_cast<double>(alpha));
+            walker.linear_velocity  = glm::mix(old->linear_velocity, walker.linear_velocity, alpha);
+            walker.carrier_position = glm::mix(old->carrier_position, walker.carrier_position, alpha);
+            if (old->reference_epoch == walker.reference_epoch) {
+                walker.yaw   = old->yaw + alpha * std::remainder(walker.yaw - old->yaw, 2 * std::numbers::pi_v<float>);
+                walker.pitch = glm::mix(old->pitch, walker.pitch, alpha);
+            }
+            if (!walker.carrier)
+                walker.reference = glm::normalize(glm::slerp(old->reference, walker.reference, alpha));
+        }
+        if (const auto carrier = std::ranges::find(vessels, walker.carrier, &vessel_state::id); walker.carrier && carrier != vessels.end()) {
+            walker.position  = carrier->position + glm::dvec3{carrier->rotation * walker.carrier_position};
+            walker.reference = carrier->rotation;
+        }
+    }
+    return result;
 }
 
 auto interpolate_vessels(const vessel_snapshot& previous, const vessel_snapshot& next, double time) -> std::vector<vessel_state> {
     // Membership always comes from the latest server snapshot. No extrapolation or client physics.
     auto        result = next.vessels;
-    const float alpha  = next.time > previous.time ? static_cast<float>(std::clamp((time - previous.time) / (next.time - previous.time), 0.0, 1.0)) : 1.0f;
+    const auto  begin = tick_game_to_seconds(previous.tick), end = tick_game_to_seconds(next.tick);
+    const float alpha = end > begin ? static_cast<float>(std::clamp((time - begin) / (end - begin), 0.0, 1.0)) : 1.0f;
     size_t      i{};
     for (auto& vessel : result) {
         while (i < previous.vessels.size() && previous.vessels[i].id < vessel.id)

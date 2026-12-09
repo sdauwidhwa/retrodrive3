@@ -12,6 +12,8 @@
 #include <utility>
 #include <vulkan/vulkan.h>
 
+namespace graphics {
+
 class gpu_buffer {
 public:
     gpu_buffer() = default;
@@ -168,3 +170,4 @@ private:
     VkMemoryPropertyFlags m_memory_properties{0};
     std::byte*            m_p_mapped{nullptr};
 };
+} // namespace graphics

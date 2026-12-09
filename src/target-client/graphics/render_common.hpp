@@ -14,6 +14,8 @@
 #include <glm/ext/vector_float3.hpp>
 #include <glm/ext/vector_float4.hpp>
 
+namespace graphics {
+
 struct texture_rgba8_desc {
     std::uint32_t              width{0};
     std::uint32_t              height{0};
@@ -166,3 +168,4 @@ struct fog_frame_data {
     float     min_transmittance{0.05f};
     float     padding{0.0f};
 };
+} // namespace graphics

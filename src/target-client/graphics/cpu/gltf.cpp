@@ -6,6 +6,8 @@
 #include <glm/gtc/type_ptr.hpp>
 #include <glm/mat3x3.hpp>
 
+namespace graphics {
+
 namespace {
 
 auto resolve_image_uri(const cgltf_image* image) -> std::filesystem::path {
@@ -218,3 +220,4 @@ auto load_gltf_scene(const std::filesystem::path& manifest_path) -> cpu_gltf_sce
 
     return scene;
 }
+} // namespace graphics

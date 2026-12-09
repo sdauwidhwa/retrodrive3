@@ -20,6 +20,8 @@
 
 #include <cctype>
 
+namespace graphics {
+
 namespace {
 
 auto checked_byte_count(int width, int height, int depth) -> std::size_t {
@@ -168,3 +170,4 @@ auto cpu_image::generate_mip_chain(int max_levels) const -> std::vector<cpu_imag
     }
     return chain;
 }
+} // namespace graphics

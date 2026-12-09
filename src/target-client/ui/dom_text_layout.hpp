@@ -22,7 +22,7 @@ struct token {
     float         width;
 };
 
-inline auto glyph_width(char32_t codepoint, const unifont_atlas& atlas, float glyph_height) -> float {
+inline auto glyph_width(char32_t codepoint, const graphics::unifont_atlas& atlas, float glyph_height) -> float {
     return atlas.glyph(codepoint).advance * glyph_height;
 }
 
@@ -33,7 +33,7 @@ inline auto wz_whitespace(char32_t codepoint) -> bool {
 // Splits text into maximal runs of word/space characters plus single-character newline tokens —
 // the packing pass in wrap_text below only ever needs to reason about these coarse runs, not
 // individual characters, which keeps it a simple greedy loop.
-inline auto tokenize(std::u32string_view text, const unifont_atlas& atlas, float glyph_height) -> std::vector<token> {
+inline auto tokenize(std::u32string_view text, const graphics::unifont_atlas& atlas, float glyph_height) -> std::vector<token> {
     std::vector<token> tokens;
     std::uint32_t      i    = 0;
     const auto         size = static_cast<std::uint32_t>(text.size());
@@ -69,7 +69,7 @@ inline auto tokenize(std::u32string_view text, const unifont_atlas& atlas, float
 // before a wrap point stays on the earlier line rather than being trimmed — a minor cosmetic
 // difference from typical browser wrapping (invisible at a line's trailing edge either way),
 // acceptable for this engine's UI text.
-inline auto wrap_text(std::u32string_view text, float max_width, const unifont_atlas& atlas, float glyph_height) -> std::vector<wrapped_line> {
+inline auto wrap_text(std::u32string_view text, float max_width, const graphics::unifont_atlas& atlas, float glyph_height) -> std::vector<wrapped_line> {
     using namespace dom_text_layout_detail;
 
     std::vector<wrapped_line> lines;

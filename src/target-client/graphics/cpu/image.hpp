@@ -5,6 +5,8 @@
 #include <span>
 #include <vector>
 
+namespace graphics {
+
 class cpu_image {
 public:
     enum class file_format {
@@ -64,3 +66,4 @@ private:
 
     std::vector<std::uint8_t> m_v_data;
 };
+} // namespace graphics

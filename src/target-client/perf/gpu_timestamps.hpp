@@ -68,10 +68,10 @@ private:
 
     static auto zone_name(gpu_zone_id zone) noexcept -> const char*;
 
-    std::vector<vk_query_pool> m_v_query_pool;
-    std::vector<bool>          m_v_primed;
-    std::vector<std::uint64_t> m_v_capture_ids;
-    std::vector<perf_context>  m_v_contexts;
-    double                     m_timestamp_period_ns{1.0};
-    bool                       m_wz_supported{false};
+    std::vector<graphics::vk_query_pool> m_v_query_pool;
+    std::vector<bool>                    m_v_primed;
+    std::vector<std::uint64_t>           m_v_capture_ids;
+    std::vector<perf_context>            m_v_contexts;
+    double                               m_timestamp_period_ns{1.0};
+    bool                                 m_wz_supported{false};
 };

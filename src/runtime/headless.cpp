@@ -5,6 +5,7 @@
 #include "network/owner_profile.hpp"
 #include "network/session.hpp"
 #include "runtime/build_compatibility.hpp"
+#include "serial/binary.hpp"
 #include "utils/defer.hpp"
 #include <charconv>
 #include <csignal>
@@ -53,7 +54,7 @@ auto                       run_network_loop(const launch_options& options, const
         if (server) {
             server->pump(workers);
             while (accumulated >= 1.0 / 60) {
-                server->tick(1.0f / 60);
+                server->tick();
                 accumulated -= 1.0 / 60;
             }
             const auto revision = server->state().terrain_world().edit_revision();
@@ -96,10 +97,88 @@ auto run_shared_launch(launch_configuration& configuration) -> std::optional<int
     case launch_mode::menu:
         return std::nullopt;
     case launch_mode::headless_simulate: {
-        game_state state(0xC0FFEE1234ULL);
-        for (uint64_t tick = 0; tick < *options.headless_ticks; ++tick)
-            gameplay_tick(state, 1.0f / 60.0f);
-        fmt::print("Headless simulation: {} ticks, {}-cell chunks, build {}\n", state.tick_number(), terrain_system::k_chunk_size_in_cells, build_identity::id);
+        // Everything shares a 3 km/s drift so the physics origin must follow. Vessel 1 thrusts and
+        // spins with a walker on its deck; vessels 2 and 3 collide.
+        game_state            state(0xC0FFEE1234ULL);
+        const glm::vec3       drift{3000, 0, 0};
+        const glm::vec3       spin{0, 0.3f, 0};
+        const glm::vec3       deck{1.0f, 1.8f, 0};
+        structure_rigid_group thruster{.revision = 2};
+        thruster.parts.push_back({
+            .id        = 2,
+            .welded_to = 1,
+            .kind      = part_kind::main_engine,
+            .position  = {0, 0, 1.55f}
+        });
+        vessel_checkpoint scenario{.next_vessel = 4, .next_player = 5, .next_character_walker = 2};
+        scenario.vessels.push_back({
+            .id               = 1,
+            .owner            = 1,
+            .credential       = {1, 1},
+            .linear_velocity  = drift,
+            .angular_velocity = spin,
+            .group            = thruster
+        });
+        scenario.vessels.push_back({
+            .id               = 2,
+            .owner            = 3,
+            .position         = {-2, 0,    30},
+            .linear_velocity  = drift + glm::vec3{2,  0,    0 },
+            .angular_velocity = {0,  0.5f, 0 }
+        });
+        scenario.vessels.push_back({
+            .id               = 3,
+            .owner            = 4,
+            .position         = {6, 0,    30},
+            .linear_velocity  = drift - glm::vec3{2, 0,    0 },
+            .angular_velocity = {0, 1.0f, 0 }
+        });
+        scenario.character_walkers.push_back({
+            .id              = 1,
+            .owner           = 2,
+            .credential      = {2, 2},
+            .position        = glm::dvec3{deck},
+            .linear_velocity = drift + glm::cross(spin, deck)
+        });
+        state.restore_world(scenario, {});
+        const auto pilot         = state.register_player(build_identity::id, {1, 1});
+        const auto walker        = state.register_player(build_identity::id, {2, 2});
+        const auto deck_position = [&] {
+            const auto snapshot = state.vessels();
+            return snapshot.character_walkers.front().carrier ? snapshot.character_walkers.front().carrier_position : glm::vec3{NAN};
+        };
+        glm::vec3 settled{NAN};
+        for (uint64_t tick = 0; tick < *options.headless_ticks; ++tick) {
+            state.submit_command(pilot, {
+                                            tick + 1,
+                                            control_vessel_command{1, 1.0f}
+            });
+            state.submit_command(walker, {
+                                             tick + 1,
+                                             control_character_walker_command{.character = 1, .reference_epoch = 1}
+            });
+            gameplay_tick(state);
+            if (tick == 60)
+                settled = deck_position();
+        }
+        const auto snapshot = state.vessels();
+        fmt::print("Headless simulation: {} ticks, state hash {:016x}, vessel 1 at {:.1f} m/s, walker carried by {} drifted {:.4f} m on deck, origin moving {:.1f} m/s, "
+                   "{}-cell chunks, build {}\n",
+                   state.tick_game_head(),
+                   state.hash_state(),
+                   glm::length(snapshot.vessels.front().linear_velocity),
+                   snapshot.character_walkers.front().carrier,
+                   glm::length(deck_position() - settled),
+                   glm::length(snapshot.groups_sim_physics.front().origin_velocity),
+                   terrain_system::k_chunk_size_in_cells,
+                   build_identity::id);
+        game_state restored(0xC0FFEE1234ULL);
+        restored.restore_world(serial::from_tagged_binary<vessel_checkpoint>(serial::to_tagged_binary(state.save_vessels())), {});
+        const auto before = state.vessels().character_walkers.front();
+        gameplay_tick(state);
+        gameplay_tick(restored);
+        const auto expected = state.vessels().character_walkers.front(), actual = restored.vessels().character_walkers.front();
+        fmt::print("Save round trip: walker carried by {}, deck offset {:.6f} m from the unsaved run, moved {:.6f} m on deck in one tick\n", actual.carrier, glm::length(actual.carrier_position - expected.carrier_position), glm::length(expected.carrier_position - before.carrier_position));
         return 0;
     }
     case launch_mode::create_saved_game:
