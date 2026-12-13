@@ -90,14 +90,10 @@ private:
                     {cursor, label.bounds.position.y},
                     {width,  label.height           }
                 };
-                const auto clipped = full.intersect(label.bounds);
-                if (width > 0 && clipped.size.x > 0 && clipped.size.y > 0) {
+                if (width > 0) {
                     if (label.warn_fractional_glyphs)
                         warn_fractional_glyph(full, codepoint, "canvas", m_warned_canvas_glyph);
-                    const glm::vec2 uv_span = glyph.uv_max - glyph.uv_min;
-                    const glm::vec2 first   = (clipped.position - full.position) / full.size;
-                    const glm::vec2 last    = (clipped.position + clipped.size - full.position) / full.size;
-                    push_quad(glyph_vertices, glyph_indices, clipped.position, clipped.size, label.depth, label.color, glyph.uv_min + first * uv_span, glyph.uv_min + last * uv_span);
+                    push_clipped(glyph_vertices, glyph_indices, full, label.bounds, label.depth, label.color, glyph.uv_min, glyph.uv_max);
                 }
                 cursor += width;
             }
@@ -109,31 +105,38 @@ private:
                  std::vector<graphics::rendered_object_simple_vertex>& background_vertices,
                  std::vector<std::uint32_t>&                           background_indices,
                  std::vector<graphics::rendered_object_simple_vertex>& glyph_vertices,
-                 std::vector<std::uint32_t>&                           glyph_indices) const -> void {
+                 std::vector<std::uint32_t>&                           glyph_indices,
+                 ui_rect                                               clip = k_no_clip) const -> void {
         const dom_node* p_node = tree.get(handle);
         if (!p_node)
             return;
+        if (p_node->style.wz_clip)
+            clip = clip.intersect({p_node->computed_position, p_node->computed_size});
+        if (clip.size.x <= 0 || clip.size.y <= 0)
+            return;
 
-        if (p_node->kind == dom_node_kind::box && p_node->style.background_color.w > 0.0f) {
-            push_quad(
+        const bool      wz_highlighted = p_node->style.highlight_color.w > 0.0f && (p_node->wz_hovered || p_node->wz_focused);
+        const glm::vec4 background     = wz_highlighted ? p_node->style.highlight_color : p_node->style.background_color;
+        if (p_node->kind == dom_node_kind::box && background.w > 0.0f) {
+            push_clipped(
                 background_vertices,
                 background_indices,
-                p_node->computed_position,
-                p_node->computed_size,
+                {p_node->computed_position, p_node->computed_size},
+                clip,
                 p_node->computed_depth,
-                p_node->style.background_color,
+                p_node->wz_pressed ? glm::vec4{glm::vec3{background} * 0.6f, background.w} : background,
                 glm::vec2{0.0f, 0.0f},
                 glm::vec2{1.0f, 1.0f});
         }
 
         if (p_node->kind == dom_node_kind::text)
-            emit_text(*p_node, glyph_vertices, glyph_indices);
+            emit_text(*p_node, clip, glyph_vertices, glyph_indices);
 
         for (handle_dom_node child : p_node->v_children)
-            collect(tree, child, background_vertices, background_indices, glyph_vertices, glyph_indices);
+            collect(tree, child, background_vertices, background_indices, glyph_vertices, glyph_indices, clip);
     }
 
-    auto emit_text(const dom_node& node, std::vector<graphics::rendered_object_simple_vertex>& vertices, std::vector<std::uint32_t>& indices) const
+    auto emit_text(const dom_node& node, ui_rect clip, std::vector<graphics::rendered_object_simple_vertex>& vertices, std::vector<std::uint32_t>& indices) const
         -> void {
         const auto& lines = node.v_computed_lines;
         for (std::size_t line_index = 0; line_index < lines.size(); ++line_index) {
@@ -155,11 +158,14 @@ private:
                                               node.text[i],
                                               "DOM",
                                               m_warned_dom_glyph);
-                    push_quad(
+                    push_clipped(
                         vertices,
                         indices,
-                        glm::vec2{cursor_x, line_y},
-                        glm::vec2{glyph_width, node.text_style.glyph_height},
+                        {
+                            glm::vec2{cursor_x,    line_y                      },
+                            glm::vec2{glyph_width, node.text_style.glyph_height}
+                    },
+                        clip,
                         node.computed_depth,
                         node.text_style.color,
                         info.uv_min,
@@ -185,6 +191,26 @@ private:
                  rect.position.y,
                  rect.size.x,
                  rect.size.y);
+    }
+
+    static constexpr ui_rect k_no_clip{glm::vec2{-1e9f}, glm::vec2{2e9f}};
+
+    // Cuts the quad to `clip`, cutting its texture coordinates by the same fractions.
+    static auto push_clipped(std::vector<graphics::rendered_object_simple_vertex>& vertices,
+                             std::vector<std::uint32_t>&                           indices,
+                             ui_rect                                               full,
+                             ui_rect                                               clip,
+                             float                                                 depth,
+                             glm::vec4                                             color,
+                             glm::vec2                                             uv_min,
+                             glm::vec2                                             uv_max) -> void {
+        const auto clipped = full.intersect(clip);
+        if (clipped.size.x <= 0 || clipped.size.y <= 0)
+            return;
+        const glm::vec2 uv_span = uv_max - uv_min;
+        const glm::vec2 first   = (clipped.position - full.position) / full.size;
+        const glm::vec2 last    = (clipped.position + clipped.size - full.position) / full.size;
+        push_quad(vertices, indices, clipped.position, clipped.size, depth, color, uv_min + first * uv_span, uv_min + last * uv_span);
     }
 
     // `depth` is the node's computed_depth (see dom_node.hpp) written straight into each vertex's

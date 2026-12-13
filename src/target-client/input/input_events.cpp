@@ -1,4 +1,7 @@
 #include "input/input_events.hpp"
+#include <GLFW/glfw3.h>
+#include <fmt/format.h>
+#include <string>
 
 
 auto key_name(int key) -> std::string_view {
@@ -103,45 +106,45 @@ auto key_name(int key) -> std::string_view {
     case GLFW_KEY_GRAVE_ACCENT:
         return "`";
     case GLFW_KEY_WORLD_1:
-        return "World 1";
+        return "World1";
     case GLFW_KEY_WORLD_2:
-        return "World 2";
+        return "World2";
     case GLFW_KEY_ESCAPE:
-        return "Escape";
+        return "Esc";
     case GLFW_KEY_ENTER:
         return "Enter";
     case GLFW_KEY_TAB:
         return "Tab";
     case GLFW_KEY_BACKSPACE:
-        return "Backspace";
+        return "Bksp";
     case GLFW_KEY_INSERT:
-        return "Insert";
+        return "Ins";
     case GLFW_KEY_DELETE:
-        return "Delete";
+        return "Del";
     case GLFW_KEY_RIGHT:
-        return "Right Arrow";
+        return "Right";
     case GLFW_KEY_LEFT:
-        return "Left Arrow";
+        return "Left";
     case GLFW_KEY_DOWN:
-        return "Down Arrow";
+        return "Down";
     case GLFW_KEY_UP:
-        return "Up Arrow";
+        return "Up";
     case GLFW_KEY_PAGE_UP:
-        return "Page Up";
+        return "PgUp";
     case GLFW_KEY_PAGE_DOWN:
-        return "Page Down";
+        return "PgDn";
     case GLFW_KEY_HOME:
         return "Home";
     case GLFW_KEY_END:
         return "End";
     case GLFW_KEY_CAPS_LOCK:
-        return "Caps Lock";
+        return "Caps";
     case GLFW_KEY_SCROLL_LOCK:
-        return "Scroll Lock";
+        return "ScrLk";
     case GLFW_KEY_NUM_LOCK:
-        return "Num Lock";
+        return "NumLk";
     case GLFW_KEY_PRINT_SCREEN:
-        return "Print Screen";
+        return "PrtSc";
     case GLFW_KEY_PAUSE:
         return "Pause";
     case GLFW_KEY_F1:
@@ -195,55 +198,55 @@ auto key_name(int key) -> std::string_view {
     case GLFW_KEY_F25:
         return "F25";
     case GLFW_KEY_KP_0:
-        return "Keypad 0";
+        return "Num0";
     case GLFW_KEY_KP_1:
-        return "Keypad 1";
+        return "Num1";
     case GLFW_KEY_KP_2:
-        return "Keypad 2";
+        return "Num2";
     case GLFW_KEY_KP_3:
-        return "Keypad 3";
+        return "Num3";
     case GLFW_KEY_KP_4:
-        return "Keypad 4";
+        return "Num4";
     case GLFW_KEY_KP_5:
-        return "Keypad 5";
+        return "Num5";
     case GLFW_KEY_KP_6:
-        return "Keypad 6";
+        return "Num6";
     case GLFW_KEY_KP_7:
-        return "Keypad 7";
+        return "Num7";
     case GLFW_KEY_KP_8:
-        return "Keypad 8";
+        return "Num8";
     case GLFW_KEY_KP_9:
-        return "Keypad 9";
+        return "Num9";
     case GLFW_KEY_KP_DECIMAL:
-        return "Keypad .";
+        return "Num.";
     case GLFW_KEY_KP_DIVIDE:
-        return "Keypad /";
+        return "Num/";
     case GLFW_KEY_KP_MULTIPLY:
-        return "Keypad *";
+        return "Num*";
     case GLFW_KEY_KP_SUBTRACT:
-        return "Keypad -";
+        return "Num-";
     case GLFW_KEY_KP_ADD:
-        return "Keypad +";
+        return "Num+";
     case GLFW_KEY_KP_ENTER:
-        return "Keypad Enter";
+        return "NumEnter";
     case GLFW_KEY_KP_EQUAL:
-        return "Keypad =";
+        return "Num=";
     case GLFW_KEY_LEFT_SHIFT:
-        return "Left Shift";
+        return "LShift";
     case GLFW_KEY_LEFT_CONTROL:
-        return "Left Control";
+        return "LCtrl";
     case GLFW_KEY_LEFT_ALT:
-        return "Left Alt";
+        return "LAlt";
     case GLFW_KEY_LEFT_SUPER:
-        return "Left Super";
+        return "LSuper";
     case GLFW_KEY_RIGHT_SHIFT:
-        return "Right Shift";
+        return "RShift";
     case GLFW_KEY_RIGHT_CONTROL:
-        return "Right Control";
+        return "RCtrl";
     case GLFW_KEY_RIGHT_ALT:
-        return "Right Alt";
+        return "RAlt";
     case GLFW_KEY_RIGHT_SUPER:
-        return "Right Super";
+        return "RSuper";
     case GLFW_KEY_MENU:
         return "Menu";
     default:

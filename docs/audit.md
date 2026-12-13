@@ -26,7 +26,7 @@ No application, build, launch, or test code was changed by this audit.
 | Topic | Prior statement or ambiguity | Current implementation and documentation resolution |
 | --- | --- | --- |
 | Chunk layout | One terrain paragraph still advertised optional 16³ chunks, contradicting the fixed-size section. | [Terrain](../src/gameplay/terrain.hpp) fixes 32³ cells and 16 LODs. Removed the stale option claim and described size as part of the world format. |
-| Default mesher | The terrain overview described marching tetrahedra as the conversion path without naming the default. | [Render manager](../src/target-client/graphics/terrain_render_manager.hpp) defaults to cubic; F5 switches cubic/smooth. Smooth-only boundary behavior is now labeled as such. |
+| Default mesher | The terrain overview described marching tetrahedra as the conversion path without naming the default. | [Render manager](../src/target-client/graphics/terrain_render_manager.hpp) defaults to smooth; F5 switches cubic/smooth. Smooth-only boundary behavior is now labeled as such. |
 | Authority/replica ownership | Older attention text could be read as every client's camera contributing to one server-side interest union. | [Client interests](../src/target-client/gameplay/client_state.cpp) belong to each replica. [Sessions](../src/network/session.cpp) request edited chunks from a separate authority world. Unions are local to one partition; camera POIs are not replicated. |
 | Canonical edits | The world description did not distinguish server CSG from client terrain data. | The authority retains CSG. Replicas receive bounds and full sampled snapshots and reject brush execution. The overview now makes that distinction explicit. |
 | Collision and space queries | Future LOD0 colliders and coarse-chunk queries appeared alongside implemented terrain behavior. | [Physics helpers](../src/physics/physics_world.hpp) exist, but no terrain collider installation is wired into the app. `sample_open_space` compares a center SDF sample to a radius. Marked the larger design as pending. |
@@ -34,8 +34,8 @@ No application, build, launch, or test code was changed by this audit.
 | Caches and scheduling | Several statements implied unconditional progress guarantees or a shared cache across replicas. | Published chunks belong to their world; topology uses a process-wide seed/root cache. There is no eviction policy. Bounded jobs/cached plans help progress but cannot guarantee fine terrain at every moving viewpoint. |
 | Rendering API | Custom view/target fields and scene stacking were described as available behavior. | [Renderer submission](../src/target-client/graphics/renderer.hpp) ignores those fields; see D1 below. Renamed the mistaken `rendered_scene` heading to the actual `render_scene` class. |
 | Render passes | Deferred rendering was described as meshing, shading, and lighting stages. | The active pipeline has shadow passes, a geometry G-buffer, and a material/lighting/fog resolve. CPU terrain meshing is separate. |
-| Input | Input was described as polled rather than event-driven. | [GLFW callbacks](../src/target-client/input/input_state.cpp) collect state; `new_frame` clears edges before event polling, then UI/gameplay consume the frame state. |
-| UI dispatch | The DOM analogy could suggest browser-style propagation through all ancestors. | [Interaction](../src/target-client/ui/dom_interaction.hpp) resolves one nearest eligible handler. Capture listeners run before normal dispatch without automatically consuming it. Same-tree clear/rebuild requires explicit reset. |
+| Input | Input was described as polled rather than event-driven. | [GLFW callbacks](../src/target-client/input/controls.cpp) queue timestamped events; once per frame the resolver turns them into actions that UI/gameplay consume. |
+| UI dispatch | The DOM analogy could suggest browser-style propagation through all ancestors. | [Interaction](../src/target-client/ui/dom_interaction.hpp) resolves one nearest eligible handler. Same-tree clear/rebuild requires explicit reset. |
 | Profiler synchronization | The diagnostics overview claimed no locks on the hot path. | [Capture markers](../src/perf/capture.cpp) lock their per-thread buffer even while disabled, retaining active scopes for a later global start. Controller synchronization is separate. |
 | Capture shutdown | Shutdown was said to join background workers before stopping the capture. | Only client/replica groups are explicitly joined at that point. Local-server work is joined later during session destruction; see D3. |
 | Report names | The profiler section still showed `perf_capture_<epoch-ms>_<id>`. | Names now include PID, process-start microseconds, capture milliseconds, and capture ID. The log section and profiler section agree. |
@@ -68,7 +68,7 @@ image layouts, and caller resource lifetime.
 ### D2. Exactly one cursor conversion to framebuffer pixels (resolved after audit)
 
 The documented goal of framebuffer-aligned timeline interaction is correct. The input callback in
-[`input_state.cpp`](../src/target-client/input/input_state.cpp) already multiplies logical cursor coordinates by
+[`controls.cpp`](../src/target-client/input/controls.cpp) already multiplies logical cursor coordinates by
 the framebuffer/window ratio. At the time of the audit, [`application::run`](../src/target-client/app.cpp) copied
 that state and applied the ratio again before `timeline.update`, whose hit tests consume framebuffer
 coordinates directly.

@@ -28,15 +28,14 @@ auto game_state::apply_character_walker_command(player_id player, const game_com
             result.status = command_status::building_disabled;
             return;
         }
-        if (physics.character_walkers.size() >= k_max_character_walkers ||
-            std::ranges::any_of(physics.character_walkers, [=](const auto& pair) { return pair.second.owner == player; })) {
+        if (physics.character_walkers.size() >= k_max_character_walkers) {
             result.status = command_status::character_limit;
             return;
         }
         if (!m_next_character_walker)
             throw std::overflow_error("character identities exhausted");
         auto& world = request_world(physics);
-        if (physics.vessels.empty() && physics.character_walkers.empty())
+        if (physics.wz_empty())
             world.rebase_world_origin(create->position);
         if (glm::length(create->position - world.world_origin()) > 32768.0) {
             result.status = command_status::outside_physics_area;
@@ -46,7 +45,7 @@ auto game_state::apply_character_walker_command(player_id player, const game_com
         if (!body)
             throw std::runtime_error("could not create character body");
         result.character = m_next_character_walker++;
-        physics.character_walkers.emplace(result.character, simulated_character_walker{.owner = player, .body = body});
+        physics.character_walkers.emplace(result.character, simulated_character_walker{.owner = player, .body = body, .inventories = empty_inventories(container_kind::character_walker)});
         return;
     }
     const auto id    = std::visit([](const auto& value) -> character_walker_id {
@@ -124,7 +123,7 @@ auto game_state::control_character_walkers(group_sim_physics& physics, uint64_t 
             auto thrust = reference * look_direction(walker.yaw, walker.pitch) * move.z + right * move.x + up * move.y;
             if (glm::length(thrust) > 1)
                 thrust = glm::normalize(thrust);
-            world.add_velocity(walker.body, thrust * (k_character_walker_thrust_acceleration * k_tick_game_seconds), {});
+            world.add_velocity(walker.body, thrust * (k_character_walker_thrust_force * motion.inverse_mass * k_tick_game_seconds), {});
         }
     }
 }

@@ -1,7 +1,7 @@
 #include "gameplay/vessel.hpp"
 
 auto valid_vessel_snapshot(const vessel_snapshot& value) noexcept -> bool {
-    if (value.vessels.size() > k_max_vessels || value.character_walkers.size() > k_max_character_walkers || value.groups_sim_tick.size() > k_max_vessels + 1 ||
+    if (value.vessels.size() > k_max_vessels || value.character_walkers.size() > k_max_character_walkers || value.cargo_crates.size() > k_max_cargo_crates || value.groups_sim_tick.size() > k_max_vessels + 1 ||
         value.groups_sim_physics.size() > k_max_vessels + 1)
         return false;
     group_sim_tick_id last_tick{};
@@ -47,6 +47,16 @@ auto valid_vessel_snapshot(const vessel_snapshot& value) noexcept -> bool {
                 return false;
         last_walker = walker.id;
     }
+    cargo_crate_id last_crate{};
+    for (const auto& crate : value.cargo_crates) {
+        if (!crate.id || crate.id <= last_crate || !in_groups(crate.group_sim_tick, crate.group_sim_physics) || !valid_carrier(crate.carrier, 0) || !unit(crate.rotation) ||
+            !unit(crate.carrier_rotation))
+            return false;
+        for (int i = 0; i < 3; ++i)
+            if (!std::isfinite(crate.position[i]) || !std::isfinite(crate.linear_velocity[i]) || !std::isfinite(crate.angular_velocity[i]) || !std::isfinite(crate.carrier_position[i]))
+                return false;
+        last_crate = crate.id;
+    }
     return true;
 }
 
@@ -71,6 +81,26 @@ auto interpolate_character_walkers(const vessel_snapshot& previous, const vessel
         if (const auto carrier = std::ranges::find(vessels, walker.carrier, &vessel_state::id); walker.carrier && carrier != vessels.end()) {
             walker.position  = carrier->position + glm::dvec3{carrier->rotation * walker.carrier_position};
             walker.reference = carrier->rotation;
+        }
+    }
+    return result;
+}
+
+auto interpolate_cargo_crates(const vessel_snapshot& previous, const vessel_snapshot& next, double time, std::span<const vessel_state> vessels) -> std::vector<cargo_crate_state> {
+    auto        result = next.cargo_crates;
+    const auto  begin = tick_game_to_seconds(previous.tick), end = tick_game_to_seconds(next.tick);
+    const float alpha = end > begin ? static_cast<float>(std::clamp((time - begin) / (end - begin), 0.0, 1.0)) : 1.0f;
+    for (auto& crate : result) {
+        const auto old = std::ranges::lower_bound(previous.cargo_crates, crate.id, {}, &cargo_crate_state::id);
+        if (old != previous.cargo_crates.end() && old->id == crate.id && old->carrier == crate.carrier) {
+            crate.position         = glm::mix(old->position, crate.position, static_cast<double>(alpha));
+            crate.rotation         = glm::normalize(glm::slerp(old->rotation, crate.rotation, alpha));
+            crate.carrier_position = glm::mix(old->carrier_position, crate.carrier_position, alpha);
+            crate.carrier_rotation = glm::normalize(glm::slerp(old->carrier_rotation, crate.carrier_rotation, alpha));
+        }
+        if (const auto carrier = std::ranges::find(vessels, crate.carrier, &vessel_state::id); crate.carrier && carrier != vessels.end()) {
+            crate.position = carrier->position + glm::dvec3{carrier->rotation * crate.carrier_position};
+            crate.rotation = carrier->rotation * crate.carrier_rotation;
         }
     }
     return result;

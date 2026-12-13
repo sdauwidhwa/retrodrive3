@@ -5,6 +5,8 @@
 #include <Jolt/Physics/Body/BodyFilter.h>
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/CollideShape.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/NarrowPhaseQuery.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
@@ -480,6 +482,17 @@ public:
         return hit;
     }
 
+    // Whether a shape placed here would touch any body, terrain included.
+    auto wz_overlaps(const JPH::Shape* shape, const glm::dvec3& world_position, glm::quat rotation) const -> bool {
+        glm::vec3 position;
+        if (!m_physics_system || !try_world_to_local(world_position, position))
+            return false;
+        JPH::AnyHitCollisionCollector<JPH::CollideShapeCollector> collector;
+        const auto                                                transform = JPH::RMat44::sRotationTranslation(JPH::Quat{rotation.x, rotation.y, rotation.z, rotation.w}, to_jolt(position));
+        m_physics_system->GetNarrowPhaseQuery().CollideShape(shape, JPH::Vec3::sOne(), transform, {}, JPH::RVec3::sZero(), collector);
+        return collector.HadHit();
+    }
+
     // Immediate, unlike render_scene::destroy() — a physics body has no in-flight-GPU-style hazard
     // requiring a deferred flush here.
     auto apply_local_force(handle_rigid_body handle, glm::vec3 force, glm::vec3 application_point) -> void {
@@ -500,6 +513,20 @@ public:
         // Keep the velocity at the construction origin continuous across a COM shift.
         const auto shift = m_body_interface->GetCenterOfMassPosition(id) - old_center;
         m_body_interface->AddLinearVelocity(id, m_body_interface->GetAngularVelocity(id).Cross(shift));
+    }
+
+    // Scales mass and inertia together, as if the body's density changed.
+    auto set_mass(handle_rigid_body handle, float mass) -> void {
+        const auto* entry = m_bodies.get(handle);
+        if (!entry || !entry->dynamic || !std::isfinite(mass) || mass <= 0.0f)
+            return;
+        JPH::BodyLockWrite lock(m_physics_system->GetBodyLockInterface(), entry->id);
+        if (!lock.Succeeded())
+            return;
+        auto*       properties = lock.GetBody().GetMotionProperties();
+        const float ratio      = mass * properties->GetInverseMass();
+        properties->SetInverseMass(1.0f / mass);
+        properties->SetInverseInertia(properties->GetInverseInertiaDiagonal() / ratio, properties->GetInertiaRotation());
     }
 
     auto set_angular_velocity(handle_rigid_body handle, glm::vec3 velocity) -> void {

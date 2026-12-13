@@ -162,7 +162,7 @@ private:
     std::array<std::optional<handle_primary_pbr_material>, 16>                                    m_lod_materials;
     bool                                                                                          m_color_by_lod{};
     bool                                                                                          m_materials_dirty{};
-    terrain_render::terrain_mesh_algorithm                                                        m_algorithm{terrain_render::terrain_mesh_algorithm::cubic};
+    terrain_render::terrain_mesh_algorithm                                                        m_algorithm{terrain_render::terrain_mesh_algorithm::smooth};
     std::unordered_map<terrain_system::chunk_id, tracked_chunk, terrain_system::chunk_id::hasher> m_tracked;
     std::unordered_set<terrain_system::chunk_id, terrain_system::chunk_id::hasher>                m_in_flight;
     terrain_system::chunk_id_set                                                                  m_mesh_plan_cover;

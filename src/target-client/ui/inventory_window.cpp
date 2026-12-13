@@ -1,0 +1,293 @@
+#include "ui/inventory_window.hpp"
+#include "ui/dom_widgets.hpp"
+
+namespace {
+constexpr float k_tree_width   = 210;
+constexpr float k_indent       = 14;
+constexpr float k_icon_size    = 10;
+constexpr float k_drag_slop    = 4;
+constexpr float k_count_width  = 56;
+constexpr float k_volume_width = 84;
+constexpr float k_mass_width   = 84;
+
+auto text(dom_tree& tree, handle_dom_node parent, std::string_view value, glm::vec4 color = ui_theme::k_text, dom_style style = {}) -> handle_dom_node {
+    return tree.create_text(to_u32string(value), {.color = color, .warn_fractional_glyphs = true}, style, parent);
+}
+auto cell(dom_tree& tree, handle_dom_node row, float width, std::string_view value, glm::vec4 color = ui_theme::k_text) -> void {
+    text(tree, tree.create_box({.width_mode = dom_size_mode::fixed, .width = width, .flex_shrink = 0}, row), value, color);
+}
+// Text sized to its content inside a row; bare text in a row gets no width.
+auto fitted(dom_tree& tree, handle_dom_node row, std::string_view value, glm::vec4 color) -> handle_dom_node {
+    return text(tree, tree.create_box({.width_mode = dom_size_mode::fit, .flex_shrink = 0}, row), value, color);
+}
+auto litres(double volume) -> std::string { return fmt::format("{:.1f} L", volume * 1000); }
+auto kilograms(double mass) -> std::string { return fmt::format("{:.1f} kg", mass); }
+
+auto category_color(item_category category) -> glm::vec4 {
+    switch (category) {
+    case item_category::back:
+        return ui_theme::k_accent;
+    case item_category::torso:
+        return ui_theme::k_selected;
+    default:
+        return ui_theme::k_info;
+    }
+}
+
+auto item_label(const item_stack& stack, uint64_t tick) -> std::string {
+    std::string label{item_definition_of(stack.kind).name};
+    if (stack.traits.quality)
+        label += fmt::format(" · {:.0f}%", *stack.traits.quality * 100);
+    if (stack.traits.tick_expiry)
+        label += *stack.traits.tick_expiry > tick ? fmt::format(" · {:.0f} s left", tick_game_to_seconds(*stack.traits.tick_expiry - tick)) : " · expired";
+    return label;
+}
+}
+
+auto inventory_window::prepare(dom_tree& tree, handle_dom_node parent, const vessel_snapshot& snapshot, player_id player, std::string_view status, bool wz_split, glm::vec2 extent, glm::vec2 pointer, dom_interaction_state& interaction) -> void {
+    m_p_tree                                               = &tree;
+    m_tick                                                 = snapshot.tick;
+    m_wz_split                                             = wz_split;
+    m_status                                               = status;
+    const auto                                      walker = std::ranges::find(snapshot.character_walkers, player, &character_walker_state::owner);
+    std::vector<std::pair<container_ref, uint32_t>> signature;
+    if (walker != snapshot.character_walkers.end()) {
+        signature.emplace_back(container_ref{container_kind::character_walker, walker->id}, walker->inventory_revision);
+        for (const auto& crate : snapshot.cargo_crates)
+            if (glm::length(crate.position - walker->position) <= k_inventory_reach)
+                signature.emplace_back(container_ref{container_kind::cargo_crate, crate.id}, crate.inventory_revision);
+    }
+    if (reveal) {
+        m_selected = inventory_address{*std::exchange(reveal, std::nullopt), 0};
+        m_wz_dirty = true;
+    }
+    if (signature != m_signature || !tree.get(m_window.frame()))
+        m_wz_dirty = true;
+    if (m_window.bounds.size == glm::vec2{}) {
+        m_window.bounds = {
+            {std::max(16.0f, extent.x - 660), 120            },
+            {640,            std::min(440.0f, extent.y - 160)}
+        };
+        m_window.minimum = {480, 260};
+    }
+    if (!interaction.wz_dragging()) {
+        m_window.cancel_drag();
+        m_drag.reset();
+    }
+    if (m_wz_dirty && !m_drag) {
+        m_signature  = std::move(signature);
+        m_walker     = walker != snapshot.character_walkers.end() ? walker->id : 0;
+        m_p_snapshot = std::make_shared<const vessel_snapshot>(snapshot);
+        rebuild(parent, extent, interaction);
+        m_wz_dirty = false;
+    }
+
+    if (auto* p_ghost = tree.get(m_ghost)) {
+        const bool wz_shown                         = m_drag && m_drag->wz_moved;
+        const auto count                            = m_drag ? (m_wz_split ? (m_drag->count + 1) / 2 : m_drag->count) : 0;
+        p_ghost->style.position                     = pointer + glm::vec2{14, 8};
+        p_ghost->style.background_color             = wz_shown ? ui_theme::k_title_bar : glm::vec4{};
+        tree.get(p_ghost->v_children.front())->text = wz_shown ? m_drag->label + to_u32string(fmt::format(" × {}", count)) : U"";
+    }
+    if (auto* p_status = tree.get(m_status_text))
+        p_status->text = to_u32string(m_status);
+    if (auto* p_split = tree.get(m_split_text))
+        p_split->text = m_wz_split ? U"Dragging half stacks" : U"Hold Shift to drag half";
+    m_window.layout(tree, extent);
+}
+
+auto inventory_window::hide(dom_tree& tree, dom_interaction_state& interaction) -> void {
+    if (!tree.get(m_window.frame()))
+        return;
+    interaction.reset(tree);
+    tree.destroy(m_window.frame());
+    tree.destroy(m_ghost);
+    m_window.cancel_drag();
+    m_drag.reset();
+    m_wz_dirty = true;
+}
+
+auto inventory_window::rebuild(handle_dom_node parent, glm::vec2 extent, dom_interaction_state& interaction) -> void {
+    auto& tree = *m_p_tree;
+    interaction.reset(tree);
+    tree.destroy(m_window.frame());
+    tree.destroy(m_ghost);
+    m_window.cancel_drag();
+    m_v_listed.clear();
+    m_v_targets.clear();
+    m_window.create(tree, parent, U"Inventory", 110, {.on_close = [this] { open = false; }});
+    tree.get(m_window.content())->scope = static_cast<int>(input::scope_id::inventory);
+    m_ghost                             = tree.create_box({.position = glm::vec2{}, .padding_left = 6, .padding_right = 6, .padding_top = 2, .padding_bottom = 2, .depth_offset = 200}, parent);
+    tree.create_text(U"", {}, {}, m_ghost);
+
+    const auto content  = dom_panel(tree, m_window.content(), {.flex_grow = 1});
+    const auto snapshot = m_p_snapshot;
+    const auto walker   = std::ranges::find(snapshot->character_walkers, m_walker, &character_walker_state::id);
+    if (walker == snapshot->character_walkers.end() || !walker->inventories) {
+        text(tree, content, "No character of yours in this session.", ui_theme::k_text_muted);
+        m_window.layout(tree, extent);
+        return;
+    }
+
+    const auto body = dom_row(tree, content, {.flex_grow = 1});
+    m_tree_view.create(tree, body, {.width_mode = dom_size_mode::fixed, .width = k_tree_width, .flex_shrink = 0, .background_color = ui_theme::k_inset});
+    list_container(fmt::format("Character {}", walker->id), {container_kind::character_walker, walker->id}, inventory_definitions_of(container_kind::character_walker), *walker->inventories, nullptr, false, 0, "", std::nullopt);
+    for (const auto& [ref, revision] : m_signature) {
+        if (ref.kind != container_kind::cargo_crate)
+            continue;
+        const auto crate = std::ranges::find(snapshot->cargo_crates, ref.id, &cargo_crate_state::id);
+        if (crate != snapshot->cargo_crates.end() && crate->inventories)
+            list_container(fmt::format("Cargo crate {}", crate->id), ref, inventory_definitions_of(container_kind::cargo_crate), *crate->inventories, nullptr, false, 0, "", std::nullopt);
+    }
+    if (!m_selected || std::ranges::find(m_v_listed, *m_selected, &listed_inventory::address) == m_v_listed.end())
+        m_selected = m_v_listed.front().address;
+    for (const auto& target : m_v_targets)
+        if (target.address == *m_selected)
+            tree.get(target.node)->style.background_color = ui_theme::k_selected;
+
+    const auto pane = tree.create_box({.width_mode = dom_size_mode::fixed, .gap = ui_theme::k_gap, .flex_grow = 1}, body);
+    m_v_targets.push_back({pane, *m_selected});
+    const auto& shown = *std::ranges::find(m_v_listed, *m_selected, &listed_inventory::address);
+    fill_content(pane, shown);
+    m_content_view.create(tree, pane, {.flex_grow = 1});
+    tree.get(m_content_view.content())->style.gap = 2;
+    for (uint32_t i = 0; i < shown.p_inventory->content.size(); ++i) {
+        const auto& stack      = shown.p_inventory->content[i];
+        const auto& definition = item_definition_of(stack.kind);
+        const auto  row        = dom_row(tree, m_content_view.content(), {.padding_left = 4, .padding_right = 4, .padding_top = 2, .padding_bottom = 2, .highlight_color = ui_theme::k_hover});
+        const auto  icon_box   = tree.create_box({.width_mode = dom_size_mode::fixed, .width = k_icon_size, .padding_top = (ui_theme::k_glyph_height - k_icon_size) / 2, .flex_shrink = 0}, row);
+        tree.create_box({.width_mode = dom_size_mode::fixed, .width = k_icon_size, .height_mode = dom_size_mode::fixed, .height = k_icon_size, .background_color = category_color(definition.category)}, icon_box);
+        const auto label = item_label(stack, m_tick);
+        text(tree, tree.create_box({.width_mode = dom_size_mode::fixed, .flex_grow = 1}, row), wz_container(stack.kind) ? label + " ›" : label);
+        cell(tree, row, k_count_width, fmt::format("{}", stack.count));
+        cell(tree, row, k_volume_width, litres(item_volume(stack)));
+        cell(tree, row, k_mass_width, kilograms(item_mass(stack)));
+        make_draggable(row, {.source = shown.address, .stack = i, .kind = stack.kind, .count = stack.count, .id = stack.id, .label = to_u32string(definition.name)});
+        if (wz_container(stack.kind)) {
+            const inventory_address inside{
+                {container_kind::item, stack.id},
+                0
+            };
+            tree.get(row)->on_click = [this, inside] {
+                if (m_drag && m_drag->wz_moved)
+                    return;
+                m_selected = inside;
+                m_wz_dirty = true;
+            };
+            if (stack.inventories.size() == 1)
+                m_v_targets.push_back({row, inside});
+        }
+    }
+    if (shown.p_inventory->content.empty())
+        text(tree, m_content_view.content(), "Empty", ui_theme::k_text_muted);
+
+    const auto carried = inventories_mass(*walker->inventories);
+    const auto footer  = dom_row(tree, content);
+    fitted(tree, footer, fmt::format("Character {} · carrying {}", kilograms(k_character_walker_mass + carried), kilograms(carried)), ui_theme::k_text_muted);
+    m_status_text = text(tree, tree.create_box({.width_mode = dom_size_mode::fixed, .flex_grow = 1}, footer), "", ui_theme::k_info);
+    m_split_text  = fitted(tree, footer, "Hold Shift to drag half", ui_theme::k_text_muted);
+    m_window.layout(tree, extent);
+}
+
+auto inventory_window::list_container(std::string label, container_ref ref, std::span<const inventory_definition> definitions, const std::vector<inventory_instance>& inventories, const item_stack* p_owner, bool wz_counted, size_t depth, const std::string& path, const std::optional<dragged_stack>& dragged) -> void {
+    const bool wz_packed = p_owner && wz_counted && wz_flexible(p_owner->kind) && wz_empty(*p_owner);
+    const auto here      = path.empty() ? label : path + " › " + label;
+    const auto list_one  = [&](size_t index, std::string_view name, size_t row_depth) {
+        const inventory_address address{ref, static_cast<uint8_t>(index)};
+        m_v_listed.push_back({address, &inventories[index], &definitions[index], name.empty() ? here : here + " › " + std::string{name}, wz_packed});
+        add_tree_row(to_u32string(name.empty() ? label : name), row_depth, address, name.empty() ? dragged : std::nullopt);
+        const auto  inner   = m_v_listed.back().path;
+        const auto& content = inventories[index].content;
+        for (uint32_t i = 0; i < content.size(); ++i) {
+            const auto& stack = content[i];
+            if (!stack.id)
+                continue;
+            const auto& definition = item_definition_of(stack.kind);
+            list_container(std::string{definition.name}, {container_kind::item, stack.id}, definition.inventories, stack.inventories, &stack, !definitions[index].wz_worn, row_depth + 1, inner, dragged_stack{.source = address, .stack = i, .kind = stack.kind, .count = stack.count, .id = stack.id, .label = to_u32string(definition.name)});
+        }
+    };
+    if (definitions.size() == 1) {
+        list_one(0, {}, depth);
+        return;
+    }
+    add_tree_row(to_u32string(label), depth, std::nullopt, dragged);
+    for (size_t i = 0; i < definitions.size() && i < inventories.size(); ++i)
+        list_one(i, definitions[i].name, depth + 1);
+}
+
+auto inventory_window::add_tree_row(std::u32string label, size_t depth, std::optional<inventory_address> address, const std::optional<dragged_stack>& dragged) -> void {
+    auto&      tree = *m_p_tree;
+    const auto row  = tree.create_box({.padding_left = 6 + k_indent * depth, .padding_right = 6, .padding_top = 2, .padding_bottom = 2, .highlight_color = address || dragged ? ui_theme::k_hover : glm::vec4{}}, m_tree_view.content());
+    tree.create_text(std::move(label), {.color = address ? ui_theme::k_text : ui_theme::k_text_muted, .warn_fractional_glyphs = true}, {}, row);
+    if (dragged)
+        make_draggable(row, *dragged);
+    if (!address)
+        return;
+    tree.get(row)->on_click = [this, chosen = *address] {
+        if (m_drag && m_drag->wz_moved)
+            return;
+        m_selected = chosen;
+        m_wz_dirty = true;
+    };
+    m_v_targets.push_back({row, *address});
+}
+
+auto inventory_window::make_draggable(handle_dom_node node, dragged_stack dragged) -> void {
+    auto& target         = *m_p_tree->get(node);
+    target.on_drag_start = [this, dragged = std::move(dragged)](glm::vec2 point) mutable {
+        dragged.start = point;
+        m_drag        = dragged;
+    };
+    target.on_drag_move = [this](glm::vec2 point, glm::vec2) {
+        if (m_drag)
+            m_drag->wz_moved |= glm::length(point - m_drag->start) > k_drag_slop;
+    };
+    target.on_drag_end = [this](glm::vec2 point) {
+        if (m_drag && m_drag->wz_moved)
+            drop(point);
+        m_drag.reset();
+    };
+}
+
+auto inventory_window::fill_content(handle_dom_node pane, const listed_inventory& shown) -> void {
+    auto&       tree       = *m_p_tree;
+    const auto& definition = *shown.p_definition;
+    text(tree, pane, shown.path);
+    if (definition.wz_worn) {
+        text(tree, pane, fmt::format("Worn · holds {} item{}", definition.item_limit, definition.item_limit == 1 ? "" : "s"), ui_theme::k_text_muted);
+    } else {
+        const auto used  = inventory_volume(*shown.p_inventory);
+        const auto ratio = static_cast<float>(std::clamp(used / definition.capacity_volume, 0.0, 1.0));
+        const auto line  = dom_row(tree, pane);
+        const auto bar   = tree.create_box({.height_mode = dom_size_mode::fixed, .height = 8, .stack_direction = dom_stack_direction::row, .background_color = ui_theme::k_inset},
+                                           tree.create_box({.width_mode = dom_size_mode::fixed, .padding_top = (ui_theme::k_glyph_height - 8) / 2, .flex_grow = 1}, line));
+        tree.create_box({.width_mode = dom_size_mode::fixed, .flex_grow = ratio, .background_color = ratio > 0.9f ? ui_theme::k_accent : ui_theme::k_selected}, bar);
+        tree.create_box({.width_mode = dom_size_mode::fixed, .flex_grow = 1 - ratio}, bar);
+        fitted(tree, line, fmt::format("{} / {}", litres(used), litres(definition.capacity_volume)), ui_theme::k_text_muted);
+    }
+    if (shown.wz_packed)
+        text(tree, pane, "Folded. Take it out of its container to fill it.", ui_theme::k_accent);
+    const auto header = dom_row(tree, pane, {.padding_left = 4 + k_icon_size + ui_theme::k_gap, .padding_right = 4 + ui_theme::k_gap + ui_theme::k_scroll_width});
+    text(tree, tree.create_box({.width_mode = dom_size_mode::fixed, .flex_grow = 1}, header), "Name", ui_theme::k_text_muted);
+    cell(tree, header, k_count_width, "Qty", ui_theme::k_text_muted);
+    cell(tree, header, k_volume_width, "Volume", ui_theme::k_text_muted);
+    cell(tree, header, k_mass_width, "Mass", ui_theme::k_text_muted);
+}
+
+auto inventory_window::drop(glm::vec2 point) -> void {
+    auto& tree = *m_p_tree;
+    for (auto node = hit_test(tree, tree.root(), point); node.wz_valid(); node = tree.get(node)->parent) {
+        const auto target = std::ranges::find(m_v_targets, node, &drop_target::node);
+        if (target == m_v_targets.end())
+            continue;
+        const bool wz_itself = m_drag->id && target->address.container == container_ref{container_kind::item, m_drag->id};
+        if (target->address != m_drag->source && !wz_itself)
+            requests.push_back(move_item_command{.character   = m_walker,
+                                                 .source      = m_drag->source,
+                                                 .stack       = m_drag->stack,
+                                                 .kind        = m_drag->kind,
+                                                 .count       = m_wz_split ? (m_drag->count + 1) / 2 : m_drag->count,
+                                                 .destination = target->address});
+        return;
+    }
+}

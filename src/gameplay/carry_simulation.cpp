@@ -9,6 +9,15 @@ struct influence {
     float      volume{};
 };
 
+auto influence_of(const physics_world& world, handle_rigid_body body, const structure_rigid_group& group) -> influence {
+    const auto pose    = world.get_world_transform(body);
+    auto [lo, hi]      = structure_bounds(group);
+    lo                -= k_influence_margin;
+    hi                += k_influence_margin;
+    const auto extent  = hi - lo;
+    return {pose.position, pose.rotation, lo, hi, extent.x * extent.y * extent.z};
+}
+
 auto contains(const influence& value, const glm::dvec3& point, float margin) -> bool {
     const auto local = glm::conjugate(value.rotation) * glm::vec3{point - value.origin};
     return glm::all(glm::greaterThanEqual(local, value.lo - margin)) && glm::all(glm::lessThanEqual(local, value.hi + margin));
@@ -69,6 +78,8 @@ auto game_state::follow_physics_origin(group_sim_physics& physics) -> void {
         add(vessel.body);
     for (const auto& [id, walker] : physics.character_walkers)
         add(walker.body);
+    for (const auto& [id, crate] : physics.cargo_crates)
+        add(crate.body);
     if (mass_sum <= 0)
         return;
     const auto velocity = momentum / mass_sum;
@@ -84,14 +95,8 @@ auto game_state::follow_physics_origin(group_sim_physics& physics) -> void {
 auto game_state::update_carriers(group_sim_physics& physics) -> void {
     auto&                          world = *physics.world;
     std::map<vessel_id, influence> influences;
-    for (const auto& [id, vessel] : physics.vessels) {
-        const auto pose    = world.get_world_transform(vessel.body);
-        auto [lo, hi]      = structure_bounds(*vessel.group);
-        lo                -= k_influence_margin;
-        hi                += k_influence_margin;
-        const auto extent  = hi - lo;
-        influences[id]     = {pose.position, pose.rotation, lo, hi, extent.x * extent.y * extent.z};
-    }
+    for (const auto& [id, vessel] : physics.vessels)
+        influences[id] = influence_of(world, vessel.body, *vessel.group);
     const auto nested_in = [&](vessel_id start, vessel_id target) {
         for (size_t depth = 0; start && depth <= physics.vessels.size(); ++depth) {
             if (start == target)
@@ -125,8 +130,14 @@ auto game_state::update_carriers(group_sim_physics& physics) -> void {
     std::map<character_walker_id, vessel_id> walker_carriers;
     for (const auto& [id, walker] : physics.character_walkers)
         walker_carriers[id] = choose(walker.carrier, world.get_world_transform(walker.body).position, 0, 0);
+    constexpr float                     crate_volume = 8 * k_cargo_crate_half_extent * k_cargo_crate_half_extent * k_cargo_crate_half_extent;
+    std::map<cargo_crate_id, vessel_id> crate_carriers;
+    for (const auto& [id, crate] : physics.cargo_crates)
+        crate_carriers[id] = choose(crate.carrier, world.motion(crate.body).center_of_mass, 0, crate_volume);
     for (auto& [id, vessel] : physics.vessels)
         vessel.carrier = vessel_carriers.at(id);
+    for (auto& [id, crate] : physics.cargo_crates)
+        crate.carrier = crate_carriers.at(id);
     for (auto& [id, walker] : physics.character_walkers) {
         const auto carrier = walker_carriers.at(id);
         if (carrier == walker.carrier)
@@ -141,6 +152,18 @@ auto game_state::update_carriers(group_sim_physics& physics) -> void {
             walker.yaw = std::atan2(forward.x, forward.z);
         ++walker.reference_epoch;
     }
+}
+
+// The smallest influence holding the point, as a new actor's first carrier.
+auto game_state::carrier_at(const group_sim_physics& physics, const glm::dvec3& point) const -> vessel_id {
+    vessel_id best{};
+    float     best_volume = std::numeric_limits<float>::max();
+    for (const auto& [id, vessel] : physics.vessels)
+        if (const auto value = influence_of(*physics.world, vessel.body, *vessel.group); contains(value, point, 0) && value.volume < best_volume) {
+            best        = id;
+            best_volume = value.volume;
+        }
+    return best;
 }
 
 // Carried actors follow their carrier's controlled motion: its thrust (not contacts), rotation and
@@ -190,6 +213,14 @@ auto game_state::apply_carry(group_sim_physics& physics) -> void {
         const auto [linear, angular] = carry(vessel.carrier, motion.center_of_mass, motion.linear_velocity);
         world.add_velocity(vessel.body, linear * k_tick_game_seconds, angular * k_tick_game_seconds);
         react(vessel.carrier, motion);
+    }
+    for (const auto& [id, crate] : physics.cargo_crates) {
+        if (!crate.carrier)
+            continue;
+        const auto motion            = world.motion(crate.body);
+        const auto [linear, angular] = carry(crate.carrier, motion.center_of_mass, motion.linear_velocity);
+        world.add_velocity(crate.body, linear * k_tick_game_seconds, angular * k_tick_game_seconds);
+        react(crate.carrier, motion);
     }
     for (const auto& [id, walker] : physics.character_walkers) {
         if (!walker.carrier)

@@ -2,7 +2,10 @@
 
 #include "core/handle_pool.hpp"
 #include "ui/dom_text_layout.hpp"
+#include "ui/ui_theme.hpp"
+#include <functional>
 #include <optional>
+#include <string_view>
 
 
 enum class dom_node_kind : std::uint8_t {
@@ -20,6 +23,7 @@ enum class dom_node_kind : std::uint8_t {
 enum class dom_size_mode : std::uint8_t {
     auto_size,
     fixed,
+    fit, // Width only: the content's unwrapped width, capped by the space available.
 };
 
 enum class dom_stack_direction : std::uint8_t {
@@ -49,15 +53,17 @@ struct dom_style {
     // row child's own basis width is resolved, remaining space (positive: parent wider than the
     // sum of children+gaps; negative: children overflow it) is distributed across children by
     // flex_grow (extra space) or flex_shrink (overflow, weighted by flex_shrink * own basis, the
-    // standard flex-shrink formula) — see dom_layout.hpp for the actual distribution. Ignored
-    // entirely for column-direction parents; there's no analogous cross-axis distribution in this
-    // v1 model, a child's height there is exactly its own resolved height.
+    // standard flex-shrink formula) — see dom_layout.hpp for the actual distribution. In a column
+    // of known height (fixed, or handed down by its parent), flex_grow children share the height
+    // the others leave; a row of known height stretches its auto-height children to fill it.
     float flex_grow{0.0f};
     float flex_shrink{1.0f};
 
     glm::vec4 background_color{0.0f, 0.0f, 0.0f, 0.0f}; // alpha 0 => no quad emitted by dom_render
+    glm::vec4 highlight_color{0.0f, 0.0f, 0.0f, 0.0f};  // replaces the background while hovered or focused
 
     bool wz_focusable{false};                           // participates in Tab/Shift+Tab navigation (see dom_interaction.hpp)
+    bool wz_clip{false};                                // Like a Unity RectMask2D: descendants draw only inside this box.
 
     // Fine-grained nudge on top of this node's tree-depth-derived stacking order (see
     // dom_node::computed_depth) — positive pulls a node in front of where its tree position alone
@@ -68,9 +74,13 @@ struct dom_style {
     float depth_offset{0.0f};
 };
 
+inline auto dom_key(std::string_view name) -> std::uint64_t {
+    return std::hash<std::string_view>{}(name) | 1;
+}
+
 struct dom_text_style {
-    float     glyph_height{20.0f};
-    glm::vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
+    float     glyph_height{ui_theme::k_glyph_height};
+    glm::vec4 color{ui_theme::k_text};
     bool      warn_fractional_glyphs{};
 };
 
@@ -109,20 +119,22 @@ struct dom_node {
     bool                  wz_focused{false};
     std::function<void()> on_click;
 
-    // Keyboard events bubble from whichever node is currently focused (see dom_interaction.hpp's
-    // update_keyboard) up through ancestors to the nearest one with a handler set — same bubbling
-    // on_click already gets, since a node with custom keyboard behavior (e.g. arrow-key handling
-    // inside a focused widget) isn't necessarily the exact node dom_interaction tracks focus on.
-    std::function<void(int key)> on_key_down;
-    std::function<void(int key)> on_key_up;
+    // Keys reach the UI only as actions (see docs/input.md). A node may declare an input scope,
+    // active while the node is hovered or holds focus, and a button may name an action: it looks
+    // pressed while a binding of the action is held, and a click triggers the action.
+    int           scope{-1};
+    int           action{-1};
+    // Names the node across rebuilds: when the focused node is destroyed, focus moves to a new node
+    // with the same key. Zero is no key.
+    std::uint64_t key{};
 
     // Hover events bubble from the current hit node up to the nearest ancestor with a handler set
-    // — same bubbling on_click/on_key_down already get — and are resolved as a single "effective
+    // — same bubbling on_click already gets — and are resolved as a single "effective
     // hover target" per frame (see dom_interaction.hpp's update_hover_events): moving between two
     // descendants that both bubble to the same ancestor counts as staying on that target (one
     // on_hover_move, no enter+leave pair), only a change in the *resolved* target fires
-    // enter/leave. Independent of wz_hovered above, which stays tied to the exact hit node for
-    // simple visual-feedback use that doesn't need a handler at all.
+    // enter/leave. Independent of wz_hovered above, which marks the hit node and its ancestors for
+    // visual feedback that doesn't need a handler at all.
     std::function<void(glm::vec2 position)> on_hover_enter;
     std::function<void(glm::vec2 position)> on_hover_move;
     std::function<void(glm::vec2 position)> on_hover_leave;
@@ -135,6 +147,11 @@ struct dom_node {
     std::function<void(glm::vec2 position)>                  on_drag_start;
     std::function<void(glm::vec2 position, glm::vec2 delta)> on_drag_move;
     std::function<void(glm::vec2 position)>                  on_drag_end;
+
+    // The wheel bubbles like a click, to the nearest ancestor of the hovered node with a handler.
+    std::function<void(float notches)> on_wheel;
+    // Runs after each layout pass, parents before children, to place what depends on final sizes.
+    std::function<void()>              on_layout;
 };
 
 // Pooled (object_pool<dom_node, handle_dom_node>) rather than owned by value in a plain tree
@@ -187,6 +204,27 @@ public:
         m_root = {};
     }
 
+    // Tells trees apart in node instances.
+    auto serial() const noexcept -> std::uint32_t { return m_serial; }
+
+    // Removes the node and its descendants; other handles stay valid.
+    auto destroy(handle_dom_node handle) -> void {
+        dom_node* p_node = m_nodes.get(handle);
+        if (!p_node)
+            return;
+        if (dom_node* p_parent = m_nodes.get(p_node->parent))
+            std::erase(p_parent->v_children, handle);
+        const auto children = std::move(p_node->v_children);
+        for (const auto child : children) {
+            if (dom_node* p_child = m_nodes.get(child))
+                p_child->parent = {};
+            destroy(child);
+        }
+        m_nodes.destroy(handle);
+        if (m_root == handle)
+            m_root = {};
+    }
+
 private:
     auto create(dom_node_kind kind, dom_style style, dom_text_style text_style, std::u32string text, handle_dom_node parent)
         -> handle_dom_node {
@@ -202,6 +240,17 @@ private:
         return handle;
     }
 
+    static auto next_serial() -> std::uint32_t {
+        static std::atomic<std::uint32_t> counter;
+        return ++counter;
+    }
+
     object_pool<dom_node, handle_dom_node> m_nodes;
     handle_dom_node                        m_root;
+    std::uint32_t                          m_serial{next_serial()};
 };
+
+// Names a node in scope requests, unique across trees.
+inline auto dom_instance(const dom_tree& tree, handle_dom_node handle) -> std::uint64_t {
+    return static_cast<std::uint64_t>(tree.serial()) << 56 | (static_cast<std::uint64_t>(handle.index) & 0xFFFFFFF) << 28 | (handle.generation & 0xFFFFFFF);
+}

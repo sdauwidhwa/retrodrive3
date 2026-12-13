@@ -8,7 +8,6 @@ enum class player_game_control_mode {
     spectator,
     build,
     pilot,
-    rts,
     walker
 };
 
@@ -16,7 +15,6 @@ enum class player_game_control_mode {
 struct player_game_control_mode_allowed {
     bool spectator{true};
     bool piloting{true};
-    bool rts{true};
 
     auto may_pilot(std::uint64_t player, std::uint64_t owner) const -> bool {
         return piloting && player != 0 && player == owner;

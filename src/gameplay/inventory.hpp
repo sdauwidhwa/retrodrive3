@@ -1,0 +1,110 @@
+#pragma once
+#include "pch.hpp"
+
+// See docs/inventory.md. Volumes are cubic metres, masses kilograms.
+using item_id = uint64_t;
+
+enum class item_kind : uint16_t { ration_pack,
+                                  tool_kit,
+                                  flour_sack,
+                                  backpack,
+                                  tactical_vest,
+                                  count };
+enum class item_category : uint8_t { general,
+                                     back,
+                                     torso,
+                                     count };
+using item_category_set = uint8_t;
+constexpr auto                     item_category_bit(item_category category) -> item_category_set { return static_cast<item_category_set>(1u << std::to_underlying(category)); }
+inline constexpr item_category_set k_item_categories_all = (1u << std::to_underlying(item_category::count)) - 1;
+
+inline constexpr float    k_inventory_reach        = 3.0f; // Between the character's and the container's centres.
+inline constexpr uint32_t k_item_stack_limit       = 1'000'000;
+inline constexpr size_t   k_inventory_depth_limit  = 8;
+inline constexpr size_t   k_inventory_stacks_limit = 4096; // Per actor, nested stacks included.
+
+struct inventory_definition {
+    std::string_view  name;
+    double            capacity_volume{};
+    uint32_t          item_limit{}; // Zero means unlimited.
+    item_category_set categories{k_item_categories_all};
+    bool              wz_worn{};    // Hangs outside its container: no volume limit.
+};
+// A flexible container (volume_folded < volume_full) is folded while empty and full otherwise.
+struct item_definition {
+    std::string_view                  name;
+    item_category                     category{};
+    float                             mass{};
+    double                            volume_folded{}, volume_full{};
+    std::vector<inventory_definition> inventories;
+};
+auto item_definition_of(item_kind kind) -> const item_definition&;
+
+// Stacks merge only when their traits are equal. Not simulated yet.
+struct item_traits {
+    std::optional<uint64_t> tick_expiry;
+    std::optional<float>    quality;
+    auto                    operator==(const item_traits&) const -> bool = default;
+};
+struct inventory_instance;
+// A container item is always a stack of one with its own ID and one instance per definition inventory.
+struct item_stack {
+    item_kind                       kind{};
+    uint32_t                        count{1};
+    item_id                         id{};
+    item_traits                     traits;
+    std::vector<inventory_instance> inventories;
+};
+struct inventory_instance {
+    std::vector<item_stack> content;
+};
+
+enum class container_kind : uint8_t { character_walker,
+                                      cargo_crate,
+                                      item,
+                                      count };
+struct container_ref {
+    container_kind kind{};
+    uint64_t       id{};
+    auto           operator==(const container_ref&) const -> bool = default;
+    auto           operator<=>(const container_ref&) const        = default;
+};
+struct inventory_address {
+    container_ref container;
+    uint8_t       index{};
+    auto          operator==(const inventory_address&) const -> bool = default;
+};
+
+// Inventories of the actors that are containers.
+auto inventory_definitions_of(container_kind kind) -> std::span<const inventory_definition>;
+auto wz_container(item_kind kind) -> bool;
+auto wz_flexible(item_kind kind) -> bool;
+auto new_item_stack(item_kind kind, uint32_t count, item_id id = 0) -> item_stack;
+
+auto wz_empty(const item_stack& stack) -> bool;
+auto item_volume(const item_stack& stack) -> double;
+auto item_mass(const item_stack& stack) -> double;
+auto inventory_volume(const inventory_instance& inventory) -> double;
+auto inventory_mass(const inventory_instance& inventory) -> double;
+auto inventories_mass(std::span<const inventory_instance> inventories) -> double;
+auto inventory_item_count(const inventory_instance& inventory) -> uint64_t;
+
+enum class inventory_verdict : uint8_t { admitted,
+                                         refused,
+                                         full };
+auto inventory_admits(const inventory_definition& definition, const inventory_instance& inventory, const item_stack& stack) -> inventory_verdict;
+// Merges a plain stack into the first equal one, otherwise appends.
+auto inventory_insert(inventory_instance& inventory, item_stack stack) -> void;
+
+struct inventory_location {
+    inventory_instance*         p_inventory{};
+    const inventory_definition* p_definition{};
+    item_stack*                 p_owner{};          // The container item holding the inventory; null for an actor.
+    bool                        wz_owner_counted{}; // The owner lies in an inventory that limits volume.
+    std::vector<item_id>        v_lineage;          // Container items from the actor down to the owner.
+};
+// Finds an inventory of an actor or of a container item nested anywhere inside its inventories.
+auto locate_inventory(std::vector<inventory_instance>& inventories, container_ref actor, const inventory_address& address) -> std::optional<inventory_location>;
+auto wz_holds_item(const std::vector<inventory_instance>& inventories, item_id id) -> bool;
+// Checks shapes, identities, categories, limits and capacities. Adds the container item IDs to ids.
+auto valid_inventories(container_kind kind, const std::vector<inventory_instance>& inventories, item_id next_item, std::vector<item_id>& ids) -> bool;

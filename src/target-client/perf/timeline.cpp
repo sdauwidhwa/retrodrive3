@@ -1,19 +1,17 @@
 #include "perf/timeline.hpp"
-#include "input/input_state.hpp"
 #include "perf/zone_marker.hpp"
+#include "ui/ui_theme.hpp"
 
-#include <GLFW/glfw3.h>
 #include <cmath>
 #include <queue>
 #include <tuple>
 
 namespace {
-constexpr float     k_row_height  = 20.0f;
-constexpr float     k_lane_header = 23.0f;
-constexpr float     k_lane_gap    = 8.0f;
-constexpr glm::vec4 k_background{0.035f, 0.045f, 0.065f, 1.0f};
-constexpr glm::vec4 k_panel{0.075f, 0.09f, 0.125f, 1.0f};
-constexpr glm::vec4 k_muted{0.52f, 0.60f, 0.70f, 1.0f};
+constexpr float k_row_height  = 20.0f;
+constexpr float k_lane_header = 23.0f;
+constexpr float k_lane_gap    = 8.0f;
+constexpr float k_axis_top    = 35.0f;
+constexpr float k_plot_top    = 60.0f;
 
 auto time_ms(std::chrono::steady_clock::duration duration) -> double {
     return std::chrono::duration<double, std::milli>(duration).count();
@@ -53,11 +51,11 @@ auto perf_timeline::set_capture(std::shared_ptr<const perf_capture_snapshot> cap
     m_lanes.clear();
     m_max_depth = 1;
     m_selected.reset();
-    m_log_position_changed = true;
-    m_dragging           = false;
-    m_scrollbar_dragging = false;
-    m_scroll             = 0;
-    m_total_ms           = m_capture ? std::max(0.001, time_ms(m_capture->end - m_capture->start)) : 0.001;
+    m_log_position_changed   = true;
+    m_dragging               = false;
+    m_scroll_bar.wz_dragging = false;
+    m_scroll_bar.offset      = 0;
+    m_total_ms               = m_capture ? std::max(0.001, time_ms(m_capture->end - m_capture->start)) : 0.001;
     fit();
     if (!m_capture)
         return;
@@ -152,7 +150,7 @@ auto perf_timeline::clamp_view() noexcept -> void {
     const double minimum = std::min(0.001, m_total_ms);
     m_span_ms            = std::clamp(m_span_ms, minimum, m_total_ms);
     m_begin_ms           = std::clamp(m_begin_ms, 0.0, std::max(0.0, m_total_ms - m_span_ms));
-    m_scroll             = std::clamp(m_scroll, 0.0f, std::max(0.0f, m_content_height - m_plot.size.y));
+    m_scroll_bar.clamp(m_content_height, m_plot.size.y);
 }
 auto perf_timeline::layout_lanes() -> void {
     m_layout.clear();
@@ -172,18 +170,19 @@ auto perf_timeline::visible_rows(const lane& value) const noexcept -> std::uint3
     return value.kind == 0 && m_depth_limit ? std::min(value.rows, m_depth_limit) : value.rows;
 }
 
-auto perf_timeline::update(const input_state& input, glm::vec2 viewport) -> action {
+auto perf_timeline::update(const timeline_input& input, glm::vec2 viewport) -> void {
+    m_keys = input.keys;
     m_canvas.clear();
     if (!m_visible)
-        return action::none;
+        return;
     perf_zone_cpu zone("profiler:timeline_update");
-    if (input.wz_key_pressed(GLFW_KEY_ESCAPE)) {
+    if (input.wz_close) {
         hide();
-        return action::none;
+        return;
     }
     if (viewport != m_viewport.size) {
-        m_dragging           = false;
-        m_scrollbar_dragging = false;
+        m_dragging               = false;
+        m_scroll_bar.wz_dragging = false;
     }
     m_viewport = {
         {0, 0},
@@ -192,82 +191,45 @@ auto perf_timeline::update(const input_state& input, glm::vec2 viewport) -> acti
     if (viewport.x < 360 || viewport.y < 240) {
         m_hits.clear();
         m_lane_view.reset();
-        m_canvas.fill(m_viewport, k_background, 300);
+        m_canvas.fill(m_viewport, ui_theme::k_background, 300);
         m_canvas.text({
                           {8, 8},
                           {std::max(0.0f, viewport.x - 16), 40}
         },
-                      "Profiler: enlarge the window. F8/Esc closes.",
-                      16);
-        return action::none;
+                      fmt::format("Enlarge the window. {}/{} closes.", m_keys.toggle, m_keys.close),
+                      ui_theme::k_glyph_height);
+        return;
     }
     const float left   = std::min(240.0f, std::max(110.0f, viewport.x * 0.25f));
     const float footer = viewport.y >= 360 ? 110.0f : 60.0f;
     m_plot             = {
-        {left, 138},
-        {std::max(1.0f, viewport.x - left - 16), std::max(1.0f, viewport.y - 138 - footer)}
+        {left, k_plot_top},
+        {std::max(1.0f, viewport.x - left - 16), std::max(1.0f, viewport.y - k_plot_top - footer)}
     };
-    m_scrollbar = {
-        {viewport.x - 13, m_plot.position.y},
-        {10,              m_plot.size.y    }
+    m_scroll_track = {
+        {viewport.x - ui_theme::k_scroll_width - 3, m_plot.position.y},
+        {ui_theme::k_scroll_width,                  m_plot.size.y    }
     };
-    const bool recording = active_perf_capture_id() != 0;
-    m_buttons            = {
-        {{{12, 43}, {100, 27}}, "Record F6", false, !recording},
-        {{{120, 43}, {90, 27}}, "Stop F7", false, recording},
-        {{{218, 43}, {88, 27}}, "Fit Home"},
-        {{{314, 43}, {65, 27}}, "CPU C", m_show_cpu},
-        {{{387, 43}, {65, 27}}, "GPU G", m_show_gpu},
-        {{{460, 43}, {83, 27}}, "Queue Q", m_show_queue},
-        {{{std::max(555.0f, viewport.x - 105), 43}, {93, 27}}, "Close F8"},
-        {{{12, 77}, {27, 27}}, "-", false, m_max_depth > 1 && (!m_depth_limit || m_depth_limit > 1)},
-        {{{150, 77}, {27, 27}}, "+", false, m_depth_limit && m_depth_limit < m_max_depth},
-        {{{185, 77}, {48, 27}}, "All", !m_depth_limit}
-    };
-    const auto mouse     = input.mouse_position();
-    action     requested = action::none;
-    if (input.wz_mouse_button_pressed(GLFW_MOUSE_BUTTON_LEFT)) {
-        for (std::size_t i = 0; i < m_buttons.size(); ++i) {
-            if (!m_buttons[i].enabled || !m_buttons[i].bounds.wz_contains(mouse))
-                continue;
-            if (i == 0)
-                requested = action::start_capture;
-            else if (i == 1)
-                requested = action::stop_capture;
-            else if (i == 2)
-                fit();
-            else if (i == 3)
-                m_show_cpu = !m_show_cpu;
-            else if (i == 4)
-                m_show_gpu = !m_show_gpu;
-            else if (i == 5)
-                m_show_queue = !m_show_queue;
-            else if (i == 6)
-                hide();
-            else if (i == 7)
-                m_depth_limit = std::max(1u, std::min(m_depth_limit ? m_depth_limit : m_max_depth, m_max_depth) - 1);
-            else if (i == 8) {
-                if (++m_depth_limit >= m_max_depth)
-                    m_depth_limit = 0;
-            } else
-                m_depth_limit = 0;
-        }
-    }
-    if (!m_visible)
-        return requested;
-    if (input.wz_key_pressed(GLFW_KEY_HOME)) {
+    const auto mouse = input.mouse;
+    if (input.wz_depth_less)
+        m_depth_limit = std::max(1u, std::min(m_depth_limit ? m_depth_limit : m_max_depth, m_max_depth) - 1);
+    if (input.wz_depth_more && m_depth_limit && ++m_depth_limit >= m_max_depth)
+        m_depth_limit = 0;
+    if (input.wz_depth_all)
+        m_depth_limit = 0;
+    if (input.wz_fit) {
         fit();
-        m_scroll = 0;
+        m_scroll_bar.offset = 0;
     }
-    if (input.wz_key_pressed(GLFW_KEY_C))
+    if (input.wz_cpu)
         m_show_cpu = !m_show_cpu;
-    if (input.wz_key_pressed(GLFW_KEY_G))
+    if (input.wz_gpu)
         m_show_gpu = !m_show_gpu;
-    if (input.wz_key_pressed(GLFW_KEY_Q))
+    if (input.wz_queue)
         m_show_queue = !m_show_queue;
     layout_lanes();
-    if (input.wz_mouse_button_pressed(GLFW_MOUSE_BUTTON_LEFT) && mouse.y >= m_plot.position.y && mouse.y < m_plot.position.y + m_plot.size.y && mouse.x < m_plot.position.x) {
-        const float y = mouse.y - m_plot.position.y + m_scroll;
+    if (input.wz_press && mouse.y >= m_plot.position.y && mouse.y < m_plot.position.y + m_plot.size.y && mouse.x < m_plot.position.x) {
+        const float y = mouse.y - m_plot.position.y + m_scroll_bar.offset;
         for (const auto& group : m_layout) {
             if (y >= group.y && y < group.y + group.height) {
                 m_lanes[group.index].collapsed = !m_lanes[group.index].collapsed;
@@ -277,10 +239,10 @@ auto perf_timeline::update(const input_state& input, glm::vec2 viewport) -> acti
         }
         layout_lanes();
     }
-    const float wheel = input.scroll_delta().y;
+    const float wheel = input.wheel;
     if (wheel != 0 && mouse.y >= m_plot.position.y && mouse.y < m_plot.position.y + m_plot.size.y) {
-        if (input.wz_shift_down() || mouse.x < m_plot.position.x)
-            m_scroll -= wheel * 65.0f;
+        if (input.wz_wheel_scrolls || mouse.x < m_plot.position.x)
+            m_scroll_bar.offset -= wheel * 65.0f;
         else if (m_plot.wz_contains(mouse)) {
             const double fraction  = std::clamp(static_cast<double>((mouse.x - m_plot.position.x) / m_plot.size.x), 0.0, 1.0);
             const double anchor    = m_begin_ms + fraction * m_span_ms;
@@ -289,31 +251,24 @@ auto perf_timeline::update(const input_state& input, glm::vec2 viewport) -> acti
             m_begin_ms             = anchor - fraction * m_span_ms;
         }
     }
-    if (input.wz_mouse_button_pressed(GLFW_MOUSE_BUTTON_LEFT) && m_scrollbar.wz_contains(mouse))
-        m_scrollbar_dragging = true;
-    if (m_scrollbar_dragging && input.wz_mouse_button_down(GLFW_MOUSE_BUTTON_LEFT)) {
-        const float fraction = std::clamp((mouse.y - m_plot.position.y) / m_plot.size.y, 0.0f, 1.0f);
-        m_scroll             = fraction * std::max(0.0f, m_content_height - m_plot.size.y);
-    }
-    if (!input.wz_mouse_button_down(GLFW_MOUSE_BUTTON_LEFT))
-        m_scrollbar_dragging = false;
-    if (input.wz_mouse_button_pressed(GLFW_MOUSE_BUTTON_LEFT) && m_plot.wz_contains(mouse)) {
+    m_scroll_bar.update(mouse, input.wz_press, input.wz_down, m_scroll_track, m_content_height, m_plot.size.y);
+    if (input.wz_press && m_plot.wz_contains(mouse)) {
         m_dragging       = true;
         m_moved          = false;
         m_press_position = mouse;
         m_press_begin    = m_begin_ms;
-        m_press_scroll   = m_scroll;
+        m_press_scroll   = m_scroll_bar.offset;
     }
     bool select = false;
     if (m_dragging) {
         const glm::vec2 delta  = mouse - m_press_position;
         m_moved               |= std::abs(delta.x) + std::abs(delta.y) > 4;
-        if (m_moved && input.wz_mouse_button_down(GLFW_MOUSE_BUTTON_LEFT)) {
-            m_begin_ms = m_press_begin - static_cast<double>(delta.x / m_plot.size.x) * m_span_ms;
-            m_scroll   = m_press_scroll - delta.y;
+        if (m_moved && input.wz_down) {
+            m_begin_ms          = m_press_begin - static_cast<double>(delta.x / m_plot.size.x) * m_span_ms;
+            m_scroll_bar.offset = m_press_scroll - delta.y;
         }
-        if (!input.wz_mouse_button_down(GLFW_MOUSE_BUTTON_LEFT)) {
-            select     = !m_moved && input.wz_mouse_button_released(GLFW_MOUSE_BUTTON_LEFT) && m_plot.wz_contains(mouse);
+        if (!input.wz_down) {
+            select     = !m_moved && input.wz_release && m_plot.wz_contains(mouse);
             m_dragging = false;
         }
     }
@@ -322,7 +277,6 @@ auto perf_timeline::update(const input_state& input, glm::vec2 viewport) -> acti
         locate_log();
     draw(input, select);
     draw_log_marker();
-    return requested;
 }
 
 auto perf_timeline::set_log_position(std::optional<log_position> position) -> void {
@@ -337,10 +291,10 @@ auto perf_timeline::locate_log() -> void {
     m_log_marker.reset();
     if (!m_capture || !m_log_position || m_log_position->time < m_capture->start || m_log_position->time > m_capture->end)
         return;
-    const auto& position = *m_log_position;
+    const auto&  position  = *m_log_position;
     const double timestamp = time_ms(position.time - m_capture->start);
     for (std::size_t index = 0; index < m_lanes.size(); ++index) {
-        auto& lane = m_lanes[index];
+        auto&       lane   = m_lanes[index];
         const auto& thread = m_capture->threads[lane.thread];
         if (lane.kind != 0 || thread.id != position.thread)
             continue;
@@ -352,16 +306,16 @@ auto perf_timeline::locate_log() -> void {
             if (event.end_ms >= timestamp && context.unit_id == position.context.unit_id && (!row || *row < event.row))
                 row = event.row;
         }
-        m_log_marker = log_marker{index, timestamp, row};
-        m_show_cpu = true;
+        m_log_marker   = log_marker{index, timestamp, row};
+        m_show_cpu     = true;
         lane.collapsed = false;
         if (row && m_depth_limit && *row >= m_depth_limit)
             m_depth_limit = 0;
         layout_lanes();
-        const auto group = std::ranges::find(m_layout, index, &lane_layout::index);
-        const float y = group->y + (row ? k_lane_header + *row * k_row_height : 0.0f);
-        if (y < m_scroll || y + k_row_height > m_scroll + m_plot.size.y)
-            m_scroll = y - m_plot.size.y * 0.3f;
+        const auto  group = std::ranges::find(m_layout, index, &lane_layout::index);
+        const float y     = group->y + (row ? k_lane_header + *row * k_row_height : 0.0f);
+        if (y < m_scroll_bar.offset || y + k_row_height > m_scroll_bar.offset + m_plot.size.y)
+            m_scroll_bar.offset = y - m_plot.size.y * 0.3f;
         if (timestamp < m_begin_ms || timestamp >= m_begin_ms + m_span_ms)
             m_begin_ms = timestamp - m_span_ms * 0.5;
         clamp_view();
@@ -373,16 +327,27 @@ auto perf_timeline::draw_log_marker() -> void {
     if (!m_log_marker || m_log_marker->time_ms < m_begin_ms || m_log_marker->time_ms > m_begin_ms + m_span_ms)
         return;
     const auto& marker = *m_log_marker;
-    const auto group = std::ranges::find(m_layout, marker.lane, &lane_layout::index);
+    const auto  group  = std::ranges::find(m_layout, marker.lane, &lane_layout::index);
     if (group == m_layout.end())
         return;
-    const auto& lane = m_lanes[marker.lane];
-    const bool show_row = marker.row && !lane.collapsed && *marker.row < visible_rows(lane);
-    const float y = m_plot.position.y + group->y - m_scroll + (show_row ? k_lane_header + *marker.row * k_row_height : 0.0f);
-    const float x = m_plot.position.x + std::min(m_plot.size.x - 2, static_cast<float>((marker.time_ms - m_begin_ms) / m_span_ms) * m_plot.size.x);
-    constexpr glm::vec4 accent{1.0f, 0.77f, 0.33f, 1.0f};
-    m_canvas.fill(ui_rect{{x, m_plot.position.y}, {1, m_plot.size.y}}, {0.76f, 0.62f, 0.39f, 0.7f}, 475);
-    m_canvas.fill(ui_rect{{x - 2, y}, {5, show_row ? k_row_height : k_lane_header}}.intersect(m_plot), accent, 476);
+    const auto&         lane     = m_lanes[marker.lane];
+    const bool          show_row = marker.row && !lane.collapsed && *marker.row < visible_rows(lane);
+    const float         y        = m_plot.position.y + group->y - m_scroll_bar.offset + (show_row ? k_lane_header + *marker.row * k_row_height : 0.0f);
+    const float         x        = m_plot.position.x + std::min(m_plot.size.x - 2, static_cast<float>((marker.time_ms - m_begin_ms) / m_span_ms) * m_plot.size.x);
+    constexpr glm::vec4 accent   = ui_theme::k_accent;
+    m_canvas.fill(ui_rect{
+                      {x, m_plot.position.y},
+                      {1, m_plot.size.y    }
+    },
+                  {0.76f, 0.62f, 0.39f, 0.7f},
+                  475);
+    m_canvas.fill(ui_rect{
+                      {x - 2, y                                      },
+                      {5,     show_row ? k_row_height : k_lane_header}
+    }
+                      .intersect(m_plot),
+                  accent,
+                  476);
 }
 
 auto perf_timeline::event_bounds(const event_ref& event, float row_y) const noexcept -> ui_rect {
@@ -405,7 +370,7 @@ auto perf_timeline::draw_lanes() -> void {
     m_visited   = 0;
     for (const auto& group : m_layout) {
         const auto& lane = m_lanes[group.index];
-        const float y    = m_plot.position.y + group.y - m_scroll;
+        const float y    = m_plot.position.y + group.y - m_scroll_bar.offset;
         if (y + group.height < m_plot.position.y || y > m_plot.position.y + m_plot.size.y)
             continue;
         const ui_rect group_clip = ui_rect{
@@ -413,21 +378,21 @@ auto perf_timeline::draw_lanes() -> void {
             {m_viewport.size.x - 16, group.height}
         }
                                        .intersect({{0, m_plot.position.y}, {m_viewport.size.x - 16, m_plot.size.y}});
-        m_lane_canvas.fill(group_clip, {0.055f, 0.07f, 0.10f, 1}, 320);
+        m_lane_canvas.fill(group_clip, ui_theme::k_inset, 320);
         const ui_rect header = ui_rect{
             {0,                      y                },
             {m_viewport.size.x - 16, k_lane_header - 1}
         }
                                    .intersect(group_clip);
-        m_lane_canvas.fill(header, k_panel, 330);
+        m_lane_canvas.fill(header, ui_theme::k_panel, 330);
         m_lane_canvas.text(ui_rect{
                                {8, std::max(y + 3, m_plot.position.y + 2)},
                                {m_plot.position.x - 16, 18}
         }
                                .intersect(group_clip),
                            std::string{lane.collapsed ? "+ " : "- "} + lane.name,
-                           16,
-                           {0.77f, 0.85f, 0.93f, 1});
+                           ui_theme::k_glyph_height,
+                           ui_theme::k_text);
         if (lane.collapsed)
             continue;
         const auto   rows         = visible_rows(lane);
@@ -457,7 +422,7 @@ auto perf_timeline::draw_lanes() -> void {
                                                {bar.size.x - 5, bar.size.y - 2}
                         },
                                            event.name ? event.name : "",
-                                           16,
+                                           ui_theme::k_glyph_height,
                                            {0.035f, 0.055f, 0.075f, 1});
                 }
                 ++i;
@@ -475,60 +440,29 @@ auto perf_timeline::draw_lanes() -> void {
     }
 }
 
-auto perf_timeline::draw(const input_state& input, bool select) -> void {
-    m_canvas.fill(m_viewport, k_background, 300);
+auto perf_timeline::draw(const timeline_input& input, bool select) -> void {
+    m_canvas.fill(m_viewport, ui_theme::k_background, 300);
     m_canvas.fill({
-                      {0,                 0  },
-                      {m_viewport.size.x, 108}
+                      {0,                 0             },
+                      {m_viewport.size.x, k_axis_top - 5}
     },
-                  k_panel,
+                  ui_theme::k_panel,
                   320);
-    const auto title = m_capture ? fmt::format("PROFILER  /  CAPTURE {}   {:.3f} ms   {} events   {} dropped{}", m_capture->capture_id, m_total_ms, m_capture->event_count, m_capture->dropped_events, active_perf_capture_id() ? "  /  RECORDING NEW CAPTURE" : "")
-                                 : std::string{"PROFILER  /  No stopped capture yet"};
+    const auto title = m_capture ? fmt::format("Capture {}   {:.3f} ms   {} events   {} dropped{}", m_capture->capture_id, m_total_ms, m_capture->event_count, m_capture->dropped_events, active_perf_capture_id() ? "   /   recording a new capture" : "")
+                                 : std::string{"No stopped capture yet"};
     m_canvas.text({
-                      {12, 12},
+                      {12, 6},
                       {std::max(0.0f, m_viewport.size.x - 24), 22}
     },
                   title,
-                  16);
-    for (std::size_t i = 0; i < m_buttons.size(); ++i) {
-        const auto& button = m_buttons[i];
-        const bool  active = i == 3 ? m_show_cpu : i == 4 ? m_show_gpu
-                                               : i == 5   ? m_show_queue
-                                                          : button.active;
-        const bool  hover  = button.bounds.wz_contains(input.mouse_position()) && button.enabled;
-        m_canvas.fill(button.bounds.intersect(m_viewport), !button.enabled ? glm::vec4{0.11f, 0.12f, 0.15f, 1} : active ? glm::vec4{0.14f, 0.38f, 0.39f, 1}
-                                                                                                             : hover    ? glm::vec4{0.23f, 0.29f, 0.37f, 1}
-                                                                                                                        : glm::vec4{0.13f, 0.17f, 0.23f, 1},
-                      350);
-        m_canvas.text({
-                          button.bounds.position + glm::vec2{7,  5},
-                          button.bounds.size - glm::vec2{12, 6}
-        },
-                      button.label,
-                      16,
-                      button.enabled ? glm::vec4{0.9f, 0.94f, 1, 1} : k_muted);
-    }
+                  ui_theme::k_glyph_height);
     m_canvas.text({
-                      {47,  82},
-                      {100, 18}
-    },
-                  m_depth_limit ? fmt::format("Depth {}", m_depth_limit) : "Depth All",
-                  16);
-    m_canvas.text({
-                      {245, 82},
-                      {std::max(0.0f, m_viewport.size.x - 257), 18}
-    },
-                  "Marked CPU levels / display only",
-                  16,
-                  k_muted);
-    m_canvas.text({
-                      {12,                     113},
-                      {m_plot.position.x - 18, 18 }
+                      {12,                     k_axis_top},
+                      {m_plot.position.x - 18, 18        }
     },
                   "THREAD / CLICK TO COLLAPSE",
-                  16,
-                  k_muted);
+                  ui_theme::k_glyph_height,
+                  ui_theme::k_text_muted);
     if (m_capture) {
         const double ideal     = m_span_ms / std::max(1.0, static_cast<double>(m_plot.size.x / 130.0f));
         const double magnitude = std::pow(10.0, std::floor(std::log10(std::max(ideal, 1e-9))));
@@ -547,15 +481,15 @@ auto perf_timeline::draw(const input_state& input, bool select) -> void {
                           {0.12f, 0.16f, 0.21f, 1},
                           340);
             m_canvas.text({
-                              {x + 3, 113},
-                              {100,   18 }
+                              {x + 3, k_axis_top},
+                              {100,   18        }
             },
                           fmt::format("{:.3f} ms", time),
-                          16,
-                          k_muted);
+                          ui_theme::k_glyph_height,
+                          ui_theme::k_text_muted);
         }
     }
-    const view_key view{m_viewport.size, m_begin_ms, m_span_ms, m_scroll, m_layout_revision, m_depth_limit, m_show_cpu, m_show_gpu, m_show_queue};
+    const view_key view{m_viewport.size, m_begin_ms, m_span_ms, m_scroll_bar.offset, m_layout_revision, m_depth_limit, m_show_cpu, m_show_gpu, m_show_queue};
     if (!m_lane_view || *m_lane_view != view) {
         draw_lanes();
         m_lane_view = view;
@@ -564,7 +498,7 @@ auto perf_timeline::draw(const input_state& input, bool select) -> void {
     m_canvas.labels.insert(m_canvas.labels.end(), m_lane_canvas.labels.begin(), m_lane_canvas.labels.end());
     std::optional<event_ref> hover;
     for (const auto& hit : m_hits)
-        if (hit.bounds.wz_contains(input.mouse_position()))
+        if (hit.bounds.wz_contains(input.mouse))
             hover = hit.event;
     if (select)
         m_selected = hover;
@@ -579,11 +513,11 @@ auto perf_timeline::draw(const input_state& input, bool select) -> void {
                                                                                                    : 0;
         if (lane.kind != kind)
             continue;
-        const auto b = event_bounds(*m_selected, m_plot.position.y + group.y - m_scroll + k_lane_header + m_selected->row * k_row_height);
+        const auto b = event_bounds(*m_selected, m_plot.position.y + group.y - m_scroll_bar.offset + k_lane_header + m_selected->row * k_row_height);
         if (b.size.x <= 0 || b.size.y <= 0)
             continue;
         m_canvas.fill(b, event_color(event), 390);
-        constexpr glm::vec4 color{0.94f, 0.98f, 1, 1};
+        constexpr glm::vec4 color = ui_theme::k_text;
         m_canvas.fill({
                           b.position,
                           {b.size.x, 1}
@@ -614,21 +548,11 @@ auto perf_timeline::draw(const input_state& input, bool select) -> void {
                           m_plot.position + glm::vec2{24,                 25},
                           {m_plot.size.x - 40, 40}
         },
-                      !m_capture ? "F6 records the game. F7 stops and opens the timeline." : m_lanes.empty() ? "This capture has no marked events."
-                                                                                                             : "No lanes match the current filters.",
-                      16);
+                      !m_capture ? fmt::format("{} records the game. {} stops and opens the timeline.", m_keys.record, m_keys.stop) : m_lanes.empty() ? "This capture has no marked events."
+                                                                                                                                                      : "No lanes match the current filters.",
+                      ui_theme::k_glyph_height);
     }
-    m_canvas.fill(m_scrollbar, {0.08f, 0.10f, 0.14f, 1}, 350);
-    const float ratio        = m_content_height > 0 ? std::min(1.0f, m_plot.size.y / m_content_height) : 1.0f;
-    const float thumb_height = std::min(m_plot.size.y, std::max(18.0f, ratio * m_plot.size.y));
-    const float scroll_range = std::max(0.0f, m_content_height - m_plot.size.y);
-    const float thumb_y      = m_plot.position.y + (scroll_range > 0 ? m_scroll / scroll_range : 0) * (m_plot.size.y - thumb_height);
-    m_canvas.fill({
-                      {m_scrollbar.position.x, thumb_y     },
-                      {m_scrollbar.size.x,     thumb_height}
-    },
-                  {0.31f, 0.40f, 0.51f, 1},
-                  360);
+    m_scroll_bar.draw(m_canvas, m_scroll_track, m_content_height, m_plot.size.y, 350);
     draw_details(hover);
 }
 
@@ -640,15 +564,15 @@ auto perf_timeline::draw_details(const std::optional<event_ref>& hover) -> void 
                       {0,                 y                    },
                       {m_viewport.size.x, m_viewport.size.y - y}
     },
-                  k_panel,
+                  ui_theme::k_panel,
                   400);
-    const auto line = [&](float offset, std::string_view text, glm::vec4 color = glm::vec4{0.88f, 0.91f, 0.96f, 1}) {
+    const auto line = [&](float offset, std::string_view text, glm::vec4 color = ui_theme::k_text) {
         m_canvas.text({
                           {12,    y + offset},
                           {width, 18        }
         },
                       text,
-                      16,
+                      ui_theme::k_glyph_height,
                       color);
     };
     const auto event = m_selected ? m_selected : hover;
@@ -665,15 +589,15 @@ auto perf_timeline::draw_details(const std::optional<event_ref>& hover) -> void 
             line(7, fmt::format("{}   {:.3f} ms inclusive   {:.3f} ms self{}", span.name ? span.name : "", event->end_ms - event->start_ms, event->self_ms, suffix));
         if (full_details) {
             if (span.kind == zone_kind::gpu)
-                line(29, "Vulkan timestamp query. CPU/GPU alignment is estimated from readback time.", k_muted);
+                line(29, "Vulkan timestamp query. CPU/GPU alignment is estimated from readback time.", ui_theme::k_text_muted);
             else
-                line(29, fmt::format("{}:{}:{}   {}", span.location.file_name(), span.location.line(), span.location.column(), span.location.function_name()), k_muted);
+                line(29, fmt::format("{}:{}:{}   {}", span.location.file_name(), span.location.line(), span.location.column(), span.location.function_name()), ui_theme::k_text_muted);
             auto details = fmt::format("{} #{}   unit {} / {}frame {} / tick {}", thread.name, thread.id, span.context.unit_id, span.context.kind == perf_execution_kind::async_task ? "origin " : "", span.context.frame_id, span.context.tick_id);
             if (a.task_id)
                 details += fmt::format(" / task {}", a.task_id);
             if (a.lod >= 0)
                 details += fmt::format("   LOD {}  chunk ({},{},{})  revision {}", a.lod, a.chunk_x, a.chunk_y, a.chunk_z, a.revision);
-            line(49, details, k_muted);
+            line(49, details, ui_theme::k_text_muted);
             std::string path   = span.name ? span.name : "";
             auto        parent = span.parent_event;
             for (int depth = 0; parent && parent <= thread.events.size() && depth < 64; ++depth) {
@@ -681,18 +605,18 @@ auto perf_timeline::draw_details(const std::optional<event_ref>& hover) -> void 
                 path                 = std::string{ancestor.name ? ancestor.name : ""} + " / " + path;
                 parent               = ancestor.parent_event;
             }
-            line(68, path, k_muted);
+            line(68, path, ui_theme::k_text_muted);
         }
     } else {
         line(8, "Click a scope for its source, duration, task, and chunk details.");
         if (full_details && m_capture && m_capture->dropped_events)
-            line(32, "Capture buffer overflowed: partial self times may include missing children.", {0.95f, 0.65f, 0.30f, 1});
+            line(32, "Capture buffer overflowed: partial self times may include missing children.", ui_theme::k_accent);
     }
     m_canvas.text({
                       {12,    m_viewport.size.y - 20},
                       {width, 18                    }
     },
-                  fmt::format("Wheel zoom | Shift+wheel scroll | Drag pan | Click select | Home fit | F8/Esc close   {} pixel-merged", m_coalesced),
-                  16,
-                  k_muted);
+                  fmt::format("Wheel zoom | {}+wheel scroll | Drag pan | Click select | {} fit | {}/{} close   {} pixel-merged", m_keys.pan, m_keys.fit, m_keys.toggle, m_keys.close, m_coalesced),
+                  ui_theme::k_glyph_height,
+                  ui_theme::k_text_muted);
 }

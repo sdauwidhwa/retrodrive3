@@ -55,6 +55,41 @@ auto character_walker_mesh() -> graphics::cpu_mesh {
     return pieces_mesh(pieces);
 }
 
+// Straps around the box show how it turns.
+auto cargo_crate_mesh() -> graphics::cpu_mesh {
+    constexpr float  h = k_cargo_crate_half_extent;
+    const std::array pieces{box_piece({}, glm::vec3{h}), box_piece({0, 0, -h / 2}, {h + 0.01f, h + 0.01f, 0.05f}), box_piece({0, 0, h / 2}, {h + 0.01f, h + 0.01f, 0.05f})};
+    return pieces_mesh(pieces);
+}
+
+auto sync_cargo_crate_visuals(client_state& client, graphics::renderer& engine, graphics::render_scene& scene) -> void {
+    auto& registry = client.object_registry;
+    if (!client.displayed_cargo_crates.empty() && !client.cargo_crate_mesh) {
+        graphics::asset_manager assets(engine);
+        client.cargo_crate_mesh     = assets.upload_mesh(cargo_crate_mesh());
+        client.cargo_crate_material = assets.upload_solid_material({.62f, .42f, .22f, 1}, 0, .8f);
+    }
+    std::erase_if(client.cargo_crate_objects, [&](const auto& item) {
+        if (std::ranges::find(client.displayed_cargo_crates, item.first, &cargo_crate_state::id) != client.displayed_cargo_crates.end())
+            return false;
+        registry.destroy(item.second, scene);
+        return true;
+    });
+    for (const auto& crate : client.displayed_cargo_crates) {
+        auto& handle = client.cargo_crate_objects[crate.id];
+        if (!handle) {
+            handle                     = registry.create();
+            auto& render               = registry.get(handle)->render_primary;
+            render                     = scene.create_primary({});
+            auto& object               = *scene.get(render);
+            object.simple_mesh         = {.mesh = client.cargo_crate_mesh, .mesh_state = graphics::render_asset_state::ready};
+            object.simple_pbr.material = {.handle = client.cargo_crate_material, .state = graphics::render_asset_state::ready};
+        }
+        registry.set_world_anchor(handle, crate.position, transform_change_kind::teleport);
+        registry.set_local_transform(handle, {.rotation = crate.rotation}, transform_change_kind::teleport);
+    }
+}
+
 auto sync_character_walker_visuals(client_state& client, graphics::renderer& engine, graphics::render_scene& scene) -> void {
     auto& registry = client.object_registry;
     if (!client.displayed_character_walkers.empty() && !client.character_walker_mesh) {
@@ -62,7 +97,7 @@ auto sync_character_walker_visuals(client_state& client, graphics::renderer& eng
         client.character_walker_mesh     = assets.upload_mesh(character_walker_mesh());
         client.character_walker_material = assets.upload_solid_material({.92f, .82f, .25f, 1}, 0, .6f);
     }
-    const auto hidden = [&](character_walker_id id) { return client.focus.mode == player_game_control_mode::walker && client.focus.character == id; };
+    const auto hidden = [&](character_walker_id id) { return client.focus.mode == player_game_control_mode::walker && client.focus.character == id && !client.wz_camera_detached; };
     std::erase_if(client.character_walker_objects, [&](const auto& item) {
         if (!hidden(item.first) && std::ranges::find(client.displayed_character_walkers, item.first, &character_walker_state::id) != client.displayed_character_walkers.end())
             return false;
@@ -142,6 +177,7 @@ auto sync_vessel_visuals(client_state& client, graphics::renderer& engine, graph
         client.preview_object = {};
     }
     sync_character_walker_visuals(client, engine, scene);
+    sync_cargo_crate_visuals(client, engine, scene);
 }
 
 auto close_client_vessels(client_state& client, graphics::renderer& engine, graphics::render_scene& scene) -> void {
@@ -157,6 +193,12 @@ auto close_client_vessels(client_state& client, graphics::renderer& engine, grap
     if (client.character_walker_mesh)
         engine.destroy_primary_mesh(client.character_walker_mesh);
     client.character_walker_mesh = {};
+    for (const auto& [id, handle] : client.cargo_crate_objects)
+        client.object_registry.destroy(handle, scene);
+    client.cargo_crate_objects.clear();
+    if (client.cargo_crate_mesh)
+        engine.destroy_primary_mesh(client.cargo_crate_mesh);
+    client.cargo_crate_mesh = {};
     for (auto& mesh : client.part_meshes) {
         if (mesh)
             engine.destroy_primary_mesh(mesh);

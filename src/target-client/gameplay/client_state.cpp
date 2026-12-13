@@ -3,7 +3,7 @@
 #include "graphics/asset_manager.hpp"
 #include "graphics/cpu/mesh.hpp"
 #include "graphics/renderer.hpp"
-#include "input/input_state.hpp"
+#include "input/controls.hpp"
 #include "log/log.hpp"
 #include "network/session.hpp"
 #include "perf/zone_marker.hpp"
@@ -14,6 +14,7 @@ namespace {
 
 constexpr float k_camera_far_z{100000000.0f};
 constexpr float k_sprint_multiplier{3.0f};
+constexpr float k_sprint_end_threshold{0.1f};
 constexpr float k_look_sensitivity{0.0035f}; // radians per pixel of mouse delta
 constexpr float k_pitch_limit{1.5533f};      // ~89 degrees — stays just short of vertical, where
                                              // cross(forward, world_up) would degenerate
@@ -50,7 +51,7 @@ auto initialize_client_state(client_state& client, game_state& state, player_id 
     client.camera.up        = k_world_up;
     client.render_origin.update(client.camera.position);
 
-    client.previous_mouse_position = {};
+    client.wz_sprint_latched = false;
     update_client_terrain_interest(client, state);
 }
 
@@ -68,13 +69,14 @@ auto release_client_terrain_interest(client_state& client, game_state& state) ->
 
 
 namespace {
-auto update_spectator_camera(client_state& client, const input_state& input, glm::vec2 mouse_delta, float dt) -> void {
-    if (const float scroll_y = input.scroll_delta().y; scroll_y != 0.0f) {
+auto update_spectator_camera(client_state& client, const input::controls& input, glm::vec2 mouse_delta, float dt) -> void {
+    using input::act;
+    if (const float scroll_y = input.axis(act::camera_speed).delta; scroll_y != 0.0f) {
         client.spectator_move_speed =
             std::clamp(client.spectator_move_speed * std::pow(k_scroll_speed_step, scroll_y), k_min_move_speed, k_max_move_speed);
     }
 
-    if (input.wz_mouse_button_down(GLFW_MOUSE_BUTTON_RIGHT)) {
+    {
         // Subtracting here (not adding) is deliberate: with forward_from_yaw_pitch's convention,
         // increasing yaw actually rotates the view toward its own left (d(forward)/d(yaw) points
         // opposite cross(forward, world_up), this class's own "right") — so dragging the mouse
@@ -87,59 +89,90 @@ auto update_spectator_camera(client_state& client, const input_state& input, glm
     const glm::vec3 forward = forward_from_yaw_pitch(client.camera_yaw, client.camera_pitch);
     const glm::vec3 right   = glm::normalize(glm::cross(forward, k_world_up));
 
-    glm::vec3 move{0.0f};
-    if (input.wz_key_down(GLFW_KEY_W))
-        move += forward;
-    if (input.wz_key_down(GLFW_KEY_S))
-        move -= forward;
-    if (input.wz_key_down(GLFW_KEY_D))
-        move += right;
-    if (input.wz_key_down(GLFW_KEY_A))
-        move -= right;
-    if (input.wz_key_down(GLFW_KEY_SPACE))
-        move += k_world_up;
-    if (input.wz_key_down(GLFW_KEY_LEFT_CONTROL))
-        move -= k_world_up;
+    const glm::vec3 move = forward * input.axis(act::camera_move_z).value + right * input.axis(act::camera_move_x).value + k_world_up * input.axis(act::camera_move_y).value;
+    if (input.fired(act::camera_sprint))
+        client.wz_sprint_latched = true;
+    if (glm::length(move) < k_sprint_end_threshold)
+        client.wz_sprint_latched = false;
 
     if (glm::length(move) > 0.0f) {
-        const float speed       = client.spectator_move_speed * (input.wz_key_down(GLFW_KEY_LEFT_SHIFT) ? k_sprint_multiplier : 1.0f);
-        client.camera.position += glm::dvec3{glm::normalize(move) * speed * dt};
+        const bool  sprinting   = client.wz_sprint_latched || input.active(act::camera_sprint_hold);
+        const float speed       = client.spectator_move_speed * (sprinting ? k_sprint_multiplier : 1.0f);
+        client.camera.position += glm::dvec3{move / std::max(1.0f, glm::length(move)) * speed * dt};
     }
 
     client.camera.target = client.camera.position + glm::dvec3{forward};
 }
 
-auto update_rts_camera(client_state& client, const input_state& input, float dt, bool blocked) -> void {
-    if (!blocked) {
-        client.rts_distance = std::clamp(client.rts_distance * std::pow(1.12, -input.scroll_delta().y), 5.0, 5000.0);
-        const glm::dvec3 pan{int(input.wz_key_down(GLFW_KEY_D)) - int(input.wz_key_down(GLFW_KEY_A)), 0, int(input.wz_key_down(GLFW_KEY_S)) - int(input.wz_key_down(GLFW_KEY_W))};
-        if (glm::dot(pan, pan) > 0)
-            client.camera.target += glm::normalize(pan) * client.rts_distance * static_cast<double>(dt);
-    }
-    client.camera.position = client.camera.target + glm::dvec3{0, 0.8, 0.6} * client.rts_distance;
-    client.camera.up       = k_world_up;
+constexpr double k_orbit_zoom_step{1.12};
+
+auto follows_asset(const gameplay_focus& focus) -> bool { return focus.vessel || focus.mode == player_game_control_mode::walker; }
+
+// A new focus starts attached, with its orbit placed on first sight.
+auto follow_focus(client_state& client) -> void {
+    if (client.camera_focus == client.focus)
+        return;
+    client.camera_focus       = client.focus;
+    client.wz_camera_detached = false;
+    client.orbit_distance     = 0;
+    client.follow_anchor.reset();
 }
+
+auto follow_limit(float radius) -> double { return std::max(50.0, 20.0 * radius); }
+
+auto look_at(client_state& client, glm::dvec3 target) -> void {
+    const auto forward  = glm::normalize(glm::vec3{target - client.camera.position});
+    client.camera_yaw   = std::atan2(forward.x, forward.z);
+    client.camera_pitch = std::clamp(std::asin(std::clamp(forward.y, -1.0f, 1.0f)), -k_pitch_limit, k_pitch_limit);
+}
+
+// Places the orbit on the camera's current direction from the asset.
+auto orbit_from_camera(client_state& client, glm::dvec3 asset, float radius) -> void {
+    const auto   offset   = glm::vec3{client.camera.position - asset};
+    const double distance = glm::length(offset);
+    if (distance <= 0)
+        return;
+    client.orbit_yaw      = std::atan2(offset.x, offset.z);
+    client.orbit_pitch    = std::clamp(std::asin(std::clamp(offset.y / static_cast<float>(distance), -1.0f, 1.0f)), -k_pitch_limit, k_pitch_limit);
+    client.orbit_distance = std::clamp(distance, std::max(1.5, 1.2 * radius), follow_limit(radius));
+}
+
+auto update_orbit_camera(client_state& client, const input::controls& input, glm::vec2 mouse_delta, glm::dvec3 asset, float radius) -> void {
+    client.orbit_yaw       -= mouse_delta.x * k_look_sensitivity;
+    client.orbit_pitch      = std::clamp(client.orbit_pitch + mouse_delta.y * k_look_sensitivity, -k_pitch_limit, k_pitch_limit);
+    client.orbit_distance   = std::clamp(client.orbit_distance * std::pow(k_orbit_zoom_step, -input.axis(input::act::camera_zoom).delta), std::max(1.5, 1.2 * radius), follow_limit(radius));
+    client.camera.position  = asset + glm::dvec3{forward_from_yaw_pitch(client.orbit_yaw, client.orbit_pitch)} * client.orbit_distance;
+    client.camera.target    = asset;
+    client.camera.up        = k_world_up;
+    look_at(client, asset);
+}
+
+// Past the limit, the camera keeps last frame's offset from the asset, so it travels along.
+auto follow_asset(client_state& client, glm::dvec3 asset, float radius) -> void {
+    const double limit = follow_limit(radius);
+    if (glm::length(client.camera.position - asset) > limit) {
+        auto         offset  = client.camera.position - client.follow_anchor.value_or(asset);
+        const double length  = glm::length(offset);
+        const auto   forward = client.camera.target - client.camera.position;
+        if (length > limit)
+            offset *= limit / length;
+        client.camera.position = asset + offset;
+        client.camera.target   = client.camera.position + forward;
+    }
+}
+
 } // namespace
 
 auto select_gameplay_focus(client_state& client, const game_state& state, gameplay_focus choice) -> bool {
     if (!allows_focus(state.allowed_control_modes, client.player, state.vessels(), choice))
         return false;
-    client.build_on_spawn = false;
-    client.focus          = choice;
+    client.build_on_spawn.reset();
+    client.focus = choice;
+    follow_focus(client);
     client.preview.reset();
     client.build_status.clear();
-    if (choice.mode == player_game_control_mode::build) {
-        const auto  snapshot   = state.vessels();
-        const auto& v          = *std::ranges::find(snapshot.vessels, choice.vessel, &vessel_state::id);
-        const auto  offset     = v.rotation * glm::vec3{0, 1.5f, 7} * std::max(1.f, structure_radius(*v.group) * .25f);
-        client.camera.position = v.position + glm::dvec3{offset};
-        client.camera.up       = k_world_up;
-        const auto direction   = glm::normalize(-offset);
-        client.camera_yaw      = std::atan2(direction.x, direction.z);
-        client.camera_pitch    = std::clamp(std::asin(std::clamp(direction.y, -1.f, 1.f)), -k_pitch_limit, k_pitch_limit);
-        client.camera.target   = client.camera.position + glm::dvec3{forward_from_yaw_pitch(client.camera_yaw, client.camera_pitch)};
-        client.build_rotation  = {1, 0, 0, 0};
-    }
+    if (choice.mode == player_game_control_mode::build)
+        client.build_rotation = {1, 0, 0, 0};
     return true;
 }
 
@@ -186,8 +219,10 @@ auto client_fixed_tick(client_state& client, const game_state&) -> void {
     client.object_registry.tick();
 }
 
-auto update_client_gameplay(client_state& client, const game_state& state, net::client_session& session, const input_state& input, float dt, bool blocked) -> void {
-    const auto latest = state.vessels();
+auto update_client_gameplay(client_state& client, const game_state& state, net::client_session& session, const input::controls& input, float dt) -> void {
+    using input::act;
+    const bool blocked = !input.scope_active(input::scope_id::game_view);
+    const auto latest  = state.vessels();
     // Run the presentation clock behind the server. Catch up after stalls, but never extrapolate.
     if (!client.vessel_clock_started) {
         client.vessel_render_time   = tick_game_to_seconds(latest.tick) - 0.1;
@@ -197,30 +232,45 @@ auto update_client_gameplay(client_state& client, const game_state& state, net::
     }
     client.displayed_vessels           = state.sample_vessels(client.vessel_render_time);
     client.displayed_character_walkers = state.sample_character_walkers(client.vessel_render_time, client.displayed_vessels);
-    const auto owned                   = std::ranges::find_if(latest.vessels, [&](const auto& vessel) { return vessel.owner == client.player; });
+    client.displayed_cargo_crates      = state.sample_cargo_crates(client.vessel_render_time, client.displayed_vessels);
+    const auto owned                   = std::ranges::find(latest.vessels, client.player, &vessel_state::owner);
     const auto owned_walker            = std::ranges::find(latest.character_walkers, client.player, &character_walker_state::owner);
     if (!allows_focus(state.allowed_control_modes, client.player, latest, client.focus))
         client.focus = default_gameplay_focus(state.allowed_control_modes);
-    if (client.build_on_spawn && owned != latest.vessels.end())
-        select_gameplay_focus(client, state, {player_game_control_mode::build, owned->id});
-    if (client.walk_on_spawn && owned_walker != latest.character_walkers.end()) {
-        client.walk_on_spawn = false;
-        select_gameplay_focus(client, state, {.mode = player_game_control_mode::walker, .character = owned_walker->id});
-    }
-    if (!blocked && input.wz_key_pressed(GLFW_KEY_F9) && owned == latest.vessels.end())
-        request_vessel_creation(client, session);
-    if (!blocked && input.wz_key_pressed(GLFW_KEY_F10) && owned != latest.vessels.end()) {
-        const auto choice = client.focus.mode == player_game_control_mode::pilot ? default_gameplay_focus(state.allowed_control_modes) : gameplay_focus{player_game_control_mode::pilot, owned->id};
+    // IDs only grow, so the first owned asset above the baseline is the one just created.
+    const auto spawned = [&](const auto& assets, auto baseline) {
+        return std::ranges::find_if(assets, [&](const auto& asset) { return asset.owner == client.player && asset.id > baseline; });
+    };
+    if (client.build_on_spawn)
+        if (const auto created = spawned(latest.vessels, *client.build_on_spawn); created != latest.vessels.end())
+            select_gameplay_focus(client, state, {player_game_control_mode::build, created->id});
+    if (client.walk_on_spawn)
+        if (const auto created = spawned(latest.character_walkers, *client.walk_on_spawn); created != latest.character_walkers.end()) {
+            client.walk_on_spawn.reset();
+            select_gameplay_focus(client, state, {.mode = player_game_control_mode::walker, .character = created->id});
+        }
+    if (input.fired(act::game_create_vessel))
+        request_vessel_creation(client, session, latest);
+    if (input.fired(act::game_create_crate))
+        request_cargo_crate_creation(client, session);
+    if (input.fired(act::game_pilot) && owned != latest.vessels.end()) {
+        const bool focused_owned = allows_focus(state.allowed_control_modes, client.player, latest, {player_game_control_mode::pilot, client.focus.vessel});
+        const auto choice        = client.focus.mode == player_game_control_mode::pilot ? default_gameplay_focus(state.allowed_control_modes)
+                                                                                        : gameplay_focus{player_game_control_mode::pilot, focused_owned ? client.focus.vessel : owned->id};
         select_gameplay_focus(client, state, choice);
     }
-    if (!blocked && input.wz_key_pressed(GLFW_KEY_F8)) {
+    if (input.fired(act::game_walker)) {
         if (owned_walker == latest.character_walkers.end())
-            request_character_walker_creation(client, session);
+            request_character_walker_creation(client, session, latest);
         else
             select_gameplay_focus(client, state, client.focus.mode == player_game_control_mode::walker ? default_gameplay_focus(state.allowed_control_modes) : gameplay_focus{.mode = player_game_control_mode::walker, .character = owned_walker->id});
     }
-    const vessel_id           controlled = !blocked && client.focus.mode == player_game_control_mode::pilot ? client.focus.vessel : 0;
-    const character_walker_id walking    = !blocked && client.focus.mode == player_game_control_mode::walker ? client.focus.character : 0;
+    follow_focus(client);
+    if (follows_asset(client.focus) && input.fired(act::camera_detach))
+        client.wz_camera_detached = !client.wz_camera_detached;
+    const bool                detached   = follows_asset(client.focus) && client.wz_camera_detached;
+    const vessel_id           controlled = !blocked && !detached && client.focus.mode == player_game_control_mode::pilot ? client.focus.vessel : 0;
+    const character_walker_id walking    = !blocked && !detached && client.focus.mode == player_game_control_mode::walker ? client.focus.character : 0;
     // A stop is ordered before the next coalesced control, or replaces unsent control when entering a view or modal.
     const auto                stop       = [&](game_command command) {
         if (controlled || walking)
@@ -237,29 +287,46 @@ auto update_client_gameplay(client_state& client, const game_state& state, net::
     client.last_controlled_vessel    = controlled;
     client.last_controlled_character = walking;
     if (controlled) {
-        session.set_control(control_vessel_command{controlled, input.wz_key_down(GLFW_KEY_W) ? 1.f : 0.f});
+        session.set_control(control_vessel_command{controlled, std::max(0.f, input.axis(act::pilot_throttle).value)});
     }
-    const auto mouse_delta         = input.mouse_position() - client.previous_mouse_position;
-    client.previous_mouse_position = input.mouse_position();
-    const auto shown               = std::ranges::find(client.displayed_vessels, client.focus.vessel, &vessel_state::id);
-    const auto walker              = std::ranges::find(latest.character_walkers, client.focus.character, &character_walker_state::id);
-    const auto walker_shown        = std::ranges::find(client.displayed_character_walkers, client.focus.character, &character_walker_state::id);
-    if (client.focus.mode == player_game_control_mode::walker && walker != latest.character_walkers.end() && walker_shown != client.displayed_character_walkers.end()) {
-        if (client.walker_look_character != walker->id || client.walker_reference_epoch != walker->reference_epoch) {
-            client.walker_look_character  = walker->id;
-            client.walker_reference_epoch = walker->reference_epoch;
-            client.walker_yaw             = walker->yaw;
-            client.walker_pitch           = walker->pitch;
-        }
-        glm::vec3 move{};
-        if (!blocked) {
-            if (input.wz_mouse_button_down(GLFW_MOUSE_BUTTON_RIGHT)) {
-                client.walker_yaw   = std::remainder(client.walker_yaw - mouse_delta.x * k_look_sensitivity, 2 * std::numbers::pi_v<float>);
-                client.walker_pitch = std::clamp(client.walker_pitch - mouse_delta.y * k_look_sensitivity, -1.5f, 1.5f);
-            }
-            const auto axis = [&](int positive, int negative) { return float(input.wz_key_down(positive)) - float(input.wz_key_down(negative)); };
-            move            = {axis(GLFW_KEY_D, GLFW_KEY_A), axis(GLFW_KEY_SPACE, GLFW_KEY_LEFT_CONTROL), axis(GLFW_KEY_W, GLFW_KEY_S)};
-        }
+    const glm::vec2 mouse_delta{input.axis(act::look_yaw).delta, input.axis(act::look_pitch).delta};
+    const auto      shown        = std::ranges::find(client.displayed_vessels, client.focus.vessel, &vessel_state::id);
+    const auto      walker       = std::ranges::find(latest.character_walkers, client.focus.character, &character_walker_state::id);
+    const auto      walker_shown = std::ranges::find(client.displayed_character_walkers, client.focus.character, &character_walker_state::id);
+    const bool      wz_walker    = client.focus.mode == player_game_control_mode::walker && walker != latest.character_walkers.end() && walker_shown != client.displayed_character_walkers.end();
+    if (wz_walker && (client.walker_look_character != walker->id || client.walker_reference_epoch != walker->reference_epoch)) {
+        client.walker_look_character  = walker->id;
+        client.walker_reference_epoch = walker->reference_epoch;
+        client.walker_yaw             = walker->yaw;
+        client.walker_pitch           = walker->pitch;
+    }
+    std::optional<glm::dvec3> followed;
+    float                     radius = 1;
+    if (wz_walker)
+        followed = walker_shown->position;
+    else if (shown != client.displayed_vessels.end()) {
+        followed = shown->position;
+        radius   = structure_radius(*shown->group);
+    }
+    const bool toggled = follows_asset(client.focus) && input.fired(act::camera_detach);
+    if (followed && !detached && !wz_walker && (client.orbit_distance <= 0 || toggled)) {
+        // A new orbit starts behind and above the vessel; reattaching keeps the camera's direction.
+        if (client.orbit_distance <= 0)
+            client.camera.position = *followed + glm::dvec3{
+                                                     shown->rotation * glm::vec3{0, 3, 9}
+            } *
+                                                     static_cast<double>(std::max(1.f, radius * .25f));
+        orbit_from_camera(client, *followed, radius);
+    }
+
+    if (followed && detached) {
+        client.camera.up = k_world_up;
+        update_spectator_camera(client, input, mouse_delta, dt);
+        follow_asset(client, *followed, radius);
+    } else if (wz_walker) {
+        client.walker_yaw   = std::remainder(client.walker_yaw - mouse_delta.x * k_look_sensitivity, 2 * std::numbers::pi_v<float>);
+        client.walker_pitch = std::clamp(client.walker_pitch - mouse_delta.y * k_look_sensitivity, -1.5f, 1.5f);
+        const glm::vec3 move{input.axis(act::walker_move_x).value, input.axis(act::walker_move_y).value, input.axis(act::walker_move_z).value};
         if (walking)
             session.set_control(control_character_walker_command{.character = walking, .move = move, .yaw = client.walker_yaw, .pitch = client.walker_pitch, .reference_epoch = client.walker_reference_epoch});
         const auto reference   = walker_shown->reference;
@@ -269,40 +336,100 @@ auto update_client_gameplay(client_state& client, const game_state& state, net::
         client.camera.position = eye;
         client.camera.target   = eye + glm::dvec3{reference * forward_from_yaw_pitch(client.walker_yaw, client.walker_pitch)};
         client.camera.up       = reference * k_world_up;
-    } else if (shown != client.displayed_vessels.end() && client.focus.mode != player_game_control_mode::build) {
-        const glm::quat basis       = client.focus.mode == player_game_control_mode::pilot ? shown->rotation : glm::quat{1, 0, 0, 0};
-        const auto      chase_scale = std::max(1.f, structure_radius(*shown->group) * .25f);
-        client.camera.position      = shown->position + glm::dvec3{basis * (glm::vec3{0, 3, 9} * chase_scale)};
-        client.camera.target        = shown->position + glm::dvec3{
-                                                            basis * glm::vec3{0, 0, -2}
-        };
-        client.camera.up            = basis * k_world_up;
-    } else if (client.focus.mode == player_game_control_mode::rts) {
-        update_rts_camera(client, input, dt, blocked);
-    } else if ((client.focus.mode == player_game_control_mode::spectator || client.focus.mode == player_game_control_mode::build) && !blocked) {
+        look_at(client, client.camera.target);
+    } else if (followed) {
+        update_orbit_camera(client, input, mouse_delta, *followed, radius);
+    } else if (client.focus.mode == player_game_control_mode::spectator) {
         client.camera.up = k_world_up;
         update_spectator_camera(client, input, mouse_delta, dt);
     }
-    if (client.focus.vessel || client.focus.mode == player_game_control_mode::rts || client.focus.mode == player_game_control_mode::walker) {
-        const auto forward  = glm::normalize(glm::vec3{client.camera.target - client.camera.position});
-        client.camera_pitch = std::clamp(std::asin(std::clamp(forward.y, -1.0f, 1.0f)), -k_pitch_limit, k_pitch_limit);
-        client.camera_yaw   = std::atan2(forward.x, forward.z);
-    }
+    if (followed)
+        client.follow_anchor = followed;
     client.render_origin.update(client.camera.position);
 }
 
-auto request_vessel_creation(client_state& client, net::client_session& session) -> void {
-    if (client.build_on_spawn || client.focus != gameplay_focus{player_game_control_mode::spectator})
+namespace {
+auto highest_id(const auto& assets) -> uint64_t {
+    uint64_t id{};
+    for (const auto& asset : assets)
+        id = std::max(id, asset.id);
+    return id;
+}
+
+// Creation happens at the camera; other views fall back to free spectator from there.
+auto leave_for_creation(client_state& client) -> void {
+    client.focus = {player_game_control_mode::spectator};
+    client.preview.reset();
+}
+}
+
+auto request_vessel_creation(client_state& client, net::client_session& session, const vessel_snapshot& latest) -> void {
+    if (client.build_on_spawn)
         return;
+    leave_for_creation(client);
     session.submit(spawn_vessel_command{client.camera.position});
-    client.build_on_spawn = true;
+    client.build_on_spawn = highest_id(latest.vessels);
     client.build_status   = "Creating vessel here...";
 }
 
-auto request_character_walker_creation(client_state& client, net::client_session& session) -> void {
-    if (client.walk_on_spawn || client.focus != gameplay_focus{player_game_control_mode::spectator})
+auto request_character_walker_creation(client_state& client, net::client_session& session, const vessel_snapshot& latest) -> void {
+    if (client.walk_on_spawn)
         return;
+    leave_for_creation(client);
     session.submit(spawn_character_walker_command{client.camera.position});
-    client.walk_on_spawn = true;
+    client.walk_on_spawn = highest_id(latest.character_walkers);
     client.build_status  = "Creating character here...";
+}
+
+auto request_cargo_crate_creation(client_state& client, net::client_session& session) -> void {
+    const auto ahead = client.camera.target - client.camera.position;
+    const auto reach = glm::length(ahead) > 0 ? glm::normalize(ahead) * double{k_cargo_crate_spawn_reach} : glm::dvec3{};
+    session.submit(spawn_cargo_crate_command{client.camera.position + reach});
+}
+
+auto request_cargo_crate_removal(client_state& client, net::client_session& session, const vessel_snapshot& latest) -> void {
+    if (latest.cargo_crates.empty())
+        return;
+    session.submit(despawn_cargo_crate_command{latest.cargo_crates.back().id});
+    client.build_status = "Removing the newest crate...";
+}
+
+auto request_sample_items(client_state& client, net::client_session& session, const vessel_snapshot& latest) -> void {
+    if (latest.cargo_crates.empty())
+        return;
+    const inventory_address hold{
+        {container_kind::cargo_crate, latest.cargo_crates.back().id},
+        0
+    };
+    for (const auto& [kind, count] : {
+             std::pair{item_kind::backpack,      1u},
+             {item_kind::tactical_vest, 1u},
+             {item_kind::ration_pack,   6u},
+             {item_kind::tool_kit,      1u},
+             {item_kind::flour_sack,    1u}
+    })
+        session.submit(spawn_item_command{.destination = hold, .kind = kind, .count = count});
+    client.build_status = "Filling the newest crate...";
+}
+
+auto aimed_cargo_crate(const client_state& client, const vessel_snapshot& latest) -> cargo_crate_id {
+    const auto walker = std::ranges::find(latest.character_walkers, client.player, &character_walker_state::owner);
+    const auto ahead  = client.camera.target - client.camera.position;
+    if (walker == latest.character_walkers.end() || glm::length(ahead) <= 0)
+        return 0;
+    const auto     direction = glm::normalize(ahead);
+    cargo_crate_id aimed{};
+    double         nearest = std::numeric_limits<double>::infinity();
+    for (const auto& shown : client.displayed_cargo_crates) {
+        const auto crate = std::ranges::find(latest.cargo_crates, shown.id, &cargo_crate_state::id);
+        if (crate == latest.cargo_crates.end() || glm::length(crate->position - walker->position) > k_inventory_reach)
+            continue;
+        const auto offset = shown.position - client.camera.position;
+        const auto along  = glm::dot(offset, direction);
+        if (along > 0 && along < nearest && glm::length(offset - direction * along) <= 1.5 * k_cargo_crate_half_extent) {
+            nearest = along;
+            aimed   = shown.id;
+        }
+    }
+    return aimed;
 }

@@ -81,3 +81,6 @@ add_custom_target(retrodrive_package
     --config "$<CONFIG>" --output "${CMAKE_BINARY_DIR}/releases/$<CONFIG>" --name "${RETRODRIVE_RELEASE_NAME}"
     --resources ${runtime_outputs}
   DEPENDS client server client_resources VERBATIM)
+
+enable_testing()
+add_subdirectory(tests)

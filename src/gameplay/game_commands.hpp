@@ -36,6 +36,28 @@ struct spawn_character_walker_command {
 struct despawn_character_walker_command {
     character_walker_id character{};
 };
+// Inside a vessel's influence the crate starts aligned with the vessel and moving with it.
+struct spawn_cargo_crate_command {
+    glm::dvec3 position{};
+};
+struct despawn_cargo_crate_command {
+    cargo_crate_id crate{};
+};
+// Moves count items of the source stack. kind must match the stack, so a stale index fails safely.
+struct move_item_command {
+    character_walker_id character{};
+    inventory_address   source;
+    uint32_t            stack{};
+    item_kind           kind{};
+    uint32_t            count{};
+    inventory_address   destination;
+};
+// A spectator tool. Container items are created one at a time.
+struct spawn_item_command {
+    inventory_address destination;
+    item_kind         kind{};
+    uint32_t          count{1};
+};
 // move is in the walker's heading frame: x right, y up (jump or thrust), z forward, each -1..1.
 // yaw and pitch are absolute in the frame named by reference_epoch; a stale epoch keeps the old look.
 struct control_character_walker_command {
@@ -54,7 +76,7 @@ struct remove_part_command {
     uint32_t          revision{};
     structure_part_id part{};
 };
-using game_command = std::variant<terraform_command, extract_terrain_command, spawn_vessel_command, despawn_vessel_command, control_vessel_command, weld_part_command, remove_part_command, spawn_character_walker_command, despawn_character_walker_command, control_character_walker_command>;
+using game_command = std::variant<terraform_command, extract_terrain_command, spawn_vessel_command, despawn_vessel_command, control_vessel_command, weld_part_command, remove_part_command, spawn_character_walker_command, despawn_character_walker_command, control_character_walker_command, spawn_cargo_crate_command, despawn_cargo_crate_command, move_item_command, spawn_item_command>;
 inline auto is_terrain_command(const game_command& c) -> bool {
     return std::holds_alternative<terraform_command>(c) || std::holds_alternative<extract_terrain_command>(c);
 }
@@ -81,6 +103,14 @@ enum class command_status { queued,
                             outside_physics_area,
                             unknown_character,
                             character_limit,
+                            unknown_crate,
+                            crate_limit,
+                            unknown_container,
+                            out_of_reach,
+                            item_refused,
+                            container_full,
+                            container_packed,
+                            stale_inventory,
                             count };
 struct command_receipt {
     command_status    status;
@@ -96,4 +126,5 @@ struct command_result {
     std::optional<terrain_system::terrain_extraction_result> extraction;
     vessel_id                                                vessel{};
     character_walker_id                                      character{};
+    cargo_crate_id                                           crate{};
 };

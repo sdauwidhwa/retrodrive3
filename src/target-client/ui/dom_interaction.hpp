@@ -1,41 +1,43 @@
 #pragma once
 
-#include "input/input_state.hpp"
-#include "input/ui_action_map.hpp"
+#include "input/controls.hpp"
 #include "ui/dom_hit_test.hpp"
 #include "ui/dom_node.hpp"
 
 
-// Delivered to the active capture scope (if any) once per update() call — before, and regardless
-// of, whatever normal hit-tested dispatch (click bubbling, keyboard, focus navigation) does with
-// the same underlying input this frame. This is the general mechanism something like a
-// dropdown/popover menu needs for "a click or drag anywhere outside me closes me": that condition
-// can't be expressed as a handler on any one tree node, since "everywhere else" isn't a node —
-// only a scope that hears about every event, everywhere, unconditionally, can decide that for
-// itself (typically by checking whether `hit` falls inside the menu's own subtree).
-struct dom_capture_event {
-    handle_dom_node hit; // whatever hit_test found this frame; may be invalid
-    glm::vec2       mouse_position{0.0f};
-    bool            wz_confirm_down{false};
-    bool            wz_confirm_pressed{false};  // this-frame press edge
-    bool            wz_confirm_released{false}; // this-frame release edge
-};
+// Something under the pointer belongs to the UI: a visible box, a handler, a scope or an action.
+// Otherwise the pointer passes through to whatever lies behind the tree, such as the game view.
+inline auto dom_wz_opaque(const dom_tree& tree, handle_dom_node handle) -> bool {
+    for (const dom_node* p_node = tree.get(handle); p_node; p_node = tree.get(p_node->parent))
+        if (p_node->style.background_color.w > 0 || p_node->on_click || p_node->on_drag_start || p_node->on_hover_enter || p_node->on_wheel || p_node->action >= 0 ||
+            p_node->style.wz_focusable || (p_node->scope >= 0 && p_node->parent.wz_valid()))
+            return true;
+    return false;
+}
 
-using dom_capture_listener = std::function<void(const dom_capture_event&)>;
+// The scopes from a node up to the root, innermost first, each with its node as the instance.
+inline auto dom_scope_chain(const dom_tree& tree, handle_dom_node handle, bool wz_hover, std::vector<input::scope_request>& out) -> void {
+    for (const dom_node* p_node = tree.get(handle); p_node; p_node = tree.get(p_node->parent)) {
+        if (p_node->scope >= 0)
+            out.push_back({p_node->scope, dom_instance(tree, handle), wz_hover});
+        handle = p_node->parent;
+    }
+}
 
 // Tracks hover/press/focus across frames — kept separate from dom_tree itself for the same reason
-// input_state is kept separate from raw GLFW callbacks: this persists frame to frame while the
+// input is kept separate from raw GLFW callbacks: this persists frame to frame while the
 // tree's *layout* (computed_position/computed_size) is rebuilt from scratch every frame (see
 // dom_layout::layout_tree's own comment). A node's handle stays meaningful across that rebuild as
 // long as the caller doesn't destroy/recreate it (see dom_tree's own comment), which is what lets
 // hover/press/focus survive layout churn without the UI code rebuilding the tree every frame.
 class dom_interaction_state {
 public:
+    auto wz_dragging() const -> bool { return m_drag_target.wz_valid(); }
     // A modal inspector consumes input independently of the normal DOM. Disarm any old press or
     // drag so closing it cannot release a previously armed button in the game/menu below it.
     auto reset(dom_tree& tree) -> void {
         if (m_p_last_tree == &tree) {
-            if (auto* node = tree.get(m_hovered))
+            for (auto* node = tree.get(m_hovered); node; node = tree.get(node->parent))
                 node->wz_hovered = false;
             if (auto* node = tree.get(m_pressed))
                 node->wz_pressed = false;
@@ -48,11 +50,23 @@ public:
         m_pressed            = {};
         m_drag_target        = {};
         m_focused            = {};
+        m_focused_key        = 0;
         m_p_last_tree        = nullptr;
-        m_capture_listener   = nullptr;
     }
 
-    auto update(dom_tree& tree, handle_dom_node root, const input_state& input, const ui_action_map& actions) -> void {
+    auto focused(const dom_tree& tree) const -> handle_dom_node { return m_p_last_tree == &tree ? m_focused : handle_dom_node{}; }
+
+    auto set_focus(dom_tree& tree, handle_dom_node handle) -> void {
+        if (dom_node* p_old = tree.get(m_focused))
+            p_old->wz_focused = false;
+        dom_node* p_new = tree.get(handle);
+        if (p_new)
+            p_new->wz_focused = true;
+        m_focused     = handle;
+        m_focused_key = p_new ? p_new->key : 0;
+    }
+
+    auto update(dom_tree& tree, handle_dom_node root, input::controls& input) -> void {
         // Every handle this object remembers (hover/press/focus/drag) is only meaningful for the
         // exact dom_tree instance that minted it — a *different* tree has its own, unrelated
         // index+generation assignment, so a stale handle from the old one could silently alias an
@@ -76,34 +90,13 @@ public:
 
         const handle_dom_node hit = hit_test(tree, root, input.mouse_position());
 
-        if (m_capture_listener) {
-            m_capture_listener(dom_capture_event{
-                .hit                 = hit,
-                .mouse_position      = input.mouse_position(),
-                .wz_confirm_down     = actions.wz_down(ui_action::confirm, input),
-                .wz_confirm_pressed  = actions.wz_pressed(ui_action::confirm, input),
-                .wz_confirm_released = actions.wz_released(ui_action::confirm, input),
-            });
-        }
-
         update_hover(tree, hit);
         update_hover_events(tree, hit, input);
-        update_press_and_click(tree, hit, input, actions);
-        update_drag(tree, hit, input, actions);
-        update_keyboard(tree, input);
-        update_focus_navigation(tree, input, actions);
-    }
-
-    // Only one capture scope can be active at a time — setting a new one replaces whatever was
-    // there. Typical use: a menu, on opening, installs a listener that closes itself the moment
-    // wz_confirm_pressed is true and `hit` isn't inside its own subtree, then clears the scope
-    // again once closed.
-    auto set_capture_scope(dom_capture_listener listener) -> void {
-        m_capture_listener = std::move(listener);
-    }
-
-    auto clear_capture_scope() -> void {
-        m_capture_listener = nullptr;
+        update_press_and_click(tree, hit, input);
+        update_drag(tree, hit, input);
+        update_wheel(tree, hit, input);
+        update_focus_navigation(tree, input);
+        update_action_buttons(tree, root, input);
     }
 
 private:
@@ -114,8 +107,12 @@ private:
         // A previously-focused node might not exist in this frame's rebuilt tree, or might no
         // longer be focusable — drop focus rather than keep invoking a stale handle's on_click
         // every confirm press.
-        if (m_focused.wz_valid() && std::find(m_v_focus_order.begin(), m_v_focus_order.end(), m_focused) == m_v_focus_order.end())
-            m_focused = {};
+        if (m_focused.wz_valid() && std::find(m_v_focus_order.begin(), m_v_focus_order.end(), m_focused) == m_v_focus_order.end()) {
+            const auto same = m_focused_key ? std::ranges::find_if(m_v_focus_order, [&](handle_dom_node handle) { return tree.get(handle)->key == m_focused_key; }) : m_v_focus_order.end();
+            m_focused       = {};
+            if (same != m_v_focus_order.end())
+                set_focus(tree, *same);
+        }
     }
 
     auto collect_focusable(dom_tree& tree, handle_dom_node handle) -> void {
@@ -129,13 +126,14 @@ private:
             collect_focusable(tree, child);
     }
 
+    // Like CSS :hover, the hit node and its ancestors are hovered.
     auto update_hover(dom_tree& tree, handle_dom_node hit) -> void {
         if (hit == m_hovered)
             return;
-        if (dom_node* p_old = tree.get(m_hovered))
-            p_old->wz_hovered = false;
-        if (dom_node* p_new = tree.get(hit))
-            p_new->wz_hovered = true;
+        for (dom_node* p_node = tree.get(m_hovered); p_node; p_node = tree.get(p_node->parent))
+            p_node->wz_hovered = false;
+        for (dom_node* p_node = tree.get(hit); p_node; p_node = tree.get(p_node->parent))
+            p_node->wz_hovered = true;
         m_hovered = hit;
     }
 
@@ -144,7 +142,7 @@ private:
     // target* changes, not on every raw hit-node change — moving the cursor between two
     // descendants that both bubble to the same ancestor is one continuous hover on that ancestor
     // (an on_hover_move), not a leave-then-immediately-re-enter of it.
-    auto update_hover_events(dom_tree& tree, handle_dom_node hit, const input_state& input) -> void {
+    auto update_hover_events(dom_tree& tree, handle_dom_node hit, const input::controls& input) -> void {
         const auto has_hover_handler = [](const dom_node& node) {
             return static_cast<bool>(node.on_hover_enter) || static_cast<bool>(node.on_hover_move) ||
                    static_cast<bool>(node.on_hover_leave);
@@ -163,47 +161,45 @@ private:
         }
     }
 
-    // Standard button semantics: confirm-pressed over a node arms it; the click only fires if
-    // confirm is released while still over that *same* node (dragging off target and releasing
-    // elsewhere cancels it, matching how every native button widget behaves). "Over a node" here
-    // means the nearest on_click-bearing ancestor of whatever hit_test actually returned, not
-    // necessarily the hit node itself — see find_ancestor_with's own comment for why.
-    auto update_press_and_click(dom_tree& tree, handle_dom_node hit, const input_state& input, const ui_action_map& actions) -> void {
-        const auto button = actions.binding(ui_action::confirm).mouse_button;
-        if (input.wz_mouse_button_pressed(button) && hit.wz_valid()) {
-            m_pressed = find_ancestor_with(tree, hit, [](const dom_node& node) { return static_cast<bool>(node.on_click); });
-            if (dom_node* p_node = tree.get(m_pressed))
-                p_node->wz_pressed = true;
+    // Standard button semantics: a press over a node arms it; the click only fires if the press is
+    // released while still over that same node. "Over a node" means the nearest clickable ancestor
+    // of whatever hit_test returned. A press also moves focus to the nearest focusable ancestor.
+    auto update_press_and_click(dom_tree& tree, handle_dom_node hit, input::controls& input) -> void {
+        const auto clickable = [](const dom_node& node) { return static_cast<bool>(node.on_click) || node.action >= 0; };
+        if (input.started(input::act::ui_press) && hit.wz_valid()) {
+            m_pressed = find_ancestor_with(tree, hit, clickable);
+            if (const auto focus = find_ancestor_with(tree, hit, [](const dom_node& node) { return node.style.wz_focusable; }); focus.wz_valid())
+                set_focus(tree, focus);
         }
-
-        if (input.wz_mouse_button_released(button)) {
-            if (dom_node* p_pressed = tree.get(m_pressed))
-                p_pressed->wz_pressed = false;
-
-            const handle_dom_node released_target =
-                find_ancestor_with(tree, hit, [](const dom_node& node) { return static_cast<bool>(node.on_click); });
-            if (m_pressed.wz_valid() && m_pressed == released_target) {
-                if (dom_node* p_node = tree.get(m_pressed))
-                    p_node->on_click();
-            }
+        if (input.ended(input::act::ui_press)) {
+            const handle_dom_node released_target = find_ancestor_with(tree, hit, clickable);
+            if (m_pressed.wz_valid() && m_pressed == released_target)
+                activate(tree, m_pressed, input);
             m_pressed = {};
         }
     }
 
-    // Drag targets whichever node bubbling resolves to *at press time* and keeps dispatching to
-    // exactly that node until release, regardless of where the cursor wanders afterward — the
-    // opposite of hover's always-follow-the-cursor resolution, and deliberately so: dragging a
-    // handle past its own edges shouldn't end the drag. wz_pressed(confirm) is also true on the
-    // press frame, so the press branch returns early rather than falling into the move branch too
-    // and firing a redundant zero-delta on_drag_move immediately after on_drag_start.
-    auto update_drag(dom_tree& tree, handle_dom_node hit, const input_state& input, const ui_action_map& actions) -> void {
+    // Runs a node's click handler, or triggers the action it names.
+    static auto activate(dom_tree& tree, handle_dom_node handle, input::controls& input) -> void {
+        dom_node* p_node = tree.get(handle);
+        if (!p_node)
+            return;
+        if (p_node->on_click)
+            p_node->on_click();
+        else if (p_node->action >= 0)
+            input.trigger(p_node->action);
+    }
+
+    // Drag targets whichever node bubbling resolves to at press time and keeps dispatching to that
+    // node until release, wherever the cursor goes: dragging a handle past its own edges does not
+    // end the drag.
+    auto update_drag(dom_tree& tree, handle_dom_node hit, const input::controls& input) -> void {
         const auto has_drag_handler = [](const dom_node& node) {
             return static_cast<bool>(node.on_drag_start) || static_cast<bool>(node.on_drag_move) ||
                    static_cast<bool>(node.on_drag_end);
         };
 
-        const auto button = actions.binding(ui_action::confirm).mouse_button;
-        if (input.wz_mouse_button_pressed(button) && hit.wz_valid()) {
+        if (input.started(input::act::ui_press) && hit.wz_valid()) {
             m_drag_target        = find_ancestor_with(tree, hit, has_drag_handler);
             m_last_drag_position = input.mouse_position();
             if (dom_node* p_node = tree.get(m_drag_target); p_node && p_node->on_drag_start)
@@ -214,69 +210,48 @@ private:
         if (!m_drag_target.wz_valid())
             return;
 
-        if (input.wz_mouse_button_down(button)) {
+        if (input.active(input::act::ui_press)) {
             const glm::vec2 mouse = input.mouse_position();
             if (dom_node* p_node = tree.get(m_drag_target); p_node && p_node->on_drag_move)
                 p_node->on_drag_move(mouse, mouse - m_last_drag_position);
             m_last_drag_position = mouse;
         }
 
-        if (input.wz_mouse_button_released(button)) {
+        if (input.ended(input::act::ui_press)) {
             if (dom_node* p_node = tree.get(m_drag_target); p_node && p_node->on_drag_end)
                 p_node->on_drag_end(input.mouse_position());
             m_drag_target = {};
         }
     }
 
-    // Keyboard events target whichever node is currently focused (there's no mouse position
-    // involved), then bubble up through ancestors the same way a click does — see
-    // find_ancestor_with's own comment. Scans every key code every frame (a few hundred bool
-    // checks, negligible) rather than requiring input_state to expose "which keys changed this
-    // frame" as its own list.
-    auto update_keyboard(dom_tree& tree, const input_state& input) -> void {
-        if (!m_focused.wz_valid())
+    auto update_wheel(dom_tree& tree, handle_dom_node hit, const input::controls& input) -> void {
+        const float notches = input.axis(input::act::ui_scroll).delta;
+        if (notches == 0.0f)
             return;
-
-        for (int key = 0; key < input_state::k_key_code_count; ++key) {
-            if (input.wz_key_pressed(key))
-                dispatch_key(tree, key, /*wz_down=*/true);
-            if (input.wz_key_released(key))
-                dispatch_key(tree, key, /*wz_down=*/false);
-        }
+        const auto target = find_ancestor_with(tree, hit, [](const dom_node& node) { return static_cast<bool>(node.on_wheel); });
+        if (dom_node* p_node = tree.get(target))
+            p_node->on_wheel(notches);
     }
 
-    auto dispatch_key(dom_tree& tree, int key, bool wz_down) -> void {
-        const handle_dom_node target = find_ancestor_with(tree, m_focused, [wz_down](const dom_node& node) {
-            return static_cast<bool>(wz_down ? node.on_key_down : node.on_key_up);
-        });
-        dom_node*             p_node = tree.get(target);
+    // Focus moves through every wz_focusable node in tree order; confirm activates the focused node
+    // wherever the pointer rests.
+    auto update_focus_navigation(dom_tree& tree, input::controls& input) -> void {
+        if (!m_v_focus_order.empty() && input.fired(input::act::ui_focus_next))
+            set_focus(tree, advance_focus(1));
+        if (!m_v_focus_order.empty() && input.fired(input::act::ui_focus_previous))
+            set_focus(tree, advance_focus(-1));
+        if (m_focused.wz_valid() && input.fired(input::act::ui_confirm))
+            activate(tree, m_focused, input);
+    }
+
+    // A button naming an action looks pressed while one of the action's bindings is held.
+    auto update_action_buttons(dom_tree& tree, handle_dom_node handle, const input::controls& input) -> void {
+        dom_node* p_node = tree.get(handle);
         if (!p_node)
             return;
-
-        if (wz_down)
-            p_node->on_key_down(key);
-        else
-            p_node->on_key_up(key);
-    }
-
-    // Tab / Shift+Tab cycles keyboard focus through every wz_focusable node (in tree order);
-    // Enter activates keyboard focus regardless of where the pointer is resting.
-    auto update_focus_navigation(dom_tree& tree, const input_state& input, const ui_action_map& actions) -> void {
-        if (!m_v_focus_order.empty() && actions.wz_pressed(ui_action::focus_next, input))
-            set_focus(tree, advance_focus(input.wz_shift_down() ? -1 : 1));
-
-        if (m_focused.wz_valid() && input.wz_key_pressed(actions.binding(ui_action::confirm).key)) {
-            if (dom_node* p_node = tree.get(m_focused); p_node && p_node->on_click)
-                p_node->on_click();
-        }
-    }
-
-    auto set_focus(dom_tree& tree, handle_dom_node handle) -> void {
-        if (dom_node* p_old = tree.get(m_focused))
-            p_old->wz_focused = false;
-        if (dom_node* p_new = tree.get(handle))
-            p_new->wz_focused = true;
-        m_focused = handle;
+        p_node->wz_pressed = handle == m_pressed || (p_node->action >= 0 && input.armed(p_node->action));
+        for (const auto child : p_node->v_children)
+            update_action_buttons(tree, child, input);
     }
 
     auto advance_focus(int direction) const -> handle_dom_node {
@@ -290,8 +265,8 @@ private:
         return m_v_focus_order[static_cast<std::size_t>(next)];
     }
 
-    // Shared bubbling primitive behind both click (update_press_and_click) and keyboard
-    // (dispatch_key) dispatch: hit_test/focus name the exact node an event logically originates
+    // Shared bubbling primitive behind click, drag and hover dispatch: hit_test names the exact
+    // node an event logically originates
     // from, but that node (e.g. a text label nested inside a clickable panel) doesn't necessarily
     // own the handler for it — the nearest ancestor that does is the one meant to receive it,
     // same as a real DOM event bubbling up from its target until something handles it.
@@ -316,5 +291,5 @@ private:
     handle_dom_node              m_drag_target;
     glm::vec2                    m_last_drag_position{0.0f};
     handle_dom_node              m_focused;
-    dom_capture_listener         m_capture_listener;
+    std::uint64_t                m_focused_key{};
 };

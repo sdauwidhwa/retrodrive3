@@ -3,8 +3,8 @@
 #include "gameplay/client_state.hpp"
 #include "gameplay/game_state.hpp"
 #include "graphics/renderer.hpp"
-#include "input/input_state.hpp"
-#include "input/ui_action_map.hpp"
+#include "input/controls.hpp"
+#include "input/keymap_file.hpp"
 #include "log/log.hpp"
 #include "network/owner_profile.hpp"
 #include "network/session.hpp"
@@ -14,7 +14,10 @@
 #include "ui/dom_layout.hpp"
 #include "ui/dom_node.hpp"
 #include "ui/dom_render.hpp"
+#include "ui/dom_widgets.hpp"
 #include "ui/gameplay_asset_explorer.hpp"
+#include "ui/inventory_window.hpp"
+#include "ui/settings_window.hpp"
 #include "utils/defer.hpp"
 
 
@@ -59,33 +62,28 @@ auto render_menu_frame(graphics::renderer& engine, graphics::render_scene& scene
     engine.render_submit(submit);
 }
 
-// dom_node::text is UTF-32; every debug line below is plain ASCII (digits/letters/punctuation),
-// which maps 1:1 onto the first 128 Unicode code points — a byte-for-byte widen is exact here,
-// unlike the general UTF-8 decode a user-facing string would need.
-auto to_u32string(std::string_view text) -> std::u32string {
-    return std::u32string(text.begin(), text.end());
-}
-
-auto begin_perf_capture(perf_timeline& timeline) -> void {
+auto begin_perf_capture(perf_timeline& timeline, const input::controls& keys) -> void {
     if (start_perf_capture()) {
         timeline.hide();
-        log_info("global profiling started (F7 to stop)");
+        log_info("global profiling started ({} to stop)", keys.keys_text(input::act::perf_stop));
     } else
         log_info("profiling start ignored or failed (recording={})", active_perf_capture_id() != 0);
 }
 
 // Lightweight client-local debug readout.
-auto build_debug_text(const client_state& client, const game_state& state, float frame_time) -> std::u32string {
+auto build_debug_text(const client_state& client, const game_state& state, float frame_time, const input::controls& keys) -> std::u32string {
+    using input::act;
     const glm::dvec3 position = client.camera.position;
     return to_u32string(fmt::format(
-        "RetroDrive Debug (F3)\n"
+        "RetroDrive Debug ({})\n"
         "FPS: {:.0f} ({:.1f} ms)\n"
         "XYZ: {:.2f} / {:.2f} / {:.2f}\n"
         "Facing: yaw {:.1f}  pitch {:.1f}\n"
         "Spectator speed: {:.2f} m/s\n"
         "Terrain chunks: {} cells per axis\n"
         "Server player: {}  Terrain revision: {}\n"
-        "Profiling: {} (F6 start / F7 stop / F8 timeline)",
+        "Profiling: {} ({} start / {} stop / {} timeline)",
+        keys.keys_text(act::game_debug),
         frame_time > 0.0f ? 1.0f / frame_time : 0.0f,
         frame_time * 1000.0f,
         position.x,
@@ -97,9 +95,35 @@ auto build_debug_text(const client_state& client, const game_state& state, float
         terrain_system::k_chunk_size_in_cells,
         client.player,
         state.terrain_world().edit_revision(),
-        active_perf_capture_id() ? "recording" : "off"));
+        active_perf_capture_id() ? "recording" : "off",
+        keys.keys_text(act::perf_record),
+        keys.keys_text(act::perf_stop),
+        keys.keys_text(act::perf_timeline)));
 }
 
+auto wz_camera_detached(const client_state& client) -> bool {
+    return client.wz_camera_detached && (client.focus.vessel || client.focus.mode == player_game_control_mode::walker);
+}
+
+// What WASD drives and which tools the view offers. A detached camera takes WASD from the asset.
+auto mode_scopes(const client_state& client) -> std::vector<input::scope_id> {
+    using enum input::scope_id;
+    const bool detached = wz_camera_detached(client);
+    switch (client.focus.mode) {
+    case player_game_control_mode::spectator:
+        if (!client.focus.vessel)
+            return {camera_free, mode_spectator};
+        return {detached ? camera_free : game_view};
+    case player_game_control_mode::build:
+        return detached ? std::vector{camera_free, mode_build} : std::vector{mode_build};
+    case player_game_control_mode::pilot:
+        return {detached ? camera_free : mode_pilot};
+    case player_game_control_mode::walker:
+        return {detached ? camera_free : mode_walker};
+    default:
+        return {game_view};
+    }
+}
 } // namespace
 
 auto application::initialize(launch_configuration configuration) -> application& {
@@ -136,9 +160,23 @@ void application::run() {
     graphics::rendered_window window;
     window.initialize(smoke_window_width, smoke_window_height, "RetroDrive - Smoke Test");
 
-    input_state ui_input;
-    install_input_state(window.native(), ui_input);
-    const ui_action_map ui_actions = make_default_ui_action_map();
+    using input::act;
+    std::vector<std::string> keymap_problems;
+    input::keymap            keymap_settings;
+    const auto               keymap_file = paths.config.front() / "keymap.json";
+    try {
+        keymap_settings = input::keymap_load(keymap_file, keymap_problems);
+    } catch (const std::exception& error) {
+        keymap_problems.push_back(error.what());
+    }
+    input::controls player_input(keymap_settings);
+    player_input.install(window.native());
+    for (const auto& problem : keymap_problems)
+        log_warn("keymap: {}", problem);
+    for (const auto& issue : player_input.keymap().issues)
+        if (issue.wz_error())
+            log_warn("keymap: {}", issue.text);
+    std::vector<input::scope_request> scope_requests;
 
     graphics::renderer    engine;
     std::filesystem::path shader_dir;
@@ -174,110 +212,58 @@ void application::run() {
     }
 
     gameplay_asset_explorer explorer;
+    inventory_window        inventory;
+    bool                    inventory_last{}; // Opened after the explorer.
+    settings_window         settings;
     dom_tree                ui_tree;
-    {
-        // Root: no visible background, just an offset (top/left padding) so its content doesn't
-        // sit flush against the window edge — screen pixel coordinates, origin top-left, +X
-        // right, +Y down, matching pipeline_simple's screen_to_clip.
-        dom_style root_style;
-        root_style.padding_left = 20.0f;
-        root_style.padding_top  = 20.0f;
-        ui_tree.set_root(ui_tree.create_box(root_style));
-    }
-
-    // Minecraft-F3-styled debug overlay, toggled on/off below — starts invisible (empty text, no
-    // background) rather than being added/removed from the tree each toggle, so
-    // dom_interaction_state's per-frame node handles never have to deal with these appearing and
-    // disappearing. debug_panel/debug_text are mutated live every frame while visible (see
-    // build_debug_text) rather than being rebuilt structurally, the same way any other frequently-
-    // changing single value would be.
-    constexpr glm::vec4   k_debug_panel_background{0.0f, 0.0f, 0.0f, 0.6f};
-    const handle_dom_node debug_panel = [&] {
-        dom_style style;
-        style.width_mode     = dom_size_mode::fixed;
-        style.width          = 600.0f;
-        style.padding_left   = 8.0f;
-        style.padding_right  = 8.0f;
-        style.padding_top    = 8.0f;
-        style.padding_bottom = 8.0f;
-        return ui_tree.create_box(style, ui_tree.root());
-    }();
-    const handle_dom_node debug_text = [&] {
-        dom_text_style style;
-        style.glyph_height = 16.0f;
-        return ui_tree.create_text(U"", style, {}, debug_panel);
-    }();
-    const auto assets_button = ui_tree.create_box({
-                                                      .width_mode       = dom_size_mode::fixed,
-                                                      .width            = 234,
-                                                      .padding_left     = 8,
-                                                      .padding_top      = 5,
-                                                      .padding_bottom   = 5,
-                                                      .background_color = {0.12f, 0.19f, 0.25f, 0.95f},
-                                                      .wz_focusable     = true
-    },
-                                                  ui_tree.root());
-    ui_tree.create_text(U"Gameplay assets (F2)", {.glyph_height = 16}, {}, assets_button);
-    ui_tree.get(assets_button)->on_click = [&explorer] { explorer.open = true; };
-    const auto focus_help                = ui_tree.create_text(U"", {.glyph_height = 16}, {}, ui_tree.root());
-    bool       wz_debug_overlay_visible  = false;
+    // Screen pixel coordinates, origin top-left, +X right, +Y down, matching pipeline_simple's screen_to_clip.
+    // General information sits top left, key bindings bottom left, window buttons top right, and
+    // windows such as the asset explorer float above them.
+    constexpr float         k_hud_margin = 20;
+    dom_root(ui_tree, static_cast<int>(input::scope_id::hud), {.height_mode = dom_size_mode::fixed});
+    const auto      hud_info              = ui_tree.create_box({.padding_left = k_hud_margin, .padding_top = k_hud_margin, .gap = ui_theme::k_gap}, ui_tree.root());
+    // Toggled by clearing its text and background rather than removing it, so interaction handles stay valid.
+    const auto      debug_panel           = dom_panel(ui_tree, hud_info, {.width_mode = dom_size_mode::fixed, .width = 600});
+    const auto      debug_text            = ui_tree.create_text(U"", {}, {}, debug_panel);
+    const auto      focus_help            = ui_tree.create_text(U"", {}, {}, hud_info);
+    const auto      hud_keys              = ui_tree.create_box({.position = glm::vec2{}}, ui_tree.root());
+    const auto      key_hints             = ui_tree.create_text(U"", {}, {}, hud_keys);
+    constexpr float k_window_button_width = 220;
+    const auto      window_buttons        = ui_tree.create_box({.position = glm::vec2{}, .width_mode = dom_size_mode::fixed, .width = k_window_button_width, .gap = ui_theme::k_gap}, ui_tree.root());
+    struct window_button {
+        handle_dom_node button;
+        std::string     title;
+        act             action;
+    };
+    const std::array v_window_buttons{
+        window_button{dom_button(ui_tree, window_buttons, {}), "Gameplay assets", act::game_explorer},
+        window_button{dom_button(ui_tree, window_buttons, {}), "Profiler",        act::perf_timeline},
+        window_button{dom_button(ui_tree, window_buttons, {}), "Settings",        act::app_settings },
+    };
+    bool wz_debug_overlay_visible = false;
 
     // Main menu content: New Game / Load Game / Multiplayer / Quit. New Game/Load Game both act
     // on the single default save slot (see k_default_save_slot) — there's no save-slot browsing UI
     // yet to pick a different one.
     menu_action     pending_menu_action = menu_action::none;
     dom_tree        menu_tree;
-    handle_dom_node menu_status;
+    handle_dom_node menu_status, menu_settings;
     {
-        dom_style root_style;
-        root_style.padding_left = 20.0f;
-        root_style.padding_top  = 20.0f;
-        menu_tree.set_root(menu_tree.create_box(root_style));
-
-        dom_style panel_style;
-        panel_style.width_mode       = dom_size_mode::fixed;
-        panel_style.width            = 260.0f;
-        panel_style.padding_left     = 16.0f;
-        panel_style.padding_right    = 16.0f;
-        panel_style.padding_top      = 16.0f;
-        panel_style.padding_bottom   = 16.0f;
-        panel_style.stack_direction  = dom_stack_direction::column;
-        panel_style.gap              = 8.0f;
-        panel_style.background_color = {0.1f, 0.12f, 0.16f, 0.9f};
-        const handle_dom_node panel  = menu_tree.create_box(panel_style, menu_tree.root());
-
-        dom_text_style title_text_style;
-        title_text_style.glyph_height = 24.0f;
-        menu_tree.create_text(U"RetroDrive", title_text_style, {}, panel);
-
-        dom_style button_style;
-        button_style.padding_left     = 10.0f;
-        button_style.padding_right    = 10.0f;
-        button_style.padding_top      = 8.0f;
-        button_style.padding_bottom   = 8.0f;
-        button_style.background_color = {0.2f, 0.24f, 0.32f, 1.0f};
-        button_style.wz_focusable     = true;
-
-        dom_text_style button_text_style;
-        button_text_style.glyph_height = 20.0f;
-
-        const auto make_button = [&](std::u32string label) -> handle_dom_node {
-            const handle_dom_node button = menu_tree.create_box(button_style, panel);
-            menu_tree.create_text(std::move(label), button_text_style, {}, button);
-            return button;
+        // The root fills the window so floating windows over the menu can be hit.
+        dom_root(menu_tree, static_cast<int>(input::scope_id::menu), {.height_mode = dom_size_mode::fixed});
+        const auto page  = menu_tree.create_box({.padding_left = k_hud_margin, .padding_top = k_hud_margin}, menu_tree.root());
+        const auto panel = dom_panel(menu_tree, page, {.width_mode = dom_size_mode::fixed, .width = 260, .background_color = ui_theme::k_panel});
+        menu_tree.create_text(U"RetroDrive", {.glyph_height = 2 * ui_theme::k_glyph_height}, {}, panel);
+        const auto make_button = [&](std::u32string label, std::function<void()> on_click) {
+            dom_button(menu_tree, panel, {.label = std::move(label), .on_click = std::move(on_click)});
         };
-
-        if (dom_node* p_button = menu_tree.get(make_button(U"New Game")))
-            p_button->on_click = [&pending_menu_action] { pending_menu_action = menu_action::new_game; };
-        if (dom_node* p_button = menu_tree.get(make_button(U"Load latest game")))
-            p_button->on_click = [&pending_menu_action] { pending_menu_action = menu_action::load_game; };
-        if (dom_node* p_button = menu_tree.get(make_button(U"Multiplayer")))
-            p_button->on_click = [&pending_menu_action] { pending_menu_action = menu_action::multiplayer; };
-        // Quit ends the loop the same way an OS-level close request already does — no separate
-        // "quit requested" flag for the loop condition to also check.
-        if (dom_node* p_button = menu_tree.get(make_button(U"Quit")))
-            p_button->on_click = [&window] { window.request_close(); };
-        menu_status = menu_tree.create_text(U"", button_text_style, {}, panel);
+        make_button(U"New Game", [&pending_menu_action] { pending_menu_action = menu_action::new_game; });
+        make_button(U"Load latest game", [&pending_menu_action] { pending_menu_action = menu_action::load_game; });
+        make_button(U"Multiplayer", [&pending_menu_action] { pending_menu_action = menu_action::multiplayer; });
+        menu_settings = dom_button(menu_tree, panel, {});
+        // Quit ends the loop the same way an OS-level close request already does.
+        make_button(U"Quit", [&window] { window.request_close(); });
+        menu_status = menu_tree.create_text(U"", {}, {}, panel);
     }
 
     // Shared across both trees: its update() already detects the active dom_tree* changing and
@@ -330,7 +316,7 @@ void application::run() {
         enter_session();
     }
 
-    log_info("profiling: F6 records, F7 stops and opens the native timeline, F8 toggles the timeline");
+    log_info("profiling: {} records, {} stops and opens the native timeline, {} toggles the timeline", player_input.keys_text(act::perf_record), player_input.keys_text(act::perf_stop), player_input.keys_text(act::perf_timeline));
 
     auto  last_time   = smoke_clock::now();
     float accumulator = 0.0f;
@@ -339,27 +325,57 @@ void application::run() {
     while (!window.wz_should_close()) {
         perf_execution_scope frame_execution(perf_execution_kind::frame);
         perf_zone_cpu        frame_zone("frame");
-        // Must run before poll_events() so callbacks firing during that poll populate this
-        // frame's press/release edges rather than being cleared again before anything reads them
-        // (see input_state::new_frame's own comment).
-        ui_input.new_frame();
         graphics::rendered_window::poll_events();
 
+        // Scopes come from last frame's layout: the hover chain first, then layers and the focus chain.
+        {
+            const auto mouse      = player_input.mouse_position();
+            dom_tree&  shown_tree = mode_state == app_mode::main_menu ? menu_tree : ui_tree;
+            const bool in_game    = mode_state == app_mode::in_game;
+            const auto shown_mode = in_game ? mode_scopes(*client) : std::vector{input::scope_id::menu};
+            const auto shown_hit  = hit_test(shown_tree, shown_tree.root(), mouse);
+            scope_requests.clear();
+            // The modal settings take the close action before any hovered window.
+            if (settings.open && settings.window().instance())
+                scope_requests.push_back({static_cast<int>(input::scope_id::window), settings.window().instance(), false});
+            if (timeline.wz_visible() && (diagnostics.wz_pointer_over(mouse) || diagnostics.wz_consumed_input())) {
+                const auto& tree = diagnostics.tree();
+                const auto  hit  = hit_test(tree, tree.root(), mouse);
+                dom_scope_chain(tree, hit.wz_valid() ? hit : tree.root(), true, scope_requests);
+            } else if (!in_game || dom_wz_opaque(shown_tree, shown_hit))
+                dom_scope_chain(shown_tree, shown_hit.wz_valid() ? shown_hit : shown_tree.root(), true, scope_requests);
+            else
+                for (const auto scope : shown_mode)
+                    scope_requests.push_back({static_cast<int>(scope), 0, true});
+            if (in_game)
+                for (const auto scope : shown_mode)
+                    scope_requests.push_back({static_cast<int>(scope), 0, false});
+            dom_scope_chain(shown_tree, shown_tree.root(), false, scope_requests);
+            if (settings.open)
+                scope_requests.push_back({static_cast<int>(input::scope_id::settings), 0, false});
+            dom_scope_chain(shown_tree, ui_interaction.focused(shown_tree), false, scope_requests);
+            // Neither hovered nor focused, the close action goes to the window opened last.
+            if (in_game)
+                for (const auto* p_window : inventory_last ? std::array{&inventory.window(), &explorer.window()} : std::array{&explorer.window(), &inventory.window()})
+                    if (p_window->instance())
+                        scope_requests.push_back({static_cast<int>(input::scope_id::window), p_window->instance(), false});
+            player_input.update(scope_requests);
+        }
+
         // Global controls work in both modes. The open frame is clipped to start/stop boundaries.
-        const bool pointer_over_diagnostics = timeline.wz_visible() && diagnostics.wz_pointer_over(ui_input.mouse_position());
-        if (ui_input.wz_key_pressed(GLFW_KEY_F8))
+        const bool pointer_over_diagnostics = timeline.wz_visible() && diagnostics.wz_pointer_over(player_input.mouse_position());
+        if (player_input.fired(act::perf_timeline))
             timeline.toggle();
-        if (ui_input.wz_key_pressed(GLFW_KEY_F6))
-            begin_perf_capture(timeline);
-        if (ui_input.wz_key_pressed(GLFW_KEY_F7) && stop_and_log_perf_capture())
+        if (player_input.fired(act::app_settings))
+            settings.open = !settings.open;
+        else if (settings.open && settings.window().wz_close_fired(player_input) && !settings.dismiss())
+            settings.open = false;
+        if (player_input.fired(act::perf_record))
+            begin_perf_capture(timeline, player_input);
+        if (player_input.fired(act::perf_stop) && stop_and_log_perf_capture())
             timeline.show_latest();
-        const VkExtent2D window_extent   = window.extent();
-        // Input callbacks already convert cursor coordinates to framebuffer pixels.
-        const auto       timeline_action = diagnostics.update(timeline, ui_input, {window_extent.width, window_extent.height}, ui_renderer.atlas(), ui_actions);
-        if (timeline_action == perf_timeline::action::start_capture)
-            begin_perf_capture(timeline);
-        if (timeline_action == perf_timeline::action::stop_capture && stop_and_log_perf_capture())
-            timeline.show_latest();
+        const VkExtent2D window_extent = window.extent();
+        diagnostics.update(timeline, player_input, {window_extent.width, window_extent.height}, ui_renderer.atlas());
         const bool  timeline_consumed_input = pointer_over_diagnostics || diagnostics.wz_consumed_input();
         const auto* p_timeline_canvas       = timeline.wz_visible() ? &diagnostics.canvas() : nullptr;
         const auto* p_diagnostics_tree      = timeline.wz_visible() ? &diagnostics.tree() : nullptr;
@@ -372,20 +388,45 @@ void application::run() {
         // UI reacts every render frame (not throttled to the fixed gameplay tick rate below) —
         // layout first (so hit-testing below sees this frame's computed_position/computed_size),
         // then interaction. Whichever tree is active for this mode is the only one touched.
-        bool explorer_consumed_input = explorer.open;
         if (mode_state == app_mode::in_game) {
             session->pump(background_thread_pool);
-            if (!timeline_consumed_input) {
-                if (ui_input.wz_key_pressed(GLFW_KEY_F2))
-                    explorer.open = !explorer.open;
-                else if (explorer.open && ui_input.wz_key_pressed(GLFW_KEY_ESCAPE))
-                    explorer.open = false;
-            }
+            if (player_input.fired(act::game_explorer))
+                explorer.open = !explorer.open;
+            else if (explorer.window().wz_close_fired(player_input))
+                explorer.open = false;
+            if (explorer.open && !explorer.window().instance())
+                inventory_last = false;
             if (explorer.open)
-                explorer.prepare(state->allowed_control_modes, client->player, state->vessels(), client->focus, {window_extent.width, window_extent.height}, ui_interaction);
+                explorer.prepare(ui_tree, ui_tree.root(), state->allowed_control_modes, client->player, state->vessels(), client->focus, {window_extent.width, window_extent.height}, ui_interaction);
+            if (player_input.fired(act::walker_inventory))
+                inventory.open = !inventory.open;
+            else if (inventory.window().wz_close_fired(player_input))
+                inventory.open = false;
+            if (player_input.fired(act::walker_interact)) {
+                if (const auto crate = aimed_cargo_crate(*client, state->vessels())) {
+                    inventory.open   = true;
+                    inventory.reveal = container_ref{container_kind::cargo_crate, crate};
+                } else
+                    client->build_status = "No crate within reach there.";
+            }
+            if (inventory.open && !inventory.window().instance())
+                inventory_last = true;
+            if (inventory.open)
+                inventory.prepare(ui_tree, ui_tree.root(), state->vessels(), client->player, client->build_status, player_input.active(act::inventory_split), {window_extent.width, window_extent.height}, player_input.mouse_position(), ui_interaction);
         }
-        explorer_consumed_input |= explorer.open;
-        dom_tree& active_tree    = mode_state == app_mode::main_menu ? menu_tree : (explorer.open ? explorer.tree : ui_tree);
+        if (!explorer.open)
+            explorer.hide(ui_tree, ui_interaction);
+        if (!inventory.open)
+            inventory.hide(ui_tree, ui_interaction);
+        dom_tree& active_tree = mode_state == app_mode::main_menu ? menu_tree : ui_tree;
+        if (settings.open)
+            settings.prepare(active_tree, active_tree.root(), keymap_settings, player_input, {window_extent.width, window_extent.height}, ui_interaction);
+        else
+            settings.hide(ui_interaction);
+        if (mode_state == app_mode::main_menu) {
+            menu_tree.get(menu_tree.root())->style.height = static_cast<float>(window_extent.height);
+            dom_button_set(menu_tree, menu_settings, {.label = to_u32string(fmt::format("Settings ({})", player_input.keys_text(act::app_settings))), .action = static_cast<int>(act::app_settings), .wz_selected = settings.open});
+        }
 
         // Must happen before layout_tree below, not after: layout_tree computes each text node's
         // word-wrap line boundaries from whatever dom_node::text holds *at that call* — updating
@@ -398,69 +439,102 @@ void application::run() {
         // start of the next, or (whenever the text length happened not to change) correctly not
         // at all.
         if (mode_state == app_mode::in_game) {
-            std::string controls;
+            std::string status;
             if (client->focus.mode == player_game_control_mode::pilot) {
                 const auto shown = std::ranges::find(client->displayed_vessels, client->focus.vessel, &vessel_state::id);
                 if (shown != client->displayed_vessels.end()) {
                     const auto engines = std::ranges::count(shown->group->parts, part_kind::main_engine, &structure_part::kind);
-                    controls           = fmt::format("{} | {:.1f} m/s | {:.1f} deg/s spin\nF10 Leave pilot",
-                                                     engines ? "Hold W for main thrust" : "No main engine installed. Open F2 and select Build.",
+                    status             = fmt::format("{}{:.1f} m/s | {:.1f} deg/s spin",
+                                                     engines ? "" : fmt::format("No main engine installed. Open {} and select Build. ", player_input.keys_text(act::game_explorer)),
                                                      glm::length(shown->linear_velocity),
                                                      glm::degrees(glm::length(shown->angular_velocity)));
                 }
             } else if (client->focus.mode == player_game_control_mode::build)
-                controls = fmt::format("{} selected | 1 Frame   2 Main engine\nAim + click to weld | Shift centers on face | Delete removes aimed part\nHold R/F, Z/X, Q/E to rotate | 0 resets | RMB look + WASD move | F10 pilot",
-                                       client->build_part == part_kind::frame ? "Frame" : "Main engine");
-            else if (client->focus.mode == player_game_control_mode::rts)
-                controls = "WASD pan | Wheel zoom";
+                status = fmt::format("{} selected", client->build_part == part_kind::frame ? "Frame" : "Main engine");
             else if (client->focus.mode == player_game_control_mode::walker) {
                 const auto shown = std::ranges::find(client->displayed_character_walkers, client->focus.character, &character_walker_state::id);
                 if (shown != client->displayed_character_walkers.end())
-                    controls = fmt::format("{} | {}\nRMB look | WASD {} | Space {} | F8 Leave",
-                                           shown->carrier ? fmt::format("Carried by vessel {}", shown->carrier) : "Free",
-                                           shown->grounded ? "Grounded" : "EVA",
-                                           shown->grounded ? "walk" : "thrust",
-                                           shown->grounded ? "jump" : "up, Ctrl down");
-            } else if (client->focus == gameplay_focus{player_game_control_mode::spectator})
-                controls = "RMB look | WASD move | Wheel speed | F9 Create vessel here | F8 Create character here";
-            ui_tree.get(focus_help)->text = to_u32string(fmt::format("{}\n{}\n{}", focus_label(client->focus), controls + (slot ? "\nF11 Save game" : ""), client->build_status));
-            if (!timeline_consumed_input && ui_input.wz_key_pressed(GLFW_KEY_F3))
-                wz_debug_overlay_visible = !wz_debug_overlay_visible;
-            if (!timeline_consumed_input && ui_input.wz_key_pressed(GLFW_KEY_F4)) {
-                const bool enabled = client->terrain_renderer.toggle_lod_coloring();
-                log_info("terrain LOD coloring {} (F4)", enabled ? "enabled" : "disabled");
+                    status = fmt::format("{} | {}", shown->carrier ? fmt::format("Carried by vessel {}", shown->carrier) : "Free", shown->grounded ? "Grounded" : "EVA");
             }
-            if (!timeline_consumed_input && ui_input.wz_key_pressed(GLFW_KEY_F5)) {
+            // Hide what the view ignores: zoom only orbits, and only an asset can be followed.
+            const bool       follows = client->focus.vessel || client->focus.mode == player_game_control_mode::walker;
+            std::vector<act> hidden;
+            if (!slot)
+                hidden.push_back(act::game_save);
+            if (!follows)
+                hidden.push_back(act::camera_detach);
+            if (!follows || wz_camera_detached(*client) || client->focus.mode == player_game_control_mode::walker)
+                hidden.push_back(act::camera_zoom);
+            if (wz_camera_detached(*client))
+                status = fmt::format("Free camera, {} follows again{}{}", player_input.keys_text(act::camera_detach), status.empty() ? "" : " | ", status);
+            const auto hints              = player_input.hints(hidden);
+            ui_tree.get(focus_help)->text = to_u32string(fmt::format("{}{}{}{}{}", focus_label(client->focus), status.empty() ? "" : "\n", status, client->build_status.empty() ? "" : "\n", client->build_status));
+            ui_tree.get(key_hints)->text  = to_u32string(hints);
+            const glm::vec2 extent{window_extent.width, window_extent.height};
+            ui_tree.get(ui_tree.root())->style.height   = extent.y;
+            ui_tree.get(window_buttons)->style.position = glm::vec2{extent.x - k_hud_margin - k_window_button_width, k_hud_margin};
+            auto& keys_box                              = *ui_tree.get(hud_keys);
+            keys_box.style.position                     = glm::vec2{k_hud_margin, extent.y - k_hud_margin - keys_box.computed_size.y};
+            for (const auto& item : v_window_buttons) {
+                const bool wz_open = item.action == act::game_explorer ? explorer.open : item.action == act::app_settings ? settings.open
+                                                                                                                          : timeline.wz_visible();
+                dom_button_set(ui_tree, item.button, {.label = to_u32string(fmt::format("{} ({})", item.title, player_input.keys_text(item.action))), .action = static_cast<int>(item.action), .wz_selected = wz_open});
+            }
+            if (player_input.fired(act::game_debug))
+                wz_debug_overlay_visible = !wz_debug_overlay_visible;
+            if (player_input.fired(act::game_lod)) {
+                const bool enabled = client->terrain_renderer.toggle_lod_coloring();
+                log_info("terrain LOD coloring {} ({})", enabled ? "enabled" : "disabled", player_input.keys_text(act::game_lod));
+            }
+            if (player_input.fired(act::game_mesh)) {
                 const graphics::terrain_render::terrain_mesh_algorithm algorithm = client->terrain_renderer.toggle_mesh_algorithm();
-                log_info("terrain mesh algorithm switched to {} (F5)",
-                         algorithm == graphics::terrain_render::terrain_mesh_algorithm::smooth ? "smooth" : "cubic");
+                log_info("terrain mesh algorithm switched to {} ({})",
+                         algorithm == graphics::terrain_render::terrain_mesh_algorithm::smooth ? "smooth" : "cubic",
+                         player_input.keys_text(act::game_mesh));
             }
             if (dom_node* p_debug_panel = ui_tree.get(debug_panel))
-                p_debug_panel->style.background_color = wz_debug_overlay_visible ? k_debug_panel_background : glm::vec4{0.0f};
+                p_debug_panel->style.background_color = wz_debug_overlay_visible ? ui_theme::k_overlay : glm::vec4{0.0f};
             if (dom_node* p_debug_text = ui_tree.get(debug_text))
-                p_debug_text->text = wz_debug_overlay_visible ? build_debug_text(*client, *state, frame_time) : U"";
+                p_debug_text->text = wz_debug_overlay_visible ? build_debug_text(*client, *state, frame_time, player_input) : U"";
         }
 
         layout_tree(active_tree, active_tree.root(), {window_extent.width, window_extent.height}, ui_renderer.atlas());
+        // The diagnostics windows lie over the active tree and take the pointer first.
         if (!timeline_consumed_input)
-            ui_interaction.update(active_tree, active_tree.root(), ui_input, ui_actions);
+            ui_interaction.update(active_tree, active_tree.root(), player_input);
         else
             ui_interaction.reset(active_tree);
-        if (&active_tree == &explorer.tree) {
-            explorer.highlight_buttons();
+        if (const auto applied = settings.take_apply()) {
+            keymap_settings = *applied;
+            try {
+                input::keymap_save(keymap_file, keymap_settings);
+            } catch (const std::exception& error) {
+                log_warn("keymap: {}", error.what());
+            }
+            player_input.set_keymap(keymap_settings);
+            log_info("keymap applied and saved to {}", keymap_file.string());
+        }
+        if (mode_state == app_mode::in_game) {
             if (std::exchange(explorer.create_requested, false)) {
-                request_vessel_creation(*client, *session);
+                request_vessel_creation(*client, *session, state->vessels());
                 explorer.open = false;
             }
+            if (std::exchange(explorer.create_crate_requested, false))
+                request_cargo_crate_creation(*client, *session);
+            if (std::exchange(explorer.fill_crate_requested, false))
+                request_sample_items(*client, *session, state->vessels());
+            for (auto& request : std::exchange(inventory.requests, {}))
+                session->submit(std::move(request));
+            if (std::exchange(explorer.remove_crate_requested, false))
+                request_cargo_crate_removal(*client, *session, state->vessels());
             if (std::exchange(explorer.create_character_requested, false)) {
-                request_character_walker_creation(*client, *session);
+                request_character_walker_creation(*client, *session, state->vessels());
                 explorer.open = false;
             }
             if (const auto choice = std::exchange(explorer.selection, std::nullopt))
                 if (select_gameplay_focus(*client, *state, *choice))
                     explorer.open = false;
         }
-        explorer_consumed_input |= explorer.open;
 
         if (mode_state == app_mode::main_menu) {
             if (pending_menu_action == menu_action::new_game || pending_menu_action == menu_action::load_game) {
@@ -501,21 +575,17 @@ void application::run() {
             // Camera navigation is presentation-local (client_state), updated once per rendered
             // frame with real frame time. Updating it before terrain attention keeps streaming on
             // this frame's viewpoint instead of trailing fast movement by one rendered frame.
-            const bool gameplay_blocked = timeline_consumed_input || explorer_consumed_input;
-            update_client_gameplay(*client, *state, *session, ui_input, frame_time, gameplay_blocked);
-            const bool over_assets = dom_hit_test_detail::wz_contains(*ui_tree.get(assets_button), ui_input.mouse_position());
-            update_vessel_builder(*client, *session, ui_input, {window_extent.width, window_extent.height}, frame_time, gameplay_blocked || over_assets || ui_input.wz_mouse_button_down(GLFW_MOUSE_BUTTON_RIGHT));
+            update_client_gameplay(*client, *state, *session, player_input, frame_time);
+            update_vessel_builder(*client, *session, player_input, {window_extent.width, window_extent.height}, frame_time);
             update_client_terrain_interest(*client, *state);
 
             constexpr double terraform_radius = 3.0;
             constexpr double terraform_reach  = 8.0;
             const glm::dvec3 view_direction   = glm::normalize(client->camera.target - client->camera.position);
             const glm::dvec3 terraform_center = client->camera.position + view_direction * terraform_reach;
-            const bool       terrain_input    = !gameplay_blocked && client->focus == gameplay_focus{player_game_control_mode::spectator} &&
-                                                !dom_hit_test_detail::wz_contains(*ui_tree.get(assets_button), ui_input.mouse_position());
-            if (terrain_input && ui_input.wz_mouse_button_pressed(GLFW_MOUSE_BUTTON_LEFT))
+            if (player_input.fired(act::terrain_extract))
                 session->submit(extract_terrain_command{.center = terraform_center, .radius = terraform_radius});
-            if (terrain_input && ui_input.wz_mouse_button_pressed(GLFW_MOUSE_BUTTON_MIDDLE))
+            if (player_input.fired(act::terrain_add))
                 session->submit(terraform_command{.center = terraform_center, .radius = terraform_radius, .operation = terrain_system::terraform_operation::add_solid});
 
             while (accumulator >= smoke_fixed_dt) {
@@ -529,9 +599,9 @@ void application::run() {
             for (const auto& receipt : session->take_receipts())
                 if (receipt.value.status != command_status::queued) {
                     if (std::holds_alternative<spawn_vessel_command>(receipt.submitted))
-                        client->build_on_spawn = false;
+                        client->build_on_spawn.reset();
                     if (std::holds_alternative<spawn_character_walker_command>(receipt.submitted))
-                        client->walk_on_spawn = false;
+                        client->walk_on_spawn.reset();
                     if (!is_terrain_command(receipt.submitted))
                         client->build_status = vessel_status_text(receipt.value.status);
                     log_gameplay(log_level::error, "Command {} rejected (status {})", receipt.sequence, static_cast<int>(receipt.value.status));
@@ -539,12 +609,14 @@ void application::run() {
             for (const auto& result : session->take_results()) {
                 if (result.status != command_status::applied) {
                     client->build_status = vessel_status_text(result.status);
-                    if (!result.vessel && !result.character)
-                        client->build_on_spawn = client->walk_on_spawn = false;
+                    if (!result.vessel && !result.character && !result.crate) {
+                        client->build_on_spawn.reset();
+                        client->walk_on_spawn.reset();
+                    }
                     log_gameplay(log_level::error, "Command {} failed (status {})", result.id, static_cast<int>(result.status));
                     continue;
                 }
-                if (result.vessel || result.character)
+                if (result.vessel || result.character || result.crate)
                     continue; // Continuous controls have no per-frame log output.
                 if (result.extraction)
                     log_gameplay(log_level::message, "Terrain extraction {} applied on tick {}: {:.2f} m^3", result.edit, result.tick, result.extraction->estimated_removed_volume_m3);
@@ -553,10 +625,10 @@ void application::run() {
             }
 
             if (slot && (now - last_save >= std::chrono::seconds{15} ||
-                         (!gameplay_blocked && ui_input.wz_key_pressed(GLFW_KEY_F11)))) {
+                         player_input.fired(act::game_save))) {
                 try {
                     session->save_local(*slot);
-                    if (ui_input.wz_key_pressed(GLFW_KEY_F11))
+                    if (player_input.fired(act::game_save))
                         client->build_status = "Game saved.";
                 } catch (const std::exception& error) {
                     client->build_status = error.what();

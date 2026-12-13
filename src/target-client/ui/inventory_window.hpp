@@ -1,0 +1,67 @@
+#pragma once
+
+#include "gameplay/game_commands.hpp"
+#include "ui/dom_interaction.hpp"
+#include "ui/dom_scroll_view.hpp"
+#include "ui/floating_window.hpp"
+
+// Containers within the character's reach on the left, the selected inventory's content on the
+// right. Stacks are dragged onto any inventory in either pane; holding the split action drags half.
+// Rebuilds when an inventory revision, the containers in reach or the selection change.
+class inventory_window {
+public:
+    bool                         open{};
+    std::optional<container_ref> reveal;   // Selected on the next prepare.
+    std::vector<game_command>    requests; // Taken by the host.
+
+    auto prepare(dom_tree& tree, handle_dom_node parent, const vessel_snapshot& snapshot, player_id player, std::string_view status, bool wz_split, glm::vec2 extent, glm::vec2 pointer, dom_interaction_state& interaction) -> void;
+    // Removes the window from the tree while closed.
+    auto hide(dom_tree& tree, dom_interaction_state& interaction) -> void;
+    auto window() const -> const floating_window& { return m_window; }
+
+private:
+    struct listed_inventory {
+        inventory_address           address;
+        const inventory_instance*   p_inventory{};
+        const inventory_definition* p_definition{};
+        std::string                 path;
+        bool                        wz_packed{};
+    };
+    struct drop_target {
+        handle_dom_node   node;
+        inventory_address address;
+    };
+    struct dragged_stack {
+        inventory_address source;
+        uint32_t          stack{};
+        item_kind         kind{};
+        uint32_t          count{};
+        item_id           id{};
+        std::u32string    label;
+        glm::vec2         start{};
+        bool              wz_moved{};
+    };
+
+    auto rebuild(handle_dom_node parent, glm::vec2 extent, dom_interaction_state& interaction) -> void;
+    auto list_container(std::string label, container_ref ref, std::span<const inventory_definition> definitions, const std::vector<inventory_instance>& inventories, const item_stack* p_owner, bool wz_counted, size_t depth, const std::string& path, const std::optional<dragged_stack>& dragged) -> void;
+    auto add_tree_row(std::u32string label, size_t depth, std::optional<inventory_address> address, const std::optional<dragged_stack>& dragged) -> void;
+    auto make_draggable(handle_dom_node node, dragged_stack dragged) -> void;
+    auto fill_content(handle_dom_node pane, const listed_inventory& shown) -> void;
+    auto drop(glm::vec2 point) -> void;
+
+    dom_tree*                                       m_p_tree{};
+    floating_window                                 m_window;
+    dom_scroll_view                                 m_tree_view, m_content_view;
+    handle_dom_node                                 m_ghost, m_status_text, m_split_text;
+    std::shared_ptr<const vessel_snapshot>          m_p_snapshot;
+    character_walker_id                             m_walker{};
+    std::vector<std::pair<container_ref, uint32_t>> m_signature;
+    std::vector<listed_inventory>                   m_v_listed;
+    std::vector<drop_target>                        m_v_targets;
+    std::optional<inventory_address>                m_selected;
+    std::optional<dragged_stack>                    m_drag;
+    std::string                                     m_status;
+    uint64_t                                        m_tick{};
+    bool                                            m_wz_split{};
+    bool                                            m_wz_dirty{true};
+};

@@ -51,6 +51,7 @@ struct game_state {
     auto sample_vessels(double server_time) const -> std::vector<vessel_state>;
     // vessels must be the result of sample_vessels for the same time.
     auto sample_character_walkers(double server_time, std::span<const vessel_state> vessels) const -> std::vector<character_walker_state>;
+    auto sample_cargo_crates(double server_time, std::span<const vessel_state> vessels) const -> std::vector<cargo_crate_state>;
 
 private:
     friend auto gameplay_tick(game_state&) -> void;
@@ -58,6 +59,8 @@ private:
     auto        apply_tick_commands() -> bool;
     auto        apply_vessel_command(player_id player, const game_command& command, command_result& result) -> void;
     auto        apply_character_walker_command(player_id player, const game_command& command, command_result& result) -> void;
+    auto        apply_cargo_crate_command(const game_command& command, command_result& result) -> void;
+    auto        apply_inventory_command(player_id player, const game_command& command, command_result& result) -> void;
     auto        publish_vessels() -> void;
     struct simulated_vessel {
         player_id                                    owner{};
@@ -69,21 +72,33 @@ private:
         glm::vec3                                    known_force{}, known_torque{}; // World space, this tick.
     };
     struct simulated_character_walker {
-        player_id         owner{};
-        handle_rigid_body body;
-        vessel_id         carrier{};
-        glm::quat         reference{1, 0, 0, 0}; // Frame of yaw and pitch while free.
-        float             yaw{}, pitch{};
-        uint32_t          reference_epoch{};
-        glm::vec3         move{};
-        uint64_t          control_until{};
-        bool              grounded{};
+        player_id                                              owner{};
+        handle_rigid_body                                      body;
+        vessel_id                                              carrier{};
+        glm::quat                                              reference{1, 0, 0, 0}; // Frame of yaw and pitch while free.
+        float                                                  yaw{}, pitch{};
+        uint32_t                                               reference_epoch{};
+        glm::vec3                                              move{};
+        uint64_t                                               control_until{};
+        bool                                                   grounded{};
+        // Replaced whole on change, so snapshots share it.
+        std::shared_ptr<const std::vector<inventory_instance>> inventories;
+        uint32_t                                               inventory_revision{1};
+    };
+    struct simulated_cargo_crate {
+        handle_rigid_body                                      body;
+        vessel_id                                              carrier{};
+        std::shared_ptr<const std::vector<inventory_instance>> inventories;
+        uint32_t                                               inventory_revision{1};
     };
     struct group_sim_physics {
         group_sim_physics_id                                      id{};
         std::unique_ptr<physics_world>                            world; // Created on first use.
         std::map<vessel_id, simulated_vessel>                     vessels;
         std::map<character_walker_id, simulated_character_walker> character_walkers;
+        std::map<cargo_crate_id, simulated_cargo_crate>           cargo_crates;
+
+        auto wz_empty() const -> bool { return vessels.empty() && character_walkers.empty() && cargo_crates.empty(); }
     };
     struct group_sim_tick {
         group_sim_tick_id              id{};
@@ -101,6 +116,7 @@ private:
     auto                                              tick_game_physics(group_sim_tick& tick_group, group_sim_physics& physics) -> void;
     auto                                              follow_physics_origin(group_sim_physics& physics) -> void;
     auto                                              update_carriers(group_sim_physics& physics) -> void;
+    auto                                              carrier_at(const group_sim_physics& physics, const glm::dvec3& point) const -> vessel_id;
     auto                                              apply_carry(group_sim_physics& physics) -> void;
     auto                                              control_character_walkers(group_sim_physics& physics, uint64_t tick) -> void;
     auto                                              character_walker_reference(const group_sim_physics& physics, const simulated_character_walker& walker) const -> glm::quat;
@@ -108,6 +124,8 @@ private:
     std::vector<group_sim_tick>                       m_v_group_sim_tick;
     vessel_id                                         m_next_vessel{1};
     character_walker_id                               m_next_character_walker{1};
+    cargo_crate_id                                    m_next_cargo_crate{1};
+    item_id                                           m_next_item{1};
     vessel_snapshot                                   m_vessel_snapshot;
     std::deque<vessel_snapshot>                       m_vessel_history;
     terrain_system::world                             m_terrain_world;
@@ -139,3 +157,5 @@ public:
 auto gameplay_tick(game_state& state) -> void;
 auto update_terrain_loading(game_state& state, thread_pool& workers) -> void;
 auto character_walker_shape() -> const JPH::Shape*;
+auto cargo_crate_shape() -> const JPH::Shape*;
+auto empty_inventories(container_kind kind) -> std::shared_ptr<const std::vector<inventory_instance>>;

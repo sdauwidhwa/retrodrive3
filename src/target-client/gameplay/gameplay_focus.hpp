@@ -13,8 +13,6 @@ struct gameplay_focus {
 inline auto default_gameplay_focus(player_game_control_mode_allowed allowed_control_modes) -> gameplay_focus {
     if (allowed_control_modes.spectator)
         return {player_game_control_mode::spectator};
-    if (allowed_control_modes.rts)
-        return {player_game_control_mode::rts};
     return {player_game_control_mode::fixed};
 }
 
@@ -36,8 +34,7 @@ inline auto allows_focus(player_game_control_mode_allowed allowed_control_modes,
             return allowed_control_modes.may_pilot(player, vessel->owner);
         return focus.mode == player_game_control_mode::spectator && allowed_control_modes.spectator;
     }
-    return (focus.mode == player_game_control_mode::spectator && allowed_control_modes.spectator) ||
-           (focus.mode == player_game_control_mode::rts && allowed_control_modes.rts) || focus.mode == player_game_control_mode::fixed;
+    return (focus.mode == player_game_control_mode::spectator && allowed_control_modes.spectator) || focus.mode == player_game_control_mode::fixed;
 }
 
 inline auto focus_label(gameplay_focus focus) -> std::string {
@@ -48,8 +45,6 @@ inline auto focus_label(gameplay_focus focus) -> std::string {
         return fmt::format("Build vessel {}", focus.vessel);
     case player_game_control_mode::pilot:
         return fmt::format("Pilot vessel {}", focus.vessel);
-    case player_game_control_mode::rts:
-        return "RTS overview";
     case player_game_control_mode::fixed:
         return "Fixed view";
     case player_game_control_mode::walker:

@@ -1,13 +1,13 @@
 #include "gameplay/client_state.hpp"
-#include "input/input_state.hpp"
+#include "input/controls.hpp"
 #include "network/session.hpp"
 
 auto vessel_status_text(command_status status) -> std::string_view {
     switch (status) {
     case command_status::vessel_limit:
-        return "You already have a vessel, or the session is full.";
+        return "The session has reached its vessel limit.";
     case command_status::occupied_space:
-        return "Another vessel occupies that space.";
+        return "Something already occupies that space.";
     case command_status::outside_physics_area:
         return "This location is too far from the active physics area.";
     case command_status::not_owner:
@@ -27,7 +27,23 @@ auto vessel_status_text(command_status status) -> std::string_view {
     case command_status::unknown_character:
         return "This character no longer exists.";
     case command_status::character_limit:
-        return "You already have a character, or the session is full.";
+        return "The session has reached its character limit.";
+    case command_status::unknown_crate:
+        return "This crate no longer exists.";
+    case command_status::crate_limit:
+        return "The session has reached its crate limit.";
+    case command_status::unknown_container:
+        return "That container is gone.";
+    case command_status::out_of_reach:
+        return "That container is out of reach.";
+    case command_status::item_refused:
+        return "That item does not go there.";
+    case command_status::container_full:
+        return "There is no room for that.";
+    case command_status::container_packed:
+        return "It is folded. Take it out of its container to fill it.";
+    case command_status::stale_inventory:
+        return "The inventory changed. Try again.";
     case command_status::queue_full:
         return "The server is busy. Try again.";
     case command_status::invalid_payload:
@@ -37,20 +53,22 @@ auto vessel_status_text(command_status status) -> std::string_view {
     }
 }
 
-auto update_vessel_builder(client_state& client, net::client_session& session, const input_state& input, glm::vec2 viewport, float dt, bool blocked) -> void {
+auto update_vessel_builder(client_state& client, net::client_session& session, const input::controls& input, glm::vec2 viewport, float dt) -> void {
+    using input::act;
     client.preview.reset();
-    if (blocked || client.focus.mode != player_game_control_mode::build || viewport.x <= 0 || viewport.y <= 0)
+    if (!input.scope_active(input::scope_id::mode_build) || client.focus.mode != player_game_control_mode::build || viewport.x <= 0 || viewport.y <= 0)
         return;
-    if (input.wz_key_pressed(GLFW_KEY_1))
+    if (input.fired(act::build_frame))
         client.build_part = part_kind::frame;
-    if (input.wz_key_pressed(GLFW_KEY_2))
+    if (input.fired(act::build_engine))
         client.build_part = part_kind::main_engine;
-    const auto      axis = [&](int positive, int negative) { return float(input.wz_key_down(positive)) - float(input.wz_key_down(negative)); };
-    const glm::vec3 spin{axis(GLFW_KEY_R, GLFW_KEY_F), axis(GLFW_KEY_Z, GLFW_KEY_X), axis(GLFW_KEY_Q, GLFW_KEY_E)};
+    const glm::vec3 spin{input.axis(act::build_spin_x).value, input.axis(act::build_spin_y).value, input.axis(act::build_spin_z).value};
     if (glm::dot(spin, spin) > 0)
         client.build_rotation = glm::normalize(glm::angleAxis(dt * 1.6f, glm::normalize(spin)) * client.build_rotation);
-    if (input.wz_key_pressed(GLFW_KEY_0))
+    if (input.fired(act::build_reset))
         client.build_rotation = {1, 0, 0, 0};
+    if (input.active(act::view_look))
+        return;
     const auto uv = input.mouse_position() / viewport;
     if (uv.x < 0 || uv.x >= 1 || uv.y < 0 || uv.y >= 1)
         return;
@@ -74,14 +92,14 @@ auto update_vessel_builder(client_state& client, net::client_session& session, c
     }
     if (!nearest || nearest->id != client.focus.vessel)
         return;
-    client.preview       = place_on_surface(*hit, client.build_part, client.build_rotation, input.wz_shift_down());
+    client.preview       = place_on_surface(*hit, client.build_part, client.build_rotation, input.active(act::build_center));
     client.preview_valid = can_weld(*nearest->group, *client.preview) && std::ranges::none_of(client.displayed_vessels, [&](const auto& v) {
                                return v.id != nearest->id && overlaps_structure(*client.preview, nearest->position, nearest->rotation, *v.group, v.position, v.rotation);
                            });
-    if (input.wz_key_pressed(GLFW_KEY_DELETE)) {
+    if (input.fired(act::build_remove)) {
         session.submit(remove_part_command{nearest->id, nearest->layout_revision, hit->part});
         client.build_status.clear();
-    } else if (input.wz_mouse_button_pressed(GLFW_MOUSE_BUTTON_LEFT)) {
+    } else if (input.fired(act::build_weld)) {
         if (client.preview_valid) {
             session.submit(weld_part_command{nearest->id, nearest->layout_revision, *client.preview});
             client.build_status.clear();

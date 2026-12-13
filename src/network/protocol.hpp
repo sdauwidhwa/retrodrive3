@@ -34,9 +34,18 @@ struct vessel_layout {
     vessel_id             vessel{};
     structure_rigid_group group;
 };
+// Sent reliably when an actor's inventory revision changes, before the snapshot naming it.
+struct container_contents {
+    container_ref                   container;
+    uint32_t                        revision{};
+    std::vector<inventory_instance> inventories;
+};
+inline auto serial_valid(const container_contents& value) noexcept -> bool {
+    return value.container.id && value.revision && (value.container.kind == container_kind::character_walker || value.container.kind == container_kind::cargo_crate);
+}
 inline auto serial_valid(const welcome& value) noexcept -> bool { return value.player != 0; }
 inline auto serial_valid(const vessel_layout& value) noexcept -> bool { return value.vessel != 0; }
-using message = std::variant<hello, welcome, ready, rejected, terrain_system::authoritative_region, chunk_request, terrain_system::authoritative_chunk, command_request, receipt, command_result, vessel_snapshot, vessel_layout>;
+using message = std::variant<hello, welcome, ready, rejected, terrain_system::authoritative_region, chunk_request, terrain_system::authoritative_chunk, command_request, receipt, command_result, vessel_snapshot, vessel_layout, container_contents>;
 static_assert(std::is_same_v<std::variant_alternative_t<0, message>, hello> && std::is_same_v<std::variant_alternative_t<3, message>, rejected>);
 auto encode(const message& value) -> packet;
 auto decode(std::span<const uint8_t> bytes) -> message;

@@ -6,10 +6,12 @@ Status: phase 0 and the phase 1 smoke prototype are implemented.
   `tick_game`.
 - The physics origin moves with the group, and actors are carried by vessels.
 - `character_walker` walks and uses an EVA backpack.
+- `cargo_crate` is a loose box, carried like a vessel but never a carrier.
+- Characters and crates hold inventories (docs/inventory.md); their contents add to body mass.
 - `game_state::hash_state()` digests the simulation, and `--headless-simulate` prints it.
 - There is still one physics origin per tick group and one tick group, hence the 32,768 m spawn
   limit around the origin.
-- Snapshots carry group membership, carriers and walkers. The F2 explorer shows them.
+- Snapshots carry group membership, carriers, walkers and crates. The F2 explorer shows them.
 
 Names follow semantic big-endian order: the family comes first (`tick_game_glide`,
 `group_sim_physics`). Avoid the words listed under [Reserved words](#reserved-words) for anything here.
@@ -124,6 +126,18 @@ The carry integrates the rotating-frame terms explicitly once per tick. In the h
 walker standing 1 m off-axis on a vessel spinning at 0.3 rad/s under thrust at 3 km/s drifts about
 2 cm in 30 s. The walker controller absorbs this while grounded.
 
+## cargo_crate
+
+A cargo crate is a 0.8 m box of 60 kg with default friction and free rotation. It has no owner;
+any player allowed to build may create or remove one. Its carrier is chosen like a vessel's, with
+the crate's own volume, and it receives the carrier's linear and angular frame acceleration and
+local gravity with its reaction, exactly like a carried vessel. It is never a carrier.
+
+A new crate whose position lies in an influence starts with that vessel's rotation and its velocity
+at that point, so it does not hit the walls. Creation is refused when the box would overlap any
+body or terrain. On the wire a carried crate's position and rotation are relative to its carrier,
+like a walker's.
+
 ## character_walker
 
 A character walker is a capsule body: 1.8 m tall, 80 kg, frictionless, rotation locked and set
@@ -214,12 +228,12 @@ temp allocator per worker, and per-world body capacity sized small and grown or 
 | Phase | Work | Done when |
 |---|---|---|
 | 0. Extract | Time as `tick_game`, one `group_sim_tick` with one `group_sim_physics`, state hashing | Done |
-| 1. Carry | Moving origin, influence and carriers, carry, `character_walker` with EVA | Smoke prototype done. Remaining: loose objects, airlocks as compartments, carry tuning |
+| 1. Carry | Moving origin, influence and carriers, carry, `character_walker` with EVA, `cargo_crate` | Smoke prototype done. Remaining: airlocks as compartments (needs phase 2 pressure), carry tuning |
 | 2. Machine stratum | `group_sim_circuit`, implicit flow and heat, sensors, triggers, cadence, controllers | Same results at forced 1-cadence steps and at chosen steps, within tolerance |
 | 3. Many tick groups | Per-group origin (removes the 32 km limit), `tick_game_grouping`, envelopes, merge and split, parallel stepping | Hashes equal single- and multi-threaded |
 | G. Gravity | Field from world generation, per-body force | Free-fall paths match between Jolt and glide within tolerance; needed before phase 4 |
 | 4. Lag and warp | Attend and release, glide, sprints, summons, `warp_physics`, `warp_glide` | Lockstep and sprinted hashes equal |
-| 5. Further strata | Logistics, AI | |
+| 5. Further strata | Logistics, AI, [jobs](jobs.md) and pathfinding | |
 
 ## Open questions
 

@@ -48,9 +48,9 @@ source constant, so changing it changes the build ID.
 
 Both executables support `--headless-simulate <ticks>` for a finite simulation smoke run without a
 window/device. It does not listen on a network socket or request terrain. Everything drifts at
-3 km/s, so the physics origin must follow. Vessel 1 thrusts and spins with a character walker on
-its deck, and vessels 2 and 3 collide. The run prints a state hash, how far the walker slid on the
-deck, and a save round trip check. Equal tick counts must print equal hashes on every run and from
+3 km/s, so the physics origin must follow. Vessel 1 thrusts and spins with a character walker and
+a cargo crate on its deck, and vessels 2 and 3 collide. The run prints a state hash, how far the
+walker and the crate slid on the deck, and save round trip checks. Equal tick counts must print equal hashes on every run and from
 both executables. Game executable examples below use
 `build/reflection-game/artifacts/RelWithDebInfo` as the shell working directory. Run CMake from the
 repository root:
@@ -185,13 +185,23 @@ players may use in the session. Each client stores its chosen `player_game_contr
 optional vessel ID in its gameplay focus. Vessel membership and ownership come
 from server snapshots. The server also checks ownership and piloting permission on control commands.
 
+The HUD shows the current view and its status at the top left and the active key bindings at the
+bottom left, one per line. Buttons that open windows (**Gameplay assets**, **Profiler**) are
+collected at the top right and look selected while their window is open. Windows float above the
+HUD, which stays visible.
+
 Open **Gameplay assets** with its HUD button or **F2**. Choose **Free spectator** to fly with RMB
-and WASD, **RTS overview** to pan with WASD and zoom with the wheel, a vessel to observe or pilot,
-or your character to walk. Piloting and walking require ownership. **Simulation groups** lists each
+and WASD. Below, one row per vessel
+and character has **Pilot** (or **Walk**), **Build** and **Observe** cells for the views available
+to you; piloting, building and walking require ownership. **Create vessel here** and **Create
+character here** work from any view: the camera returns to free spectator and the new asset
+appears at the camera position. A dimmed button means the session limit of 64 is reached. **Simulation groups** lists each
 `group_sim_tick` with its lag and each `group_sim_physics` with its origin speed, member vessels and
 characters. `(in N)` after a member means vessel N carries it. The explorer supports mouse selection, Tab/Shift+Tab and Enter. Esc
-closes it. Opening the explorer suppresses gameplay input while the simulation continues. If the
-focused vessel disappears, the camera falls back to free spectator, RTS, or a fixed view according
+closes the window under the pointer, otherwise the one opened last, as does **×** in its title. Drag the window by its title and resize it from the
+bottom-right grip; the asset list shows as many rows as fit and scrolls with the wheel or its
+scrollbar. Gameplay controls keep working while the explorer is open. If the
+focused vessel disappears, the camera falls back to free spectator or a fixed view according
 to session permissions. Terrain editing uses the free spectator view.
 
 ## Multiplayer
@@ -331,27 +341,42 @@ simulation remain unimplemented.
 
 ### Building and piloting a vessel
 
-From **Free spectator**, open **Gameplay assets (F2)** and select **Create vessel here**, or press
-**F9**. The server places a starter frame at the spectator's world position. The build camera
-backs away to show the rear face. Each player can own one vessel. Construction is free and uses
-no inventory. The explorer lists **Build**, **Pilot**, and **Observe** for the views available to
-that player.
+Open **Gameplay assets (F2)** and select **Create vessel here**, or press **F9**. The server places
+a starter frame at the camera's world position. The build camera
+orbits it from behind and above. Players can own any number of vessels, up to 64 per session. Construction is free and uses
+no inventory.
 
 | While building | Action |
 | --- | --- |
 | 1 / 2 | Select a structural frame or main engine. The engine is selected initially. |
 | Move pointer / left click | Preview a part on the aimed surface / weld it. |
-| Hold Shift | Center the placement on the aimed face. |
+| Hold LAlt | Center the placement on the aimed face. |
 | Hold R/F, Z/X, Q/E | Rotate about each of the three vessel-local axes. 0 restores the original orientation. |
-| RMB drag, WASD, Space/Ctrl, wheel | Look around, move the build camera, and adjust camera speed. |
+| RMB drag, wheel, V | Orbit the vessel, change the distance, and detach the camera (see Follow camera). |
 | Delete | Remove the aimed part after its welded children. Removing the last frame dismantles the vessel. |
-| F10 | Enter the pilot seat. From pilot mode, F10 leaves the seat. |
+| F10 | Pilot the vessel being built. From pilot mode, F10 leaves the seat. |
 
-For straight flight, aim at the starter frame's rear face, hold **Shift**, and weld the unrotated
+For straight flight, aim at the starter frame's rear face, hold **LAlt**, and weld the unrotated
 engine. Enter **Pilot** and hold **W** for main thrust. For spin, remove the engine in Build and
 weld it off-center on the same face. Each engine applies force along its local -Z axis at its
 application point. Jolt computes the response around the compound body's mass-weighted center.
-Releasing W cuts thrust. Linear and angular momentum continue in open space.
+Releasing W cuts thrust. Linear and angular momentum continue in open space. The planned key
+convention, attitude hold and alignment are described in [flight.md](flight.md).
+
+### Follow camera
+
+Piloting, building and observing orbit the vessel: RMB drag orbits and the wheel sets the
+distance. The orbit's offset is held in world axes, so the camera travels with the vessel but
+doesn't spin with it. A new view starts behind and above the vessel. Walking looks through the
+character's eyes.
+
+**V** detaches the camera in any of these views. It then flies like the free spectator (RMB look,
+WASD, Space/Ctrl, Shift, wheel for speed) and stays where it is while the asset moves. Once the
+asset is farther than the follow limit, max(50 m, 20 × the vessel's radius), the camera keeps its
+offset from the asset each frame, so a cruising vessel pulls it along. While detached, WASD moves
+the camera instead of the vessel or character, whose controls stop; your own character becomes
+visible. **V** again reattaches: the orbit starts from the camera's current direction and distance
+(within the limit), and walking returns to first person. Choosing another view reattaches.
 
 The part catalogue in `src/gameplay/structure.cpp` defines convex pieces, density, and engine
 thrust. Picking, rendering and physics use the same geometry. Each vessel currently has one
@@ -368,19 +393,42 @@ after 15 `tick_game` (0.25 s) without refresh.
 
 ### Character walkers
 
-From **Free spectator**, open **Gameplay assets (F2)** and select **Create character here**, or press
-**F8**. Each player can own one character. F8 enters and leaves the character view.
+Open **Gameplay assets (F2)** and select **Create character here**, or press **F8**. Players can own any number of characters, up to 64 per session. F8 creates a character
+when you have none, otherwise it enters your first character or leaves the character view.
 
 | While walking | Action |
 | --- | --- |
 | RMB drag | Look around. Look is relative to the carrying vessel. |
+| V | Detach the camera; the character stops (see Follow camera). |
 | WASD | Walk when grounded, thrust with the EVA backpack when floating. |
 | Space / Ctrl | Jump when grounded. When floating, thrust up or down. |
+| I | Open or close the inventory. |
+| T | Open the inventory on the crate you aim at, within 3 m. |
 
 Inside a vessel's influence the character is carried: it follows the vessel's thrust and spin and
-falls toward the vessel's local -Y at 9.81 m/s². Outside, it floats. The HUD shows the carrier.
+falls toward the vessel's local -Y at 9.81 m/s². Outside, it floats. The EVA backpack pushes with
+400 N, so carried items slow it. The HUD shows the carrier.
 Characters are yellow boxes; the visor marks the front. Your own character is hidden in first
-person.
+person and shown while the camera is detached.
+
+### Cargo crates
+
+Cargo crates are loose 0.8 m, 60 kg boxes that nobody owns. **Shift+F9** or **Create crate ahead**
+in the Gameplay assets window (F2) creates one 2.5 m ahead of the camera, without leaving the
+current view. Inside a vessel's influence it starts aligned with the vessel and moving with it; a
+place that already holds something is refused. **Remove newest crate** removes the crate with the
+highest ID. Crates are carried like vessels, can be pushed by characters and vessels, and are
+saved. Up to 64 per session. **Fill newest crate with sample items** puts a backpack, a tactical
+vest, six ration packs, a tool kit and a flour sack into it.
+
+### Inventory
+
+See docs/inventory.md. The inventory window (I, or T on a crate) lists your character and the
+crates within 3 m on the left, nested containers below the inventory holding them. The right side
+shows the selected inventory: its capacity, then each stack with quantity, volume and mass. Drag a
+stack onto any inventory in either pane, or onto a container row on the right; hold Shift while
+dropping to move half the stack. Click a container row to open it. Refusals show in the footer,
+next to the character's mass. Only your character moves items; carried mass counts in physics.
 
 ### Planned simulation architecture
 
@@ -424,7 +472,7 @@ N is the fixed chunk size, 32. Gameplay density is separate: an N^3 cell-centred
 approximation derived from the eight surrounding signed samples. Chunks classified as uniformly
 open or solid store only that classification.
 
-Two CPU mesh algorithms are available. The current default is **cubic**: surface-classified chunks
+Two CPU mesh algorithms are available. The default is **smooth**; the **cubic** mesher lets surface-classified chunks
 emit axis-aligned faces from cell density without consulting neighbors, including walls at chunk
 edges. Uniform empty/solid chunks produce no mesh.
 **F5** switches between cubic and smooth algorithms and streams replacement meshes. In smooth
@@ -619,14 +667,11 @@ Simple forward pipeline.
 
 ## Input
 
-### input_state
-GLFW callbacks update keyboard/mouse state as events arrive. The application clears frame edges
-with `new_frame()` before `poll_events()`, then gameplay/UI read down/pressed/released flags, cursor
-position, and accumulated scroll once that frame. Focus loss clears held input. This is frame-based
-consumption of callback-collected state, not repeated GLFW key polling.
-
-### ui_action_map
-Named UI actions (confirm, cancel, focus next/previous) bound to keys/mouse buttons, so UI code queries "was this action pressed" instead of hardcoding raw key codes. Not a general rebinding system.
+See [input.md](input.md) for the design. GLFW callbacks queue timestamped key, mouse button,
+wheel, cursor motion and focus loss events. Once per frame `input::controls` hands them to the
+resolver with the active scopes, and gameplay and UI code read actions: `once` firings, `continuous`
+states and `axis` values. Nothing outside `input/` reads raw keys. Players override bindings in
+`keymap.json` under the config path.
 
 ## UI
 
@@ -634,9 +679,11 @@ A DOM-style box-layout tree, screen-space, rendered through the existing simple/
 
 ### dom_tree / dom_node
 Nodes are box or text. Hover/press/focus flags survive full layout recomputation while the same
-nodes exist. For click, hover, drag, and key handlers, dispatch resolves one nearest eligible node
-or ancestor; it does not deliver an event to every ancestor like a full browser DOM propagation
-path. Drag keeps its resolved press-time target until release. Interaction drops cached handles
+nodes exist. For click, hover and drag handlers, dispatch resolves one nearest eligible node or
+ancestor; it does not deliver an event to every ancestor like a full browser DOM propagation path.
+Drag keeps its resolved press-time target until release. Keys reach the UI only as actions: a node
+may declare an input scope and name an action, which makes it look pressed while the action's keys
+are held and triggers the action when clicked. Interaction drops cached handles
 when the tree pointer changes; callers clearing/rebuilding the same tree object must reset the
 interaction explicitly.
 
@@ -651,10 +698,49 @@ The Logs pane enables it and uses the atlas's native 16-pixel glyph height on in
 framebuffer coordinates.
 
 ### dom_interaction
-Hit-tests the pointer once per update for hover/click/drag. Keyboard events target the focused
-node; Tab/Shift+Tab traverse focusable nodes. A single capture listener can hear confirm-button
-state and the hit result before normal dispatch, independent of where the pointer landed. The
-listener itself does not suppress subsequent dispatch.
+Hit-tests the pointer once per update for hover/click/drag. Like CSS `:hover`, the hit node and its
+ancestors are hovered. The `ui.*` actions press, scroll, move focus (Tab/Shift+Tab) and confirm on
+the focused node.
+
+### UI components
+Screens and windows are built from shared parts; new UI should use them rather than styling boxes
+by hand:
+
+- `ui_theme` (`ui/ui_theme.hpp`): the colours (surfaces, button states, text, info/accent/error)
+  and metrics (glyph height, padding, gap, button padding and height, scroll bar width). DOM and
+  canvas text default to the theme's glyph height and text colour; use multiples of 16 pixels for
+  other text sizes so glyphs stay crisp.
+- `dom_panel` and `dom_row` (`ui/dom_widgets.hpp`): a padded column for window content and panels,
+  and a row, both with the standard gap.
+- `dom_size_mode::fit`: a width that fits the content's unwrapped width, such as a button sized to
+  its label.
+- `dom_button` and `dom_button_set` (`ui/dom_widgets.hpp`): a button with normal, hover/focus,
+  pressed, selected, disabled and hidden looks, an optional click handler and an optional action.
+  Setting its state in place keeps its hover and focus.
+- `dom_root`: starts a tree with a root that declares the tree's input scope.
+- `floating_window` (`ui/floating_window.hpp`): a frame dragged by its title, resized from its
+  bottom-right grip and closed with **×**, with an optional **Split** button and a content box for
+  DOM children. Every closable window uses it: the asset explorer, the inventory, Settings,
+  Profiler, Logs, and the merged frame. Its frame declares the `window` scope, so Esc closes any
+  of them through one binding (see docs/input.md).
+- `settings_window` (`ui/settings_window.hpp`): the Settings window (F1, the main menu or the HUD),
+  with section, command and detail columns. It edits a draft keymap; see docs/input.md.
+- `dom_scroll_view` (`ui/dom_scroll_view.hpp`): like a Unity ScrollRect, a clipped viewport
+  over a taller content box, with a scroll bar beside it. The wheel scrolls it while the pointer is
+  over the viewport, and the track can be pressed and dragged. It needs a known height: a fixed
+  height, or `flex_grow` in a column of known height. The explorer and Settings lists use it. All rows
+  are built; creating only the visible rows and reusing them is future work.
+- `scroll_bar` (`ui/scroll_bar.hpp`): the scroll position, wheel steps, track dragging and thumb
+  geometry behind `dom_scroll_view`, the profiler lanes and the Logs pane.
+- Layout and node features behind these:
+  - `dom_style::wz_clip` (like a Unity RectMask2D) keeps descendants drawn inside the box.
+  - In a column of known height, `flex_grow` children share the height that is left.
+  - A row of known height stretches its auto-height children.
+  - `on_wheel` bubbles from the hovered node like a click.
+  - `on_layout` runs after each layout pass.
+  - `key` names a node across rebuilds: when the focused node is destroyed, focus moves to the new
+    node with the same key (`dom_key` hashes a name).
+- `to_u32string` (`ui/canvas.hpp`): the one UTF-8 decoder for DOM and canvas text.
 
 ## Diagnostics
 
@@ -673,14 +759,15 @@ unwinding. This includes the built-in server's final save and snapshot-job teard
 
 Without `--profile`, recording starts disabled. In the graphical client, **F6** starts a capture
 in the menu or gameplay. **F7** stops it immediately, writes reports, and opens the native
-timeline. **F8** toggles the timeline, and **F3** shows recording status.
+timeline. **Ctrl+F8** toggles the timeline, and **F3** shows recording status.
 
 The native timeline (`perf/timeline.hpp`) displays an immutable snapshot of the last stopped capture
 inside the game/menu, using the existing batched UI renderer and font atlas. It does not parse the
 exported JSON or inspect live worker buffers. Old snapshots remain valid while a new capture reuses
 producer buffers; inspection also works when file export fails.
 
-The Logs pane opens alongside the Profiler. Scroll within Logs to see older items. Hovering an item
+The Logs pane opens alongside the Profiler. Scroll within Logs, or drag its scrollbar, to see older
+items. **×** on Logs hides it until the panes are next opened. Hovering an item
 within the displayed capture moves the timeline to its timestamp and marks the originating CPU
 thread. If the item falls within a captured scope of the same task or execution unit, the marker
 highlights that row. Drag either pane by its title and resize it from the bottom-right grip.
@@ -694,13 +781,14 @@ Drop one title onto the other to merge them into a shared frame. **Split** resto
   self times are unaffected; deeper CPU levels remain available by increasing the limit.
 - Click a thread label to collapse/expand its lane. **C**, **G**, and **Q** toggle CPU, GPU, and queue
   lanes; queue lanes start hidden. GPU/async overlaps get separate rows, outside the CPU scope stack.
-- **Home** fits the capture. **F8** toggles the panes from anywhere and **Esc** closes them while the
-  pointer is over a pane. The toolbar provides record/stop,
-  fit, lane filters, and close buttons. **F6** starts a new capture and hides the inspector.
+- **Home** fits the capture. **Ctrl+F8** toggles the panes from anywhere and **Esc** closes them while
+  the pointer is over a pane, as does **×** in the Profiler title. The toolbar buttons (record,
+  stop, fit, lane filters) trigger the same actions as their keys and show those keys.
+  **F6** starts a new capture and hides the inspector.
 
-Profiler and Logs float above the game and menu. The panes consume input within their bounds and
-keep an active mouse gesture through release. Outside their bounds, gameplay and menu controls
-remain available. Input callbacks convert the pointer to framebuffer pixels, and the timeline
+Profiler and Logs float above the game and menu. The pointer acts on the panes within their bounds
+and keeps an active mouse gesture through release. While hovered, the panes win only the keys they
+use (Esc, Home, C, G, Q, Shift); other gameplay keys keep working. Input callbacks convert the pointer to framebuffer pixels, and the timeline
 converts that position to coordinates within its pane.
 Events are indexed by nesting row and time. Drawing skips offscreen rows and scopes already covered
 by a pixel; it reuses lane geometry until the view, filters, or lane layout changes. The footer counts
@@ -712,7 +800,7 @@ preserve the bitmap atlas's one-pixel strokes. Small windows use a compact fallb
 The renderer waits for a frame slot's fence before exposing its writable UI upload ring, so drawing
 the inspector cannot overwrite UI vertices still in use by the GPU's previous submission.
 To profile the inspector itself, start a new capture with **F6**, reopen the previous snapshot with
-**F8**, interact with it, and stop with **F7**. The marked paths `profiler:timeline_update`,
+**Ctrl+F8**, interact with it, and stop with **F7**. The marked paths `profiler:timeline_update`,
 `profiler:timeline_lanes`, and `ui:submit` separate timeline updates, lane rebuilds, and UI preparation/upload.
 
 `perf/capture.hpp` exposes `start_perf_capture(options)`, `stop_perf_capture()`, and

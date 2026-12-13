@@ -30,6 +30,7 @@
                 "--headless-server",
                 "7777",
                 "${workspaceFolder}/saved_game/vscode-multiplayer",
+                "--dev-wipe-incompatible-version-save",
                 "--path-logs",
                 "${workspaceFolder}/logs/vscode-server",
                 "--path-saved-game",

@@ -64,7 +64,19 @@ struct server_session::impl {
         size_t                                  region_cursor{};
         std::optional<uint64_t>                 vessel_tick;
         std::unordered_map<vessel_id, uint32_t> layout_revisions;
+        std::map<container_ref, uint32_t>       inventory_revisions;
         void                                    send_vessels(const vessel_snapshot& snapshot) {
+            std::map<container_ref, uint32_t> current;
+            const auto                        send_inventory = [&](container_ref ref, uint32_t revision, const auto& inventories) {
+                current[ref] = revision;
+                if (const auto known = inventory_revisions.find(ref); known == inventory_revisions.end() || known->second != revision)
+                    connection->queue(container_contents{ref, revision, *inventories});
+            };
+            for (const auto& w : snapshot.character_walkers)
+                send_inventory({container_kind::character_walker, w.id}, w.inventory_revision, w.inventories);
+            for (const auto& c : snapshot.cargo_crates)
+                send_inventory({container_kind::cargo_crate, c.id}, c.inventory_revision, c.inventories);
+            inventory_revisions = std::move(current);
             std::erase_if(layout_revisions, [&](const auto& item) { return std::ranges::find(snapshot.vessels, item.first, &vessel_state::id) == snapshot.vessels.end(); });
             for (const auto& v : snapshot.vessels) {
                 if (layout_revisions[v.id] == v.layout_revision)
@@ -287,16 +299,21 @@ struct client_session::impl {
     bool                                                                        awaiting_receipt{};
     std::deque<game_command>                                                    commands;
     std::unordered_map<vessel_id, std::shared_ptr<const structure_rigid_group>> layouts;
-    std::optional<game_command>                                                 control;
-    std::chrono::steady_clock::time_point                                       next_control{};
-    std::vector<client_receipt>                                                 receipts;
-    std::vector<command_result>                                                 results;
-    terrain_system::chunk_id_set                                                outstanding;
-    terrain_system::chunk_id_set                                                explicit_requests;
-    uint64_t                                                                    seen_data{UINT64_MAX}, seen_edits{UINT64_MAX}, seen_requests{UINT64_MAX};
-    std::deque<terrain_system::chunk_id>                                        wanted;
-    bool                                                                        handshake_started{};
-    std::chrono::steady_clock::time_point                                       deadline{};
+    struct received_inventories {
+        uint32_t                                               revision{};
+        std::shared_ptr<const std::vector<inventory_instance>> inventories;
+    };
+    std::map<container_ref, received_inventories> inventories;
+    std::optional<game_command>                   control;
+    std::chrono::steady_clock::time_point         next_control{};
+    std::vector<client_receipt>                   receipts;
+    std::vector<command_result>                   results;
+    terrain_system::chunk_id_set                  outstanding;
+    terrain_system::chunk_id_set                  explicit_requests;
+    uint64_t                                      seen_data{UINT64_MAX}, seen_edits{UINT64_MAX}, seen_requests{UINT64_MAX};
+    std::deque<terrain_system::chunk_id>          wanted;
+    bool                                          handshake_started{};
+    std::chrono::steady_clock::time_point         deadline{};
 };
 client_session::client_session(std::unique_ptr<impl> value)
     : m_impl(std::move(value)) {}
@@ -396,7 +413,29 @@ auto client_session::pump(thread_pool& workers) -> void {
             if (!self.layouts.contains(layout->vessel) && self.layouts.size() >= 2 * k_max_vessels)
                 throw std::runtime_error("excessive vessel layouts");
             self.layouts[layout->vessel] = std::make_shared<structure_rigid_group>(std::move(layout->group));
+        } else if (auto* contents = std::get_if<container_contents>(&value)) {
+            std::vector<item_id> ids;
+            if (!valid_inventories(contents->container.kind, contents->inventories, UINT64_MAX, ids))
+                throw std::runtime_error("invalid container contents");
+            if (!self.inventories.contains(contents->container) && self.inventories.size() >= 2 * (k_max_character_walkers + k_max_cargo_crates))
+                throw std::runtime_error("excessive container contents");
+            self.inventories[contents->container] = {contents->revision, std::make_shared<const std::vector<inventory_instance>>(std::move(contents->inventories))};
         } else if (auto* vessels = std::get_if<vessel_snapshot>(&value)) {
+            const auto resolve = [&](container_ref ref, uint32_t revision) {
+                const auto found = self.inventories.find(ref);
+                if (found == self.inventories.end() || found->second.revision != revision)
+                    throw std::runtime_error("missing container contents baseline");
+                return found->second.inventories;
+            };
+            for (auto& w : vessels->character_walkers)
+                w.inventories = resolve({container_kind::character_walker, w.id}, w.inventory_revision);
+            for (auto& c : vessels->cargo_crates)
+                c.inventories = resolve({container_kind::cargo_crate, c.id}, c.inventory_revision);
+            std::erase_if(self.inventories, [&](const auto& item) {
+                const auto& ref = item.first;
+                return ref.kind == container_kind::character_walker ? std::ranges::find(vessels->character_walkers, ref.id, &character_walker_state::id) == vessels->character_walkers.end()
+                                                                    : std::ranges::find(vessels->cargo_crates, ref.id, &cargo_crate_state::id) == vessels->cargo_crates.end();
+            });
             for (auto& v : vessels->vessels) {
                 auto it = self.layouts.find(v.id);
                 if (it == self.layouts.end() || it->second->revision != v.layout_revision)

@@ -1,0 +1,149 @@
+#include "input/game_actions.hpp"
+#include <stdexcept>
+#include <utility>
+
+namespace input {
+namespace {
+auto held(std::string_view text) -> binding::entry {
+    return {*chord_parse(text), continuous_role::held, gesture::press};
+}
+auto ref(std::string id) -> binding::entry {
+    return {std::move(id), continuous_role::held, gesture::press};
+}
+auto keys(std::initializer_list<std::string_view> texts) -> binding {
+    binding out;
+    for (const auto text : texts)
+        out.entries.push_back(held(text));
+    return out;
+}
+auto pair(binding::entry positive, binding::entry negative) -> binding {
+    return {
+        .terms = {{1, {std::move(positive)}}, {-1, {std::move(negative)}}}
+    };
+}
+auto wheel(float scale = 1) -> binding {
+    return {.motions = {{motion::wheel_y, scale}}};
+}
+
+auto build() -> schema {
+    schema     out;
+    const auto scope = [&](scope_id id, std::string name, std::string parent = {}, std::string group = {}, scope_declaration flags = {}) {
+        if (out.scopes.size() != static_cast<size_t>(id))
+            throw std::logic_error("scope " + name + " is out of order");
+        flags.id              = std::move(name);
+        flags.parent          = std::move(parent);
+        flags.exclusive_group = std::move(group);
+        out.scopes.push_back(std::move(flags));
+    };
+    // The pointer is over the UI or the game, and over one UI tree.
+    scope(scope_id::app, "app", {}, {}, {.label = "Application", .wz_hover_one_child = true});
+    scope(scope_id::ui, "ui", "app", {}, {.label = "Interface", .wz_hover_one_child = true});
+    scope(scope_id::menu, "menu", "ui", {}, {.label = "Main menu"});
+    scope(scope_id::hud, "hud", "ui", {}, {.label = "HUD", .wz_hover_one_child = true});
+    // Every floating window's frame, whatever its tree. The instance names the window.
+    scope(scope_id::window, "window", "ui", {}, {.label = "Window"});
+    scope(scope_id::explorer, "explorer", "hud", {}, {.label = "Gameplay assets"});
+    // Hover only: Shift acts on the window under the pointer.
+    scope(scope_id::inventory, "inventory", "hud", {}, {.label = "Inventory", .wz_hover_only = true});
+    scope(scope_id::diagnostics, "diagnostics", "ui", {}, {.label = "Profiler and logs", .wz_hover_only = true});
+    // Modal: keys being rebound must not also drive the game.
+    scope(scope_id::settings, "settings", "ui", {
+    },
+          {.blocks = {"hud", "game"}, .label = "Settings"});
+    scope(scope_id::game, "game", "app", {}, {.label = "Game"});
+    scope(scope_id::game_view, "game.view", "game", {}, {.label = "View"});
+    scope(scope_id::view_look, "view.look", "game.view", {}, {.label = "Looking"});
+    // What WASD drives, and which tools the view offers.
+    scope(scope_id::camera_free, "camera.free", "game.view", "drive", {.label = "Free camera"});
+    scope(scope_id::mode_pilot, "mode.pilot", "game.view", "drive", {.label = "Piloting"});
+    scope(scope_id::mode_walker, "mode.walker", "game.view", "drive", {.label = "Character"});
+    scope(scope_id::mode_spectator, "mode.spectator", "game.view", "tools", {.label = "Spectator"});
+    scope(scope_id::mode_build, "mode.build", "game.view", "tools", {.label = "Build"});
+
+    const auto action = [&](act id, std::string name, std::string scope_name, action_kind kind, std::string label, binding defaults, int hint = 0, std::string activates = {}) {
+        if (out.actions.size() != static_cast<size_t>(id))
+            throw std::logic_error("action " + name + " is out of order");
+        out.actions.push_back({std::move(name), std::move(scope_name), kind, std::move(label), std::move(defaults), hint, std::move(activates)});
+    };
+    using enum action_kind;
+    action(act::general_up, "general.up", {}, continuous, "Up", keys({"W"}));
+    action(act::general_down, "general.down", {}, continuous, "Down", keys({"S"}));
+    action(act::general_left, "general.left", {}, continuous, "Left", keys({"A"}));
+    action(act::general_right, "general.right", {}, continuous, "Right", keys({"D"}));
+
+    action(act::ui_press, "ui.press", "ui", continuous, "Press", keys({"LMB"}));
+    action(act::ui_scroll, "ui.scroll", "ui", axis, "Scroll", wheel());
+    action(act::ui_focus_next, "ui.focus_next", "ui", once, "Next", keys({"Tab"}));
+    action(act::ui_focus_previous, "ui.focus_previous", "ui", once, "Previous", keys({"Shift+Tab"}));
+    action(act::ui_confirm, "ui.confirm", "ui", once, "Confirm", keys({"Enter", "NumEnter"}));
+
+    action(act::perf_record, "perf.record", "app", once, "Record", keys({"F6"}));
+    action(act::perf_stop, "perf.stop", "app", once, "Stop", keys({"F7"}));
+    action(act::perf_timeline, "perf.timeline", "app", once, "Profiler", keys({"Ctrl+F8"}));
+    action(act::app_settings, "app.settings", "app", once, "Settings", keys({"F1"}));
+
+    action(act::window_close, "window.close", "window", once, "Close window", keys({"Esc"}), 10);
+
+    action(act::diagnostics_fit, "diagnostics.fit", "diagnostics", once, "Fit", keys({"Home"}));
+    action(act::diagnostics_cpu, "diagnostics.cpu", "diagnostics", once, "CPU", keys({"C"}));
+    action(act::diagnostics_gpu, "diagnostics.gpu", "diagnostics", once, "GPU", keys({"G"}));
+    action(act::diagnostics_queue, "diagnostics.queue", "diagnostics", once, "Queue", keys({"Q"}));
+    action(act::diagnostics_pan, "diagnostics.pan", "diagnostics", continuous, "Wheel scrolls", keys({"Shift"}));
+
+    action(act::inventory_split, "inventory.split", "inventory", continuous, "Drag half a stack", keys({"Shift"}));
+
+    action(act::game_explorer, "game.explorer", "game", once, "Assets", keys({"F2"}));
+    action(act::game_debug, "game.debug", "game", once, "Debug overlay", keys({"F3"}));
+    action(act::game_lod, "game.lod", "game", once, "Terrain LOD colors", keys({"F4"}));
+    action(act::game_mesh, "game.mesh", "game", once, "Terrain mesh", keys({"F5"}));
+
+    action(act::game_save, "game.save", "game.view", once, "Save game", keys({"F11"}), 1);
+    action(act::game_create_vessel, "game.create_vessel", "game.view", once, "Create vessel here", keys({"F9"}), 2);
+    action(act::game_pilot, "game.pilot", "game.view", once, "Pilot", keys({"F10"}), 3);
+    action(act::game_walker, "game.walker", "game.view", once, "Character", keys({"F8"}), 2);
+    action(act::game_create_crate, "game.create_crate", "game.view", once, "Create crate ahead", keys({"Shift+F9"}));
+    action(act::view_look, "view.look", "game.view", continuous, "Look", keys({"RMB"}), 20, "view.look");
+    action(act::camera_detach, "camera.detach", "game.view", once, "Free camera", keys({"V"}), 4);
+    action(act::camera_zoom, "camera.zoom", "game.view", axis, "Zoom", wheel(), 5);
+
+    action(act::look_yaw, "look.yaw", "view.look", axis, "Turn", {.motions = {{motion::mouse_x, 1}}});
+    action(act::look_pitch, "look.pitch", "view.look", axis, "Tilt", {.motions = {{motion::mouse_y, 1}}});
+
+    action(act::camera_move_x, "camera.move_x", "camera.free", axis, "Strafe", pair(ref("general.right"), ref("general.left")), 18);
+    action(act::camera_move_y, "camera.move_y", "camera.free", axis, "Rise", pair(held("Space"), held("LCtrl")), 17);
+    action(act::camera_move_z, "camera.move_z", "camera.free", axis, "Move", pair(ref("general.up"), ref("general.down")), 19);
+    action(act::camera_sprint, "camera.sprint", "camera.free", once, "Start sprint", {});
+    action(act::camera_sprint_hold, "camera.sprint_hold", "camera.free", continuous, "Sprint", keys({"Shift"}), 16);
+    action(act::camera_speed, "camera.speed", "camera.free", axis, "Speed", wheel(), 15);
+
+    action(act::terrain_extract, "terrain.extract", "mode.spectator", once, "Dig", keys({"LMB"}), 14);
+    action(act::terrain_add, "terrain.add", "mode.spectator", once, "Fill", keys({"MMB"}), 13);
+
+    action(act::build_frame, "build.frame", "mode.build", once, "Frame", keys({"1"}), 14);
+    action(act::build_engine, "build.engine", "mode.build", once, "Main engine", keys({"2"}), 13);
+    action(act::build_spin_x, "build.spin_x", "mode.build", axis, "Pitch part", pair(held("R"), held("F")), 12);
+    action(act::build_spin_y, "build.spin_y", "mode.build", axis, "Yaw part", pair(held("Z"), held("X")), 11);
+    action(act::build_spin_z, "build.spin_z", "mode.build", axis, "Roll part", pair(held("Q"), held("E")), 10);
+    action(act::build_reset, "build.reset", "mode.build", once, "Reset rotation", keys({"0"}), 9);
+    action(act::build_center, "build.center", "mode.build", continuous, "Center on face", keys({"LAlt"}), 8);
+    action(act::build_remove, "build.remove", "mode.build", once, "Remove aimed part", keys({"Del"}), 7);
+    action(act::build_weld, "build.weld", "mode.build", once, "Weld", keys({"LMB"}), 15);
+
+    action(act::pilot_throttle, "pilot.throttle", "mode.pilot", axis, "Main thrust", {.terms = {{1, {ref("general.up")}}}}, 19);
+
+    action(act::walker_move_x, "walker.move_x", "mode.walker", axis, "Strafe", pair(ref("general.right"), ref("general.left")), 18);
+    action(act::walker_move_y, "walker.move_y", "mode.walker", axis, "Jump / thrust", pair(held("Space"), held("LCtrl")), 17);
+    action(act::walker_move_z, "walker.move_z", "mode.walker", axis, "Walk", pair(ref("general.up"), ref("general.down")), 19);
+    action(act::walker_inventory, "walker.inventory", "mode.walker", once, "Inventory", keys({"I"}), 16);
+    action(act::walker_interact, "walker.interact", "mode.walker", once, "Open aimed crate", keys({"T"}), 15);
+    if (out.scopes.size() != static_cast<size_t>(scope_id::count) || out.actions.size() != static_cast<size_t>(act::count))
+        throw std::logic_error("the game schema does not match its enumerations");
+    return out;
+}
+}
+
+auto game_schema() -> const schema& {
+    static const schema declarations = build();
+    return declarations;
+}
+}
