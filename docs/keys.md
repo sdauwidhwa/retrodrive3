@@ -1,0 +1,117 @@
+# Keys
+
+Default key bindings, by scope. The defaults are declared in
+`src/target-client/input/game_actions.cpp`; this file must follow it. Players rebind keys in
+Settings (F1), which stores overrides in `keymap.json` under the config path. The HUD lists the
+bindings of the active scopes at the bottom left. How bindings, scopes and conflicts work is in
+[input.md](input.md).
+
+`general.up`, `general.down`, `general.left` and `general.right` (W, S, A, D) are references:
+free camera movement, walking and main thrust all bind to them, so rebinding one moves all of
+them.
+
+## Interface
+
+| Keys | Scope | Action |
+|---|---|---|
+| F1 | Application | Open Settings |
+| F6 | Application | Start a profiler capture |
+| F7 | Application | Stop the capture, write reports, open the timeline |
+| Ctrl+F8 | Application | Show or hide Profiler and Logs |
+| LMB | Interface | Press buttons, drag windows and rows |
+| Wheel | Interface | Scroll |
+| Tab / Shift+Tab | Interface | Next / previous focusable element |
+| Enter | Interface | Confirm |
+| Esc | Window | Close a window: Settings first while open, then the window under the pointer, then the focused one, then the one opened last. Settings first backs out of an open question or picker. |
+
+## Windows
+
+| Keys | Scope | Action |
+|---|---|---|
+| Home | Profiler and logs, under the pointer | Fit the capture |
+| C / G / Q | Profiler and logs, under the pointer | Toggle CPU / GPU / queue lanes |
+| Shift | Profiler and logs, under the pointer | Wheel scrolls lanes instead of zooming |
+| Shift | Inventory, under the pointer | Drop half a stack, rounded up |
+
+Pointer use inside windows that is not rebindable: in the timeline, wheel zooms and drag pans; in
+the inventory, drag a stack or a container onto an inventory, and click a container to open it.
+
+## Game
+
+| Keys | Scope | Action |
+|---|---|---|
+| F2 | Game | Gameplay assets |
+| F3 | Game | Debug overlay: player, terrain revision, profiler status |
+| F4 | Game | Terrain LOD colors |
+| F5 | Game | Switch the terrain mesh between cubic and smooth |
+| F11 | View | Save the game |
+| F9 | View | Create a vessel here |
+| Shift+F9 | View | Create a crate 2.5 m ahead |
+| F10 | View | Pilot the vessel being built; from pilot mode, leave the seat |
+| F8 | View | Create a character, enter your first one, or leave the character view |
+| Hold RMB, move mouse | View | Look, or orbit the followed vessel |
+| V | View | Detach or reattach the camera |
+| Wheel | View | Orbit distance |
+
+## Free camera
+
+| Keys | Action |
+|---|---|
+| W / S, A / D | Move forward / back, strafe |
+| Space / LCtrl | Rise / sink |
+| Hold Shift | Sprint |
+| Wheel | Speed |
+
+Start sprint (a toggle) has no default key.
+
+## Spectator
+
+| Keys | Action |
+|---|---|
+| LMB | Dig terrain |
+| MMB | Fill terrain |
+
+## Build
+
+| Keys | Action |
+|---|---|
+| 1 / 2 | Select a structural frame / main engine. The engine is selected initially. |
+| Move pointer / LMB | Preview a part on the aimed surface / weld it |
+| Hold LAlt | Center the placement on the aimed face |
+| Hold R / F, Z / X, Q / E | Rotate the part about the vessel's pitch, yaw and roll axes |
+| 0 | Restore the original rotation |
+| Del | Remove the aimed part after its welded children. Removing the last frame dismantles the vessel. |
+
+## Piloting
+
+| Keys | Action |
+|---|---|
+| Hold W | Main thrust. Releasing cuts it. |
+
+## Character
+
+| Keys | Action |
+|---|---|
+| W / S, A / D | Walk when grounded, thrust with the EVA backpack when floating |
+| Space / LCtrl | Jump when grounded; when floating, thrust up / down |
+| I | Open or close the inventory |
+| T | Open the inventory on the crate you aim at, within 3 m |
+
+## Planned piloting
+
+Proposed in [flight.md](flight.md); not built.
+
+| Keys | Rotation mode (default) | Translation mode |
+|---|---|---|
+| W / S | Pitch nose down / up | Translate up / down |
+| A / D | Yaw left / right | Translate left / right |
+| Q / E | Roll left / right | Translate forward / back |
+| Z / X | Main throttle up / down | Main throttle up / down |
+| Toggle (key to be chosen) | Switch to translation | Switch to rotation |
+
+## Changes to defaults
+
+- The profiler timeline moved from F8 to Ctrl+F8 (F8 is the character).
+- Centering a part on a face moved from Shift to LAlt (Shift sprints the free camera).
+- One `window.close` (Esc) replaced the per-window close actions `explorer.close`,
+  `inventory.close`, `settings.close` and `diagnostics.close`. Keymap files naming those are stale.

@@ -101,14 +101,15 @@ admission rules. Despawning a character or crate destroys its contents.
 
 ## Interaction and window
 
-- **I** toggles the inventory window; **T** opens it on the crate under the view ray within reach.
+- The inventory window opens from the character (keys in [keys.md](keys.md#character)), either on
+  the character or on the crate under the view ray within reach.
 - The left side lists the character and the crates in reach. A container with one inventory is one
   row; with several, a header and a row per inventory. Container items appear under the inventory
   holding them.
 - The right side shows the selected inventory: its path, a capacity bar in litres (or the worn
   limit), and rows with quantity, volume and mass. Clicking a container row opens it.
 - Drag a stack onto any inventory row, onto a container row with one inventory, or onto the right
-  side. Holding Shift (`inventory.split`) moves half, rounded up. The footer shows the character's
+  side. Holding `inventory.split` (Shift) moves half, rounded up. The footer shows the character's
   mass and the last refusal.
 - **Fill newest crate with sample items** in the Gameplay assets window spawns a starter set.
 

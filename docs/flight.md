@@ -10,13 +10,8 @@ help, tutorials and muscle memory consistent.
 
 ## Keys
 
-| Keys | Rotation mode (default) | Translation mode |
-|---|---|---|
-| W / S | Pitch nose down / up | Translate up / down |
-| A / D | Yaw left / right | Translate left / right |
-| Q / E | Roll left / right | Translate forward / back |
-| Z / X | Main throttle up / down | Main throttle up / down |
-| Toggle (key to be chosen) | Switch to translation | Switch to rotation |
+The proposed keys are in [keys.md](keys.md#planned-piloting): W / S pitch, A / D yaw, Q / E roll,
+Z / X main throttle, and a toggle that turns the rotation keys into translation.
 
 - The main throttle is a set point: Z and X move it, and it stays when released. Cut and full keys
   may follow.

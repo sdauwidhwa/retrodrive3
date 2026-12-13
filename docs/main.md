@@ -198,7 +198,7 @@ character here** work from any view: the camera returns to free spectator and th
 appears at the camera position. A dimmed button means the session limit of 64 is reached. **Simulation groups** lists each
 `group_sim_tick` with its lag and each `group_sim_physics` with its origin speed, member vessels and
 characters. `(in N)` after a member means vessel N carries it. The explorer supports mouse selection, Tab/Shift+Tab and Enter. Esc
-closes the window under the pointer, otherwise the one opened last, as does **×** in its title. Drag the window by its title and resize it from the
+closes windows in the order given in [keys.md](keys.md#interface), as does **×** in a title. Drag the window by its title and resize it from the
 bottom-right grip; the asset list shows as many rows as fit and scrolls with the wheel or its
 scrollbar. Gameplay controls keep working while the explorer is open. If the
 focused vessel disappears, the camera falls back to free spectator or a fixed view according
@@ -344,24 +344,15 @@ simulation remain unimplemented.
 Open **Gameplay assets (F2)** and select **Create vessel here**, or press **F9**. The server places
 a starter frame at the camera's world position. The build camera
 orbits it from behind and above. Players can own any number of vessels, up to 64 per session. Construction is free and uses
-no inventory.
-
-| While building | Action |
-| --- | --- |
-| 1 / 2 | Select a structural frame or main engine. The engine is selected initially. |
-| Move pointer / left click | Preview a part on the aimed surface / weld it. |
-| Hold LAlt | Center the placement on the aimed face. |
-| Hold R/F, Z/X, Q/E | Rotate about each of the three vessel-local axes. 0 restores the original orientation. |
-| RMB drag, wheel, V | Orbit the vessel, change the distance, and detach the camera (see Follow camera). |
-| Delete | Remove the aimed part after its welded children. Removing the last frame dismantles the vessel. |
-| F10 | Pilot the vessel being built. From pilot mode, F10 leaves the seat. |
+no inventory. Build and piloting keys are listed in [keys.md](keys.md#build).
 
 For straight flight, aim at the starter frame's rear face, hold **LAlt**, and weld the unrotated
 engine. Enter **Pilot** and hold **W** for main thrust. For spin, remove the engine in Build and
 weld it off-center on the same face. Each engine applies force along its local -Z axis at its
 application point. Jolt computes the response around the compound body's mass-weighted center.
 Releasing W cuts thrust. Linear and angular momentum continue in open space. The planned key
-convention, attitude hold and alignment are described in [flight.md](flight.md).
+convention is in [keys.md](keys.md#planned-piloting), attitude hold and alignment in
+[flight.md](flight.md).
 
 ### Follow camera
 
@@ -394,16 +385,9 @@ after 15 `tick_game` (0.25 s) without refresh.
 ### Character walkers
 
 Open **Gameplay assets (F2)** and select **Create character here**, or press **F8**. Players can own any number of characters, up to 64 per session. F8 creates a character
-when you have none, otherwise it enters your first character or leaves the character view.
-
-| While walking | Action |
-| --- | --- |
-| RMB drag | Look around. Look is relative to the carrying vessel. |
-| V | Detach the camera; the character stops (see Follow camera). |
-| WASD | Walk when grounded, thrust with the EVA backpack when floating. |
-| Space / Ctrl | Jump when grounded. When floating, thrust up or down. |
-| I | Open or close the inventory. |
-| T | Open the inventory on the crate you aim at, within 3 m. |
+when you have none, otherwise it enters your first character or leaves the character view. Keys
+are listed in [keys.md](keys.md#character). Look is relative to the carrying vessel, and detaching
+the camera stops the character.
 
 Inside a vessel's influence the character is carried: it follows the vessel's thrust and spin and
 falls toward the vessel's local -Y at 9.81 m/s². Outside, it floats. The EVA backpack pushes with
@@ -671,7 +655,7 @@ See [input.md](input.md) for the design. GLFW callbacks queue timestamped key, m
 wheel, cursor motion and focus loss events. Once per frame `input::controls` hands them to the
 resolver with the active scopes, and gameplay and UI code read actions: `once` firings, `continuous`
 states and `axis` values. Nothing outside `input/` reads raw keys. Players override bindings in
-`keymap.json` under the config path.
+`keymap.json` under the config path. Default bindings are listed in [keys.md](keys.md).
 
 ## UI
 

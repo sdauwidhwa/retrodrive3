@@ -4,3 +4,4 @@ __pycache__/
 compile_commands.json
 logs
 saved_game
+prompt_staging.txt

@@ -323,8 +323,6 @@ Not yet built: a registry for other typed settings, and other setting sections.
 | 5. Settings UI | Rebinding, conflict display, axis tuning | Done: rebinding `general.up` moves the free camera, walker and vessel |
 | 6. Default keymap | Clean up bindings across the app, preferring chords over more keys | Partly: no conflicts reported |
 
-Changes to defaults so far: the profiler timeline moved from `F8` to `Ctrl+F8` (F8 is the
-character), and centering a part on a face moved from Shift to `LAlt` (Shift sprints the free
-camera). Start sprint has no default key; hold sprint is `Shift`.
+Default bindings and changes to them are listed in [keys.md](keys.md).
 
 Later: double tap, gamepads.
