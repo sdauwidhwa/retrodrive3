@@ -24,6 +24,26 @@ them.
 | Enter | Interface | Confirm |
 | Esc | Window | Close a window: Settings first while open, then the window under the pointer, then the focused one, then the one opened last. Settings first backs out of an open question or picker. |
 
+## Text fields
+
+While a text field has focus, typing keys go to it before any binding.
+
+| Keys | Scope | Action |
+|---|---|---|
+| Left / Right | Text field | Caret left / right, repeating while held |
+| Ctrl+Left / Ctrl+Right | Text field | Previous / next word |
+| Home or Up / End or Down | Text field | Start / end |
+| Shift | Text field | With any caret move, extend the selection |
+| Ctrl+A | Text field | Select all |
+| Bksp / Del | Text field | Delete back / forward, repeating while held |
+| Ctrl+Bksp / Ctrl+Del | Text field | Delete a word back / forward |
+| Ctrl+C or Ctrl+Ins | Text field | Copy |
+| Ctrl+X or Shift+Del | Text field | Cut |
+| Ctrl+V or Shift+Ins | Text field | Paste |
+| Enter | Text field | Submit, such as Create in New World |
+
+A click places the caret and a drag selects.
+
 ## Windows
 
 | Keys | Scope | Action |
@@ -75,7 +95,7 @@ Start sprint (a toggle) has no default key.
 
 | Keys | Action |
 |---|---|
-| 1 / 2 | Select a structural frame / main engine. The engine is selected initially. |
+| 1-9 | Select the part in that slot of the Parts panel (see [main.md](main.md#building-and-piloting-a-vessel)). The rocket engine is selected initially. |
 | Move pointer / LMB | Preview a part on the aimed surface / weld it |
 | Hold LAlt | Center the placement on the aimed face |
 | Hold R / F, Z / X, Q / E | Rotate the part about the vessel's pitch, yaw and roll axes |
@@ -95,23 +115,27 @@ Start sprint (a toggle) has no default key.
 | W / S, A / D | Walk when grounded, thrust with the EVA backpack when floating |
 | Space / LCtrl | Jump when grounded; when floating, thrust up / down |
 | I | Open or close the inventory |
-| T | Open the inventory on the crate you aim at, within 3 m |
+| T | Get off the station you are on; otherwise get on the station you aim at, or open the inventory on the crate you aim at, within 3 m |
 
-## Planned piloting
+## Planned vessel commands
 
-Proposed in [flight.md](flight.md); not built.
+Proposed in [flight.md](flight.md); not built. In vessel focus the keys command the vessel as a
+whole; only operated parts follow.
 
-| Keys | Rotation mode (default) | Translation mode |
-|---|---|---|
-| W / S | Pitch nose down / up | Translate up / down |
-| A / D | Yaw left / right | Translate left / right |
-| Q / E | Roll left / right | Translate forward / back |
-| Z / X | Main throttle up / down | Main throttle up / down |
-| Toggle (key to be chosen) | Switch to translation | Switch to rotation |
+| Keys | Action |
+|---|---|
+| W / S | Pitch nose down / up (momentary) |
+| A / D | Yaw left / right (momentary) |
+| Q / E | Roll left / right (momentary) |
+| Z / X | Throttle up / down (maintained) |
+| To be chosen | Buoyancy up / down (maintained, airships) |
+| To be chosen | Turn the rotation keys into translation (space) |
 
 ## Changes to defaults
 
 - The profiler timeline moved from F8 to Ctrl+F8 (F8 is the character).
 - Centering a part on a face moved from Shift to LAlt (Shift sprints the free camera).
+- `build.slot_1` to `build.slot_9` (keys 1-9) replaced `build.frame` (1) and `build.engine` (2).
+  Keymap files naming those are stale.
 - One `window.close` (Esc) replaced the per-window close actions `explorer.close`,
   `inventory.close`, `settings.close` and `diagnostics.close`. Keymap files naming those are stale.

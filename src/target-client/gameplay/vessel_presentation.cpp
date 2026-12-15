@@ -50,8 +50,32 @@ auto box_piece(glm::vec3 center, glm::vec3 half) -> convex_piece {
     return box;
 }
 
+// Capsule centre at the origin, feet at -0.9 m, facing +Z. The visor marks the front.
+constexpr std::array<glm::vec3, 2> k_shoulders{
+    glm::vec3{0.29f,  0.56f, 0},
+    glm::vec3{-0.29f, 0.56f, 0}
+};
 auto character_walker_mesh() -> graphics::cpu_mesh {
-    const std::array pieces{box_piece({}, {0.3f, 0.9f, 0.2f}), box_piece({0, 0.6f, 0.22f}, {0.22f, 0.08f, 0.05f})};
+    const std::array pieces{
+        box_piece({0.11f, -0.48f, 0}, {0.085f, 0.42f, 0.09f}),
+        box_piece({-0.11f, -0.48f, 0}, {0.085f, 0.42f, 0.09f}),
+        box_piece({0, -0.02f, 0}, {0.2f, 0.1f, 0.12f}),
+        box_piece({0, 0.34f, 0}, {0.23f, 0.28f, 0.13f}),
+        box_piece({0, 0.76f, 0}, {0.11f, 0.12f, 0.12f}),
+        box_piece({0, 0.78f, 0.12f}, {0.09f, 0.04f, 0.03f}),
+    };
+    return pieces_mesh(pieces);
+}
+auto shortest_arc(glm::vec3 from, glm::vec3 to) -> glm::quat {
+    const float d = glm::dot(from, to);
+    if (d < -0.9999f)
+        return glm::angleAxis(glm::pi<float>(), glm::vec3{1, 0, 0});
+    const auto c = glm::cross(from, to);
+    return glm::normalize(glm::quat{1 + d, c.x, c.y, c.z});
+}
+// Hangs from the shoulder along -Y.
+auto character_walker_arm_mesh() -> graphics::cpu_mesh {
+    const std::array pieces{box_piece({0, -0.3f, 0}, {0.055f, 0.3f, 0.06f}), box_piece({0, -0.64f, 0}, {0.045f, 0.06f, 0.045f})};
     return pieces_mesh(pieces);
 }
 
@@ -95,29 +119,57 @@ auto sync_character_walker_visuals(client_state& client, graphics::renderer& eng
     if (!client.displayed_character_walkers.empty() && !client.character_walker_mesh) {
         graphics::asset_manager assets(engine);
         client.character_walker_mesh     = assets.upload_mesh(character_walker_mesh());
+        client.character_walker_arm_mesh = assets.upload_mesh(character_walker_arm_mesh());
         client.character_walker_material = assets.upload_solid_material({.92f, .82f, .25f, 1}, 0, .6f);
     }
     const auto hidden = [&](character_walker_id id) { return client.focus.mode == player_game_control_mode::walker && client.focus.character == id && !client.wz_camera_detached; };
     std::erase_if(client.character_walker_objects, [&](const auto& item) {
         if (!hidden(item.first) && std::ranges::find(client.displayed_character_walkers, item.first, &character_walker_state::id) != client.displayed_character_walkers.end())
             return false;
-        registry.destroy(item.second, scene);
+        registry.destroy(item.second.root, scene);
         return true;
     });
+    const auto give_mesh = [&](handle_client_game_object handle, handle_mesh_asset mesh) {
+        auto& render               = registry.get(handle)->render_primary;
+        render                     = scene.create_primary({});
+        auto& object               = *scene.get(render);
+        object.simple_mesh         = {.mesh = mesh, .mesh_state = graphics::render_asset_state::ready};
+        object.simple_pbr.material = {.handle = client.character_walker_material, .state = graphics::render_asset_state::ready};
+    };
     for (const auto& walker : client.displayed_character_walkers) {
         if (hidden(walker.id))
             continue;
-        auto& handle = client.character_walker_objects[walker.id];
-        if (!handle) {
-            handle                     = registry.create();
-            auto& render               = registry.get(handle)->render_primary;
-            render                     = scene.create_primary({});
-            auto& object               = *scene.get(render);
-            object.simple_mesh         = {.mesh = client.character_walker_mesh, .mesh_state = graphics::render_asset_state::ready};
-            object.simple_pbr.material = {.handle = client.character_walker_material, .state = graphics::render_asset_state::ready};
+        auto& visual = client.character_walker_objects[walker.id];
+        if (!visual.root) {
+            visual.root = registry.create();
+            give_mesh(visual.root, client.character_walker_mesh);
+            for (size_t side = 0; side < visual.arms.size(); ++side) {
+                visual.arms[side] = registry.create({.translation = k_shoulders[side]}, visual.root);
+                give_mesh(visual.arms[side], client.character_walker_arm_mesh);
+            }
         }
-        registry.set_world_anchor(handle, walker.position, transform_change_kind::teleport);
-        registry.set_local_transform(handle, {.rotation = walker.reference * glm::angleAxis(walker.yaw, glm::vec3{0, 1, 0})}, transform_change_kind::teleport);
+        // On a station the body turns to the handle and both arms reach for it; this stands in for
+        // animation until the renderer has skinning.
+        auto                     rotation = walker.reference * glm::angleAxis(walker.yaw, glm::vec3{0, 1, 0});
+        std::optional<glm::vec3> handle;
+        if (const auto station = displayed_station(client, walker))
+            if (const auto local = station_position(*station->second))
+                handle = glm::vec3{station->first->position + glm::dvec3{station->first->rotation * *local} - walker.position};
+        if (handle) {
+            const auto flat = glm::conjugate(walker.reference) * *handle;
+            rotation        = walker.reference * glm::angleAxis(std::atan2(flat.x, flat.z), glm::vec3{0, 1, 0});
+        }
+        registry.set_world_anchor(visual.root, walker.position, transform_change_kind::teleport);
+        registry.set_local_transform(visual.root, {.rotation = rotation}, transform_change_kind::teleport);
+        for (size_t side = 0; side < visual.arms.size(); ++side) {
+            auto arm = glm::angleAxis(side ? -0.08f : 0.08f, glm::vec3{0, 0, 1});
+            if (handle) {
+                const auto reach = glm::conjugate(rotation) * *handle - k_shoulders[side];
+                if (glm::length(reach) > 1e-3f)
+                    arm = shortest_arc(glm::vec3{0, -1, 0}, glm::normalize(reach));
+            }
+            registry.set_local_transform(visual.arms[side], {.translation = k_shoulders[side], .rotation = arm}, transform_change_kind::teleport);
+        }
     }
 }
 }
@@ -128,8 +180,24 @@ auto sync_vessel_visuals(client_state& client, graphics::renderer& engine, graph
         graphics::asset_manager assets(engine);
         for (size_t i = 0; i < client.part_meshes.size(); ++i)
             client.part_meshes[i] = assets.upload_mesh(pieces_mesh(part_definition(static_cast<part_kind>(i)).pieces));
-        client.part_materials[0]        = assets.upload_solid_material({0.22f, .45f, .69f, 1}, .45f, .48f);
-        client.part_materials[1]        = assets.upload_solid_material({.96f, .38f, .08f, 1}, .55f, .38f);
+        // Colour, metalness and roughness per part kind, in enumeration order.
+        constexpr std::array<std::tuple<glm::vec4, float, float>, static_cast<size_t>(part_kind::count)> looks{
+            {
+             {{0.22f, .45f, .69f, 1}, .45f, .48f},
+             {{.96f, .38f, .08f, 1}, .55f, .38f},
+             {{.70f, .68f, .62f, 1}, .10f, .70f},
+             {{.58f, .58f, .56f, 1}, .20f, .60f},
+             {{.46f, .48f, .52f, 1}, .70f, .40f},
+             {{.30f, .36f, .32f, 1}, .60f, .45f},
+             {{.85f, .80f, .66f, 1}, .05f, .65f},
+             {{.62f, .34f, .20f, 1}, .80f, .35f},
+             {{.88f, .86f, .80f, 1}, 0, .85f},
+             }
+        };
+        for (size_t i = 0; i < looks.size(); ++i) {
+            const auto& [color, metalness, roughness] = looks[i];
+            client.part_materials[i]                  = assets.upload_solid_material(color, metalness, roughness);
+        }
         client.valid_preview_material   = assets.upload_solid_material({.18f, .92f, .54f, 1}, 0, .65f);
         client.invalid_preview_material = assets.upload_solid_material({.94f, .12f, .18f, 1}, 0, .65f);
     }
@@ -187,12 +255,14 @@ auto close_client_vessels(client_state& client, graphics::renderer& engine, grap
     for (const auto& [id, visual] : client.vessel_objects)
         client.object_registry.destroy(visual.root, scene);
     client.vessel_objects.clear();
-    for (const auto& [id, handle] : client.character_walker_objects)
-        client.object_registry.destroy(handle, scene);
+    for (const auto& [id, visual] : client.character_walker_objects)
+        client.object_registry.destroy(visual.root, scene);
     client.character_walker_objects.clear();
-    if (client.character_walker_mesh)
-        engine.destroy_primary_mesh(client.character_walker_mesh);
-    client.character_walker_mesh = {};
+    for (auto* p_mesh : {&client.character_walker_mesh, &client.character_walker_arm_mesh}) {
+        if (*p_mesh)
+            engine.destroy_primary_mesh(*p_mesh);
+        *p_mesh = {};
+    }
     for (const auto& [id, handle] : client.cargo_crate_objects)
         client.object_registry.destroy(handle, scene);
     client.cargo_crate_objects.clear();

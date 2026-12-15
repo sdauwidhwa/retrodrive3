@@ -101,16 +101,16 @@ struct server_session::impl {
     std::mutex              completed_mutex;
     std::vector<completion> completed;
     task_group              jobs;
-    impl(uint64_t seed, player_game_control_mode_allowed allowed_control_modes)
-        : game(seed, false, allowed_control_modes) { game.attach_client_jobs(jobs); }
+    impl(uint64_t seed, player_game_control_mode_allowed allowed_control_modes, carry_model carry)
+        : game(seed, false, allowed_control_modes, carry) { game.attach_client_jobs(jobs); }
     ~impl() {
         perf_zone_cpu zone("server:shutdown");
         jobs.cancel_and_wait();
         game.close();
     }
 };
-server_session::server_session(uint64_t seed, player_game_control_mode_allowed allowed_control_modes)
-    : m_impl(std::make_unique<impl>(seed, allowed_control_modes)) {}
+server_session::server_session(uint64_t seed, player_game_control_mode_allowed allowed_control_modes, carry_model carry)
+    : m_impl(std::make_unique<impl>(seed, allowed_control_modes, carry)) {}
 server_session::~server_session() = default;
 auto server_session::listen(uint16_t port) -> void { m_impl->listener = std::make_unique<tcp_listener>(port); }
 auto server_session::port() const -> uint16_t { return m_impl->listener ? m_impl->listener->port() : 0; }
@@ -129,23 +129,47 @@ auto server_session::save_world(const std::filesystem::path& directory) const ->
         std::filesystem::remove(staged, ignored);
         std::filesystem::remove(previous, ignored);
     });
-    write_world_checkpoint(staged, {state().terrain_world().seed(), state().terrain_world().edits_snapshot(), state().save_vessels()});
+    write_world_checkpoint(staged, {
+                                       {state().terrain_world().seed(), state().carry, state().allowed_control_modes, name},
+                                       state().terrain_world().edits_snapshot(),
+                                       state().save_vessels()
+    });
     if (std::filesystem::exists(path)) {
         std::filesystem::copy_file(path, previous);
         replace_file(previous, directory / "world.bin.bak");
     }
     replace_file(staged, path);
 }
-auto server_session::create_world(const std::filesystem::path& directory, uint64_t seed) -> std::unique_ptr<server_session> {
+auto server_session::create_world(const std::filesystem::path& directory, const world_options& options) -> std::unique_ptr<server_session> {
     if (!directory.parent_path().empty())
         std::filesystem::create_directories(directory.parent_path());
     if (!std::filesystem::create_directory(directory))
         throw std::runtime_error("save slot already exists: " + directory.string());
-    auto game = std::make_unique<server_session>(seed);
+    auto game  = std::make_unique<server_session>(options.seed, options.allowed_control_modes, options.carry);
+    game->name = options.name;
     game->save_world(directory);
     return game;
 }
-auto server_session::load_world(const std::filesystem::path& directory, std::optional<uint64_t> new_world_seed, bool wipe_incompatible_build) -> std::unique_ptr<server_session> {
+auto server_session::inspect_world(const std::filesystem::path& directory) -> world_summary {
+    world_summary out;
+    try {
+        auto path = directory / "world.bin";
+        if (!std::filesystem::exists(path))
+            path = directory / "world.bin.bak";
+        const auto checkpoint = read_world_checkpoint(path);
+        out.options           = checkpoint.options;
+        out.tick              = checkpoint.simulation.tick;
+        out.vessels           = checkpoint.simulation.vessels.size();
+        out.character_walkers = checkpoint.simulation.character_walkers.size();
+        out.cargo_crates      = checkpoint.simulation.cargo_crates.size();
+    } catch (const checkpoint_build_mismatch&) {
+        out.problem = "Saved by a different game build.";
+    } catch (const std::exception& error) {
+        out.problem = error.what();
+    }
+    return out;
+}
+auto server_session::load_world(const std::filesystem::path& directory, std::optional<uint64_t> new_world_seed, bool wipe_incompatible_build, const std::optional<world_options>& changes) -> std::unique_ptr<server_session> {
     perf_zone_cpu zone("server:load_world");
     const auto    primary = directory / "world.bin";
     const auto    backup  = directory / "world.bin.bak";
@@ -175,8 +199,10 @@ auto server_session::load_world(const std::filesystem::path& directory, std::opt
         std::filesystem::remove(primary);
         return result;
     }
-    auto  result = std::make_unique<server_session>(checkpoint.seed);
-    auto& game   = result->m_impl->game;
+    const auto& options = changes.value_or(checkpoint.options);
+    auto        result  = std::make_unique<server_session>(checkpoint.options.seed, options.allowed_control_modes, checkpoint.options.carry);
+    result->name        = options.name;
+    auto& game          = result->m_impl->game;
     game.restore_world(checkpoint.simulation, checkpoint.edits);
     return result;
 }
@@ -221,7 +247,7 @@ auto server_session::pump(thread_pool& workers) -> void {
                         throw std::overflow_error("connection identities exhausted");
                     peer.connection_id = self.next_connection_id++;
                     peer.player        = self.game.register_player(greeting->build, greeting->credential);
-                    peer.connection->queue(welcome{peer.player, self.game.terrain_world().seed(), self.game.allowed_control_modes});
+                    peer.connection->queue(welcome{peer.player, self.game.terrain_world().seed(), self.game.allowed_control_modes, self.game.carry});
                     const auto vessels = self.game.vessels();
                     peer.send_vessels(vessels);
                     // Regions precede ready. The client cannot generate edited terrain during join.
@@ -400,7 +426,7 @@ auto client_session::pump(thread_pool& workers) -> void {
             if (self.replica)
                 throw std::runtime_error("duplicate server welcome");
             self.player  = greeting->player;
-            self.replica = std::make_unique<game_state>(greeting->seed, true, greeting->allowed_control_modes);
+            self.replica = std::make_unique<game_state>(greeting->seed, true, greeting->allowed_control_modes, greeting->carry);
         } else if (!self.replica)
             throw std::runtime_error("server sent data before welcome");
         else if (std::holds_alternative<net::ready>(value)) {

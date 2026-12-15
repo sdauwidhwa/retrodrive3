@@ -145,7 +145,9 @@ private:
             float       cursor_x = node.computed_position.x;
             const float line_y   = node.computed_position.y + static_cast<float>(line_index) * node.text_style.glyph_height;
 
-            for (std::uint32_t i = line.begin; i < line.end; ++i) {
+            // Text replaced after layout must not be read past its end.
+            const auto end = std::min<std::size_t>(line.end, node.text.size());
+            for (std::size_t i = line.begin; i < end; ++i) {
                 const graphics::unifont_atlas::glyph_info& info        = m_atlas.glyph(node.text[i]);
                 const float                                glyph_width = node.text_style.glyph_height * info.advance;
 

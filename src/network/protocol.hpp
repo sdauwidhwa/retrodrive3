@@ -1,4 +1,5 @@
 #pragma once
+#include "gameplay/carry_model.hpp"
 #include "gameplay/game_commands.hpp"
 #include "gameplay/player_game_control_mode.hpp"
 #include "gameplay/player_identity.hpp"
@@ -18,6 +19,7 @@ struct welcome {
     player_id                        player{};
     uint64_t                         seed{};
     player_game_control_mode_allowed allowed_control_modes;
+    carry_model                      carry{};
 };
 struct ready {};
 struct rejected {

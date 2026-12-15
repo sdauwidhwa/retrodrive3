@@ -116,7 +116,7 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
         return;
     }
     std::visit([&](const auto& edit) {
-        if constexpr (requires { edit.vessel; }) {
+        if constexpr (requires { edit.vessel; } && !std::is_same_v<std::decay_t<decltype(edit)>, operate_station_command>) {
             using T                          = std::decay_t<decltype(edit)>;
             result.vessel                    = edit.vessel;
             const auto [p_physics, p_vessel] = find_vessel(edit.vessel);
@@ -225,6 +225,8 @@ auto game_state::publish_vessels() -> void {
                     .group_sim_tick     = tick_group.id,
                     .group_sim_physics  = physics.id,
                     .inventory_revision = walker.inventory_revision,
+                    .station_vessel     = walker.station_vessel,
+                    .station_part       = walker.station_part,
                     .inventories        = walker.inventories,
                 });
             }
@@ -286,6 +288,7 @@ auto game_state::hash_state() const -> uint64_t {
                 mix(linear);
                 mix(angular);
                 mix(vessel.carrier);
+                mix(vessel.support_debt);
             }
             for (const auto& [id, walker] : physics.character_walkers) {
                 const auto pose              = physics.world->get_world_transform(walker.body);
@@ -293,6 +296,7 @@ auto game_state::hash_state() const -> uint64_t {
                 mix(id);
                 mix(walker.owner);
                 mix(walker.carrier);
+                mix(walker.support_debt);
                 mix(walker.reference);
                 mix(walker.yaw);
                 mix(walker.pitch);
@@ -301,6 +305,8 @@ auto game_state::hash_state() const -> uint64_t {
                 mix(walker.control_until);
                 mix(walker.grounded);
                 mix(walker.inventory_revision);
+                mix(walker.station_vessel);
+                mix(walker.station_part);
                 mix_inventories(*walker.inventories);
                 mix(pose.position);
                 mix(pose.rotation);
@@ -311,6 +317,7 @@ auto game_state::hash_state() const -> uint64_t {
                 const auto [linear, angular] = physics.world->velocities(crate.body);
                 mix(id);
                 mix(crate.carrier);
+                mix(crate.support_debt);
                 mix(crate.inventory_revision);
                 mix_inventories(*crate.inventories);
                 mix(pose.position);
@@ -341,7 +348,7 @@ auto game_state::save_vessels() const -> vessel_checkpoint {
     for (const auto& v : m_vessel_snapshot.vessels)
         out.vessels.push_back({v.id, v.owner, credential(v.owner), v.position, v.rotation, v.linear_velocity, v.angular_velocity, *v.group});
     for (const auto& w : m_vessel_snapshot.character_walkers)
-        out.character_walkers.push_back({w.id, w.owner, credential(w.owner), w.position, w.linear_velocity, w.reference, w.yaw, w.pitch, *w.inventories});
+        out.character_walkers.push_back({w.id, w.owner, credential(w.owner), w.position, w.linear_velocity, w.reference, w.yaw, w.pitch, *w.inventories, w.station_vessel, w.station_part});
     for (const auto& c : m_vessel_snapshot.cargo_crates)
         out.cargo_crates.push_back({c.id, c.position, c.rotation, c.linear_velocity, c.angular_velocity, *c.inventories});
     return out;
@@ -423,6 +430,15 @@ auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const t
             if (!body)
                 throw std::runtime_error("could not restore character body");
             target.character_walkers.emplace(w.id, simulated_character_walker{.owner = w.owner, .body = body, .reference = glm::normalize(w.reference), .yaw = w.yaw, .pitch = w.pitch, .inventories = w.inventories.empty() ? empty_inventories(container_kind::character_walker) : std::make_shared<const std::vector<inventory_instance>>(w.inventories)});
+        }
+        // Stations are restored once every vessel exists; one that no longer resolves is dropped.
+        for (const auto& w : saved.character_walkers) {
+            auto& walker = target.character_walkers.at(w.id);
+            if (w.station_vessel && station_world_position(target, w.station_vessel, static_cast<structure_part_id>(w.station_part)) &&
+                std::ranges::none_of(target.character_walkers, [&](const auto& other) { return other.second.station_vessel == w.station_vessel && other.second.station_part == w.station_part; })) {
+                walker.station_vessel = w.station_vessel;
+                walker.station_part   = static_cast<structure_part_id>(w.station_part);
+            }
         }
         for (const auto& c : saved.cargo_crates) {
             const auto mass = k_cargo_crate_mass + static_cast<float>(inventories_mass(c.inventories));

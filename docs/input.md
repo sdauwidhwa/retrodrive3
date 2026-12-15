@@ -7,7 +7,7 @@ Status: phases 1 to 5 are implemented: the client runs on actions and the Settin
 | `src/target-client/input/keymap.*` | Declarations, bindings, compiling and conflict checks |
 | `src/target-client/input/resolver.*` | Events and scopes in, the three kinds of information out |
 | `src/target-client/input/game_actions.*` | The client's scopes and actions with default bindings |
-| `src/target-client/input/controls.*` | Window event queue, key text and hints |
+| `src/target-client/input/controls.*` | Window event queue, typed text, input method, clipboard, key text and hints |
 | `src/target-client/input/keymap_file.*` | The player's keymap file |
 | `src/target-client/ui/settings_window.*` | The Settings window |
 | `tests/input_test.cpp` | Tests, including the game keymap being free of conflicts |
@@ -172,7 +172,33 @@ activated by continuous actions that are on, then removes blocked scopes.
   scope is blocked. Dragging the camera with RMB across a panel keeps looking, a drag ends on the
   element it started on, and the hover chain keeps following the pointer for everything else.
 - **Text capture.** While a text field has focus, typing keys (no Ctrl, Alt or Super held) go to the
-  field before any binding.
+  field before any binding, and the field's `text` scope holds the editing keys. The field asks for
+  this each update through `controls::set_text_input`, with its caret position. Characters arrive
+  through `controls::typed`, without control characters or surrogates.
+- **Input method.** The platform's own input method windows show the composition and candidates;
+  committed text arrives through GLFW's character input on every platform. On Windows the input
+  method is enabled only while a text field has focus, with its windows moved to the caret, and
+  losing focus cancels a composition. Otherwise an active Chinese or Japanese input method would
+  filter game keys, which GLFW then drops.
+
+Input method limitations, waiting on GLFW (pinned at 3.3.9 in `cmake/dependencies.cmake`):
+
+- GLFW 3.3 has no API to switch the input method, so only Windows limits it to text fields, through
+  a few IMM32 calls on GLFW's window handle in `controls::apply_text_input`. On X11 GLFW focuses its
+  input context whenever the window has focus, and on macOS every key passes through the input
+  method. A player who leaves a CJK input method in native mode sees its composition popup while
+  playing. The game keys still work, but whatever the input method commits is discarded.
+- On X11 and macOS, keys the input method consumes still reach the bindings: the Enter that commits
+  a composition also submits the form, and Backspace inside a composition also deletes from the
+  field. Windows drops them (`VK_PROCESSKEY`).
+- The input method windows are placed at the caret only on Windows. Wayland gets no input method
+  at all, because GLFW 3.3 doesn't implement the text-input protocol.
+- GLFW's IME pull request (glfw/glfw#2130) adds a `GLFW_IME` input mode, a caret rectangle and
+  composition callbacks on every platform. It is still open and not in 3.5.1 (July 2026); its
+  milestone is 3.6. LWJGL and some ports ship it as a patch. Once it is in a release, the Windows
+  code becomes one `glfwSetInputMode(window, GLFW_IME, …)` call and a
+  `glfwSetPreeditCursorRectangle` call shared by every platform. Check then whether it also stops
+  consumed keys on X11 and macOS.
 
 The client's scope tree:
 
@@ -185,7 +211,8 @@ app                      perf keys, settings
 │  │  └─ inventory       hover only: drag half a stack
 │  ├─ window             close: every floating window's frame, in any tree
 │  ├─ diagnostics        hover only: profiler and logs keys
-│  └─ settings           blocks hud and game while open
+│  ├─ settings           blocks hud and game while open
+│  └─ text               a focused text field; blocks hud and game
 └─ game                  assets, debug overlays
    └─ game.view          save, create, pilot, character, look, free camera, zoom
       ├─ view.look       activated by look: mouse motion turns or orbits the camera

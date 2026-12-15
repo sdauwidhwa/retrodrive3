@@ -18,6 +18,8 @@ inline auto dom_wz_opaque(const dom_tree& tree, handle_dom_node handle) -> bool 
 // The scopes from a node up to the root, innermost first, each with its node as the instance.
 inline auto dom_scope_chain(const dom_tree& tree, handle_dom_node handle, bool wz_hover, std::vector<input::scope_request>& out) -> void {
     for (const dom_node* p_node = tree.get(handle); p_node; p_node = tree.get(p_node->parent)) {
+        if (p_node->focus_scope >= 0 && p_node->wz_focused && !wz_hover)
+            out.push_back({p_node->focus_scope, dom_instance(tree, handle), false});
         if (p_node->scope >= 0)
             out.push_back({p_node->scope, dom_instance(tree, handle), wz_hover});
         handle = p_node->parent;
@@ -87,6 +89,7 @@ public:
         }
 
         rebuild_focus_order(tree, root);
+        input.set_text_input(std::nullopt);
 
         const handle_dom_node hit = hit_test(tree, root, input.mouse_position());
 
@@ -97,6 +100,8 @@ public:
         update_wheel(tree, hit, input);
         update_focus_navigation(tree, input);
         update_action_buttons(tree, root, input);
+        if (dom_node* p_node = tree.get(m_focused); p_node && p_node->on_focused_input)
+            p_node->on_focused_input(input);
     }
 
 private:
@@ -163,13 +168,13 @@ private:
 
     // Standard button semantics: a press over a node arms it; the click only fires if the press is
     // released while still over that same node. "Over a node" means the nearest clickable ancestor
-    // of whatever hit_test returned. A press also moves focus to the nearest focusable ancestor.
+    // of whatever hit_test returned. A press also moves focus to the nearest focusable ancestor, or
+    // clears it when there is none, as clicking beside a text field ends typing in it.
     auto update_press_and_click(dom_tree& tree, handle_dom_node hit, input::controls& input) -> void {
         const auto clickable = [](const dom_node& node) { return static_cast<bool>(node.on_click) || node.action >= 0; };
         if (input.started(input::act::ui_press) && hit.wz_valid()) {
             m_pressed = find_ancestor_with(tree, hit, clickable);
-            if (const auto focus = find_ancestor_with(tree, hit, [](const dom_node& node) { return node.style.wz_focusable; }); focus.wz_valid())
-                set_focus(tree, focus);
+            set_focus(tree, find_ancestor_with(tree, hit, [](const dom_node& node) { return node.style.wz_focusable; }));
         }
         if (input.ended(input::act::ui_press)) {
             const handle_dom_node released_target = find_ancestor_with(tree, hit, clickable);

@@ -14,6 +14,7 @@ Actors offer capabilities: a character, a mecha, a mechanical arm, a crane, late
 | Lift | Mass (later bulk), reach |
 | Assemble | Rate, which part kinds |
 | Travel | How the actor moves: walking, EVA, rails, fixed in place |
+| Operate | Manning a station (see [flight.md](flight.md#stations)) |
 
 Moving an item between inventories needs one or more lifters. Installing a part needs lifting it
 into place and then assembling it. Lifting is skipped when the part already sits close to its

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gameplay/carry_model.hpp"
 #include "gameplay/game_commands.hpp"
 #include "gameplay/player_game_control_mode.hpp"
 #include "gameplay/vessel_checkpoint.hpp"
@@ -10,8 +11,9 @@
 // Server simulation, or a world replica with command execution and identity allocation disabled.
 // Presentation reads the replica; only the connection may import authoritative region/chunk data.
 struct game_state {
-    explicit game_state(uint64_t seed = 0, bool replica = false, player_game_control_mode_allowed allowed = {})
+    explicit game_state(uint64_t seed = 0, bool replica = false, player_game_control_mode_allowed allowed = {}, carry_model carry = {})
         : allowed_control_modes(allowed)
+        , carry(carry)
         , m_terrain_world(seed, replica)
         , m_replica(replica) {
         terrain_loading.attach_jobs(m_session_jobs);
@@ -22,6 +24,7 @@ struct game_state {
     }
     ~game_state() { close(); }
     const player_game_control_mode_allowed allowed_control_modes;
+    const carry_model                      carry;
     auto                                   attach_client_jobs(task_group& jobs) -> void { jobs.attach_to(m_session_jobs); }
 
     auto               register_player(std::string_view build = build_identity::id, owner_key key = {}) -> player_id;
@@ -69,18 +72,24 @@ private:
         float                                        throttle{};
         uint64_t                                     control_until{};               // Exclusive tick_game.
         vessel_id                                    carrier{};
+        float                                        support_debt{};                // See apply_carry.
         glm::vec3                                    known_force{}, known_torque{}; // World space, this tick.
     };
     struct simulated_character_walker {
         player_id                                              owner{};
         handle_rigid_body                                      body;
         vessel_id                                              carrier{};
+        float                                                  support_debt{};
         glm::quat                                              reference{1, 0, 0, 0}; // Frame of yaw and pitch while free.
         float                                                  yaw{}, pitch{};
         uint32_t                                               reference_epoch{};
         glm::vec3                                              move{};
         uint64_t                                               control_until{};
         bool                                                   grounded{};
+        handle_rigid_body                                      ground{}; // What the walker stands on this tick.
+        glm::vec3                                              thrust{}; // EVA backpack force this tick, world space.
+        vessel_id                                              station_vessel{};
+        structure_part_id                                      station_part{};
         // Replaced whole on change, so snapshots share it.
         std::shared_ptr<const std::vector<inventory_instance>> inventories;
         uint32_t                                               inventory_revision{1};
@@ -88,8 +97,25 @@ private:
     struct simulated_cargo_crate {
         handle_rigid_body                                      body;
         vessel_id                                              carrier{};
+        float                                                  support_debt{};
         std::shared_ptr<const std::vector<inventory_instance>> inventories;
         uint32_t                                               inventory_revision{1};
+    };
+    // carry_model::interior_copies: a carrier's own Jolt world in its body coordinates, where its
+    // hull is static and local gravity points down, holding a copy of each actor it carries,
+    // directly or through other carriers.
+    struct carrier_interior {
+        std::unique_ptr<physics_world>        world;
+        JPH::Ref<JPH::GroupFilter>            filter;
+        handle_rigid_body                     hull;
+        std::map<uint64_t, handle_rigid_body> copies; // By actor key.
+    };
+    // One of an actor's bodies, and the rotation from its world's coordinates to the outer world's.
+    struct actor_body {
+        physics_world*    p_world{};
+        handle_rigid_body body;
+        glm::quat         rotation{1, 0, 0, 0};
+        vessel_id         owner{}; // The interior's vessel; 0 for the outer world.
     };
     struct group_sim_physics {
         group_sim_physics_id                                      id{};
@@ -97,6 +123,10 @@ private:
         std::map<vessel_id, simulated_vessel>                     vessels;
         std::map<character_walker_id, simulated_character_walker> character_walkers;
         std::map<cargo_crate_id, simulated_cargo_crate>           cargo_crates;
+        std::map<vessel_id, carrier_interior>                     interiors;
+        JPH::Ref<JPH::GroupFilter>                                outer_filter;
+        // By actor key: the vessel itself first for a vessel, then its carriers outward.
+        std::map<uint64_t, std::vector<vessel_id>>                enclosures;
 
         auto wz_empty() const -> bool { return vessels.empty() && character_walkers.empty() && cargo_crates.empty(); }
     };
@@ -118,8 +148,16 @@ private:
     auto                                              update_carriers(group_sim_physics& physics) -> void;
     auto                                              carrier_at(const group_sim_physics& physics, const glm::dvec3& point) const -> vessel_id;
     auto                                              apply_carry(group_sim_physics& physics) -> void;
+    // Actor keys: a vessel's ID, or a walker's or crate's ID plus its kind.
+    static constexpr uint64_t                         k_walker_key = uint64_t{1} << 62, k_crate_key = uint64_t{2} << 62;
+    auto                                              update_interiors(group_sim_physics& physics) -> void;
+    auto                                              settle_interiors(group_sim_physics& physics) -> void;
+    // Innermost interior first, the outer body last.
+    auto                                              actor_bodies(group_sim_physics& physics, uint64_t key, handle_rigid_body body) -> std::vector<actor_body>;
     auto                                              control_character_walkers(group_sim_physics& physics, uint64_t tick) -> void;
     auto                                              character_walker_reference(const group_sim_physics& physics, const simulated_character_walker& walker) const -> glm::quat;
+    auto                                              station_world_position(const group_sim_physics& physics, vessel_id vessel, structure_part_id part) const -> std::optional<glm::dvec3>;
+    auto                                              wz_manned(const group_sim_physics& physics, vessel_id vessel, structure_part_id part) const -> bool;
     auto                                              placement_blocked(const group_sim_physics& physics, vessel_id ignore, const structure_part& part, glm::dvec3 origin, glm::quat rotation) const -> bool;
     std::vector<group_sim_tick>                       m_v_group_sim_tick;
     vessel_id                                         m_next_vessel{1};

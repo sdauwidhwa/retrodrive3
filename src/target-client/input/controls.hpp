@@ -7,6 +7,14 @@
 struct GLFWwindow;
 
 namespace input {
+// Where a focused text field shows its caret, in framebuffer pixels.
+struct text_caret {
+    glm::vec2 position{};
+    float     height{};
+
+    auto operator==(const text_caret&) const -> bool = default;
+};
+
 // Window events in, actions out. Pointer position is the one raw value the UI reads directly.
 class controls {
 public:
@@ -14,10 +22,18 @@ public:
     // Everything held ends, as when focus is lost.
     auto set_keymap(const input::keymap& settings) -> void;
 
-    // Claims the key, mouse button, cursor, scroll and focus callbacks of the window.
+    // Claims the key, character, mouse button, cursor, scroll and focus callbacks of the window.
     auto install(GLFWwindow* window) -> void;
     auto update(std::span<const scope_request> scopes) -> void;
-    auto set_text_capture(bool wz_capture) -> void { m_resolver.set_text_capture(wz_capture); }
+
+    // While a text field has focus, typing keys go to it before any binding. On Windows the input
+    // method is on only then, its own windows at the caret, so it cannot swallow game keys.
+    // Applied by the next update.
+    auto set_text_input(std::optional<text_caret> caret) -> void { m_text_request = caret; }
+    // Characters typed before the last update; never control characters or surrogates.
+    auto typed() const -> std::u32string_view { return m_typed; }
+    auto clipboard() const -> std::u32string;
+    auto set_clipboard(std::u32string_view text) const -> void;
 
     // Until a chord is captured, buttons go to the capture instead of the bindings. The chord ends
     // at the first release; Esc alone or a focus loss cancels. Left and right modifier keys are
@@ -58,6 +74,7 @@ public:
 
     // Callback plumbing.
     auto push(event value) -> void { m_v_events.push_back(std::move(value)); }
+    auto type(char32_t codepoint) -> void;
     auto move_cursor(glm::vec2 position, double time) -> void;
     auto scroll(glm::vec2 offset, double time) -> void;
 
@@ -71,6 +88,7 @@ private:
 
     static auto index(act action) -> int { return static_cast<int>(action); }
     auto        capture(const event& item) -> bool; // True when the capture takes the event.
+    auto        apply_text_input() -> void;
 
     resolver                     m_resolver;
     std::optional<resolver>      m_preview;
@@ -79,6 +97,10 @@ private:
     std::vector<int>             m_v_triggered, m_v_clicked;
     std::optional<capture_state> m_capture;
     size_t                       m_capture_from{};
+    GLFWwindow*                  m_p_window{};
+    std::u32string               m_typed, m_typing;
+    std::optional<text_caret>    m_text_request, m_text_applied;
+    bool                         m_wz_text_known{};
     glm::vec2                    m_mouse_position{-1, -1};
     glm::vec2                    m_wheel_steps{};
     bool                         m_wz_cursor_known{};

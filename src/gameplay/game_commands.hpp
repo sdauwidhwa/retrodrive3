@@ -76,7 +76,13 @@ struct remove_part_command {
     uint32_t          revision{};
     structure_part_id part{};
 };
-using game_command = std::variant<terraform_command, extract_terrain_command, spawn_vessel_command, despawn_vessel_command, control_vessel_command, weld_part_command, remove_part_command, spawn_character_walker_command, despawn_character_walker_command, control_character_walker_command, spawn_cargo_crate_command, despawn_cargo_crate_command, move_item_command, spawn_item_command>;
+// A character gets on a part's station, or off with a zero vessel.
+struct operate_station_command {
+    character_walker_id character{};
+    vessel_id           vessel{};
+    structure_part_id   part{};
+};
+using game_command = std::variant<terraform_command, extract_terrain_command, spawn_vessel_command, despawn_vessel_command, control_vessel_command, weld_part_command, remove_part_command, spawn_character_walker_command, despawn_character_walker_command, control_character_walker_command, spawn_cargo_crate_command, despawn_cargo_crate_command, move_item_command, spawn_item_command, operate_station_command>;
 inline auto is_terrain_command(const game_command& c) -> bool {
     return std::holds_alternative<terraform_command>(c) || std::holds_alternative<extract_terrain_command>(c);
 }
@@ -111,6 +117,8 @@ enum class command_status { queued,
                             container_full,
                             container_packed,
                             stale_inventory,
+                            no_station,
+                            station_taken,
                             count };
 struct command_receipt {
     command_status    status;

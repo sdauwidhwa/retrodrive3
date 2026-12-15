@@ -1,6 +1,7 @@
 #include "gameplay/client_state.hpp"
 #include "input/controls.hpp"
 #include "network/session.hpp"
+#include "ui/build_palette.hpp"
 
 auto vessel_status_text(command_status status) -> std::string_view {
     switch (status) {
@@ -44,6 +45,10 @@ auto vessel_status_text(command_status status) -> std::string_view {
         return "It is folded. Take it out of its container to fill it.";
     case command_status::stale_inventory:
         return "The inventory changed. Try again.";
+    case command_status::no_station:
+        return "That part has no station.";
+    case command_status::station_taken:
+        return "Someone is already on that station.";
     case command_status::queue_full:
         return "The server is busy. Try again.";
     case command_status::invalid_payload:
@@ -58,10 +63,9 @@ auto update_vessel_builder(client_state& client, net::client_session& session, c
     client.preview.reset();
     if (!input.scope_active(input::scope_id::mode_build) || client.focus.mode != player_game_control_mode::build || viewport.x <= 0 || viewport.y <= 0)
         return;
-    if (input.fired(act::build_frame))
-        client.build_part = part_kind::frame;
-    if (input.fired(act::build_engine))
-        client.build_part = part_kind::main_engine;
+    for (size_t slot = 0; slot < k_build_palette.size(); ++slot)
+        if (input.fired(static_cast<act>(std::to_underlying(act::build_slot_1) + slot)))
+            client.build_part = k_build_palette[slot];
     const glm::vec3 spin{input.axis(act::build_spin_x).value, input.axis(act::build_spin_y).value, input.axis(act::build_spin_z).value};
     if (glm::dot(spin, spin) > 0)
         client.build_rotation = glm::normalize(glm::angleAxis(dt * 1.6f, glm::normalize(spin)) * client.build_rotation);
@@ -78,6 +82,7 @@ auto update_vessel_builder(client_state& client, net::client_session& session, c
     const auto                   ray        = glm::normalize(glm::vec3{near_point} / near_point.w);
     const vessel_state*          nearest    = nullptr;
     std::optional<structure_hit> hit;
+    glm::vec3                    local_origin{}, local_ray{};
     constexpr float              reach = 100.f;
     for (const auto& v : client.displayed_vessels) {
         const auto delta = client.camera.position - v.position;
@@ -86,14 +91,17 @@ auto update_vessel_builder(client_state& client, net::client_session& session, c
         const auto inv = glm::conjugate(v.rotation);
         auto       h   = pick_structure(*v.group, inv * glm::vec3{delta}, inv * ray, hit ? hit->distance : reach);
         if (h && (!hit || h->distance < hit->distance)) {
-            nearest = &v;
-            hit     = h;
+            nearest      = &v;
+            hit          = h;
+            local_origin = inv * glm::vec3{delta};
+            local_ray    = inv * ray;
         }
     }
     if (!nearest || nearest->id != client.focus.vessel)
         return;
-    client.preview       = place_on_surface(*hit, client.build_part, client.build_rotation, input.active(act::build_center));
-    client.preview_valid = can_weld(*nearest->group, *client.preview) && std::ranges::none_of(client.displayed_vessels, [&](const auto& v) {
+    const auto snapped   = snap_to_mount(*nearest->group, local_origin, local_ray, reach, client.build_part, client.build_rotation);
+    client.preview       = snapped ? *snapped : place_on_surface(*hit, client.build_part, client.build_rotation, input.active(act::build_center));
+    client.preview_valid = (snapped || !wz_requires_mount(client.build_part)) && can_weld(*nearest->group, *client.preview) && std::ranges::none_of(client.displayed_vessels, [&](const auto& v) {
                                return v.id != nearest->id && overlaps_structure(*client.preview, nearest->position, nearest->rotation, *v.group, v.position, v.rotation);
                            });
     if (input.fired(act::build_remove)) {
@@ -104,6 +112,6 @@ auto update_vessel_builder(client_state& client, net::client_session& session, c
             session.submit(weld_part_command{nearest->id, nearest->layout_revision, *client.preview});
             client.build_status.clear();
         } else
-            client.build_status = vessel_status_text(command_status::invalid_weld);
+            client.build_status = !snapped && wz_requires_mount(client.build_part) ? "Aim at a hull port." : vessel_status_text(command_status::invalid_weld);
     }
 }

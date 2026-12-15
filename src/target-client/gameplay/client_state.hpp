@@ -56,28 +56,33 @@ struct client_state {
     std::optional<glm::dvec3> follow_anchor;    // The followed asset's position last frame.
 
     // Wheel-adjustable spectator navigation speed in world units per second.
-    float                                                              spectator_move_speed{8.0f};
-    gameplay_focus                                                     focus;
+    float                               spectator_move_speed{8.0f};
+    gameplay_focus                      focus;
     // While a creation is pending: the highest ID known when it was requested.
-    std::optional<vessel_id>                                           build_on_spawn;
-    std::optional<character_walker_id>                                 walk_on_spawn;
-    vessel_id                                                          last_controlled_vessel{};
-    character_walker_id                                                last_controlled_character{};
+    std::optional<vessel_id>            build_on_spawn;
+    std::optional<character_walker_id>  walk_on_spawn;
+    vessel_id                           last_controlled_vessel{};
+    character_walker_id                 last_controlled_character{};
     // Look relative to the walker's reference frame; resynced when the server changes the frame.
-    float                                                              walker_yaw{}, walker_pitch{};
-    uint32_t                                                           walker_reference_epoch{};
-    character_walker_id                                                walker_look_character{};
-    bool                                                               vessel_clock_started{};
-    double                                                             vessel_render_time{};
-    std::vector<vessel_state>                                          displayed_vessels;
-    std::vector<character_walker_state>                                displayed_character_walkers;
-    std::unordered_map<character_walker_id, handle_client_game_object> character_walker_objects;
-    handle_mesh_asset                                                  character_walker_mesh;
-    handle_primary_pbr_material                                        character_walker_material;
-    std::vector<cargo_crate_state>                                     displayed_cargo_crates;
-    std::unordered_map<cargo_crate_id, handle_client_game_object>      cargo_crate_objects;
-    handle_mesh_asset                                                  cargo_crate_mesh;
-    handle_primary_pbr_material                                        cargo_crate_material;
+    float                               walker_yaw{}, walker_pitch{};
+    uint32_t                            walker_reference_epoch{};
+    character_walker_id                 walker_look_character{};
+    bool                                vessel_clock_started{};
+    double                              vessel_render_time{};
+    std::vector<vessel_state>           displayed_vessels;
+    std::vector<character_walker_state> displayed_character_walkers;
+    // A humanoid of rigid pieces: the body, and arms that turn at the shoulders.
+    struct character_walker_visual {
+        handle_client_game_object                root;
+        std::array<handle_client_game_object, 2> arms;
+    };
+    std::unordered_map<character_walker_id, character_walker_visual> character_walker_objects;
+    handle_mesh_asset                                                character_walker_mesh, character_walker_arm_mesh;
+    handle_primary_pbr_material                                      character_walker_material;
+    std::vector<cargo_crate_state>                                   displayed_cargo_crates;
+    std::unordered_map<cargo_crate_id, handle_client_game_object>    cargo_crate_objects;
+    handle_mesh_asset                                                cargo_crate_mesh;
+    handle_primary_pbr_material                                      cargo_crate_material;
     struct vessel_visual {
         handle_client_game_object root;
         uint32_t                  revision{};
@@ -127,6 +132,10 @@ auto request_cargo_crate_removal(client_state& client, net::client_session& sess
 auto request_sample_items(client_state& client, net::client_session& session, const vessel_snapshot& latest) -> void;
 // The nearest crate on the view ray within the character's reach, or zero.
 auto aimed_cargo_crate(const client_state& client, const vessel_snapshot& latest) -> cargo_crate_id;
+// The station handle the focused character looks at within reach, by vessel and part.
+auto aimed_station(const client_state& client) -> std::optional<std::pair<vessel_id, structure_part_id>>;
+// The displayed vessel and part of a character's station, if both are shown.
+auto displayed_station(const client_state& client, const character_walker_state& walker) -> std::optional<std::pair<const vessel_state*, const structure_part*>>;
 auto update_vessel_builder(client_state& client, net::client_session& session, const input::controls& input, glm::vec2 viewport, float dt) -> void;
 auto vessel_status_text(command_status status) -> std::string_view;
 auto sync_vessel_visuals(client_state& client, graphics::renderer& engine, graphics::render_scene& scene) -> void;

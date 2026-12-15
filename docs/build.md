@@ -134,6 +134,15 @@ and build tools. CMake FetchContent keeps the downloaded sources and compiled de
 `_deps/` inside each build directory. The reflection compiler is a separate Git submodule with
 its own build directory.
 
+## Windows manifest
+
+Both executables embed `src/target-runtime/windows/retrodrive.manifest`, which sets the process
+code page to UTF-8 (Windows 10 1903 and later). Narrow Windows calls, `argv`, `fopen` in
+third-party libraries and `std::filesystem::path::string()` then use UTF-8, so working
+directories, save paths and arguments outside the system code page work; before, starting in such
+a directory failed. `cmake/targets.cmake` lists it as a source, and the linker merges it into
+the embedded manifest.
+
 ## Internal release package
 
 Run `cmake --build --preset reflection --target retrodrive_package`. The ZIP in

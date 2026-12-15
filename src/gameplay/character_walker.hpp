@@ -15,6 +15,7 @@ inline constexpr float  k_character_walker_walk_speed        = 4.0f;
 inline constexpr float  k_character_walker_walk_acceleration = 30.0f;
 inline constexpr float  k_character_walker_jump_speed        = 4.5f;
 inline constexpr float  k_character_walker_thrust_force      = 400.0f; // EVA backpack, newtons.
+inline constexpr float  k_character_walker_station_reach     = 1.6f;   // Capsule centre to station handle.
 
 // Wire view. A carried walker's pose is relative to its carrier's structure frame, so clients
 // compose it with the carrier's interpolated pose instead of interpolating two fast objects.
@@ -32,6 +33,8 @@ struct character_walker_state {
     group_sim_tick_id                                      group_sim_tick{};
     group_sim_physics_id                                   group_sim_physics{};
     uint32_t                                               inventory_revision{};
+    uint64_t                                               station_vessel{}; // The station the character is on, if any.
+    uint32_t                                               station_part{};
     // Resolved from the reliable inventory message before presentation.
     std::shared_ptr<const std::vector<inventory_instance>> inventories;
 };

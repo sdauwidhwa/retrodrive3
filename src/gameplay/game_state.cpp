@@ -37,6 +37,8 @@ auto valid_command(const game_command& command) -> bool {
             return value.character && valid_address(value.source) && valid_address(value.destination) && valid_item_kind(value.kind) && value.count && value.count <= k_item_stack_limit;
         } else if constexpr (std::is_same_v<T, spawn_item_command>) {
             return valid_address(value.destination) && valid_item_kind(value.kind) && value.count && value.count <= k_item_stack_limit && (value.count == 1 || !wz_container(value.kind));
+        } else if constexpr (std::is_same_v<T, operate_station_command>) {
+            return value.character && !value.vessel == !value.part;
         } else if constexpr (std::is_same_v<T, control_character_walker_command>) {
             return value.character && std::isfinite(value.yaw) && std::isfinite(value.pitch) && std::isfinite(value.move.x) && std::isfinite(value.move.y) &&
                    std::isfinite(value.move.z);
@@ -155,7 +157,7 @@ auto game_state::apply_tick_commands() -> bool {
         std::optional<terrain_system::authoritative_region> region;
         const auto&                                         payload = command.request.payload;
         if (std::holds_alternative<spawn_character_walker_command>(payload) || std::holds_alternative<despawn_character_walker_command>(payload) ||
-            std::holds_alternative<control_character_walker_command>(payload)) {
+            std::holds_alternative<control_character_walker_command>(payload) || std::holds_alternative<operate_station_command>(payload)) {
             apply_character_walker_command(command.player, payload, result);
         } else if (std::holds_alternative<spawn_cargo_crate_command>(payload) || std::holds_alternative<despawn_cargo_crate_command>(payload)) {
             apply_cargo_crate_command(payload, result);
@@ -205,6 +207,7 @@ auto game_state::close() noexcept -> void {
             physics.vessels.clear();
             physics.character_walkers.clear();
             physics.cargo_crates.clear();
+            physics.interiors.clear();
             physics.world.reset();
         }
     m_vessel_history.clear();

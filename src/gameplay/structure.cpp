@@ -19,6 +19,35 @@ auto loft(const std::vector<glm::vec2>& ring, float bottom, float top, float bas
     return piece;
 }
 
+auto box(glm::vec3 center, glm::vec3 half, glm::quat rotation = {1, 0, 0, 0}) -> convex_piece {
+    convex_piece piece;
+    for (unsigned i = 0; i < 8; ++i)
+        piece.vertices.push_back(center + rotation * (half * glm::vec3{i & 1 ? 1 : -1, i & 2 ? 1 : -1, i & 4 ? 1 : -1}));
+    piece.faces = {
+        {0, 4, 6, 2},
+        {1, 3, 7, 5},
+        {0, 1, 5, 4},
+        {2, 6, 7, 3},
+        {0, 2, 3, 1},
+        {4, 5, 7, 6}
+    };
+    return piece;
+}
+// A regular polygon, counterclockwise, starting at the given angle.
+auto polygon(int sides, float radius, float phase = 0) -> std::vector<glm::vec2> {
+    std::vector<glm::vec2> ring;
+    for (int i = 0; i < sides; ++i) {
+        const float angle = phase + glm::two_pi<float>() * static_cast<float>(i) / static_cast<float>(sides);
+        ring.emplace_back(radius * std::cos(angle), radius * std::sin(angle));
+    }
+    return ring;
+}
+auto oriented(convex_piece piece, glm::quat rotation, glm::vec3 offset) -> convex_piece {
+    for (auto& vertex : piece.vertices)
+        vertex = offset + rotation * vertex;
+    return piece;
+}
+
 struct world_piece {
     std::vector<glm::vec3> vertices, normals, edges;
     glm::vec3              low{INFINITY}, high{-INFINITY};
@@ -121,12 +150,119 @@ auto part_definition(part_kind kind) -> const structure_part_definition& {
             {-.48f, .32f },
             {-.48f, -.32f}
         };
+        using enum part_mount_kind;
+        // Hull: 3 m wide, 2.5 m tall and 3 m long outside, 8 cm walls, 0.8 m square ports in both
+        // sides and the ceiling, open ends. Ports face out with their up along the hull's length.
+        constexpr float           t = 0.08f, h = t / 2, hw = 1.5f, hh = 1.25f, hl = 1.5f, hole = 0.4f, ih = hh - t, collar = hole - 0.001f;
+        std::vector<convex_piece> section{
+            box({0, -hh + h, 0}, {hw, h, hl}),
+            box({0, hh - h, (hole + hl) / 2}, {hw, h, (hl - hole) / 2}),
+            box({0, hh - h, -(hole + hl) / 2}, {hw, h, (hl - hole) / 2}),
+            box({(hole + hw) / 2, hh - h, 0}, {(hw - hole) / 2, h, hole}),
+            box({-(hole + hw) / 2, hh - h, 0}, {(hw - hole) / 2, h, hole}),
+        };
+        for (const float side : {1.f, -1.f}) {
+            const float x = side * (hw - h);
+            section.push_back(box({x, 0, (hole + hl) / 2}, {h, ih, (hl - hole) / 2}));
+            section.push_back(box({x, 0, -(hole + hl) / 2}, {h, ih, (hl - hole) / 2}));
+            section.push_back(box({x, (hole + ih) / 2, 0}, {h, (ih - hole) / 2, hole}));
+            section.push_back(box({x, -(hole + ih) / 2, 0}, {h, (ih - hole) / 2, hole}));
+        }
+        constexpr float               door = 0.5f, lintel = -hh + 2.1f;
+        const std::vector<part_mount> plug_mount{
+            {.kind = plug, .normal = {0, 0, 1}, .up = {0, 1, 0}}
+        };
+        const auto                collar_box = box({}, {collar, collar, h});
+        const auto                along_y    = glm::angleAxis(-glm::half_pi<float>(), glm::vec3{1, 0, 0});
+        std::vector<convex_piece> propeller{
+            collar_box,
+            box({0, 0, -h - 0.3f}, {0.45f, 0.45f, 0.3f}),
+            box({0, 0.2f, -h - 0.75f}, {0.025f, 0.025f, 0.15f}),
+            box({0, 0.2f, -h - 0.93f}, {0.05f, 0.05f, 0.03f}),
+            box({0, 0, h + 0.5f}, {0.12f, 0.12f, 0.5f}),
+            oriented(loft(polygon(8, 0.3f), -0.8f, 0.6f, 1, 1), along_y, {0, 0, 1.3f}),
+            oriented(loft(polygon(8, 0.3f), 0.6f, 0.85f, 1, 0.3f), along_y, {0, 0, 1.3f}),
+        };
+        for (int blade = 0; blade < 3; ++blade) {
+            const auto turn = glm::angleAxis(blade * glm::two_pi<float>() / 3, glm::vec3{0, 1, 0});
+            propeller.push_back(box(glm::vec3{0, 0.72f, 1.3f} + turn * glm::vec3{0, 0, 0.7f}, {0.07f, 0.012f, 0.55f}, turn));
+        }
+        const auto envelope_ring = polygon(12, 1, -glm::radians(75.f));
         return std::array{
-            structure_part_definition{{loft(frame, -1, 1, 1, 1)}, 120},
-            structure_part_definition{{loft(engine, -0.55f, 0, 1, .65f), loft(engine, 0, .75f, .65f, 1.25f)}, 250, {0, 0, -6000}, {0, 0, .75f}}
+            structure_part_definition{.name = "Frame", .category = "Structure", .pieces = {loft(frame, -1, 1, 1, 1)}, .density = 120},
+            structure_part_definition{.name              = "Rocket engine",
+                                      .category          = "Propulsion",
+                                      .pieces            = {loft(engine, -0.55f, 0, 1, .65f), loft(engine, 0, .75f, .65f, 1.25f)},
+                                      .density           = 250,
+                                      .thrust            = {0, 0, -6000},
+                                      .application_point = {0, 0, .75f}},
+            structure_part_definition{.name     = "Hull section",
+                                      .category = "Structure",
+                                      .pieces   = std::move(section),
+                                      .density  = 180,
+                                      .mounts   = {{hull_end, {0, 0, hl}, {0, 0, 1}, {0, 1, 0}},
+                                                   {hull_end, {0, 0, -hl}, {0, 0, -1}, {0, 1, 0}},
+                                                   {port, {hw - h, 0, 0}, {1, 0, 0}, {0, 0, 1}},
+                                                   {port, {-(hw - h), 0, 0}, {-1, 0, 0}, {0, 0, 1}},
+                                                   {port, {0, hh - h, 0}, {0, 1, 0}, {0, 0, 1}}}},
+            structure_part_definition{.name     = "Bulkhead",
+                                      .category = "Structure",
+                                      .pieces   = {box({-(door + hw) / 2, 0, 0}, {(hw - door) / 2, hh, h}), box({(door + hw) / 2, 0, 0}, {(hw - door) / 2, hh, h}), box({0, (lintel + hh) / 2, 0}, {door, (hh - lintel) / 2, h})},
+                                      .density  = 180,
+                                      .mounts   = {{hull_end, {0, 0, -h}, {0, 0, -1}, {0, 1, 0}}, {hull_end, {0, 0, h}, {0, 0, 1}, {0, 1, 0}}}},
+            structure_part_definition{.name = "Port cover", .category = "Structure", .pieces = {collar_box}, .density = 180, .mounts = plug_mount},
+            structure_part_definition{.name              = "Propeller engine",
+                                      .category          = "Propulsion",
+                                      .pieces            = std::move(propeller),
+                                      .density           = 300,
+                                      .thrust            = {0, 2500, 0},
+                                      .application_point = {0, 0.72f, 1.3f},
+                                      .mounts            = plug_mount,
+                                      .station           = glm::vec3{0, 0.2f, -h - 0.93f},
+                                      .wz_operated       = true,
+                                      .wz_air_breathing  = true},
+            structure_part_definition{.name        = "Control surface",
+                                      .category    = "Steering",
+                                      .pieces      = {collar_box,
+                                                      box({0, 0, -h - 0.2f}, {0.25f, 0.25f, 0.2f}),
+                                                      box({0, 0.15f, -h - 0.56f}, {0.02f, 0.02f, 0.16f}),
+                                                      box({0, 0.15f, -h - 0.75f}, {0.04f, 0.04f, 0.03f}),
+                                                      box({0, 0, h + 0.26f}, {0.06f, 0.06f, 0.26f}),
+                                                      box({0, 0, h + 0.52f + 0.75f}, {0.025f, 0.6f, 0.75f})},
+                                      .density     = 250,
+                                      .mounts      = plug_mount,
+                                      .station     = glm::vec3{0, 0.15f, -h - 0.75f},
+                                      .wz_operated = true},
+            structure_part_definition{.name        = "Burner",
+                                      .category    = "Lift",
+                                      .pieces      = {collar_box,
+                                                      loft(polygon(8, 0.3f), -h - 0.5f, -h, 1, 1),
+                                                      box({0.15f, 0, -h - 0.66f}, {0.02f, 0.02f, 0.16f}),
+                                                      box({0.15f, 0, -h - 0.85f}, {0.04f, 0.04f, 0.03f}),
+                                                      loft(polygon(8, 0.25f), h, 0.6f, 1, 1),
+                                                      box({0, 0, 0.62f}, {0.35f, 0.35f, 0.02f})},
+                                      .density     = 400,
+                                      .mounts      = plug_mount,
+                                      .station     = glm::vec3{0.15f, 0, -h - 0.85f},
+                                      .wz_operated = true},
+            structure_part_definition{.name     = "Gas envelope",
+                                      .category = "Lift",
+                                      .pieces   = {loft(envelope_ring, -10, -6, 0.8f, 2.9f), loft(envelope_ring, -6, 0, 2.9f, 3.5f), loft(envelope_ring, 0, 6, 3.5f, 2.9f), loft(envelope_ring, 6, 10, 2.9f, 0.8f)},
+                                      .density  = 0.25f},
         };
     }();
+    static_assert(static_cast<size_t>(part_kind::count) == 9);
     return definitions.at(static_cast<size_t>(kind));
+}
+
+auto part_mass(part_kind kind) -> float {
+    const auto& definition = part_definition(kind);
+    float       volume{};
+    for (const auto& piece : definition.pieces)
+        for (const auto& face : piece.faces)
+            for (size_t i = 2; i < face.size(); ++i)
+                volume += glm::dot(piece.vertices[face[0]], glm::cross(piece.vertices[face[i - 1]], piece.vertices[face[i]])) / 6;
+    return volume * definition.density;
 }
 
 auto valid_part_pose(const structure_part& p) -> bool {
@@ -236,4 +372,60 @@ auto place_on_surface(const structure_hit& hit, part_kind kind, glm::quat rotati
         for (auto p : piece.vertices)
             support = std::min(support, glm::dot(rotation * p, hit.normal));
     return {.welded_to = hit.part, .kind = kind, .position = (center ? hit.face_center : hit.point) - hit.normal * support, .rotation = rotation};
+}
+
+auto wz_requires_mount(part_kind kind) -> bool {
+    return std::ranges::any_of(part_definition(kind).mounts, [](const auto& mount) { return mount.kind == part_mount_kind::plug; });
+}
+
+auto snap_to_mount(const structure_rigid_group& group, glm::vec3 origin, glm::vec3 direction, float reach, part_kind kind, glm::quat rotation) -> std::optional<structure_part> {
+    constexpr float        k_snap_distance = 1.2f;
+    const auto             hit             = pick_structure(group, origin, direction, reach);
+    const float            limit           = hit ? hit->distance + 1.5f : reach;
+    const auto             basis           = [](glm::vec3 normal, glm::vec3 up) { return glm::mat3{glm::cross(up, normal), up, normal}; };
+    // A mount another part already sits on is taken.
+    std::vector<glm::vec3> used;
+    for (const auto& part : group.parts)
+        for (const auto& mount : part_definition(part.kind).mounts)
+            used.push_back(part.position + part.rotation * mount.position);
+    const auto                    taken = [&](glm::vec3 position) { return std::ranges::count_if(used, [&](glm::vec3 other) { return glm::distance(other, position) < 0.01f; }) > 1; };
+    std::optional<structure_part> best;
+    float                         best_score = INFINITY;
+    for (const auto& mine : part_definition(kind).mounts) {
+        const float along = glm::dot(glm::vec3{rotation.x, rotation.y, rotation.z}, mine.normal);
+        const int   turns = static_cast<int>(std::lround(2 * std::atan2(along, rotation.w) / glm::half_pi<float>())) & 3;
+        for (const auto& target : group.parts)
+            for (const auto& theirs : part_definition(target.kind).mounts) {
+                const bool face = mine.kind == part_mount_kind::hull_end && theirs.kind == part_mount_kind::hull_end;
+                const bool plug = mine.kind == part_mount_kind::plug && theirs.kind == part_mount_kind::port;
+                if (!face && !plug)
+                    continue;
+                const auto  position = target.position + target.rotation * theirs.position;
+                const auto  normal   = target.rotation * theirs.normal;
+                const float t        = glm::dot(position - origin, direction);
+                const float distance = glm::length(origin + direction * t - position);
+                // An open end is only offered from outside; a port from either side. Nearer mounts
+                // win among those close to the ray, then the pose nearest the chosen rotation.
+                if (t < 0 || t > limit || distance >= k_snap_distance || (face && glm::dot(normal, direction) > -0.2f) || taken(position))
+                    continue;
+                const auto  n     = face ? -normal : normal;
+                const auto  up    = glm::angleAxis(static_cast<float>(turns) * glm::half_pi<float>(), n) * (target.rotation * theirs.up);
+                const auto  q     = glm::normalize(glm::quat_cast(basis(n, up) * glm::transpose(basis(mine.normal, mine.up))));
+                const float score = distance + 0.1f * t + 0.01f * (1 - std::abs(glm::dot(q, rotation)));
+                if (score >= best_score)
+                    continue;
+                best       = structure_part{.welded_to = target.id, .kind = kind, .position = position - q * mine.position, .rotation = q};
+                best_score = score;
+            }
+    }
+    return best;
+}
+
+auto station_position(const structure_part& part) -> std::optional<glm::vec3> {
+    if (part.kind >= part_kind::count)
+        return std::nullopt;
+    const auto& station = part_definition(part.kind).station;
+    if (!station)
+        return std::nullopt;
+    return part.position + part.rotation * *station;
 }

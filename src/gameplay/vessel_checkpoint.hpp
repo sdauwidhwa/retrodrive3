@@ -22,6 +22,8 @@ struct saved_character_walker {
     glm::quat                       reference{1, 0, 0, 0};
     float                           yaw{}, pitch{};
     std::vector<inventory_instance> inventories;
+    uint64_t                        station_vessel{};
+    uint32_t                        station_part{};
 };
 
 struct saved_cargo_crate {

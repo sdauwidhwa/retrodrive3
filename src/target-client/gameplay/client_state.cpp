@@ -433,3 +433,40 @@ auto aimed_cargo_crate(const client_state& client, const vessel_snapshot& latest
     }
     return aimed;
 }
+
+auto aimed_station(const client_state& client) -> std::optional<std::pair<vessel_id, structure_part_id>> {
+    const auto walker = std::ranges::find(client.displayed_character_walkers, client.focus.character, &character_walker_state::id);
+    const auto ahead  = client.camera.target - client.camera.position;
+    if (client.focus.mode != player_game_control_mode::walker || walker == client.displayed_character_walkers.end() || glm::length(ahead) <= 0)
+        return std::nullopt;
+    constexpr float                                        k_reach   = 3.0f;
+    const auto                                             direction = glm::vec3{glm::normalize(ahead)};
+    std::optional<std::pair<vessel_id, structure_part_id>> aimed;
+    float                                                  nearest = k_reach;
+    for (const auto& v : client.displayed_vessels) {
+        const auto delta = client.camera.position - v.position;
+        if (!v.group || glm::length(delta) > k_reach + structure_radius(*v.group))
+            continue;
+        const auto inverse = glm::conjugate(v.rotation);
+        const auto hit     = pick_structure(*v.group, inverse * glm::vec3{delta}, inverse * direction, nearest);
+        if (!hit)
+            continue;
+        const auto part   = std::ranges::find(v.group->parts, hit->part, &structure_part::id);
+        const auto handle = part != v.group->parts.end() ? station_position(*part) : std::nullopt;
+        if (!handle || glm::distance(walker->position, v.position + glm::dvec3{v.rotation * *handle}) > k_character_walker_station_reach + 0.2f)
+            continue;
+        nearest = hit->distance;
+        aimed   = std::pair{v.id, hit->part};
+    }
+    return aimed;
+}
+
+auto displayed_station(const client_state& client, const character_walker_state& walker) -> std::optional<std::pair<const vessel_state*, const structure_part*>> {
+    const auto vessel = std::ranges::find(client.displayed_vessels, walker.station_vessel, &vessel_state::id);
+    if (!walker.station_vessel || vessel == client.displayed_vessels.end() || !vessel->group)
+        return std::nullopt;
+    const auto part = std::ranges::find(vessel->group->parts, walker.station_part, &structure_part::id);
+    if (part == vessel->group->parts.end())
+        return std::nullopt;
+    return std::pair{&*vessel, &*part};
+}

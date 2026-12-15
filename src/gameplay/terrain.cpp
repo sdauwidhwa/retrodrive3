@@ -3,6 +3,7 @@
 #include "gameplay/terrain_cover.hpp"
 #include "log/log.hpp"
 #include "perf/zone_marker.hpp"
+#include <numbers>
 #include <source_location>
 
 namespace terrain_system {
@@ -50,7 +51,7 @@ namespace {
             (static_cast<double>(cell.z) + jitter_axis(3)) * k_junction_grid_cell_size};
 }
 
-[[nodiscard]] auto link_spawns(uint64_t seed, glm::dvec3 a, glm::dvec3 b) noexcept -> bool {
+[[nodiscard]] auto link_spawn_roll(uint64_t seed, glm::dvec3 a, glm::dvec3 b) noexcept -> double {
     glm::ivec3 cell_a = junction_cell_of(a);
     glm::ivec3 cell_b = junction_cell_of(b);
     if (std::tie(cell_b.x, cell_b.y, cell_b.z) < std::tie(cell_a.x, cell_a.y, cell_a.z))
@@ -60,7 +61,10 @@ namespace {
     for (int coordinate : {cell_a.x, cell_a.y, cell_a.z, cell_b.x, cell_b.y, cell_b.z})
         hash = hash_mix(hash ^ static_cast<uint64_t>(static_cast<int64_t>(coordinate)));
     hash = hash_mix(hash ^ 0x77ULL);
-    return (static_cast<double>(hash % 1000000ULL) / 1000000.0) < k_link_spawn_chance;
+    return static_cast<double>(hash % 1000000ULL) / 1000000.0;
+}
+[[nodiscard]] auto link_spawns(uint64_t seed, glm::dvec3 a, glm::dvec3 b) noexcept -> bool {
+    return link_spawn_roll(seed, a, b) < k_link_spawn_chance;
 }
 
 [[nodiscard]] auto distance_to_link_surface(glm::dvec3 point, glm::dvec3 a, glm::dvec3 b) noexcept -> double {
@@ -215,21 +219,21 @@ auto build_web_acceleration(web_gather_result& web) -> void {
     return closest;
 }
 
-struct web_gather_key {
+struct seeded_chunk_key {
     uint64_t seed;
-    chunk_id root;
-    auto     operator==(const web_gather_key&) const noexcept -> bool = default;
+    chunk_id id;
+    auto     operator==(const seeded_chunk_key&) const noexcept -> bool = default;
 
     struct hasher {
-        [[nodiscard]] auto operator()(const web_gather_key& key) const noexcept -> size_t {
+        [[nodiscard]] auto operator()(const seeded_chunk_key& key) const noexcept -> size_t {
             const size_t a = std::hash<uint64_t>{}(key.seed);
-            const size_t b = chunk_id::hasher{}(key.root);
+            const size_t b = chunk_id::hasher{}(key.id);
             return a ^ (b + 0x9e3779b97f4a7c15ULL + (a << 6) + (a >> 2));
         }
     };
 };
 
-deterministic_generation_cache<web_gather_key, web_gather_result, web_gather_key::hasher> g_web_gather_cache;
+deterministic_generation_cache<seeded_chunk_key, web_gather_result, seeded_chunk_key::hasher> g_web_gather_cache;
 
 [[nodiscard]] auto generate_web_gather(uint64_t seed, chunk_id root) -> web_gather_result {
     perf_zone_cpu     zone("terrain:root_topology", std::source_location::current(), {.lod = root.lod, .chunk_x = root.x, .chunk_y = root.y, .chunk_z = root.z});
@@ -245,7 +249,7 @@ deterministic_generation_cache<web_gather_key, web_gather_result, web_gather_key
 }
 
 [[nodiscard]] auto gather_web_for_root(uint64_t seed, chunk_id root) -> std::shared_ptr<const web_gather_result> {
-    const web_gather_key key{seed, root};
+    const seeded_chunk_key key{seed, root};
     return g_web_gather_cache.get_or_generate(key, [=] { return generate_web_gather(seed, root); });
 }
 
@@ -886,6 +890,206 @@ auto world::sample_signed_distance(glm::dvec3 world_position, int detail_lod) co
                               std::clamp(detail_lod, 0, 15),
                               *gather_web_for_root(m_seed, root),
                               edits);
+}
+
+auto generated_signed_distance(uint64_t seed, glm::dvec3 position, int detail_lod) -> double {
+    return sample_cascade_sdf(seed, position, std::clamp(detail_lod, 0, 15), *gather_web_for_root(seed, locate(position, 15).id), {});
+}
+
+auto describe_generation(uint64_t seed, glm::dvec3 position) -> std::string {
+    const auto  root = locate(position, 15).id;
+    const auto& web  = *gather_web_for_root(seed, root);
+    std::string out  = fmt::format("Root L15 {} {} {}, {} junctions, {} links\n", root.x >> 15, root.y >> 15, root.z >> 15, web.junctions.junction_centers.size(), web.links.links.size());
+    if (!web.junctions.junction_centers.empty()) {
+        const auto nearest  = *std::ranges::min_element(web.junctions.junction_centers, {}, [&](glm::dvec3 c) { return glm::distance(c, position); });
+        const auto cell     = junction_cell_of(nearest);
+        const auto jitter   = nearest / k_junction_grid_cell_size - glm::dvec3{cell};
+        out                += fmt::format("Junction {} {} {} jitter {:.3f} {:.3f} {:.3f}, surface {:+.0f} m\n", cell.x, cell.y, cell.z, jitter.x, jitter.y, jitter.z, glm::distance(nearest, position) - k_junction_radius);
+    }
+    if (!web.links.links.empty()) {
+        const auto& link = *std::ranges::min_element(web.links.links, {}, [&](const auto& l) { return distance_to_link_surface(position, l[0], l[1]); });
+        const auto  a = junction_cell_of(link[0]), b = junction_cell_of(link[1]);
+        out += fmt::format("Link {} {} {} to {} {} {} roll {:.3f} < {:.2f}, surface {:+.0f} m\n", a.x, a.y, a.z, b.x, b.y, b.z, link_spawn_roll(seed, link[0], link[1]), k_link_spawn_chance, distance_to_link_surface(position, link[0], link[1]));
+    }
+    for (const auto& layer : k_terrain_noise_layers) {
+        const auto cell     = glm::floor(position / layer.wavelength_meters);
+        const auto primary  = value_noise(seed, position, layer.wavelength_meters, layer.salt);
+        const auto detail   = value_noise(seed, position, layer.wavelength_meters * 0.5, layer.salt ^ 0x9e3779b97f4a7c15ULL);
+        out                += fmt::format("Band L{} {:.0f} m, amplitude {:.0f} m: cell {:.0f} {:.0f} {:.0f}, noise {:+.3f} {:+.3f}, {:+.1f} m\n  corners", layer.lod, layer.wavelength_meters, layer.amplitude_meters, cell.x, cell.y, cell.z, primary, detail, layer.amplitude_meters * (0.75 * primary + 0.25 * detail));
+        for (int i = 0; i < 8; ++i)
+            out += fmt::format(" {:+.2f}", lattice_value(seed, static_cast<int64_t>(cell.x) + (i & 1), static_cast<int64_t>(cell.y) + (i >> 1 & 1), static_cast<int64_t>(cell.z) + (i >> 2), layer.salt));
+        out += '\n';
+    }
+    out += "Signed distance by LOD (chunk index):";
+    for (int lod = 15; lod >= 0; --lod) {
+        const auto id  = locate(position, lod).id;
+        out           += fmt::format("{}L{} {} {} {} {:+.1f}", lod % 2 ? "\n" : "  ", lod, id.x >> lod, id.y >> lod, id.z >> lod, sample_cascade_sdf(seed, position, lod, web, {}));
+    }
+    return out;
+}
+
+namespace {
+
+constexpr double k_environment_soft_edge      = 400.0;  // Softens the rock boundary so the blur varies smoothly.
+constexpr double k_environment_noise_reach    = 6500.0; // Beyond the largest noise band and the soft edge.
+// Nodes from one before the chunk's first cell corner to two past its last, so a B-spline sample
+// anywhere in the chunk reads only this chunk.
+constexpr int    k_environment_nodes          = static_cast<int>(k_chunk_size_in_cells) + 3;
+// Rock occupancy is sampled at twice the node rate, covering every node's kernel, then blurred.
+constexpr double k_environment_sample_spacing = k_environment_node_spacing / 2;
+constexpr int    k_environment_kernel_reach   = static_cast<int>(k_environment_kernel_radius / k_environment_sample_spacing);
+constexpr int    k_environment_samples        = (k_environment_nodes - 1) * 2 + 1 + 2 * k_environment_kernel_reach;
+constexpr int    k_environment_block          = 4; // Samples per axis sharing one uniformity test.
+
+// Index offsets of the sample grid points inside the kernel sphere.
+auto environment_kernel() -> const std::vector<int>& {
+    static const auto offsets = [] {
+        std::vector<int> out;
+        constexpr int    r = k_environment_kernel_reach;
+        for (int z = -r; z <= r; ++z)
+            for (int y = -r; y <= r; ++y)
+                for (int x = -r; x <= r; ++x)
+                    if (x * x + y * y + z * z <= r * r)
+                        out.push_back((z * k_environment_samples + y) * k_environment_samples + x);
+        return out;
+    }();
+    return offsets;
+}
+
+struct environment_chunk {
+    chunk_content      content{chunk_content::empty};
+    std::vector<float> blurred; // Surface chunks only, indexed [z][y][x].
+};
+
+deterministic_generation_cache<seeded_chunk_key, environment_chunk, seeded_chunk_key::hasher> g_environment_cache;
+
+[[nodiscard]] auto generate_environment_chunk(uint64_t seed, chunk_id id) -> environment_chunk {
+    perf_zone_cpu                                                              zone("terrain:environment", std::source_location::current(), {.lod = id.lod, .chunk_x = id.x, .chunk_y = id.y, .chunk_z = id.z});
+    std::vector<std::pair<chunk_id, std::shared_ptr<const web_gather_result>>> webs;
+    const auto                                                                 signed_distance = [&](glm::dvec3 position, int detail_lod) {
+        const auto root  = locate(position, 15).id;
+        auto       found = std::ranges::find(webs, root, &decltype(webs)::value_type::first);
+        if (found == webs.end())
+            found = webs.insert(webs.end(), {root, gather_web_for_root(seed, root)});
+        return sample_cascade_sdf(seed, position, detail_lod, *found->second, {});
+    };
+    constexpr int n = k_environment_nodes, s = k_environment_samples, r = k_environment_kernel_reach, b = k_environment_block;
+    const auto    nodes_origin   = chunk_origin_in_meters(id) - k_environment_node_spacing;
+    const auto    samples_origin = nodes_origin - k_environment_kernel_radius;
+
+    // The web distance is 1-Lipschitz and noise moves the surface at most k_environment_noise_reach,
+    // so a block far enough from the web is uniformly rock or open.
+    std::vector<float> occupancy(static_cast<size_t>(s) * s * s);
+    const double       uniform_beyond = k_environment_noise_reach + b * k_environment_sample_spacing;
+    for (int bz = 0; bz < s; bz += b)
+        for (int by = 0; by < s; by += b)
+            for (int bx = 0; bx < s; bx += b) {
+                const auto   center = samples_origin + (glm::dvec3{bx, by, bz} + (b - 1) * 0.5) * k_environment_sample_spacing;
+                const double web    = signed_distance(center, 15);
+                for (int z = bz; z < std::min(s, bz + b); ++z)
+                    for (int y = by; y < std::min(s, by + b); ++y)
+                        for (int x = bx; x < std::min(s, bx + b); ++x) {
+                            auto& value = occupancy[(static_cast<size_t>(z) * s + y) * s + x];
+                            if (std::abs(web) > uniform_beyond)
+                                value = web > 0 ? 0.0f : 1.0f;
+                            else
+                                value = static_cast<float>(std::clamp(0.5 - signed_distance(samples_origin + glm::dvec3{x, y, z} * k_environment_sample_spacing, k_environment_lod) / (2 * k_environment_soft_edge), 0.0, 1.0));
+                        }
+            }
+
+    const auto&       kernel = environment_kernel();
+    environment_chunk out{.content = chunk_content::surface, .blurred = std::vector<float>(static_cast<size_t>(n) * n * n)};
+    float             lowest = 1, highest = 0;
+    size_t            index = 0;
+    for (int z = 0; z < n; ++z)
+        for (int y = 0; y < n; ++y)
+            for (int x = 0; x < n; ++x) {
+                const double web   = signed_distance(nodes_origin + glm::dvec3{x, y, z} * k_environment_node_spacing, 15);
+                float        value = web > 0 ? 0.0f : 1.0f;
+                if (std::abs(web) <= k_environment_kernel_radius + k_environment_noise_reach) {
+                    const int center = ((2 * z + r) * s + 2 * y + r) * s + 2 * x + r;
+                    double    sum{};
+                    for (const int offset : kernel)
+                        sum += occupancy[static_cast<size_t>(center + offset)];
+                    value = static_cast<float>(sum / static_cast<double>(kernel.size()));
+                }
+                out.blurred[index++] = value;
+                lowest               = std::min(lowest, value);
+                highest              = std::max(highest, value);
+            }
+    if (highest == 0 || lowest == 1) {
+        out.content = highest == 0 ? chunk_content::empty : chunk_content::solid;
+        out.blurred.clear();
+    }
+    return out;
+}
+
+[[nodiscard]] auto smoothstep(double edge0, double edge1, double x) -> double {
+    const double t = std::clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+    return t * t * (3 - 2 * t);
+}
+
+}
+
+auto environment_altitude(double blurred_density) -> double {
+    // A plane at depth h inside a sphere of radius w leaves b = (2 - 3u + u³) / 4 below it, u = h / w.
+    const double b = std::clamp(blurred_density, 0.0, 1.0);
+    return k_environment_kernel_radius * 2 * std::cos(std::acos(2 * b - 1) / 3 - 2 * std::numbers::pi / 3);
+}
+
+auto environment_at(uint64_t seed, glm::dvec3 position) -> environment_reading {
+    // Uniform cubic B-spline over the nodes: smooth, and its gradient is exact.
+    const auto        scaled                 = position / k_environment_node_spacing;
+    const auto        base                   = glm::floor(scaled);
+    const auto        t                      = scaled - base;
+    const auto        node                   = glm::i64vec3{base};
+    const auto        first                  = node & glm::i64vec3{-static_cast<int64_t>(k_chunk_size_in_cells)};
+    const auto        local                  = node - first;
+    // A node is one cell of the environment LOD; chunk coordinates count LOD0 chunks.
+    constexpr int64_t k_lod0_chunks_per_node = (int64_t{1} << k_environment_lod) / static_cast<int64_t>(k_chunk_size_in_cells);
+    const chunk_id    id{.lod = k_environment_lod, .z = first.z * k_lod0_chunks_per_node, .y = first.y * k_lod0_chunks_per_node, .x = first.x * k_lod0_chunks_per_node};
+    const auto        value = g_environment_cache.get_or_generate({seed, id}, [=] { return generate_environment_chunk(seed, id); });
+
+    const auto spline = [](double x) {
+        return std::pair{
+            std::array{(1 - x) * (1 - x) * (1 - x) / 6, (3 * x * x * x - 6 * x * x + 4) / 6, (-3 * x * x * x + 3 * x * x + 3 * x + 1) / 6, x * x * x / 6},
+            std::array{-(1 - x) * (1 - x) / 2,          (3 * x * x - 4 * x) / 2,             (-3 * x * x + 2 * x + 1) / 2,                 x * x / 2    }
+        };
+    };
+    double     b = value->content == chunk_content::solid ? 1.0 : 0.0;
+    glm::dvec3 gradient{};
+    if (value->content == chunk_content::surface) {
+        const auto [wx, dx] = spline(t.x);
+        const auto [wy, dy] = spline(t.y);
+        const auto [wz, dz] = spline(t.z);
+        for (int k = 0; k < 4; ++k)
+            for (int j = 0; j < 4; ++j)
+                for (int i = 0; i < 4; ++i) {
+                    const auto   at  = ((local.z + k) * static_cast<int64_t>(k_environment_nodes) + local.y + j) * static_cast<int64_t>(k_environment_nodes) + local.x + i;
+                    const double v   = value->blurred[static_cast<size_t>(at)];
+                    b               += v * wx[i] * wy[j] * wz[k];
+                    gradient        += v * glm::dvec3{dx[i] * wy[j] * wz[k], wx[i] * dy[j] * wz[k], wx[i] * wy[j] * dz[k]};
+                }
+        gradient /= k_environment_node_spacing;
+    }
+
+    environment_reading out{.blurred_density = std::clamp(b, 0.0, 1.0)};
+    const double        w = k_environment_kernel_radius;
+    out.altitude          = environment_altitude(out.blurred_density);
+    const double u        = out.altitude / w;
+    const double rim      = 1 - u * u;
+    // The potential is a function of b alone, so the field stays conservative. Its slope per
+    // metre of altitude is the plateaued gravity; db/dh = -3(1 - u²) / 4w converts to b.
+    if (rim > 1e-6) {
+        const double magnitude = k_environment_surface_gravity * (1 - smoothstep(k_environment_gravity_plateau, 1, std::abs(u)));
+        out.gravity            = gradient * (magnitude * 4 * w / (3 * rim));
+    }
+    const double air_altitude = std::max(out.altitude, -w / 4);
+    out.pressure              = k_environment_surface_pressure * std::exp(-air_altitude / k_environment_scale_height) * (1 - smoothstep(0.6, 1, u));
+    out.temperature           = out.altitude >= 0 ? k_environment_surface_temperature + (k_environment_edge_temperature - k_environment_surface_temperature) * u
+                                                  : k_environment_surface_temperature - 0.025 * out.altitude;
+    out.air_density           = out.pressure * k_environment_air_molar_mass / (8.314462618 * out.temperature);
+    return out;
 }
 
 auto world::terraform_sphere(glm::dvec3          center,

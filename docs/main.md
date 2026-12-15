@@ -50,8 +50,15 @@ Both executables support `--headless-simulate <ticks>` for a finite simulation s
 window/device. It does not listen on a network socket or request terrain. Everything drifts at
 3 km/s, so the physics origin must follow. Vessel 1 thrusts and spins with a character walker and
 a cargo crate on its deck, and vessels 2 and 3 collide. The run prints a state hash, how far the
-walker and the crate slid on the deck, and save round trip checks. Equal tick counts must print equal hashes on every run and from
-both executables. Game executable examples below use
+walker and the crate slid on the deck, and save round trip checks, once per carry model (see
+[Carry models](simulation.md#carry-models)); the first block is the reference hash. It also prints an environment
+profile (gravity and air from about 1 km below a link surface to 5 km above it) and an airship
+check: a hull-and-propeller vessel built with the builder's snapping, 300 m above a surface, run
+for 2 s at full throttle unmanned and then with a character on a propeller's station. A carry check
+drops a character into a hangar, jumps it in place for 5 s, and walks it off a shuttle parked in the
+hangar and back on with the backpack, printing how fast the vessels move afterwards under each
+carry model. Equal tick
+counts must print equal hashes on every run and from both executables. Game executable examples below use
 `build/reflection-game/artifacts/RelWithDebInfo` as the shell working directory. Run CMake from the
 repository root:
 
@@ -170,16 +177,33 @@ Launch-mode options are mutually exclusive.
 ## Application flow
 ### Menu
 
-**New Game** creates a new local slot under the save root. **Load latest game** resumes the newest
-menu-created slot. Use `--load-game <directory>` to open a specific slot. The local authority
+**New World** and **Load World** open a window (`ui/world_window`) showing every world option
+(`world_options` in `world_checkpoint`):
+
+| Option | New World | Load World |
+|---|---|---|
+| Terrain seed | Typed in hexadecimal, Default (`C0FFEE1234`) or Random | Read-only |
+| Carry model (see [Carry models](simulation.md#carry-models)) | One of three | Read-only |
+| Spectating and building | Allowed or not | Can change before loading |
+| Piloting | Allowed or not | Can change before loading |
+| Name | Typed; may stay empty | Can change before loading |
+
+New World creates a slot named `world-<microseconds>` under the save root; the name is kept inside
+the checkpoint as UTF-8, never in a file name. Load World lists the `world-` slots there, newest
+first, by name (or creation time when unnamed) and play time. It reads each checkpoint for
+its options and contents (`server_session::inspect_world`). A slot this build cannot read, such
+as one saved by another build, shows why and cannot be loaded. The allowed modes and name chosen when
+loading are saved with the world. Enter in a field creates or loads. Use `--load-game <directory>` to open any slot. The local authority
 autosaves every 15 seconds and on normal exit. **F11** saves immediately. Multiplayer uses
 `--multiplayer-join host:port`. The host owns the save.
 
 ### In game
-The client pumps its session each frame. New Game advances the local server on fixed ticks; a
+The client pumps its session each frame. A local world advances the local server on fixed ticks; a
 remote client never ticks an authority. Terrain loading generates the replica's unedited base from
 the agreed seed. Client mesh workers and GPU uploads consume the resulting cached terrain data.
-F3 displays the server-assigned player and latest received terrain revision. The host sends
+F3 displays the server-assigned player, latest received terrain revision and carry model, the gravity and air
+at the camera, and the terrain generation factors at the camera (see
+[Generation readout](#generation-readout)). The host sends
 `player_game_control_mode_allowed` in the welcome message. It specifies which modes
 players may use in the session. Each client stores its chosen `player_game_control_mode` and
 optional vessel ID in its gameplay focus. Vessel membership and ownership come
@@ -346,13 +370,38 @@ a starter frame at the camera's world position. The build camera
 orbits it from behind and above. Players can own any number of vessels, up to 64 per session. Construction is free and uses
 no inventory. Build and piloting keys are listed in [keys.md](keys.md#build).
 
-For straight flight, aim at the starter frame's rear face, hold **LAlt**, and weld the unrotated
-engine. Enter **Pilot** and hold **W** for main thrust. For spin, remove the engine in Build and
-weld it off-center on the same face. Each engine applies force along its local -Z axis at its
-application point. Jolt computes the response around the compound body's mass-weighted center.
-Releasing W cuts thrust. Linear and angular momentum continue in open space. The planned key
-convention is in [keys.md](keys.md#planned-piloting), attitude hold and alignment in
-[flight.md](flight.md).
+The **Parts** panel at the top right lists the catalogue by category. Click a row or press its slot
+key (**1**-**9**) to select it; below the list are its mass and a description.
+
+| Slot | Part | Notes |
+|---|---|---|
+| 1 | Frame | Solid block. |
+| 2 | Hull section | Hollow, 3 x 2.5 x 3 m inside, 8 cm walls. Open ends join other sections; 0.8 m ports in both side walls and the ceiling. |
+| 3 | Bulkhead | Closes a hull end, with a 1 x 2.1 m doorway. |
+| 4 | Port cover | Closes a port. |
+| 5 | Gas envelope | 20 m long. Buoyancy is not simulated yet. |
+| 6 | Burner | Goes in a port, usually the ceiling. Has a lever station inside. Heating is not simulated yet. |
+| 7 | Propeller engine | Goes in a side port: engine body and lever inside, pylon and propeller outside. Pushes only while a character is on its station, scaled by air density. |
+| 8 | Control surface | Goes in a port: lever inside, fin outside. Forces are not simulated yet. |
+| 9 | Rocket engine | Works anywhere with no operator. |
+
+Parts with mounts snap: aiming near a free hull end or port places the selected part on it,
+preferring the mount nearest the view ray and the orientation closest to the build rotation. Port
+parts can only be placed on a port ("Aim at a hull port."); a hull section snaps end to end or can be
+placed on any face like other parts. A quarter turn of a port part changes its direction: a
+propeller pushes along or across the hull, a control surface becomes a rudder or an elevator.
+
+For straight flight in open space, aim at the starter frame's rear face, hold **LAlt**, and weld the
+unrotated rocket engine. Enter **Pilot** and hold **W** for main thrust. For spin, remove the engine
+in Build and weld it off-center on the same face. Each thrusting part applies force along its
+thrust axis at its application point. Jolt computes the response around the compound body's
+mass-weighted center. Releasing W cuts thrust. Linear and angular momentum continue in open space.
+Pilot view says "No engine installed" when nothing on the vessel thrusts.
+
+A propeller engine pushes only while a character is on its station (see Character walkers) and
+there is air: its thrust is scaled by air density over 1.225 kg/m³, so it does nothing in open
+space. Gravity and buoyancy do not act on vessels yet. Planned flight (stations, vessel commands,
+wires and automation) is in [flight.md](flight.md).
 
 ### Follow camera
 
@@ -392,8 +441,15 @@ the camera stops the character.
 Inside a vessel's influence the character is carried: it follows the vessel's thrust and spin and
 falls toward the vessel's local -Y at 9.81 m/s². Outside, it floats. The EVA backpack pushes with
 400 N, so carried items slow it. The HUD shows the carrier.
-Characters are yellow boxes; the visor marks the front. Your own character is hidden in first
-person and shown while the camera is detached.
+Characters are yellow humanoids of rigid pieces (body and two arms); the visor marks the front.
+Your own character is hidden in first person and shown while the camera is detached.
+
+Parts with a lever (burner, propeller engine, control surface) have a station. Aim at the part
+within reach of its handle (1.6 m from the character's centre) and press **T** to get on; **T**
+again gets off. A station holds one character. On a station the character does not walk; its body
+turns to the handle and both arms reach for it. Walking away is not possible, but being pushed more
+than 2.1 m from the handle, or the part being removed, gets it off. The character stays on the
+station when focus moves elsewhere, and the station is saved with the world.
 
 ### Cargo crates
 
@@ -423,7 +479,8 @@ in [simulation.md](simulation.md). The current simulation uses one authority tic
 The world is generated by a seed.  
 The topology is a web of capsule-shaped links (15 km radius) and spherical junctions (25 km
 radius), with one deterministic jittered junction per 150 km grid cell. Candidate links are
-limited to 220 km and selected by a seeded 0.5 spawn probability. A gravity field derived from blurred material density is designed but not implemented yet.
+limited to 220 km and selected by a seeded 0.5 spawn probability. Gravity and air come from the
+generated rock blurred over 4 km; see [Environment](#environment).
 
 Current attempt is v4 direct cascade compute.
 
@@ -484,6 +541,44 @@ In the spectator demo, left click requests extraction in a 3m-radius sphere eigh
 middle click requests adding solid in the same sphere.
 F4 toggles terrain debug coloring through two complete rainbow cycles from LOD0 to LOD15; retained
 active-cover chunks are colored too, making any accidental overlap directly visible.
+
+### Environment
+`terrain_system::environment_at(seed, position)` (`src/gameplay/terrain.cpp`) gives gravity,
+pressure, temperature and air density from the generated terrain alone. Terraform edits are ignored.
+
+- **Blur.** Occupancy is a soft 0-1 step of the LOD12 signed distance (800 m wide). It is averaged
+  over a sphere of radius w = 4096 m, four LOD12 cells and close to a quarter of the link radius.
+  The blurred value b is stored on the cell corners of LOD12 chunks, with one extra corner before and
+  two after on each axis, so a uniform cubic B-spline (smooth, with an exact gradient) reads one
+  chunk only.
+- **Generation.** The first reading in an LOD12 chunk generates it through a
+  `deterministic_generation_cache` keyed by seed and chunk, like root topology. Occupancy is sampled
+  every 512 m over the chunk plus the kernel reach, skipping 2 km blocks too far from the web to
+  hold a surface, and each corner averages the samples inside its sphere. Chunks that are all open or
+  all rock store only that. A chunk crossing a surface takes about 0.3 s; one far from any surface takes far
+  less. The cache is never evicted.
+- **Altitude.** Above a flat surface, b falls from 0.5 at the surface to 0 at height w. Inverting that
+  curve, h = w * 2cos(acos(2b - 1)/3 - 2π/3), turns b back into metres.
+- **Gravity** points down the gradient of b and is 9.81 m/s² from the surface to w/4, then fades
+  smoothly to zero at w. It depends only on b, so it is conservative. It is computed but not applied
+  to anything yet.
+- **Air.** Pressure is 101.3 kPa * exp(-h / (w/2)), faded to zero over the top 40 % of the kernel.
+  Temperature falls linearly from 288 K at the surface to 200 K at w and rises 25 K/km below the
+  surface. Density follows the ideal gas law.
+
+The atmosphere therefore ends exactly at w above a flat surface, because a sphere kernel has a hard
+edge. Curved surfaces read lower b (a link's surface reads about 200 m of altitude), and the LOD12
+mountains (up to 6 km) are blurred away, so summits get the same air as valleys. The headless profile
+on the default seed reads 9.5 m/s² and 90 kPa at the surface, 57 kPa at 1 km, 36 kPa at 2 km and
+18 kPa at 3 km.
+
+### Generation readout
+F3 lists what generated the terrain at the camera: the LOD15 root with its junction and link
+counts; the nearest junction's cell, jitter and surface distance; the nearest links' cells, spawn
+roll against chance and surface distance; for each noise band (LOD12, 9, 6, 3, 0) its cell, primary
+and detail noise, contribution and the eight lattice values around the camera; and the signed
+distance seen by every LOD from 15 to 0 with the chunk index there. Coarse bands belong to parent
+chunks, so a leaf position shows all of them.
 
 ### Generation meta
 Generation metadata is immutable topology acceleration: deterministic junctions and links plus a
@@ -570,6 +665,8 @@ size. There is no 16-cell build option or size-comparison pipeline. Changing chu
 source change, so it changes the build ID and makes existing saves and peers incompatible.
 
 ## Rendering
+
+Static meshes only; skinning and the art asset pipeline are planned in [assets.md](assets.md).
 
 The primary deferred pipeline uses bindless material texture arrays with a shared sampler. Renderer handles and descriptor-array indices are process-local residency state, not persistent asset IDs.
 
@@ -684,7 +781,8 @@ framebuffer coordinates.
 ### dom_interaction
 Hit-tests the pointer once per update for hover/click/drag. Like CSS `:hover`, the hit node and its
 ancestors are hovered. The `ui.*` actions press, scroll, move focus (Tab/Shift+Tab) and confirm on
-the focused node.
+the focused node. A press moves focus to the nearest focusable ancestor of the hit node, or clears
+it when there is none. Each update ends by calling the focused node's `on_focused_input`.
 
 ### UI components
 Screens and windows are built from shared parts; new UI should use them rather than styling boxes
@@ -716,6 +814,13 @@ by hand:
   are built; creating only the visible rows and reusing them is future work.
 - `scroll_bar` (`ui/scroll_bar.hpp`): the scroll position, wheel steps, track dragging and thumb
   geometry behind `dom_scroll_view`, the profiler lanes and the Logs pane.
+- `dom_text_field` (`ui/dom_text_field.hpp`): a single-line text box like an HTML `<input>`. A click
+  places the caret and a drag selects. While focused it declares the `text` scope, whose actions
+  move the caret by character or word, extend the selection with Shift, delete, copy, cut, paste
+  and submit (see docs/keys.md). It takes typed text from `input::controls` and reports its
+  caret there for the input method windows, scrolls to keep the caret in view, and limits the length in code points. A `filter` maps or drops each typed or pasted
+  character, such as the seed field's hexadecimal digits. The text lives in the object, so
+  rebuilding the nodes keeps it; key the box to keep focus. It needs the font atlas to measure.
 - Layout and node features behind these:
   - `dom_style::wz_clip` (like a Unity RectMask2D) keeps descendants drawn inside the box.
   - In a column of known height, `flex_grow` children share the height that is left.
@@ -724,7 +829,13 @@ by hand:
   - `on_layout` runs after each layout pass.
   - `key` names a node across rebuilds: when the focused node is destroyed, focus moves to the new
     node with the same key (`dom_key` hashes a name).
-- `to_u32string` (`ui/canvas.hpp`): the one UTF-8 decoder for DOM and canvas text.
+  - `focus_scope` is requested by the focus chain only while the node holds focus, so hovering one
+    field does not take the keys of another.
+  - `on_focused_input` runs on every interaction update while the node holds focus.
+- `to_u32string`, `to_utf8`, `from_utf16` and `path_utf8` (`utils/utf8.hpp`): the text encodings.
+  Malformed input becomes U+FFFD instead of throwing. Use `path_utf8` for a path shown or compared
+  as text. The atlas covers the Basic Multilingual Plane; other code points draw as U+FFFD but are
+  kept.
 
 ## Diagnostics
 

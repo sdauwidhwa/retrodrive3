@@ -40,7 +40,8 @@ never stored as state; durations such as control expiry are stored as ticks.
 | `group_sim_physics` | One Jolt world: everything in it collides with everything | The Jolt world, its moving origin, the actors simulated in it |
 | `group_sim_circuit` | One connected fluid, heat and signal graph, solved together | Nodes (tanks, segments, thermal masses), conduits, sensors, actuators, controllers |
 
-Each `group_sim_tick` has exactly one `group_sim_physics`. Interiors are not separate worlds.
+Each `group_sim_tick` has exactly one `group_sim_physics`. Interiors are not separate worlds, except
+under the `interior_copies` [carry model](#carry-models).
 
 ### Other terms
 
@@ -83,8 +84,8 @@ Each `group_sim_tick` has exactly one `group_sim_physics`. Interiors are not sep
 ## Physics world and origin
 
 All actors of a `group_sim_physics` are bodies in one Jolt world and collide faithfully, as if
-interiors did not exist. Only gravity and the inertial reference are special; see
-[Carry](#carry).
+interiors did not exist (except under `interior_copies`). Only gravity and the inertial reference
+are special; see [Carry](#carry).
 
 Jolt runs in single precision. The world keeps a double-precision origin and an origin velocity.
 Each `tick_game_physics`:
@@ -118,9 +119,52 @@ Before the Jolt step, a carried actor receives the carrier's frame acceleration 
 Carried vessels also receive `α_C` as an angular velocity change. Contacts are not compensated, so
 collisions and impacts are felt by the crew.
 
-Local gravity has a reaction: the carrier is pulled toward the actor at the actor's centre of mass.
-An actor resting on a deck therefore exerts no net force or torque on its vessel, and momentum is
-conserved. The frame terms have no reaction. A free actor feels no local gravity.
+Local gravity has a reaction, applied to what the actor rests on rather than at a distance:
+
+- An actor rests on a body within 5 cm of it, or on a walker's ground: its carrier or one of the
+  carrier's carriers, a free vessel, or another actor that rests itself (a crate stack, a shuttle
+  parked in a hangar). Touching only floating things is not rest.
+- A resting actor's weight is paid to what it rests on, at the actor's centre of mass, so it
+  exerts no net force or torque there.
+- In the air, what local gravity gives the actor is owed instead, less any upward thrust (the EVA
+  backpack, a carried vessel's engines), and paid on landing. A vessel is not pulled by a character
+  falling inside it, a jump nets nothing once the character lands, an actor arriving from outside
+  delivers only the momentum it brought, and a vessel hovering on thrust owes nothing. A floating
+  actor touching another floating one hands its debt over; one leaving every influence pays its
+  debt to the vessel it leaves. The debt is hashed but not saved, like carriers.
+- Walking and jumping push the walker's ground back.
+- A carrier that rests on something does not fall, so its own local gravity is left out of the
+  frame acceleration its actors receive.
+
+Momentum is therefore conserved. The frame terms have no reaction. A free actor feels no local
+gravity.
+
+### Carry models
+
+The rules above are one of three carry models under comparison. A world picks one when it is
+created (`world_options` in `world_checkpoint`, chosen in New World), keeps it, and sends it to
+clients in the welcome.
+
+- `deferred_reaction`: everything above.
+- `resting_reaction`: the frame terms and local gravity as above, but local gravity's reaction is
+  only the weight of a resting actor, paid to what it rests on. Falls and jumps are not balanced,
+  so each one pushes the vessel by the momentum local gravity gave the actor in the air.
+- `interior_copies`: each vessel that carries something, directly or through another carrier, has
+  its own compact Jolt world in its body coordinates. Its hull is static there and local gravity
+  points down. An actor has a copy in the interior of every vessel on its carrier chain, besides
+  its body in the outer world. Frame terms are not applied: contents feel nothing of the vessel's
+  motion and push nothing on it.
+  - A pair of bodies collides only in the interior of the innermost vessel enclosing both (a hull
+    is its vessel), or in the outer world when none does. A walker carried by a shuttle but
+    standing on the hangar deck beside it stands in the hangar's interior.
+  - After every world steps, carried actors settle outermost first. The innermost body touching
+    something within 5 cm wins, the carrier's interior when none does, and the others are moved
+    to match through the carriers' current poses. The outer world stays the record that snapshots,
+    saves and the hash read.
+  - Walkers steer in all their bodies, grounded by the innermost that finds ground. Carried
+    vessels' thrust reaches every copy.
+  - An actor touching things in two worlds at once follows only one of them, which can jitter, for
+    example against a shuttle's wall while standing on the hangar deck.
 
 The carry integrates the rotating-frame terms explicitly once per tick. In the headless scenario a
 walker standing 1 m off-axis on a vessel spinning at 0.3 rad/s under thrust at 3 km/s drifts about
@@ -176,12 +220,15 @@ cycling thermostat costs a few triggers per cycle.
 
 ## Gravity
 
-Gravity is part of world generation. The potential is the material density field blurred, and
-gravity is its negative gradient. Not implemented yet.
+Gravity is part of world generation. The field is the material density blurred, and gravity
+follows its gradient. The field exists (`environment_at`, see
+[main.md](main.md#environment)); nothing applies it yet.
 
-- The potential is stored as a coarse grid and sampled with a smooth interpolant. The force is the
-  exact gradient of that interpolated potential, so it is conservative and long glides keep their
-  energy.
+- The blurred density is stored per LOD12 chunk on its 1024 m cell corners and sampled with a
+  uniform cubic B-spline. Gravity is the exact gradient of a potential that is a function of the
+  interpolated value, so it is conservative and long glides keep their energy.
+- Chunks are generated on first use on the calling thread (about 0.3 s near a surface), cached
+  process-wide and never evicted. Terraform edits do not change them.
 - Jolt's global gravity stays zero. `group_sim_physics` apply the field as a per-body
   force each `tick_game_physics`; glide integrates the same field with a symplectic method in steps
   chosen from state, in whole `tick_game`s.
@@ -231,7 +278,8 @@ temp allocator per worker, and per-world body capacity sized small and grown or 
 | 1. Carry | Moving origin, influence and carriers, carry, `character_walker` with EVA, `cargo_crate` | Smoke prototype done. Remaining: airlocks as compartments (needs phase 2 pressure), carry tuning |
 | 2. Machine stratum | `group_sim_circuit`, implicit flow and heat, sensors, triggers, cadence, controllers | Same results at forced 1-cadence steps and at chosen steps, within tolerance |
 | 3. Many tick groups | Per-group origin (removes the 32 km limit), `tick_game_grouping`, envelopes, merge and split, parallel stepping | Hashes equal single- and multi-threaded |
-| G. Gravity | Field from world generation, per-body force | Free-fall paths match between Jolt and glide within tolerance; needed before phase 4 |
+| G. Gravity | Field from world generation, per-body force | Free-fall paths match between Jolt and glide within tolerance; needed before A and phase 4 |
+| A. Air | Density by altitude, buoyancy, drag, control-surface forces, terrain colliders; see [flight.md](flight.md) | The first airship lifts off, trims, turns and lands |
 | 4. Lag and warp | Attend and release, glide, sprints, summons, `warp_physics`, `warp_glide` | Lockstep and sprinted hashes equal |
 | 5. Further strata | Logistics, AI, [jobs](jobs.md) and pathfinding | |
 
@@ -245,9 +293,9 @@ temp allocator per worker, and per-world body capacity sized small and grown or 
 - Whether contacts should feed the carrier's acceleration (more accurate carry, but crew stop
   feeling impacts).
 - How terrain colliders coexist with a moving origin: kinematic terrain, or keeping the origin at
-  rest near terrain.
-- Gravity grid resolution, and whether terrain edits update the field (at `tick_game_grouping`) or it
-  stays as generated.
+  rest near terrain. Needed for landing (phase A).
+- Whether terrain edits update the field (at `tick_game_grouping`) or it stays as generated, when
+  to evict environment chunks, and whether to generate them ahead of moving vessels on workers.
 
 ## Reserved words
 

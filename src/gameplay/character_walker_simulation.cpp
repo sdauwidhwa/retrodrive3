@@ -21,6 +21,21 @@ auto game_state::character_walker_reference(const group_sim_physics& physics, co
     return walker.reference;
 }
 
+auto game_state::station_world_position(const group_sim_physics& physics, vessel_id vessel, structure_part_id part) const -> std::optional<glm::dvec3> {
+    const auto found = physics.vessels.find(vessel);
+    if (!vessel || found == physics.vessels.end())
+        return std::nullopt;
+    const auto& parts = found->second.group->parts;
+    const auto  owner = std::ranges::find(parts, part, &structure_part::id);
+    if (owner == parts.end())
+        return std::nullopt;
+    const auto handle = station_position(*owner);
+    if (!handle)
+        return std::nullopt;
+    const auto pose = physics.world->get_world_transform(found->second.body);
+    return pose.position + glm::dvec3{pose.rotation * *handle};
+}
+
 auto game_state::apply_character_walker_command(player_id player, const game_command& command, command_result& result) -> void {
     auto& physics = physics_group();
     if (const auto* create = std::get_if<spawn_character_walker_command>(&command)) {
@@ -66,7 +81,34 @@ auto game_state::apply_character_walker_command(player_id player, const game_com
         result.status = command_status::not_owner;
         return;
     }
-    if (const auto* control = std::get_if<control_character_walker_command>(&command)) {
+    if (const auto* operate = std::get_if<operate_station_command>(&command)) {
+        result.vessel = operate->vessel;
+        if (!operate->vessel) {
+            walker.station_vessel = 0;
+            walker.station_part   = 0;
+            return;
+        }
+        if (!physics.vessels.contains(operate->vessel)) {
+            result.status = command_status::unknown_vessel;
+            return;
+        }
+        const auto handle = station_world_position(physics, operate->vessel, operate->part);
+        if (!handle) {
+            result.status = command_status::no_station;
+            return;
+        }
+        for (const auto& [other_id, other] : physics.character_walkers)
+            if (other_id != id && other.station_vessel == operate->vessel && other.station_part == operate->part) {
+                result.status = command_status::station_taken;
+                return;
+            }
+        if (glm::distance(physics.world->motion(walker.body).center_of_mass, *handle) > k_character_walker_station_reach) {
+            result.status = command_status::out_of_reach;
+            return;
+        }
+        walker.station_vessel = operate->vessel;
+        walker.station_part   = operate->part;
+    } else if (const auto* control = std::get_if<control_character_walker_command>(&command)) {
         if (!allowed_control_modes.may_pilot(player, walker.owner)) {
             result.status = command_status::piloting_disabled;
             return;
@@ -84,7 +126,8 @@ auto game_state::apply_character_walker_command(player_id player, const game_com
 }
 
 // Grounded walkers steer their velocity relative to whatever they stand on; others use the EVA
-// backpack. Runs before carry, so both sides of a contact share the carrier's acceleration.
+// backpack. Runs before carry, so both sides of a contact share the carrier's acceleration. With
+// interior copies the walker is steered in both of its bodies, grounded by its interior first.
 auto game_state::control_character_walkers(group_sim_physics& physics, uint64_t tick) -> void {
     auto& world = *physics.world;
     for (auto& [id, walker] : physics.character_walkers) {
@@ -93,23 +136,43 @@ auto game_state::control_character_walkers(group_sim_physics& physics, uint64_t 
             if (!m_players.contains(walker.owner))
                 walker.control_until = 0;
         }
-        const auto move      = tick < walker.control_until ? walker.move : glm::vec3{};
+        // A character on a station stays there; leaving its reach or losing the part gets it off.
+        if (walker.station_vessel) {
+            const auto handle = station_world_position(physics, walker.station_vessel, walker.station_part);
+            if (!handle || glm::distance(world.motion(walker.body).center_of_mass, *handle) > k_character_walker_station_reach + 0.5) {
+                walker.station_vessel = 0;
+                walker.station_part   = 0;
+            }
+        }
+        const auto move      = tick < walker.control_until && !walker.station_vessel ? walker.move : glm::vec3{};
         const auto reference = character_walker_reference(physics, walker);
-        const auto up        = reference * glm::vec3{0, 1, 0};
         const auto heading   = reference * glm::angleAxis(walker.yaw, glm::vec3{0, 1, 0});
-        world.set_rotation(walker.body, heading);
-        const auto motion = world.motion(walker.body);
-        const auto hit    = world.cast_ray(motion.center_of_mass, -up * (k_character_walker_cylinder_half + k_character_walker_radius + 0.15f), walker.body);
-        walker.grounded   = hit && glm::dot(hit->normal, up) > 0.6f;
-        const auto right  = heading * glm::vec3{-1, 0, 0};
-        if (walker.grounded) {
-            glm::dvec3 ground{};
+        const auto bodies    = actor_bodies(physics, k_walker_key + id, walker.body);
+        for (const auto& item : bodies)
+            item.p_world->set_rotation(item.body, glm::conjugate(item.rotation) * heading);
+        walker.grounded = false;
+        walker.ground   = {};
+        walker.thrust   = {};
+        for (const auto& item : bodies) {
+            auto&      at     = *item.p_world;
+            const auto into   = glm::conjugate(item.rotation);
+            const auto up     = into * (reference * glm::vec3{0, 1, 0});
+            const auto motion = at.motion(item.body);
+            const auto hit    = at.cast_ray(motion.center_of_mass, -up * (k_character_walker_cylinder_half + k_character_walker_radius + 0.15f), item.body);
+            if (!hit || glm::dot(hit->normal, up) <= 0.6f)
+                continue;
+            walker.grounded = true;
+            if (item.p_world == &world)
+                walker.ground = hit->body;
+            const auto                                      right = into * (heading * glm::vec3{-1, 0, 0});
+            glm::dvec3                                      ground{};
+            std::optional<physics_world::rigid_body_motion> support;
             if (hit->body) {
-                const auto support = world.motion(hit->body);
-                ground             = support.linear_velocity + glm::dvec3{glm::cross(support.angular_velocity, glm::vec3{motion.center_of_mass - support.center_of_mass})};
+                support = at.motion(hit->body);
+                ground  = support->linear_velocity + glm::dvec3{glm::cross(support->angular_velocity, glm::vec3{motion.center_of_mass - support->center_of_mass})};
             }
             const glm::vec3 relative = motion.linear_velocity - ground;
-            auto            desired  = heading * glm::vec3{0, 0, move.z} + right * move.x;
+            auto            desired  = into * (heading * glm::vec3{0, 0, move.z}) + right * move.x;
             if (glm::length(desired) > 1)
                 desired = glm::normalize(desired);
             auto       change = desired * k_character_walker_walk_speed - (relative - up * glm::dot(relative, up));
@@ -118,12 +181,24 @@ auto game_state::control_character_walkers(group_sim_physics& physics, uint64_t 
                 change *= limit / glm::length(change);
             if (move.y > 0.5f && glm::dot(relative, up) < 0.5f)
                 change += up * k_character_walker_jump_speed;
-            world.add_velocity(walker.body, change, {});
-        } else if (move != glm::vec3{}) {
-            auto thrust = reference * look_direction(walker.yaw, walker.pitch) * move.z + right * move.x + up * move.y;
+            for (const auto& other : bodies)
+                other.p_world->add_velocity(other.body, glm::conjugate(other.rotation) * (item.rotation * change), {});
+            // Walking and jumping push the ground back.
+            if (support && support->inverse_mass > 0) {
+                const auto push = -change / (motion.inverse_mass * k_tick_game_seconds);
+                at.add_force_and_torque(hit->body, push, glm::cross(glm::vec3{motion.center_of_mass - support->center_of_mass}, push));
+            }
+            break;
+        }
+        if (!walker.grounded && move != glm::vec3{}) {
+            const auto up     = reference * glm::vec3{0, 1, 0};
+            const auto right  = heading * glm::vec3{-1, 0, 0};
+            auto       thrust = reference * look_direction(walker.yaw, walker.pitch) * move.z + right * move.x + up * move.y;
             if (glm::length(thrust) > 1)
                 thrust = glm::normalize(thrust);
-            world.add_velocity(walker.body, thrust * (k_character_walker_thrust_force * motion.inverse_mass * k_tick_game_seconds), {});
+            walker.thrust = thrust * k_character_walker_thrust_force;
+            for (const auto& item : bodies)
+                item.p_world->add_velocity(item.body, glm::conjugate(item.rotation) * walker.thrust * (world.motion(walker.body).inverse_mass * k_tick_game_seconds), {});
         }
     }
 }

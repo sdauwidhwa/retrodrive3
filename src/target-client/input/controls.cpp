@@ -1,9 +1,15 @@
 #include "input/controls.hpp"
+#include "utils/utf8.hpp"
 #include <GLFW/glfw3.h>
 #include <algorithm>
 #include <cmath>
 #include <fmt/format.h>
 #include <utility>
+#ifdef _WIN32
+#define GLFW_EXPOSE_NATIVE_WIN32
+#include <GLFW/glfw3native.h>
+#include <imm.h>
+#endif
 
 namespace input {
 namespace {
@@ -16,6 +22,11 @@ auto on_key(GLFWwindow*, int key, int, int action, int) -> void {
             glfwGetTime(),
             event::button{{source_kind::key, static_cast<int16_t>(key)}, action == GLFW_PRESS}
         });
+}
+
+auto on_char(GLFWwindow*, unsigned int codepoint) -> void {
+    if (g_p_controls)
+        g_p_controls->type(codepoint);
 }
 
 auto on_mouse_button(GLFWwindow*, int button, int action, int) -> void {
@@ -115,13 +126,80 @@ auto controls::capture(const event& item) -> bool {
     return true;
 }
 
+auto controls::type(char32_t codepoint) -> void {
+    const bool wz_control     = codepoint < 0x20 || (codepoint >= 0x7f && codepoint < 0xa0);
+    const bool wz_not_a_value = (codepoint >= 0xd800 && codepoint < 0xe000) || codepoint > 0x10ffff || (codepoint & 0xfffe) == 0xfffe || (codepoint >= 0xfdd0 && codepoint < 0xfdf0);
+    if (!wz_control && !wz_not_a_value && m_typing.size() < 1024)
+        m_typing.push_back(codepoint);
+}
+
+auto controls::clipboard() const -> std::u32string {
+    const char* p_text = m_p_window ? glfwGetClipboardString(m_p_window) : nullptr;
+    return p_text ? to_u32string(p_text) : std::u32string{};
+}
+
+auto controls::set_clipboard(std::u32string_view text) const -> void {
+    if (m_p_window)
+        glfwSetClipboardString(m_p_window, to_utf8(text).c_str());
+}
+
+auto controls::apply_text_input() -> void {
+    m_resolver.set_text_capture(m_text_request.has_value());
+    if (m_wz_text_known && m_text_request == m_text_applied)
+        return;
+    const bool wz_switched = !m_wz_text_known || m_text_request.has_value() != m_text_applied.has_value();
+    m_text_applied         = m_text_request;
+    m_wz_text_known        = true;
+#ifdef _WIN32
+    if (!m_p_window)
+        return;
+    HWND window = glfwGetWin32Window(m_p_window);
+    if (wz_switched && !m_text_request)
+        if (HIMC context = ImmGetContext(window)) {
+            ImmNotifyIME(context, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
+            ImmReleaseContext(window, context);
+        }
+    if (wz_switched)
+        ImmAssociateContextEx(window, nullptr, m_text_request ? IACE_DEFAULT : 0);
+    if (!m_text_request)
+        return;
+    // The input method draws its own composition and candidate windows; both go to the caret.
+    int window_width{1}, window_height{1}, framebuffer_width{1}, framebuffer_height{1};
+    glfwGetWindowSize(m_p_window, &window_width, &window_height);
+    glfwGetFramebufferSize(m_p_window, &framebuffer_width, &framebuffer_height);
+    const float scale_x = framebuffer_width > 0 ? static_cast<float>(window_width) / static_cast<float>(framebuffer_width) : 1.0f;
+    const float scale_y = framebuffer_height > 0 ? static_cast<float>(window_height) / static_cast<float>(framebuffer_height) : 1.0f;
+    const auto& caret   = *m_text_request;
+    const RECT  area{static_cast<LONG>(caret.position.x * scale_x), static_cast<LONG>(caret.position.y * scale_y), static_cast<LONG>(caret.position.x * scale_x) + 1, static_cast<LONG>((caret.position.y + caret.height) * scale_y)};
+    if (HIMC context = ImmGetContext(window)) {
+        COMPOSITIONFORM composition{
+            .dwStyle      = CFS_FORCE_POSITION,
+            .ptCurrentPos = {area.left, area.top}
+        };
+        ImmSetCompositionWindow(context, &composition);
+        CANDIDATEFORM candidate{
+            .dwIndex      = 0,
+            .dwStyle      = CFS_EXCLUDE,
+            .ptCurrentPos = {area.left, area.bottom},
+            .rcArea       = area
+        };
+        ImmSetCandidateWindow(context, &candidate);
+        ImmReleaseContext(window, context);
+    }
+#endif
+}
+
 auto controls::install(GLFWwindow* window) -> void {
     g_p_controls = this;
+    m_p_window   = window;
     glfwSetKeyCallback(window, on_key);
+    glfwSetCharCallback(window, on_char);
     glfwSetMouseButtonCallback(window, on_mouse_button);
     glfwSetCursorPosCallback(window, on_cursor_position);
     glfwSetScrollCallback(window, on_scroll);
     glfwSetWindowFocusCallback(window, on_window_focus);
+    m_wz_text_known = false;
+    apply_text_input();
 }
 
 auto controls::move_cursor(glm::vec2 position, double time) -> void {
@@ -175,7 +253,9 @@ auto controls::update(std::span<const scope_request> scopes) -> void {
                 kept.push_back(std::move(m_v_events[i]));
         m_v_events = std::move(kept);
     }
-    m_capture_from  = 0;
+    m_capture_from = 0;
+    m_typed        = std::exchange(m_typing, {});
+    apply_text_input();
     const auto time = glfwGetTime();
     m_resolver.update(m_v_events, scopes, time);
     if (m_preview)

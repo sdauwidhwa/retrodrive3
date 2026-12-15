@@ -80,6 +80,255 @@ auto                       run_network_loop(const launch_options& options, const
         server->save_world(*options.headless_server_save_path);
     return 0;
 }
+// Local gravity's reaction in a 9 x 6 m hangar deck of frames, with a one-frame shuttle parked on
+// it: a character dropped onto the deck, one jumping in place, and one walking off the shuttle onto
+// the deck, still inside the shuttle's influence, and jumping back up with the backpack. Only
+// momentum the character arrives with may move the vessels once it rests.
+auto run_carry_check(carry_model model, std::string_view label) -> void {
+    structure_rigid_group hangar;
+    const auto            weld = [&](structure_part_id on, glm::vec3 face, glm::vec3 normal) {
+        auto part = place_on_surface({.part = on, .point = face, .normal = normal, .face_center = face}, part_kind::frame, {1, 0, 0, 0}, true);
+        part.id   = hangar.revision + 1;
+        if (!can_weld(hangar, part))
+            throw std::logic_error("the hangar layout refuses a frame");
+        hangar.parts.push_back(part);
+        ++hangar.revision;
+        return part.id;
+    };
+    const auto east = weld(1, {1.5f, 0, 0}, {1, 0, 0});
+    const auto west = weld(1, {-1.5f, 0, 0}, {-1, 0, 0});
+    for (const auto& [id, x] : {
+             std::pair{structure_part_id{1}, 0.0f },
+             std::pair{east,                 3.0f },
+             std::pair{west,                 -3.0f}
+    }) {
+        weld(id, {x, 0, 1}, {0, 0, 1});
+        weld(id, {x, 0, -1}, {0, 0, -1});
+    }
+    constexpr double k_deck = 0.85, k_shuttle = 2 * k_deck, k_stand = 0.92;
+    struct outcome {
+        float     hangar_falling{}, hangar{}, shuttle{}, shuttle_rise{};
+        vessel_id carrier_on_deck{}, carrier_end{};
+        glm::vec3 walker{};
+    };
+    const auto run = [&](glm::dvec3 walker_position, auto steer, int ticks) {
+        game_state        state(1, false, {}, model);
+        vessel_checkpoint scenario{.next_vessel = 3, .next_player = 3, .next_character_walker = 2, .next_cargo_crate = 1, .next_item = 1};
+        scenario.vessels.push_back({
+            .id         = 1,
+            .owner      = 1,
+            .credential = {1, 1},
+            .group      = hangar
+        });
+        scenario.vessels.push_back({
+            .id         = 2,
+            .owner      = 2,
+            .credential = {2, 2},
+            .position   = {0, k_shuttle + 0.01, 0}
+        });
+        scenario.character_walkers.push_back({
+            .id         = 1,
+            .owner      = 1,
+            .credential = {1, 1},
+            .position   = walker_position
+        });
+        state.restore_world(scenario, {});
+        const auto player = state.register_player(build_identity::id, {1, 1});
+        outcome    out;
+        double     shuttle_start{};
+        for (int tick = 0; tick < ticks; ++tick) {
+            const auto before = state.vessels();
+            if (!tick)
+                shuttle_start = before.vessels[1].position.y - before.vessels[0].position.y;
+            state.submit_command(player, {
+                                             static_cast<uint64_t>(tick + 1),
+                                             control_character_walker_command{.character = 1, .move = steer(tick), .reference_epoch = before.character_walkers.front().reference_epoch}
+            });
+            gameplay_tick(state);
+            const auto after = state.vessels();
+            if (tick >= 5 && tick < 20)
+                out.hangar_falling = std::max(out.hangar_falling, std::abs(after.vessels[0].linear_velocity.y));
+            out.shuttle_rise = std::max(out.shuttle_rise, static_cast<float>(after.vessels[1].position.y - after.vessels[0].position.y - shuttle_start));
+            if (tick == 120)
+                out.carrier_on_deck = after.character_walkers.front().carrier;
+        }
+        const auto last = state.vessels();
+        out.hangar      = last.vessels[0].linear_velocity.y;
+        out.shuttle     = last.vessels[1].linear_velocity.y;
+        out.carrier_end = last.character_walkers.front().carrier;
+        out.walker      = glm::vec3{last.character_walkers.front().position - last.vessels[0].position};
+        return out;
+    };
+    const auto drop  = run({-3, k_deck + k_stand + 1.5, 0}, [](int) { return glm::vec3{}; }, 120);
+    const auto jumps = run({-3, k_deck + k_stand, 0}, [](int tick) { return glm::vec3{0, tick < 300 ? 1.0f : 0.0f, 0}; }, 360);
+    // Walk off the shuttle's +X edge, stop on the deck, then walk back and jump with the backpack.
+    const auto hop   = run({0, k_shuttle + k_deck + k_stand + 0.01, 0}, [](int tick) {
+        if (tick < 28)
+            return glm::vec3{-1, 0, 0};
+        if (tick >= 121 && tick < 175)
+            return glm::vec3{0.5f, tick >= 127 ? 1.0f : 0.0f, 0};
+        return glm::vec3{}; }, 300);
+    fmt::print("Carry ({}): dropped walker, hangar {:.1f} mm/s while it falls, {:+.1f} mm/s after; 5 s of jumps, hangar {:+.1f} mm/s, shuttle {:+.1f} mm/s\n"
+               "Carry ({}): off the shuttle onto the deck (carrier {}), back on (carrier {}, at {:+.2f} {:+.2f} {:+.2f} m), shuttle rose {:.1f} mm, hangar {:+.1f} mm/s, shuttle {:+.1f} mm/s\n",
+               label,
+               drop.hangar_falling * 1000,
+               drop.hangar * 1000,
+               jumps.hangar * 1000,
+               jumps.shuttle * 1000,
+               label,
+               hop.carrier_on_deck,
+               hop.carrier_end,
+               hop.walker.x,
+               hop.walker.y,
+               hop.walker.z,
+               hop.shuttle_rise * 1000,
+               hop.hangar * 1000,
+               hop.shuttle * 1000);
+}
+
+// An airship assembled with the builder's snapping: two hull sections on the starter frame, a
+// bulkhead, propellers, control surfaces, a burner, a port cover and an envelope.
+auto airship_layout() -> structure_rigid_group {
+    structure_rigid_group group;
+    const auto            weld = [&](structure_part part) {
+        part.id = group.revision + 1;
+        if (!can_weld(group, part))
+            throw std::logic_error(fmt::format("the airship layout refuses {}", part_definition(part.kind).name));
+        group.parts.push_back(part);
+        ++group.revision;
+        return part.id;
+    };
+    const auto snap = [&](part_kind kind, structure_part_id target, size_t mount, int turns) {
+        const auto& owner    = *std::ranges::find(group.parts, target, &structure_part::id);
+        const auto& theirs   = part_definition(owner.kind).mounts.at(mount);
+        const auto  position = owner.position + owner.rotation * theirs.position;
+        const auto  normal   = owner.rotation * theirs.normal;
+        const auto  mine     = part_definition(kind).mounts.front().normal;
+        const auto  part     = snap_to_mount(group, position + normal * 3.f, -normal, 20, kind, glm::angleAxis(turns * glm::half_pi<float>(), mine));
+        if (!part || part->welded_to != target)
+            throw std::logic_error(fmt::format("{} does not snap to part {} at {} {} {}: got part {} at {} {} {}", part_definition(kind).name, target, position.x, position.y, position.z, part ? part->welded_to : 0, part ? part->position.x : 0, part ? part->position.y : 0, part ? part->position.z : 0));
+        return weld(*part);
+    };
+    const auto front = weld(place_on_surface({
+                                                 .part        = 1,
+                                                 .point       = {0, 0, 1},
+                                                 .normal      = {0, 0, 1},
+                                                 .face_center = {0, 0, 1}
+    },
+                                             part_kind::hull_section,
+                                             {1, 0, 0, 0},
+                                             true));
+    const auto back  = snap(part_kind::hull_section, front, 0, 0);
+    snap(part_kind::hull_bulkhead, back, 0, 0);
+    snap(part_kind::propeller_engine, front, 2, 0);
+    snap(part_kind::propeller_engine, front, 3, 0);
+    snap(part_kind::control_surface, back, 2, 0);
+    snap(part_kind::control_surface, back, 3, 0);
+    const auto burner = snap(part_kind::burner, front, 4, 0);
+    snap(part_kind::port_cover, back, 4, 0);
+    const auto& lit = *std::ranges::find(group.parts, burner, &structure_part::id);
+    const auto  top = lit.position + lit.rotation * glm::vec3{0, 0, 0.64f};
+    weld(place_on_surface({
+                              .part        = burner,
+                              .point       = top,
+                              .normal      = {0, 1, 0},
+                              .face_center = top
+    },
+                          part_kind::gas_envelope,
+                          {1, 0, 0, 0},
+                          true));
+    return group;
+}
+
+// A character on the starboard propeller's lever, 300 m above a link surface. Without the
+// operator the throttle does nothing; with it the propeller pushes in proportion to air density.
+auto run_airship_check(uint64_t seed) -> void {
+    const auto junctions = terrain_system::generate_junctions_near(seed, glm::dvec3{-200000}, glm::dvec3{200000});
+    const auto links     = terrain_system::generate_links(seed, junctions);
+    if (links.links.empty())
+        return;
+    const auto& link   = links.links.front();
+    const auto  axis   = (link[0] + link[1]) * 0.5;
+    const auto  along  = glm::normalize(link[1] - link[0]);
+    const auto  out    = glm::normalize(glm::cross(along, std::abs(along.y) < 0.9 ? glm::dvec3{0, 1, 0} : glm::dvec3{1, 0, 0}));
+    double      radius = 0;
+    while (radius < 40000 && terrain_system::generated_signed_distance(seed, axis + out * radius, 12) < 0)
+        radius += 25;
+    const auto location  = axis + out * (radius + 300);
+    const auto layout    = airship_layout();
+    const auto propeller = std::ranges::find(layout.parts, part_kind::propeller_engine, &structure_part::kind)->id;
+    float      mass{};
+    for (const auto& part : layout.parts)
+        mass += part_mass(part.kind);
+    const auto run = [&](bool manned) {
+        game_state        state(seed);
+        vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 2, .next_cargo_crate = 1, .next_item = 1, .physics_origin = location};
+        scenario.vessels.push_back({
+            .id         = 1,
+            .owner      = 1,
+            .credential = {1, 1},
+            .position   = location,
+            .group      = layout
+        });
+        scenario.character_walkers.push_back({
+            .id         = 1,
+            .owner      = 1,
+            .credential = {1, 1},
+            .position   = location + glm::dvec3{0, -0.25, 2.7}
+        });
+        state.restore_world(scenario, {});
+        const auto player = state.register_player(build_identity::id, {1, 1});
+        uint64_t   sequence{};
+        if (manned)
+            state.submit_command(player, {
+                                             ++sequence,
+                                             operate_station_command{.character = 1, .vessel = 1, .part = propeller}
+            });
+        command_status station = command_status::applied;
+        for (int tick = 0; tick < 120; ++tick) {
+            state.submit_command(player, {
+                                             ++sequence,
+                                             control_vessel_command{1, 1.0f}
+            });
+            gameplay_tick(state);
+            for (const auto& result : state.take_command_results(player))
+                if (result.status != command_status::applied)
+                    station = result.status;
+        }
+        const auto snapshot         = state.vessels();
+        const auto restored_station = [&] {
+            game_state restored(seed);
+            restored.restore_world(serial::from_tagged_binary<vessel_checkpoint>(serial::to_tagged_binary(state.save_vessels())), {});
+            return restored.vessels().character_walkers.front().station_part;
+        }();
+        return std::tuple{glm::length(snapshot.vessels.front().linear_velocity), snapshot.character_walkers.front().station_part, station, restored_station};
+    };
+    const auto [idle, idle_station, idle_status, idle_restored] = run(false);
+    const auto [speed, station, status, restored]               = run(true);
+    fmt::print("Airship: {} parts, {:.0f} kg, air {:.3f} kg/m3; after 2 s at full throttle unmanned {:.3f} m/s, manned {:.3f} m/s (station part {}, result {}, after save {})\n", layout.parts.size(), mass, terrain_system::environment_at(seed, location).air_density, idle, speed, station, static_cast<int>(status), restored);
+}
+
+// Readings along a ray from the first link's axis out through its surface into open space.
+auto print_environment_profile(uint64_t seed) -> void {
+    const auto junctions = terrain_system::generate_junctions_near(seed, glm::dvec3{-200000}, glm::dvec3{200000});
+    const auto links     = terrain_system::generate_links(seed, junctions);
+    if (links.links.empty())
+        return;
+    const auto& link   = links.links.front();
+    const auto  axis   = (link[0] + link[1]) * 0.5;
+    const auto  along  = glm::normalize(link[1] - link[0]);
+    const auto  out    = glm::normalize(glm::cross(along, std::abs(along.y) < 0.9 ? glm::dvec3{0, 1, 0} : glm::dvec3{1, 0, 0}));
+    double      radius = 0;
+    while (radius < 40000 && terrain_system::generated_signed_distance(seed, axis + out * radius, 12) < 0)
+        radius += 25;
+    std::string line;
+    for (const double altitude : {-1000.0, 0.0, 500.0, 1000.0, 2000.0, 3000.0, 4000.0, 5000.0}) {
+        const auto reading  = terrain_system::environment_at(seed, axis + out * (radius + altitude));
+        const auto toward   = glm::length(reading.gravity) > 0 ? glm::dot(glm::normalize(reading.gravity), -out) : 0.0;
+        line               += fmt::format("\n  {:+6.0f} m: gravity {:.2f} m/s2 (axis {:+.2f}), altitude {:+.0f} m, {:.1f} kPa, {:.1f} C, {:.3f} kg/m3", altitude, glm::length(reading.gravity), toward, reading.altitude, reading.pressure / 1000, reading.temperature - 273.15, reading.air_density);
+    }
+    fmt::print("Environment above link surface at {:.0f} m from its axis:{}\n", radius, line);
+}
 }
 
 auto run_shared_launch(launch_configuration& configuration) -> std::optional<int> {
@@ -99,132 +348,144 @@ auto run_shared_launch(launch_configuration& configuration) -> std::optional<int
     case launch_mode::headless_simulate: {
         // Everything shares a 3 km/s drift so the physics origin must follow. Vessel 1 thrusts and
         // spins with a walker and a crate on its deck; vessels 2 and 3 collide.
-        game_state            state(0xC0FFEE1234ULL);
-        const glm::vec3       drift{3000, 0, 0};
-        const glm::vec3       spin{0, 0.3f, 0};
-        const glm::vec3       deck{1.0f, 1.8f, 0};
-        const glm::vec3       crate_deck{-0.8f, 0.85f + k_cargo_crate_half_extent + 0.02f, 0};
-        structure_rigid_group thruster{.revision = 2};
-        thruster.parts.push_back({
-            .id        = 2,
-            .welded_to = 1,
-            .kind      = part_kind::main_engine,
-            .position  = {0, 0, 1.55f}
-        });
-        vessel_checkpoint scenario{.next_vessel = 4, .next_player = 5, .next_character_walker = 2, .next_cargo_crate = 2, .next_item = 2};
-        scenario.vessels.push_back({
-            .id               = 1,
-            .owner            = 1,
-            .credential       = {1, 1},
-            .linear_velocity  = drift,
-            .angular_velocity = spin,
-            .group            = thruster
-        });
-        scenario.vessels.push_back({
-            .id               = 2,
-            .owner            = 3,
-            .position         = {-2, 0,    30},
-            .linear_velocity  = drift + glm::vec3{2,  0,    0 },
-            .angular_velocity = {0,  0.5f, 0 }
-        });
-        scenario.vessels.push_back({
-            .id               = 3,
-            .owner            = 4,
-            .position         = {6, 0,    30},
-            .linear_velocity  = drift - glm::vec3{2, 0,    0 },
-            .angular_velocity = {0, 1.0f, 0 }
-        });
-        scenario.character_walkers.push_back({
-            .id              = 1,
-            .owner           = 2,
-            .credential      = {2, 2},
-            .position        = glm::dvec3{deck},
-            .linear_velocity = drift + glm::cross(spin, deck)
-        });
-        scenario.cargo_crates.push_back({.id               = 1,
-                                         .position         = glm::dvec3{crate_deck},
-                                         .linear_velocity  = drift + glm::cross(spin, crate_deck),
-                                         .angular_velocity = spin});
-        auto backpack = new_item_stack(item_kind::backpack, 1, 1);
-        backpack.inventories[0].content.push_back(new_item_stack(item_kind::ration_pack, 1));
-        scenario.cargo_crates.back().inventories = {{.content = {std::move(backpack), new_item_stack(item_kind::flour_sack, 1), new_item_stack(item_kind::ration_pack, 6)}}};
-        state.restore_world(scenario, {});
-        const auto pilot         = state.register_player(build_identity::id, {1, 1});
-        const auto walker        = state.register_player(build_identity::id, {2, 2});
-        const auto deck_position = [&] {
-            const auto snapshot = state.vessels();
-            return snapshot.character_walkers.front().carrier ? snapshot.character_walkers.front().carrier_position : glm::vec3{NAN};
-        };
-        const auto crate_position = [&] {
-            const auto snapshot = state.vessels();
-            return snapshot.cargo_crates.front().carrier ? snapshot.cargo_crates.front().carrier_position : glm::vec3{NAN};
-        };
-        // The walker puts on the backpack, fills it, then tries a sack too big for it.
-        const inventory_address hold{
-            {container_kind::cargo_crate, 1},
-            0
-        },
-            back{{container_kind::character_walker, 1}, 0}, backpack_main{{container_kind::item, 1}, 0};
-        const std::array<move_item_command, 3> moves{
-            move_item_command{.character = 1, .source = hold, .stack = 0, .kind = item_kind::backpack,    .count = 1, .destination = back         },
-            move_item_command{.character = 1, .source = hold, .stack = 1, .kind = item_kind::ration_pack, .count = 4, .destination = backpack_main},
-            move_item_command{.character = 1, .source = hold, .stack = 0, .kind = item_kind::flour_sack,  .count = 1, .destination = backpack_main},
-        };
-        std::vector<command_status> move_results;
-        uint64_t                    walker_sequence{};
-        glm::vec3                   settled{NAN}, crate_settled{NAN};
-        for (uint64_t tick = 0; tick < *options.headless_ticks; ++tick) {
-            if (tick >= 30 && tick < 30 + moves.size())
-                state.submit_command(walker, {++walker_sequence, moves[tick - 30]});
-            state.submit_command(pilot, {
-                                            tick + 1,
-                                            control_vessel_command{1, 1.0f}
+        // The first model prints the reference hash; the others print the same checks under a label.
+        const auto run_deck = [&](carry_model model, std::string_view label) {
+            game_state            state(0xC0FFEE1234ULL, false, {}, model);
+            const glm::vec3       drift{3000, 0, 0};
+            const glm::vec3       spin{0, 0.3f, 0};
+            const glm::vec3       deck{1.0f, 1.8f, 0};
+            const glm::vec3       crate_deck{-0.8f, 0.85f + k_cargo_crate_half_extent + 0.02f, 0};
+            structure_rigid_group thruster{.revision = 2};
+            thruster.parts.push_back({
+                .id        = 2,
+                .welded_to = 1,
+                .kind      = part_kind::main_engine,
+                .position  = {0, 0, 1.55f}
             });
-            state.submit_command(walker, {
-                                             ++walker_sequence,
-                                             control_character_walker_command{.character = 1, .reference_epoch = 1}
+            vessel_checkpoint scenario{.next_vessel = 4, .next_player = 5, .next_character_walker = 2, .next_cargo_crate = 2, .next_item = 2};
+            scenario.vessels.push_back({
+                .id               = 1,
+                .owner            = 1,
+                .credential       = {1, 1},
+                .linear_velocity  = drift,
+                .angular_velocity = spin,
+                .group            = thruster
             });
-            gameplay_tick(state);
-            for (const auto& result : state.take_command_results(walker))
-                if (result.status != command_status::applied || result.request_sequence < walker_sequence)
-                    move_results.push_back(result.status);
-            if (tick == 60) {
-                settled       = deck_position();
-                crate_settled = crate_position();
+            scenario.vessels.push_back({
+                .id               = 2,
+                .owner            = 3,
+                .position         = {-2, 0,    30},
+                .linear_velocity  = drift + glm::vec3{2,  0,    0 },
+                .angular_velocity = {0,  0.5f, 0 }
+            });
+            scenario.vessels.push_back({
+                .id               = 3,
+                .owner            = 4,
+                .position         = {6, 0,    30},
+                .linear_velocity  = drift - glm::vec3{2, 0,    0 },
+                .angular_velocity = {0, 1.0f, 0 }
+            });
+            scenario.character_walkers.push_back({
+                .id              = 1,
+                .owner           = 2,
+                .credential      = {2, 2},
+                .position        = glm::dvec3{deck},
+                .linear_velocity = drift + glm::cross(spin, deck)
+            });
+            scenario.cargo_crates.push_back({.id               = 1,
+                                             .position         = glm::dvec3{crate_deck},
+                                             .linear_velocity  = drift + glm::cross(spin, crate_deck),
+                                             .angular_velocity = spin});
+            auto backpack = new_item_stack(item_kind::backpack, 1, 1);
+            backpack.inventories[0].content.push_back(new_item_stack(item_kind::ration_pack, 1));
+            scenario.cargo_crates.back().inventories = {{.content = {std::move(backpack), new_item_stack(item_kind::flour_sack, 1), new_item_stack(item_kind::ration_pack, 6)}}};
+            state.restore_world(scenario, {});
+            const auto pilot         = state.register_player(build_identity::id, {1, 1});
+            const auto walker        = state.register_player(build_identity::id, {2, 2});
+            const auto deck_position = [&] {
+                const auto snapshot = state.vessels();
+                return snapshot.character_walkers.front().carrier ? snapshot.character_walkers.front().carrier_position : glm::vec3{NAN};
+            };
+            const auto crate_position = [&] {
+                const auto snapshot = state.vessels();
+                return snapshot.cargo_crates.front().carrier ? snapshot.cargo_crates.front().carrier_position : glm::vec3{NAN};
+            };
+            // The walker puts on the backpack, fills it, then tries a sack too big for it.
+            const inventory_address hold{
+                {container_kind::cargo_crate, 1},
+                0
+            },
+                back{{container_kind::character_walker, 1}, 0}, backpack_main{{container_kind::item, 1}, 0};
+            const std::array<move_item_command, 3> moves{
+                move_item_command{.character = 1, .source = hold, .stack = 0, .kind = item_kind::backpack,    .count = 1, .destination = back         },
+                move_item_command{.character = 1, .source = hold, .stack = 1, .kind = item_kind::ration_pack, .count = 4, .destination = backpack_main},
+                move_item_command{.character = 1, .source = hold, .stack = 0, .kind = item_kind::flour_sack,  .count = 1, .destination = backpack_main},
+            };
+            std::vector<command_status> move_results;
+            uint64_t                    walker_sequence{};
+            glm::vec3                   settled{NAN}, crate_settled{NAN};
+            for (uint64_t tick = 0; tick < *options.headless_ticks; ++tick) {
+                if (tick >= 30 && tick < 30 + moves.size())
+                    state.submit_command(walker, {++walker_sequence, moves[tick - 30]});
+                state.submit_command(pilot, {
+                                                tick + 1,
+                                                control_vessel_command{1, 1.0f}
+                });
+                state.submit_command(walker, {
+                                                 ++walker_sequence,
+                                                 control_character_walker_command{.character = 1, .reference_epoch = 1}
+                });
+                gameplay_tick(state);
+                for (const auto& result : state.take_command_results(walker))
+                    if (result.status != command_status::applied || result.request_sequence < walker_sequence)
+                        move_results.push_back(result.status);
+                if (tick == 60) {
+                    settled       = deck_position();
+                    crate_settled = crate_position();
+                }
             }
-        }
-        const auto snapshot = state.vessels();
-        fmt::print("Headless simulation: {} ticks, state hash {:016x}, vessel 1 at {:.1f} m/s, walker carried by {} drifted {:.4f} m on deck, crate carried by {} drifted {:.4f} m, origin moving {:.1f} m/s, "
-                   "{}-cell chunks, build {}\n",
-                   state.tick_game_head(),
-                   state.hash_state(),
-                   glm::length(snapshot.vessels.front().linear_velocity),
-                   snapshot.character_walkers.front().carrier,
-                   glm::length(deck_position() - settled),
-                   snapshot.cargo_crates.front().carrier,
-                   glm::length(crate_position() - crate_settled),
-                   glm::length(snapshot.groups_sim_physics.front().origin_velocity),
-                   terrain_system::k_chunk_size_in_cells,
-                   build_identity::id);
-        const auto  mass_of = [](float base, const auto& actor) { return base + inventories_mass(*actor.inventories); };
-        std::string results;
-        for (const auto status : move_results)
-            results += fmt::format("{}{}", results.empty() ? "" : ", ", static_cast<int>(status));
-        fmt::print("Inventory: walker {:.1f} kg, crate {:.1f} kg, move results {} (applied {}, full {})\n", mass_of(k_character_walker_mass, snapshot.character_walkers.front()), mass_of(k_cargo_crate_mass, snapshot.cargo_crates.front()), results, static_cast<int>(command_status::applied), static_cast<int>(command_status::container_full));
-        game_state restored(0xC0FFEE1234ULL);
-        restored.restore_world(serial::from_tagged_binary<vessel_checkpoint>(serial::to_tagged_binary(state.save_vessels())), {});
-        const auto before = state.vessels().character_walkers.front();
-        gameplay_tick(state);
-        gameplay_tick(restored);
-        const auto expected = state.vessels().character_walkers.front(), actual = restored.vessels().character_walkers.front();
-        fmt::print("Save round trip: walker carried by {}, deck offset {:.6f} m from the unsaved run, moved {:.6f} m on deck in one tick\n", actual.carrier, glm::length(actual.carrier_position - expected.carrier_position), glm::length(expected.carrier_position - before.carrier_position));
-        const auto expected_crate = state.vessels().cargo_crates.front(), actual_crate = restored.vessels().cargo_crates.front();
-        const auto same = [](const auto& a, const auto& b) { return serial::to_binary(*a.inventories) == serial::to_binary(*b.inventories); };
-        fmt::print("Save round trip: crate carried by {}, deck offset {:.6f} m from the unsaved run, inventories {}\n", actual_crate.carrier, glm::length(actual_crate.carrier_position - expected_crate.carrier_position), same(actual, expected) && same(actual_crate, expected_crate) ? "equal" : "differ");
+            const auto snapshot = state.vessels();
+            fmt::print("{}Headless simulation: {} ticks, state hash {:016x}, vessel 1 at {:.1f} m/s, walker carried by {} drifted {:.4f} m on deck, crate carried by {} drifted {:.4f} m, origin moving {:.1f} m/s, "
+                       "{}-cell chunks, build {}\n",
+                       label,
+                       state.tick_game_head(),
+                       state.hash_state(),
+                       glm::length(snapshot.vessels.front().linear_velocity),
+                       snapshot.character_walkers.front().carrier,
+                       glm::length(deck_position() - settled),
+                       snapshot.cargo_crates.front().carrier,
+                       glm::length(crate_position() - crate_settled),
+                       glm::length(snapshot.groups_sim_physics.front().origin_velocity),
+                       terrain_system::k_chunk_size_in_cells,
+                       build_identity::id);
+            const auto  mass_of = [](float base, const auto& actor) { return base + inventories_mass(*actor.inventories); };
+            std::string results;
+            for (const auto status : move_results)
+                results += fmt::format("{}{}", results.empty() ? "" : ", ", static_cast<int>(status));
+            fmt::print("{}Inventory: walker {:.1f} kg, crate {:.1f} kg, move results {} (applied {}, full {})\n", label, mass_of(k_character_walker_mass, snapshot.character_walkers.front()), mass_of(k_cargo_crate_mass, snapshot.cargo_crates.front()), results, static_cast<int>(command_status::applied), static_cast<int>(command_status::container_full));
+            game_state restored(0xC0FFEE1234ULL, false, {}, model);
+            restored.restore_world(serial::from_tagged_binary<vessel_checkpoint>(serial::to_tagged_binary(state.save_vessels())), {});
+            const auto before = state.vessels().character_walkers.front();
+            gameplay_tick(state);
+            gameplay_tick(restored);
+            const auto expected = state.vessels().character_walkers.front(), actual = restored.vessels().character_walkers.front();
+            fmt::print("{}Save round trip: walker carried by {}, deck offset {:.6f} m from the unsaved run, moved {:.6f} m on deck in one tick\n", label, actual.carrier, glm::length(actual.carrier_position - expected.carrier_position), glm::length(expected.carrier_position - before.carrier_position));
+            const auto expected_crate = state.vessels().cargo_crates.front(), actual_crate = restored.vessels().cargo_crates.front();
+            const auto same = [](const auto& a, const auto& b) { return serial::to_binary(*a.inventories) == serial::to_binary(*b.inventories); };
+            fmt::print("{}Save round trip: crate carried by {}, deck offset {:.6f} m from the unsaved run, inventories {}\n", label, actual_crate.carrier, glm::length(actual_crate.carrier_position - expected_crate.carrier_position), same(actual, expected) && same(actual_crate, expected_crate) ? "equal" : "differ");
+        };
+        run_deck(carry_model::deferred_reaction, "");
+        run_deck(carry_model::resting_reaction, "[resting reaction] ");
+        run_deck(carry_model::interior_copies, "[interior copies] ");
+        print_environment_profile(0xC0FFEE1234ULL);
+        run_airship_check(0xC0FFEE1234ULL);
+        run_carry_check(carry_model::deferred_reaction, "deferred reaction");
+        run_carry_check(carry_model::resting_reaction, "resting reaction");
+        run_carry_check(carry_model::interior_copies, "interior copies");
         return 0;
     }
     case launch_mode::create_saved_game:
-        net::server_session::create_world(*options.create_saved_game_path, 0xC0FFEE1234ULL);
+        net::server_session::create_world(*options.create_saved_game_path, {});
         notice("Saved game created.");
         return 0;
     case launch_mode::load_game:

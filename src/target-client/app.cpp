@@ -10,6 +10,7 @@
 #include "network/session.hpp"
 #include "perf/diagnostic_windows.hpp"
 #include "perf/zone_marker.hpp"
+#include "ui/build_palette.hpp"
 #include "ui/dom_interaction.hpp"
 #include "ui/dom_layout.hpp"
 #include "ui/dom_node.hpp"
@@ -18,6 +19,7 @@
 #include "ui/gameplay_asset_explorer.hpp"
 #include "ui/inventory_window.hpp"
 #include "ui/settings_window.hpp"
+#include "ui/world_window.hpp"
 #include "utils/defer.hpp"
 
 
@@ -39,19 +41,12 @@ constexpr std::uint32_t smoke_window_height{720};
 constexpr float smoke_fixed_dt{k_tick_game_seconds};
 constexpr float smoke_max_frame_time{0.25f};
 
-// Fixed world seed for New Game until save creation picks/persists one. The procedural field is a
-// deterministic function of this seed; save data only needs to add the sparse terraform commands.
-constexpr std::uint64_t smoke_world_seed{0xC0FFEE1234ULL};
-
 enum class app_mode : std::uint8_t { main_menu,
                                      in_game };
 
-// Set by a menu button's on_click (captured by reference), checked once per frame — a small flag
-// rather than a generic event bus, since there are exactly three buttons that need one (Quit is
-// handled directly by its own on_click via rendered_window::request_close(), no flag needed).
+// Set by a menu button's on_click (captured by reference), checked once per frame. New World and
+// Load World open world_window instead; Quit calls rendered_window::request_close().
 enum class menu_action : std::uint8_t { none,
-                                        new_game,
-                                        load_game,
                                         multiplayer };
 
 // Menu-mode's counterpart to render_tick: submits the UI tree and an otherwise-empty render_scene
@@ -73,7 +68,10 @@ auto begin_perf_capture(perf_timeline& timeline, const input::controls& keys) ->
 // Lightweight client-local debug readout.
 auto build_debug_text(const client_state& client, const game_state& state, float frame_time, const input::controls& keys) -> std::u32string {
     using input::act;
-    const glm::dvec3 position = client.camera.position;
+    const glm::dvec3 position    = client.camera.position;
+    const auto       seed        = state.terrain_world().seed();
+    const auto       environment = terrain_system::environment_at(seed, position);
+    const auto       down        = glm::length(environment.gravity) > 0 ? glm::normalize(environment.gravity) : glm::dvec3{};
     return to_u32string(fmt::format(
         "RetroDrive Debug ({})\n"
         "FPS: {:.0f} ({:.1f} ms)\n"
@@ -81,8 +79,11 @@ auto build_debug_text(const client_state& client, const game_state& state, float
         "Facing: yaw {:.1f}  pitch {:.1f}\n"
         "Spectator speed: {:.2f} m/s\n"
         "Terrain chunks: {} cells per axis\n"
-        "Server player: {}  Terrain revision: {}\n"
-        "Profiling: {} ({} start / {} stop / {} timeline)",
+        "Server player: {}  Terrain revision: {}  Carry: {}\n"
+        "Profiling: {} ({} start / {} stop / {} timeline)\n"
+        "Gravity: {:.2f} m/s2 toward {:+.2f} {:+.2f} {:+.2f}\n"
+        "Air: altitude {:+.0f} m, {:.2f} kPa, {:.1f} C, {:.3f} kg/m3, blurred density {:.3f}\n"
+        "{}",
         keys.keys_text(act::game_debug),
         frame_time > 0.0f ? 1.0f / frame_time : 0.0f,
         frame_time * 1000.0f,
@@ -95,10 +96,21 @@ auto build_debug_text(const client_state& client, const game_state& state, float
         terrain_system::k_chunk_size_in_cells,
         client.player,
         state.terrain_world().edit_revision(),
+        std::array{"deferred reaction", "resting reaction", "interior copies"}[std::to_underlying(state.carry)],
         active_perf_capture_id() ? "recording" : "off",
         keys.keys_text(act::perf_record),
         keys.keys_text(act::perf_stop),
-        keys.keys_text(act::perf_timeline)));
+        keys.keys_text(act::perf_timeline),
+        glm::length(environment.gravity),
+        down.x,
+        down.y,
+        down.z,
+        environment.altitude,
+        environment.pressure / 1000,
+        environment.temperature - 273.15,
+        environment.air_density,
+        environment.blurred_density,
+        terrain_system::describe_generation(seed, position)));
 }
 
 auto wz_camera_detached(const client_state& client) -> bool {
@@ -213,8 +225,10 @@ void application::run() {
 
     gameplay_asset_explorer explorer;
     inventory_window        inventory;
+    build_palette           palette;
     bool                    inventory_last{}; // Opened after the explorer.
     settings_window         settings;
+    world_window            worlds;
     dom_tree                ui_tree;
     // Screen pixel coordinates, origin top-left, +X right, +Y down, matching pipeline_simple's screen_to_clip.
     // General information sits top left, key bindings bottom left, window buttons top right, and
@@ -257,8 +271,8 @@ void application::run() {
         const auto make_button = [&](std::u32string label, std::function<void()> on_click) {
             dom_button(menu_tree, panel, {.label = std::move(label), .on_click = std::move(on_click)});
         };
-        make_button(U"New Game", [&pending_menu_action] { pending_menu_action = menu_action::new_game; });
-        make_button(U"Load latest game", [&pending_menu_action] { pending_menu_action = menu_action::load_game; });
+        make_button(U"New World", [&] { worlds.show(world_window::page::create, paths.saved_game.front()); });
+        make_button(U"Load World", [&] { worlds.show(world_window::page::load, paths.saved_game.front()); });
         make_button(U"Multiplayer", [&pending_menu_action] { pending_menu_action = menu_action::multiplayer; });
         menu_settings = dom_button(menu_tree, panel, {});
         // Quit ends the loop the same way an OS-level close request already does.
@@ -338,6 +352,8 @@ void application::run() {
             // The modal settings take the close action before any hovered window.
             if (settings.open && settings.window().instance())
                 scope_requests.push_back({static_cast<int>(input::scope_id::window), settings.window().instance(), false});
+            if (!in_game && worlds.open && worlds.window().instance())
+                scope_requests.push_back({static_cast<int>(input::scope_id::window), worlds.window().instance(), false});
             if (timeline.wz_visible() && (diagnostics.wz_pointer_over(mouse) || diagnostics.wz_consumed_input())) {
                 const auto& tree = diagnostics.tree();
                 const auto  hit  = hit_test(tree, tree.root(), mouse);
@@ -370,6 +386,8 @@ void application::run() {
             settings.open = !settings.open;
         else if (settings.open && settings.window().wz_close_fired(player_input) && !settings.dismiss())
             settings.open = false;
+        else if (worlds.open && worlds.window().wz_close_fired(player_input))
+            worlds.open = false;
         if (player_input.fired(act::perf_record))
             begin_perf_capture(timeline, player_input);
         if (player_input.fired(act::perf_stop) && stop_and_log_perf_capture())
@@ -403,11 +421,17 @@ void application::run() {
             else if (inventory.window().wz_close_fired(player_input))
                 inventory.open = false;
             if (player_input.fired(act::walker_interact)) {
-                if (const auto crate = aimed_cargo_crate(*client, state->vessels())) {
+                const auto latest = state->vessels();
+                const auto me     = std::ranges::find(latest.character_walkers, client->focus.character, &character_walker_state::id);
+                if (me != latest.character_walkers.end() && me->station_vessel)
+                    session->submit(operate_station_command{.character = me->id});
+                else if (const auto station = aimed_station(*client))
+                    session->submit(operate_station_command{.character = client->focus.character, .vessel = station->first, .part = station->second});
+                else if (const auto crate = aimed_cargo_crate(*client, latest)) {
                     inventory.open   = true;
                     inventory.reveal = container_ref{container_kind::cargo_crate, crate};
                 } else
-                    client->build_status = "No crate within reach there.";
+                    client->build_status = "No station or crate within reach there.";
             }
             if (inventory.open && !inventory.window().instance())
                 inventory_last = true;
@@ -423,6 +447,10 @@ void application::run() {
             settings.prepare(active_tree, active_tree.root(), keymap_settings, player_input, {window_extent.width, window_extent.height}, ui_interaction);
         else
             settings.hide(ui_interaction);
+        if (mode_state == app_mode::main_menu && worlds.open)
+            worlds.prepare(menu_tree, menu_tree.root(), {window_extent.width, window_extent.height}, ui_renderer.atlas(), ui_interaction);
+        else
+            worlds.hide(ui_interaction);
         if (mode_state == app_mode::main_menu) {
             menu_tree.get(menu_tree.root())->style.height = static_cast<float>(window_extent.height);
             dom_button_set(menu_tree, menu_settings, {.label = to_u32string(fmt::format("Settings ({})", player_input.keys_text(act::app_settings))), .action = static_cast<int>(act::app_settings), .wz_selected = settings.open});
@@ -443,18 +471,21 @@ void application::run() {
             if (client->focus.mode == player_game_control_mode::pilot) {
                 const auto shown = std::ranges::find(client->displayed_vessels, client->focus.vessel, &vessel_state::id);
                 if (shown != client->displayed_vessels.end()) {
-                    const auto engines = std::ranges::count(shown->group->parts, part_kind::main_engine, &structure_part::kind);
+                    const auto engines = std::ranges::count_if(shown->group->parts, [](const auto& part) { return part_definition(part.kind).thrust != glm::vec3{}; });
                     status             = fmt::format("{}{:.1f} m/s | {:.1f} deg/s spin",
-                                                     engines ? "" : fmt::format("No main engine installed. Open {} and select Build. ", player_input.keys_text(act::game_explorer)),
+                                                     engines ? "" : fmt::format("No engine installed. Open {} and select Build. ", player_input.keys_text(act::game_explorer)),
                                                      glm::length(shown->linear_velocity),
                                                      glm::degrees(glm::length(shown->angular_velocity)));
                 }
             } else if (client->focus.mode == player_game_control_mode::build)
-                status = fmt::format("{} selected", client->build_part == part_kind::frame ? "Frame" : "Main engine");
+                status = fmt::format("{} selected", part_definition(client->build_part).name);
             else if (client->focus.mode == player_game_control_mode::walker) {
                 const auto shown = std::ranges::find(client->displayed_character_walkers, client->focus.character, &character_walker_state::id);
-                if (shown != client->displayed_character_walkers.end())
+                if (shown != client->displayed_character_walkers.end()) {
                     status = fmt::format("{} | {}", shown->carrier ? fmt::format("Carried by vessel {}", shown->carrier) : "Free", shown->grounded ? "Grounded" : "EVA");
+                    if (const auto station = displayed_station(*client, *shown))
+                        status += fmt::format(" | On the {} station, {} gets off", part_definition(station->second->kind).name, player_input.keys_text(act::walker_interact));
+                }
             }
             // Hide what the view ignores: zoom only orbits, and only an asset can be followed.
             const bool       follows = client->focus.vessel || client->focus.mode == player_game_control_mode::walker;
@@ -473,8 +504,18 @@ void application::run() {
             const glm::vec2 extent{window_extent.width, window_extent.height};
             ui_tree.get(ui_tree.root())->style.height   = extent.y;
             ui_tree.get(window_buttons)->style.position = glm::vec2{extent.x - k_hud_margin - k_window_button_width, k_hud_margin};
-            auto& keys_box                              = *ui_tree.get(hud_keys);
-            keys_box.style.position                     = glm::vec2{k_hud_margin, extent.y - k_hud_margin - keys_box.computed_size.y};
+            if (client->focus.mode == player_game_control_mode::build && !wz_camera_detached(*client)) {
+                std::array<std::string, k_build_palette.size()> slot_keys;
+                for (size_t slot = 0; slot < slot_keys.size(); ++slot)
+                    slot_keys[slot] = player_input.keys_text(static_cast<act>(std::to_underlying(act::build_slot_1) + slot));
+                const auto& buttons = *ui_tree.get(window_buttons);
+                palette.prepare(ui_tree, ui_tree.root(), client->build_part, slot_keys, {extent.x - k_hud_margin - 300, k_hud_margin + buttons.computed_size.y + 2 * ui_theme::k_gap});
+                if (palette.chosen)
+                    client->build_part = *std::exchange(palette.chosen, std::nullopt);
+            } else
+                palette.hide(ui_tree, ui_interaction);
+            auto& keys_box          = *ui_tree.get(hud_keys);
+            keys_box.style.position = glm::vec2{k_hud_margin, extent.y - k_hud_margin - keys_box.computed_size.y};
             for (const auto& item : v_window_buttons) {
                 const bool wz_open = item.action == act::game_explorer ? explorer.open : item.action == act::app_settings ? settings.open
                                                                                                                           : timeline.wz_visible();
@@ -502,8 +543,10 @@ void application::run() {
         // The diagnostics windows lie over the active tree and take the pointer first.
         if (!timeline_consumed_input)
             ui_interaction.update(active_tree, active_tree.root(), player_input);
-        else
+        else {
             ui_interaction.reset(active_tree);
+            player_input.set_text_input(std::nullopt);
+        }
         if (const auto applied = settings.take_apply()) {
             keymap_settings = *applied;
             try {
@@ -537,35 +580,26 @@ void application::run() {
         }
 
         if (mode_state == app_mode::main_menu) {
-            if (pending_menu_action == menu_action::new_game || pending_menu_action == menu_action::load_game) {
+            if (auto request = worlds.take_request()) {
                 try {
-                    const auto&                          root = paths.saved_game.front();
-                    std::filesystem::path                selected;
                     std::unique_ptr<net::server_session> authority;
-                    if (pending_menu_action == menu_action::new_game) {
-                        const auto stamp = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-                        selected         = root / fmt::format("world-{:020}", stamp);
-                        authority        = net::server_session::create_world(selected, smoke_world_seed);
-                    } else {
-                        if (std::filesystem::is_directory(root)) {
-                            for (const auto& entry : std::filesystem::directory_iterator(root)) {
-                                if (entry.is_directory() && entry.path().filename().string().starts_with("world-") && entry.path() > selected)
-                                    selected = entry.path();
-                            }
-                        }
-                        if (selected.empty())
-                            throw std::runtime_error("No saved games yet.");
-                        authority = net::server_session::load_world(selected);
-                    }
+                    if (request->directory.empty()) {
+                        const auto stamp   = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+                        request->directory = paths.saved_game.front() / fmt::format("world-{:020}", stamp);
+                        authority          = net::server_session::create_world(request->directory, request->options);
+                    } else
+                        authority = net::server_session::load_world(request->directory, {}, false, request->options);
                     session = net::client_session::local(std::move(authority));
                     enter_session();
-                    slot        = selected;
+                    worlds.open = false;
+                    slot        = request->directory;
                     last_time   = smoke_clock::now();
                     accumulator = 0.0f;
                 } catch (const std::exception& error) {
-                    menu_tree.get(menu_status)->text = to_u32string(error.what());
+                    worlds.set_problem(error.what());
                 }
-            } else if (pending_menu_action == menu_action::multiplayer) {
+            }
+            if (pending_menu_action == menu_action::multiplayer) {
                 menu_tree.get(menu_status)->text = U"Join using --multiplayer-join host:port.";
             }
             pending_menu_action = menu_action::none;

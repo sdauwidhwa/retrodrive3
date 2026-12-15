@@ -7,6 +7,9 @@
 #include <optional>
 #include <string_view>
 
+namespace input {
+class controls;
+}
 
 enum class dom_node_kind : std::uint8_t {
     box,
@@ -124,6 +127,9 @@ struct dom_node {
     // pressed while a binding of the action is held, and a click triggers the action.
     int           scope{-1};
     int           action{-1};
+    // Requested by the focus chain only while the node holds focus, so hovering a field does not
+    // take the keys of another.
+    int           focus_scope{-1};
     // Names the node across rebuilds: when the focused node is destroyed, focus moves to a new node
     // with the same key. Zero is no key.
     std::uint64_t key{};
@@ -149,9 +155,11 @@ struct dom_node {
     std::function<void(glm::vec2 position)>                  on_drag_end;
 
     // The wheel bubbles like a click, to the nearest ancestor of the hovered node with a handler.
-    std::function<void(float notches)> on_wheel;
+    std::function<void(float notches)>          on_wheel;
     // Runs after each layout pass, parents before children, to place what depends on final sizes.
-    std::function<void()>              on_layout;
+    std::function<void()>                       on_layout;
+    // Runs on every interaction update while the node holds focus: keys and typed text.
+    std::function<void(input::controls& input)> on_focused_input;
 };
 
 // Pooled (object_pool<dom_node, handle_dom_node>) rather than owned by value in a plain tree

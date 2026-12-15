@@ -7,6 +7,7 @@
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
+#include <Jolt/Physics/Collision/GroupFilter.h>
 #include <Jolt/Physics/Collision/NarrowPhaseQuery.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
@@ -82,6 +83,20 @@ public:
 
 struct tag_rigid_body {};
 using handle_rigid_body = compact_handle<tag_rigid_body>;
+
+// Skips one body, and bodies its collision group refuses.
+class physics_body_and_group_filter final : public JPH::BodyFilter {
+public:
+    physics_body_and_group_filter(JPH::BodyID ignore, JPH::CollisionGroup group)
+        : m_ignore(ignore)
+        , m_group(std::move(group)) {}
+    auto ShouldCollide(const JPH::BodyID& body) const -> bool override { return body != m_ignore; }
+    auto ShouldCollideLocked(const JPH::Body& body) const -> bool override { return m_group.CanCollide(body.GetCollisionGroup()); }
+
+private:
+    JPH::BodyID         m_ignore;
+    JPH::CollisionGroup m_group;
+};
 
 struct tag_static_triangle_mesh_collision {};
 using handle_static_triangle_mesh_collision = compact_handle<tag_static_triangle_mesh_collision>;
@@ -199,7 +214,8 @@ public:
 
     // world_origin is the absolute coordinate represented by Jolt's local origin and defaults to
     // zero. False rejects invalid input without disturbing an already-initialized world.
-    auto initialize(glm::dvec3 world_origin = glm::dvec3{0.0}) -> bool {
+    // A compact world holds a few hundred bodies.
+    auto initialize(glm::dvec3 world_origin = glm::dvec3{0.0}, bool wz_compact = false) -> bool {
         if (!wz_finite(world_origin))
             return false;
 
@@ -210,12 +226,12 @@ public:
         // Bodies/pairs/contacts sized generously for static-collider churn plus a modest number
         // of dynamic bodies; see JoltPhysics/HelloWorld/HelloWorld.cpp for the "real project"
         // guidance these follow.
-        constexpr JPH::uint max_bodies              = 65536;
+        const JPH::uint     max_bodies              = wz_compact ? 1024 : 65536;
         constexpr JPH::uint num_body_mutexes        = 0; // 0 selects Jolt's own default
-        constexpr JPH::uint max_body_pairs          = 65536;
-        constexpr JPH::uint max_contact_constraints = 10240;
+        const JPH::uint     max_body_pairs          = wz_compact ? 4096 : 65536;
+        const JPH::uint     max_contact_constraints = wz_compact ? 1024 : 10240;
 
-        m_temp_allocator = std::make_unique<JPH::TempAllocatorImpl>(10 * 1024 * 1024);
+        m_temp_allocator = std::make_unique<JPH::TempAllocatorImpl>((wz_compact ? 4 : 10) * 1024 * 1024);
         m_job_system     = std::make_unique<JPH::JobSystemSingleThreaded>(JPH::cMaxPhysicsJobs);
 
         m_broad_phase_layer_interface  = std::make_unique<physics_broad_phase_layer_interface>();
@@ -238,6 +254,11 @@ public:
 
     auto world_origin() const noexcept -> const glm::dvec3& {
         return m_world_origin;
+    }
+
+    auto set_gravity(glm::vec3 gravity) -> void {
+        if (m_physics_system)
+            m_physics_system->SetGravity(to_jolt(gravity));
     }
 
     auto origin_velocity() const noexcept -> const glm::dvec3& {
@@ -463,10 +484,10 @@ public:
         glm::vec3 origin;
         if (!m_physics_system || !try_world_to_local(world_origin, origin))
             return std::nullopt;
-        const JPH::RRayCast         ray{to_jolt(origin), to_jolt(direction)};
-        JPH::RayCastResult          result;
-        const auto*                 ignored = m_bodies.get(ignore);
-        JPH::IgnoreSingleBodyFilter filter(ignored ? ignored->id : JPH::BodyID{});
+        const JPH::RRayCast           ray{to_jolt(origin), to_jolt(direction)};
+        JPH::RayCastResult            result;
+        const auto*                   ignored = m_bodies.get(ignore);
+        physics_body_and_group_filter filter(ignored ? ignored->id : JPH::BodyID{}, ignored ? m_body_interface->GetCollisionGroup(ignored->id) : JPH::CollisionGroup{});
         if (!m_physics_system->GetNarrowPhaseQuery().CastRay(ray, result, {}, {}, filter))
             return std::nullopt;
         ray_hit           hit{.fraction = result.mFraction};
@@ -480,6 +501,41 @@ public:
                 hit.body = candidate;
         }
         return hit;
+    }
+
+    // Bodies within margin of this body's shape where it is now that it may collide with, terrain
+    // excluded.
+    auto touching(handle_rigid_body handle, float margin) const -> std::vector<handle_rigid_body> {
+        std::vector<handle_rigid_body> out;
+        const auto*                    entry = m_bodies.get(handle);
+        if (!m_physics_system || !entry)
+            return out;
+        JPH::RefConst<JPH::Shape> shape;
+        JPH::RMat44               transform;
+        JPH::CollisionGroup       group;
+        {
+            JPH::BodyLockRead lock(m_physics_system->GetBodyLockInterface(), entry->id);
+            if (!lock.Succeeded())
+                return out;
+            shape     = lock.GetBody().GetShape();
+            transform = lock.GetBody().GetCenterOfMassTransform();
+            group     = lock.GetBody().GetCollisionGroup();
+        }
+        JPH::CollideShapeSettings settings;
+        settings.mMaxSeparationDistance = margin;
+        JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
+        physics_body_and_group_filter                             filter(entry->id, group);
+        m_physics_system->GetNarrowPhaseQuery().CollideShape(shape, JPH::Vec3::sOne(), transform, settings, JPH::RVec3::sZero(), collector, {}, {}, filter);
+        for (const auto& hit : collector.mHits) {
+            JPH::BodyLockRead other(m_physics_system->GetBodyLockInterface(), hit.mBodyID2);
+            if (!other.Succeeded())
+                continue;
+            const auto              data = other.GetBody().GetUserData();
+            const handle_rigid_body candidate{.index = static_cast<std::uint32_t>(data >> 32), .generation = static_cast<std::uint32_t>(data)};
+            if (const auto* found = m_bodies.get(candidate); found && found->id == hit.mBodyID2 && std::ranges::find(out, candidate) == out.end())
+                out.push_back(candidate);
+        }
+        return out;
     }
 
     // Whether a shape placed here would touch any body, terrain included.
@@ -504,6 +560,51 @@ public:
             const JPH::Vec3 local_force{force.x, force.y, force.z};
             m_body_interface->AddForceAndTorque(entry->id, rotation * local_force, rotation * arm.Cross(local_force));
         }
+    }
+
+    // Contacts and queries skip pairs the group's filter refuses. The filter must outlive the body.
+    auto set_collision_group(handle_rigid_body handle, const JPH::GroupFilter* filter, std::uint32_t group, std::uint32_t sub_group) -> void {
+        if (const auto* entry = m_bodies.get(handle))
+            m_body_interface->SetCollisionGroup(entry->id, JPH::CollisionGroup(filter, group, sub_group));
+    }
+
+    // What create_rigid_body needs to make another body like this one, in any world.
+    struct rigid_body_copy {
+        JPH::RefConst<JPH::Shape> shape;
+        float                     mass{};
+        bool                      wz_rotation_locked{};
+        float                     friction{};
+    };
+    auto copy_of(handle_rigid_body handle) const -> rigid_body_copy {
+        const auto* entry = m_bodies.get(handle);
+        if (!entry || !m_physics_system)
+            return {};
+        JPH::BodyLockRead lock(m_physics_system->GetBodyLockInterface(), entry->id);
+        if (!lock.Succeeded())
+            return {};
+        const JPH::Body& body = lock.GetBody();
+        rigid_body_copy  out{.shape = body.GetShape(), .friction = body.GetFriction()};
+        if (const auto* properties = body.GetMotionPropertiesUnchecked(); properties && entry->dynamic) {
+            out.mass               = 1.0f / properties->GetInverseMass();
+            out.wz_rotation_locked = properties->GetAllowedDOFs() == (JPH::EAllowedDOFs::TranslationX | JPH::EAllowedDOFs::TranslationY | JPH::EAllowedDOFs::TranslationZ);
+        }
+        return out;
+    }
+
+    // Moves a body to a world-space pose (body origin) with an absolute velocity at its center of mass.
+    auto set_state(handle_rigid_body handle, const glm::dvec3& world_position, glm::quat rotation, const glm::dvec3& linear_velocity, glm::vec3 angular_velocity) -> void {
+        const auto* entry = m_bodies.get(handle);
+        glm::vec3   position;
+        if (!entry || !entry->dynamic || !try_world_to_local(world_position, position) || !wz_valid_rotation(rotation))
+            return;
+        const auto q = normalize_rotation(rotation);
+        m_body_interface->SetPositionRotationAndVelocity(entry->id, to_jolt(position), JPH::Quat{q.x, q.y, q.z, q.w}, to_jolt(glm::vec3{linear_velocity - m_origin_velocity}), to_jolt(angular_velocity));
+        m_body_interface->ActivateBody(entry->id);
+    }
+
+    auto activate(handle_rigid_body handle) -> void {
+        if (const auto* entry = m_bodies.get(handle); entry && entry->dynamic)
+            m_body_interface->ActivateBody(entry->id);
     }
 
     auto replace_dynamic_shape(handle_rigid_body handle, const JPH::Shape* shape) -> void {

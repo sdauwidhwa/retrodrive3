@@ -16,6 +16,13 @@ auto keys(std::initializer_list<std::string_view> texts) -> binding {
         out.entries.push_back(held(text));
     return out;
 }
+// Repeats while held, like typing.
+auto repeated(std::initializer_list<std::string_view> texts) -> binding {
+    binding out;
+    for (const auto text : texts)
+        out.entries.push_back({*chord_parse(text), continuous_role::held, gesture::repeat});
+    return out;
+}
 auto pair(binding::entry positive, binding::entry negative) -> binding {
     return {
         .terms = {{1, {std::move(positive)}}, {-1, {std::move(negative)}}}
@@ -50,6 +57,10 @@ auto build() -> schema {
     scope(scope_id::settings, "settings", "ui", {
     },
           {.blocks = {"hud", "game"}, .label = "Settings"});
+    // A focused text field: editing keys must not also drive the game.
+    scope(scope_id::text, "text", "ui", {
+    },
+          {.blocks = {"hud", "game"}, .label = "Text field"});
     scope(scope_id::game, "game", "app", {}, {.label = "Game"});
     scope(scope_id::game_view, "game.view", "game", {}, {.label = "View"});
     scope(scope_id::view_look, "view.look", "game.view", {}, {.label = "Looking"});
@@ -76,6 +87,23 @@ auto build() -> schema {
     action(act::ui_focus_next, "ui.focus_next", "ui", once, "Next", keys({"Tab"}));
     action(act::ui_focus_previous, "ui.focus_previous", "ui", once, "Previous", keys({"Shift+Tab"}));
     action(act::ui_confirm, "ui.confirm", "ui", once, "Confirm", keys({"Enter", "NumEnter"}));
+
+    action(act::text_extend, "text.extend", "text", continuous, "Extend selection", keys({"Shift"}));
+    action(act::text_left, "text.left", "text", once, "Caret left", repeated({"Left"}));
+    action(act::text_right, "text.right", "text", once, "Caret right", repeated({"Right"}));
+    action(act::text_word_left, "text.word_left", "text", once, "Word left", repeated({"Ctrl+Left"}));
+    action(act::text_word_right, "text.word_right", "text", once, "Word right", repeated({"Ctrl+Right"}));
+    action(act::text_home, "text.home", "text", once, "Start", keys({"Home", "Up"}));
+    action(act::text_end, "text.end", "text", once, "End", keys({"End", "Down"}));
+    action(act::text_select_all, "text.select_all", "text", once, "Select all", keys({"Ctrl+A"}));
+    action(act::text_backspace, "text.backspace", "text", once, "Delete back", repeated({"Bksp"}));
+    action(act::text_delete, "text.delete", "text", once, "Delete", repeated({"Del"}));
+    action(act::text_backspace_word, "text.backspace_word", "text", once, "Delete word back", repeated({"Ctrl+Bksp"}));
+    action(act::text_delete_word, "text.delete_word", "text", once, "Delete word", repeated({"Ctrl+Del"}));
+    action(act::text_copy, "text.copy", "text", once, "Copy", keys({"Ctrl+C", "Ctrl+Ins"}));
+    action(act::text_cut, "text.cut", "text", once, "Cut", keys({"Ctrl+X", "Shift+Del"}));
+    action(act::text_paste, "text.paste", "text", once, "Paste", keys({"Ctrl+V", "Shift+Ins"}));
+    action(act::text_submit, "text.submit", "text", once, "Submit", keys({"Enter", "NumEnter"}));
 
     action(act::perf_record, "perf.record", "app", once, "Record", keys({"F6"}));
     action(act::perf_stop, "perf.stop", "app", once, "Stop", keys({"F7"}));
@@ -119,8 +147,11 @@ auto build() -> schema {
     action(act::terrain_extract, "terrain.extract", "mode.spectator", once, "Dig", keys({"LMB"}), 14);
     action(act::terrain_add, "terrain.add", "mode.spectator", once, "Fill", keys({"MMB"}), 13);
 
-    action(act::build_frame, "build.frame", "mode.build", once, "Frame", keys({"1"}), 14);
-    action(act::build_engine, "build.engine", "mode.build", once, "Main engine", keys({"2"}), 13);
+    // The part palette shows these keys, so they have no hint.
+    for (int slot = 1; slot <= 9; ++slot) {
+        const auto digit = std::to_string(slot);
+        action(static_cast<act>(std::to_underlying(act::build_slot_1) + slot - 1), "build.slot_" + digit, "mode.build", once, "Part slot " + digit, keys({digit}));
+    }
     action(act::build_spin_x, "build.spin_x", "mode.build", axis, "Pitch part", pair(held("R"), held("F")), 12);
     action(act::build_spin_y, "build.spin_y", "mode.build", axis, "Yaw part", pair(held("Z"), held("X")), 11);
     action(act::build_spin_z, "build.spin_z", "mode.build", axis, "Roll part", pair(held("Q"), held("E")), 10);
@@ -135,7 +166,7 @@ auto build() -> schema {
     action(act::walker_move_y, "walker.move_y", "mode.walker", axis, "Jump / thrust", pair(held("Space"), held("LCtrl")), 17);
     action(act::walker_move_z, "walker.move_z", "mode.walker", axis, "Walk", pair(ref("general.up"), ref("general.down")), 19);
     action(act::walker_inventory, "walker.inventory", "mode.walker", once, "Inventory", keys({"I"}), 16);
-    action(act::walker_interact, "walker.interact", "mode.walker", once, "Open aimed crate", keys({"T"}), 15);
+    action(act::walker_interact, "walker.interact", "mode.walker", once, "Use station or crate", keys({"T"}), 15);
     if (out.scopes.size() != static_cast<size_t>(scope_id::count) || out.actions.size() != static_cast<size_t>(act::count))
         throw std::logic_error("the game schema does not match its enumerations");
     return out;
