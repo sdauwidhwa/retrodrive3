@@ -271,7 +271,8 @@ auto write_reports(capture_session& session, perf_clock::time_point stop, perf_c
         const auto& thread     = *buffer;
         result.dropped_events += thread.dropped;
         for (const int pid : {0, 1, 2})
-            emit(trace_metadata{.pid = pid, .tid = thread.thread_id, .args = {fmt::format("{} {}{}", thread.report_name, thread.thread_id, pid == 1 ? " GPU" : pid == 2 ? " task queue" : "")}});
+            emit(trace_metadata{.pid = pid, .tid = thread.thread_id, .args = {fmt::format("{} {}{}", thread.report_name, thread.thread_id, pid == 1 ? " GPU" : pid == 2 ? " task queue"
+                                                                                                                                                                        : "")}});
         std::vector<std::string> paths(thread.nodes.size());
         std::vector<std::string> identities(thread.nodes.size());
         for (std::size_t i = 0; i < thread.nodes.size(); ++i) {
@@ -301,15 +302,15 @@ auto write_reports(capture_session& session, perf_clock::time_point stop, perf_c
             if (event.start >= stop)
                 continue;
             ++result.event_count;
-            const bool clipped         = event.clipped_start || event.clipped_end;
-            clipped_count             += clipped;
-            const auto   duration      = std::chrono::duration_cast<std::chrono::nanoseconds>(event.end - event.start).count();
-            const auto   self          = std::max<std::int64_t>(0, duration - child_ns[i]);
-            const double timestamp_us  = std::chrono::duration<double, std::micro>(event.start - session.start).count();
-            const double duration_us   = static_cast<double>(duration) / 1000.0;
-            const std::string_view name = event.name ? event.name : "";
-            const bool             queue = event.kind == zone_kind::task_queue;
-            const auto&            a     = event.attributes;
+            const bool clipped                   = event.clipped_start || event.clipped_end;
+            clipped_count                       += clipped;
+            const auto             duration      = std::chrono::duration_cast<std::chrono::nanoseconds>(event.end - event.start).count();
+            const auto             self          = std::max<std::int64_t>(0, duration - child_ns[i]);
+            const double           timestamp_us  = std::chrono::duration<double, std::micro>(event.start - session.start).count();
+            const double           duration_us   = static_cast<double>(duration) / 1000.0;
+            const std::string_view name          = event.name ? event.name : "";
+            const bool             queue         = event.kind == zone_kind::task_queue;
+            const auto&            a             = event.attributes;
             const trace_args       args{
                 .file            = event.location.file_name(),
                 .function        = event.location.function_name(),
@@ -464,10 +465,9 @@ auto start_perf_capture(perf_capture_options options) noexcept -> bool {
         std::scoped_lock lock(state.mutex);
         if (state.session)
             return false;
-        auto session        = std::make_unique<capture_session>();
-        session->id         = state.next_id++;
-        const auto epoch_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-        session->base_path  = state.directory / fmt::format("perf_capture_{}_{}_{}", process_run_id(), epoch_ms, session->id);
+        auto session       = std::make_unique<capture_session>();
+        session->id        = state.next_id++;
+        session->base_path = state.directory / fmt::format("{}_perf_capture_{}_{}", file_name_local_time(std::chrono::system_clock::now()), session->id, process_run_id());
         std::erase_if(state.registry, [](const auto& entry) { return entry.expired(); });
         for (const auto& entry : state.registry)
             if (auto buffer = entry.lock())
@@ -562,8 +562,11 @@ auto stop_and_log_perf_capture() noexcept -> bool {
     if (result.success) {
         try {
             log_info("profiling stopped: {} events, {} dropped; timeline: {}; accumulated table: {}; per-thread table: {}",
-                     result.event_count, result.dropped_events, result.trace_path.string(),
-                     result.table_path.string(), result.thread_table_path.string());
+                     result.event_count,
+                     result.dropped_events,
+                     result.trace_path.string(),
+                     result.table_path.string(),
+                     result.thread_table_path.string());
         } catch (...) {
             log_info("profiling stopped and wrote reports");
         }

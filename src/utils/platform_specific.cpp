@@ -1,7 +1,7 @@
 #include "platform_specific.hpp"
 #include "exception.hpp"
 #include <chrono>
-#include <fmt/format.h>
+#include <fmt/chrono.h>
 #ifndef _WIN32
 #include <unistd.h>
 #endif
@@ -17,10 +17,13 @@ auto process_run_id() -> const std::string& {
 #else
         const auto pid = getpid();
 #endif
-        const auto started_us = std::chrono::duration_cast<std::chrono::microseconds>(process_started.time_since_epoch()).count();
-        return fmt::format("{}_{}", pid, started_us);
+        return fmt::format("{}_process_{}", file_name_local_time(process_started), pid);
     }();
     return id;
+}
+
+auto file_name_local_time(std::chrono::system_clock::time_point time) -> std::string {
+    return fmt::format("{:%Y%m%d-%H%M%S}", fmt::localtime(std::chrono::system_clock::to_time_t(time)));
 }
 
 auto executable_directory() -> std::filesystem::path {

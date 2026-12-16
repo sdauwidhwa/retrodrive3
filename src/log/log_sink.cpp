@@ -45,7 +45,7 @@ log_sink::log_sink() noexcept {
         std::error_code error_code;
         std::filesystem::create_directories(g_log_directory, error_code);
 
-        const auto path = g_log_directory / fmt::format("process_{}_thread_{}.log", process_run_id(), this_thread_index());
+        const auto path = g_log_directory / fmt::format("{}_thread_{}.log", process_run_id(), this_thread_index());
 #ifdef _WIN32
         m_p_file = _wfsopen(path.c_str(), L"wb", _SH_DENYNO);
 #else

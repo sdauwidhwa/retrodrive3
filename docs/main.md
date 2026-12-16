@@ -924,7 +924,8 @@ To profile the inspector itself, start a new capture with **F6**, reopen the pre
 `perf/capture.hpp` exposes `start_perf_capture(options)`, `stop_perf_capture()`, and
 `active_perf_capture_id()` for other callers, including headless tools. Stop returns paths and
 success/loss counts. Report basenames are
-`perf_capture_<pid>_<launch_us>_<capture_ms>_<id>`:
+`<capture_time>_perf_capture_<id>_<launch_time>_process_<pid>`, with local times as
+`YYYYMMDD-HHMMSS`:
 
 - `.json`: one combined Chrome Trace Event Format timeline, suitable for Perfetto UI.
 - `.csv`: accumulated marked paths across all threads, sorted by descending self time.
@@ -987,7 +988,8 @@ Messages use a fixed 8,192-byte stack buffer, truncating overlong lines, and eac
 This aims to preserve messages across an ordinary process crash, not to provide power-loss durability
 or an OS-level `fsync` guarantee.
 
-Log files use `process_<pid>_<launch_us>_thread_<n>.log`, with launch time in epoch microseconds.
-Profiler filenames carry the same process/run identifier plus capture time and capture ID. Processes
+Log files use `<launch_time>_process_<pid>_thread_<n>.log`, with launch local time as
+`YYYYMMDD-HHMMSS`. Profiler filenames start with the capture time and carry the same
+`<launch_time>_process_<pid>` identifier, so names in a shared directory sort by time. Processes
 can share a log directory without overwriting one another; separate `--path-logs` directories still
 make server/client roles easier to browse.
