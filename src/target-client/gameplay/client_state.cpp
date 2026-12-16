@@ -1,14 +1,9 @@
 #include "gameplay/client_state.hpp"
 #include "gameplay/game_state.hpp"
-#include "graphics/asset_manager.hpp"
-#include "graphics/cpu/mesh.hpp"
-#include "graphics/renderer.hpp"
 #include "input/controls.hpp"
 #include "log/log.hpp"
 #include "network/session.hpp"
 #include "perf/zone_marker.hpp"
-#include "ui/dom_node.hpp"
-#include "ui/dom_render.hpp"
 
 namespace {
 
@@ -39,7 +34,6 @@ auto forward_from_yaw_pitch(float yaw, float pitch) noexcept -> glm::vec3 {
 auto initialize_client_state(client_state& client, game_state& state, player_id player) -> void {
     client.player = player;
     client.focus  = default_gameplay_focus(state.allowed_control_modes);
-    state.attach_client_jobs(client.terrain_renderer.background_work());
     constexpr glm::dvec3 look_target{0.0, 0.0, 0.0};
     client.camera.position = {0.0, 2.0, 5.0};
     client.camera.far_z    = k_camera_far_z;
@@ -176,47 +170,37 @@ auto select_gameplay_focus(client_state& client, const game_state& state, gamepl
     return true;
 }
 
-auto render_tick(const game_state&          state,
-                 client_state&              client,
-                 graphics::render_scene&    scene,
-                 graphics::renderer&        engine,
-                 graphics::rendered_window& window,
-                 thread_pool&               workers,
-                 float                      alpha,
-                 const dom_tree&            ui_tree,
-                 const dom_render&          ui_renderer,
-                 const ui_canvas*           p_canvas,
-                 const dom_tree*            p_overlay) -> void {
-    perf_zone_cpu zone("render_tick");
-    sync_vessel_visuals(client, engine, scene);
-    client.object_registry.tick();
-    client.object_registry.sync_render_transforms(scene, alpha);
-    if (const auto* p_interest = state.terrain_loading.find_interest(client.terrain_interest))
-        client.terrain_renderer.update(engine, scene, workers, state.terrain_world(), *p_interest);
-
-    const VkExtent2D extent = window.extent();
-    ui_renderer.submit(ui_tree, ui_tree.root(), engine, scene, p_canvas, p_overlay);
-    const float                        aspect = extent.height == 0 ? 1.0f : static_cast<float>(extent.width) / static_cast<float>(extent.height);
-    const graphics::render_submit_desc submit{
-        .p_scene                = &scene,
-        .lighting               = {.ambient_radiance            = {0.06f, 0.07f, 0.08f, 1.0f},
-                                   .directional_light_direction = {-0.35f, -0.8f, -0.45f, 0.0f},
-                                   .directional_light_radiance  = {1.15f, 1.08f, 0.96f, 0.0f}},
-        .fog                    = {.color             = {0.015f, 0.02f, 0.04f, 1.0f},
-                                   .density           = 1.0f / 100000.0f,
-                                   .power             = 1.35f,
-                                   .min_transmittance = 0.15f},
-        .render_origin_world    = client.render_origin.position,
-        .render_to_clip         = client.camera.render_to_clip(aspect, client.render_origin.position),
-        .camera_render_position = client.camera.position_relative_to(client.render_origin.position),
-        .camera_near_z          = client.camera.near_z,
-        .camera_far_z           = client.camera.far_z,
+auto extract_gameplay_world_frame(client_state& client, const game_state& state, glm::vec2 viewport) -> gameplay_world_frame {
+    perf_zone_cpu        zone("extract_gameplay_world_frame");
+    const float          aspect = viewport.y <= 0 ? 1.0f : viewport.x / viewport.y;
+    gameplay_world_frame frame{
+        .render_origin_world     = client.render_origin.position,
+        .render_to_clip          = client.camera.render_to_clip(aspect, client.render_origin.position),
+        .camera_render_position  = client.camera.position_relative_to(client.render_origin.position),
+        .camera_near_z           = client.camera.near_z,
+        .camera_far_z            = client.camera.far_z,
+        .vessels                 = client.displayed_vessels,
+        .character_walkers       = client.displayed_character_walkers,
+        .cargo_crates            = client.displayed_cargo_crates,
+        .focus                   = client.focus,
+        .wz_camera_detached      = client.wz_camera_detached,
+        .preview                 = client.preview,
+        .wz_preview_valid        = client.preview_valid,
+        .p_terrain_world         = &state.terrain_world(),
+        .wz_terrain_lod_coloring = client.wz_terrain_lod_coloring,
+        .terrain_mesh_algorithm  = client.terrain_mesh_algorithm,
     };
-    engine.render_submit(submit);
-}
-
-auto client_fixed_tick(client_state& client, const game_state&) -> void {
-    client.object_registry.tick();
+    if (const auto* p_interest = state.terrain_loading.find_interest(client.terrain_interest)) {
+        if (!client.terrain_cover || client.terrain_cover_revision != p_interest->revision()) {
+            client.terrain_cover          = std::make_shared<const terrain_system::chunk_distance_map>(p_interest->data_ready_chunks());
+            client.terrain_cover_revision = p_interest->revision();
+        }
+        frame.terrain_cover              = client.terrain_cover;
+        frame.terrain_interest_key       = p_interest;
+        frame.terrain_interest_revision  = p_interest->revision();
+        frame.terrain_selection_revision = p_interest->selection_revision();
+    }
+    return frame;
 }
 
 auto update_client_gameplay(client_state& client, const game_state& state, net::client_session& session, const input::controls& input, float dt) -> void {
@@ -462,11 +446,5 @@ auto aimed_station(const client_state& client) -> std::optional<std::pair<vessel
 }
 
 auto displayed_station(const client_state& client, const character_walker_state& walker) -> std::optional<std::pair<const vessel_state*, const structure_part*>> {
-    const auto vessel = std::ranges::find(client.displayed_vessels, walker.station_vessel, &vessel_state::id);
-    if (!walker.station_vessel || vessel == client.displayed_vessels.end() || !vessel->group)
-        return std::nullopt;
-    const auto part = std::ranges::find(vessel->group->parts, walker.station_part, &structure_part::id);
-    if (part == vessel->group->parts.end())
-        return std::nullopt;
-    return std::pair{&*vessel, &*part};
+    return displayed_station(client.displayed_vessels, walker);
 }

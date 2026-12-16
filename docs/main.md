@@ -198,8 +198,8 @@ autosaves every 15 seconds and on normal exit. **F11** saves immediately. Multip
 `--multiplayer-join host:port`. The host owns the save.
 
 ### In game
-The client pumps its session each frame. A local world advances the local server on fixed ticks; a
-remote client never ticks an authority. Terrain loading generates the replica's unedited base from
+The main thread pumps its session on every pass of its loop (see [Render thread](#render-thread)). A
+local world advances the local server on fixed ticks; a remote client never ticks an authority. Terrain loading generates the replica's unedited base from
 the agreed seed. Client mesh workers and GPU uploads consume the resulting cached terrain data.
 F3 displays the server-assigned player, latest received terrain revision and carry model, the gravity and air
 at the camera, and the terrain generation factors at the camera (see
@@ -323,10 +323,13 @@ identical terrain data after restart.
 ## Simulation commands and session ownership
 
 `game_state` owns authoritative terrain and optional physics. Its terrain accessor is read-only to
-clients. `client_game_object` / `client_game_object_registry` are the client component/transform tree
-and live in `client_state`, including interpolation and render bindings. They never own or destroy
-authoritative physics bodies. Their pool handles are local presentation references, not
-server/network entity IDs.
+clients. Each displayed kind (vessel parts, character walkers, cargo crates, the build preview) has
+its own visual record holding its render objects in `gameplay_world_rendering`, which the render
+thread owns (`gameplay/vessel_presentation.cpp`). Every rendered frame poses them from the displayed
+states that the main thread copies into the frame packet. `game_state::sample_vessels` and its
+siblings interpolate those between snapshots at the render clock (`vessel_render_time`, advanced by
+frame time about 0.1 s behind the latest snapshot); there is no generic client object tree. Render
+handles are local presentation references, not server/network entity IDs.
 
 The server designates player, vessel, accepted-command, and terrain-edit IDs. A client request contains its
 connection-local sequence and a typed payload, with no proposed world/command identity. The caller
@@ -346,8 +349,8 @@ new submissions. Exceptions from scoped jobs are reported back to the owner inst
 worker. The application no longer shuts down the whole pool when a session ends.
 
 The mesh manager's explicit close also cancels pending uploads, hides/removes render objects, and
-retires active/staged GPU meshes on the render thread. Call it before releasing the client/renderer;
-RAII task-group cancellation remains the fallback on all destruction paths.
+retires active/staged GPU meshes on the render thread. `render_thread::release_world` runs it before
+the game state is closed; RAII task-group cancellation remains the fallback on all destruction paths.
 
 ### Physics and origins
 
@@ -674,7 +677,27 @@ The primary deferred pipeline uses bindless material texture arrays with a share
 Use HLSL, compile to SPIR-V in runtime. Ship the DXC library with the application.
 
 ### rendered_window
-A package of a window and a swapchain.
+A package of a window and a swapchain. GLFW answers size queries on the main thread only, so the
+main thread caches the framebuffer size for the render thread.
+
+### Render thread
+
+After initialization only `render_thread` uses the renderer and `render_scene`, and it does all the
+waiting. Each frame it waits for a free frame slot and swapchain image, then asks the main thread for
+a frame and wakes it with `glfwPostEmptyEvent`. The main thread sleeps in `glfwWaitEventsTimeout`
+until input, a frame request or the next server tick, and never waits for rendering. Every pass runs
+due server ticks, the network and terrain loading. On a frame request it also reads input, updates
+the UI and camera, samples the displayed states and answers with one `render_frame_packet`:
+
+- the UI geometry, collected by `dom_render::collect_frame` and uploaded by `dom_render::submit`;
+- in game, a `gameplay_world_frame`: view, displayed states, focus and build preview, terrain debug
+  modes, and the terrain cover, copied only when the interest's revision changes. Vessel layouts and
+  inventories are shared pointers, so copying the states is cheap;
+- once per session, the new `gameplay_world_rendering`, which the render thread owns from then on.
+
+One request gets one packet, so packets can carry changes. Closing a session is the one place the
+main thread waits: `release_world` returns once the render thread has closed the world rendering.
+A minimized window gets no frames; the render thread checks again every 16 ms.
 
 ### render_scene
 

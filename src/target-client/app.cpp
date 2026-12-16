@@ -10,6 +10,7 @@
 #include "network/session.hpp"
 #include "perf/diagnostic_windows.hpp"
 #include "perf/zone_marker.hpp"
+#include "render_thread.hpp"
 #include "ui/build_palette.hpp"
 #include "ui/dom_interaction.hpp"
 #include "ui/dom_layout.hpp"
@@ -35,9 +36,9 @@ constexpr std::uint32_t smoke_window_height{720};
 // Fixed-timestep gameplay loop ("fix your timestep"): gameplay_tick always advances by exactly
 // smoke_fixed_dt, decoupled from the render/display rate, so simulation behavior (physics,
 // spawn/lifespan timing) is deterministic regardless of how fast frames actually render.
-// smoke_max_frame_time clamps how much *real* time one rendered frame is allowed to feed into the
+// smoke_max_frame_time clamps how much *real* time one main loop pass is allowed to feed into the
 // accumulator, so a stall (e.g. a debugger pause) can't force a long burst of catch-up ticks that
-// takes even longer to render, digging the delay deeper (the classic "spiral of death").
+// takes even longer, digging the delay deeper (the classic "spiral of death").
 constexpr float smoke_fixed_dt{k_tick_game_seconds};
 constexpr float smoke_max_frame_time{0.25f};
 
@@ -48,14 +49,6 @@ enum class app_mode : std::uint8_t { main_menu,
 // Load World open world_window instead; Quit calls rendered_window::request_close().
 enum class menu_action : std::uint8_t { none,
                                         multiplayer };
-
-// Menu-mode's counterpart to render_tick: submits the UI tree and an otherwise-empty render_scene
-// (no 3D camera math — there's nothing to project in 3D while on the menu).
-auto render_menu_frame(graphics::renderer& engine, graphics::render_scene& scene, const dom_tree& ui_tree, const dom_render& ui_renderer, const ui_canvas* p_canvas, const dom_tree* p_overlay) -> void {
-    ui_renderer.submit(ui_tree, ui_tree.root(), engine, scene, p_canvas, p_overlay);
-    const graphics::render_submit_desc submit{.p_scene = &scene};
-    engine.render_submit(submit);
-}
 
 auto begin_perf_capture(perf_timeline& timeline, const input::controls& keys) -> void {
     if (start_perf_capture()) {
@@ -286,19 +279,19 @@ void application::run() {
     perf_timeline         timeline;
     diagnostic_windows    diagnostics;
 
-    app_mode                             mode_state = app_mode::main_menu;
-    std::unique_ptr<net::client_session> session;
-    game_state*                          state{}; // presentation reads only the replica owned by this connection
-    std::optional<client_state>          client;
+    app_mode                                  mode_state = app_mode::main_menu;
+    std::unique_ptr<net::client_session>      session;
+    game_state*                               state{}; // presentation reads only the replica owned by this connection
+    std::optional<client_state>               client;
+    // A new session's world rendering, handed to the render thread with the next frame.
+    std::unique_ptr<gameplay_world_rendering> p_opened_world;
+    render_thread                             rendering(engine, scene, window, ui_renderer, background_thread_pool);
 
     const auto close_session = [&] {
-        if (client) {
-            close_client_vessels(*client, engine, scene);
-            client->terrain_renderer.close(engine, scene);
-            if (state) {
-                release_client_terrain_interest(*client, *state);
-            }
-        }
+        p_opened_world.reset();
+        rendering.release_world();
+        if (client && state)
+            release_client_terrain_interest(*client, *state);
         if (state)
             state->close();
         client.reset();
@@ -319,6 +312,8 @@ void application::run() {
         state = &session->state();
         client.emplace();
         initialize_client_state(*client, *state, session->player());
+        p_opened_world = std::make_unique<gameplay_world_rendering>();
+        state->attach_client_jobs(p_opened_world->terrain_renderer.background_work());
         mode_state = app_mode::in_game;
         log_info("connected as server player {}, {}-cell chunks", session->player(), terrain_system::k_chunk_size_in_cells);
     };
@@ -333,13 +328,41 @@ void application::run() {
     log_info("profiling: {} records, {} stops and opens the native timeline, {} toggles the timeline", player_input.keys_text(act::perf_record), player_input.keys_text(act::perf_stop), player_input.keys_text(act::perf_timeline));
 
     auto  last_time   = smoke_clock::now();
+    auto  last_frame  = smoke_clock::now();
     float accumulator = 0.0f;
     auto  last_save   = smoke_clock::now();
 
+    // Server ticks and network traffic run on every pass, also between frames.
+    const auto advance_session = [&] {
+        while (accumulator >= smoke_fixed_dt) {
+            session->tick_local();
+            accumulator -= smoke_fixed_dt;
+        }
+        session->pump(background_thread_pool);
+        update_terrain_loading(*state, background_thread_pool);
+    };
+
     while (!window.wz_should_close()) {
+        rendering.rethrow_if_failed();
+        // Sleeps until input, a frame request from the render thread or the next server tick. Shorter
+        // timeouts round down to zero and would spin; frame passes run due ticks as well.
+        if (rendering.wz_frame_requested())
+            graphics::rendered_window::poll_events();
+        else
+            graphics::rendered_window::wait_events_timeout(mode_state == app_mode::in_game ? std::max(0.001f, smoke_fixed_dt - accumulator) : 0.1);
+        window.refresh_framebuffer_size();
+        const auto now  = smoke_clock::now();
+        accumulator    += std::min(std::chrono::duration<float>(now - last_time).count(), smoke_max_frame_time);
+        last_time       = now;
+        if (!rendering.wz_frame_requested()) {
+            if (mode_state == app_mode::in_game)
+                advance_session();
+            continue;
+        }
+
+        // Input is read and the world is presented only when the render thread asks for a frame.
         perf_execution_scope frame_execution(perf_execution_kind::frame);
         perf_zone_cpu        frame_zone("frame");
-        graphics::rendered_window::poll_events();
 
         // Scopes come from last frame's layout: the hover chain first, then layers and the focus chain.
         {
@@ -392,16 +415,15 @@ void application::run() {
             begin_perf_capture(timeline, player_input);
         if (player_input.fired(act::perf_stop) && stop_and_log_perf_capture())
             timeline.show_latest();
-        const VkExtent2D window_extent = window.extent();
+        const auto [framebuffer_width, framebuffer_height] = window.framebuffer_size();
+        const VkExtent2D window_extent{static_cast<uint32_t>(framebuffer_width), static_cast<uint32_t>(framebuffer_height)};
         diagnostics.update(timeline, player_input, {window_extent.width, window_extent.height}, ui_renderer.atlas());
         const bool  timeline_consumed_input = pointer_over_diagnostics || diagnostics.wz_consumed_input();
         const auto* p_timeline_canvas       = timeline.wz_visible() ? &diagnostics.canvas() : nullptr;
         const auto* p_diagnostics_tree      = timeline.wz_visible() ? &diagnostics.tree() : nullptr;
 
-        const auto  now         = smoke_clock::now();
-        const float frame_time  = std::min(std::chrono::duration<float>(now - last_time).count(), smoke_max_frame_time);
-        last_time               = now;
-        accumulator            += frame_time;
+        const float frame_time = std::min(std::chrono::duration<float>(now - last_frame).count(), smoke_max_frame_time);
+        last_frame             = now;
 
         // UI reacts every render frame (not throttled to the fixed gameplay tick rate below) —
         // layout first (so hit-testing below sees this frame's computed_position/computed_size),
@@ -524,14 +546,13 @@ void application::run() {
             if (player_input.fired(act::game_debug))
                 wz_debug_overlay_visible = !wz_debug_overlay_visible;
             if (player_input.fired(act::game_lod)) {
-                const bool enabled = client->terrain_renderer.toggle_lod_coloring();
-                log_info("terrain LOD coloring {} ({})", enabled ? "enabled" : "disabled", player_input.keys_text(act::game_lod));
+                client->wz_terrain_lod_coloring = !client->wz_terrain_lod_coloring;
+                log_info("terrain LOD coloring {} ({})", client->wz_terrain_lod_coloring ? "enabled" : "disabled", player_input.keys_text(act::game_lod));
             }
             if (player_input.fired(act::game_mesh)) {
-                const graphics::terrain_render::terrain_mesh_algorithm algorithm = client->terrain_renderer.toggle_mesh_algorithm();
-                log_info("terrain mesh algorithm switched to {} ({})",
-                         algorithm == graphics::terrain_render::terrain_mesh_algorithm::smooth ? "smooth" : "cubic",
-                         player_input.keys_text(act::game_mesh));
+                using enum graphics::terrain_render::terrain_mesh_algorithm;
+                client->terrain_mesh_algorithm = client->terrain_mesh_algorithm == smooth ? cubic : smooth;
+                log_info("terrain mesh algorithm switched to {} ({})", client->terrain_mesh_algorithm == smooth ? "smooth" : "cubic", player_input.keys_text(act::game_mesh));
             }
             if (dom_node* p_debug_panel = ui_tree.get(debug_panel))
                 p_debug_panel->style.background_color = wz_debug_overlay_visible ? ui_theme::k_overlay : glm::vec4{0.0f};
@@ -594,6 +615,7 @@ void application::run() {
                     worlds.open = false;
                     slot        = request->directory;
                     last_time   = smoke_clock::now();
+                    last_frame  = last_time;
                     accumulator = 0.0f;
                 } catch (const std::exception& error) {
                     worlds.set_problem(error.what());
@@ -603,8 +625,6 @@ void application::run() {
                 menu_tree.get(menu_status)->text = U"Join using --multiplayer-join host:port.";
             }
             pending_menu_action = menu_action::none;
-
-            render_menu_frame(engine, scene, active_tree, ui_renderer, p_timeline_canvas, p_diagnostics_tree);
         } else {
             // Camera navigation is presentation-local (client_state), updated once per rendered
             // frame with real frame time. Updating it before terrain attention keeps streaming on
@@ -622,14 +642,7 @@ void application::run() {
             if (player_input.fired(act::terrain_add))
                 session->submit(terraform_command{.center = terraform_center, .radius = terraform_radius, .operation = terrain_system::terraform_operation::add_solid});
 
-            while (accumulator >= smoke_fixed_dt) {
-                client->object_registry.snapshot_previous_transforms();
-                session->tick_local();
-                client_fixed_tick(*client, *state);
-                accumulator -= smoke_fixed_dt;
-            }
-
-            session->pump(background_thread_pool);
+            advance_session();
             for (const auto& receipt : session->take_receipts())
                 if (receipt.value.status != command_status::queued) {
                     if (std::holds_alternative<spawn_vessel_command>(receipt.submitted))
@@ -670,18 +683,19 @@ void application::run() {
                 }
                 last_save = now;
             }
-
-            // Fraction of a gameplay tick still left in the accumulator — how far between the
-            // last completed tick and the next one this render frame falls.
-            const float alpha = accumulator / smoke_fixed_dt;
-            update_terrain_loading(*state, background_thread_pool);
-            render_tick(*state, *client, scene, engine, window, background_thread_pool, alpha, active_tree, ui_renderer, p_timeline_canvas, p_diagnostics_tree);
         }
+
+        render_frame_packet packet{.perf_frame_id = t_perf_context.frame_id, .p_opened_world = std::move(p_opened_world), .ui = rendering.take_spare_ui_batches()};
+        ui_renderer.collect_frame(active_tree, active_tree.root(), packet.ui, p_timeline_canvas, p_diagnostics_tree);
+        if (mode_state == app_mode::in_game)
+            packet.world = extract_gameplay_world_frame(*client, *state, {window_extent.width, window_extent.height});
+        rendering.submit(std::move(packet));
     }
 
     if (slot && session && session->ready())
         session->save_local(*slot);
     close_session();
+    rendering.stop();
 
     engine.wait_idle();
 

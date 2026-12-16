@@ -673,11 +673,14 @@ auto terrain_render_manager::prepare_streaming(preparation_input input, const te
     return result;
 }
 
-auto terrain_render_manager::update(renderer&                                             engine,
-                                    render_scene&                                         scene,
-                                    thread_pool&                                          workers,
-                                    const terrain_system::world&                          world,
-                                    const terrain_system::world_partition::interest_view& interest) -> void {
+auto terrain_render_manager::update(renderer&                                 engine,
+                                    render_scene&                             scene,
+                                    thread_pool&                              workers,
+                                    const terrain_system::world&              world,
+                                    const terrain_system::chunk_distance_map& cover,
+                                    const void*                               interest_key,
+                                    uint64_t                                  interest_revision,
+                                    uint64_t                                  selection_revision) -> void {
     perf_zone_cpu zone("terrain:client_mesh_update");
 
     // Material changes do not invalidate or rebuild meshes. Existing objects only need rewriting
@@ -697,7 +700,7 @@ auto terrain_render_manager::update(renderer&                                   
         m_materials_dirty = false;
     }
 
-    update_streaming(engine, scene, workers, world, interest.data_ready_chunks(), &interest, interest.revision(), interest.selection_revision());
+    update_streaming(engine, scene, workers, world, cover, interest_key, interest_revision, selection_revision);
 }
 
 auto terrain_render_manager::target_is_current(const prepared_target& target, const terrain_system::world& world) const -> bool {

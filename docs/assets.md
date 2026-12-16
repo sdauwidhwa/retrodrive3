@@ -8,7 +8,7 @@ How models, textures and animation get into the game. This is a plan; almost non
 - Static meshes only. A vertex is position, normal, tangent, texcoord, tint and a material slot. The vertex shader takes one object transform per draw as a push constant.
 - `graphics/cpu/gltf.cpp` reads glTF through cgltf: triangles, metallic-roughness materials and image paths, with each mesh node baked to its world transform. Nothing in the game calls it yet. Every part, crate and the humanoid is built in code from convex pieces.
 - There is no skinning, morph target, animation sampling or compressed texture support.
-- The client object registry handles hierarchies, so rigid-piece puppets already work (the humanoid's arms are child objects that turn at the shoulders).
+- Rigid-piece puppets work: each piece is a render object posed from its parent's matrix in code (the humanoid's arms turn at the shoulders).
 
 ## Format: glTF 2.0
 

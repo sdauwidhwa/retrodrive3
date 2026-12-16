@@ -9,6 +9,11 @@
 #include "ui/dom_text_layout.hpp"
 #include <cmath>
 
+// One frame's UI geometry: collected on the main thread, uploaded by the render thread.
+struct dom_render_batches {
+    std::vector<graphics::rendered_object_simple_vertex> background_vertices, glyph_vertices;
+    std::vector<std::uint32_t>                           background_indices, glyph_indices;
+};
 
 // Turns a laid-out dom_tree into GPU draw data every frame: walks the tree emitting one quad per
 // visible background box (tinted, sampled from a 1x1 white pixel — the same trick the rest of the
@@ -36,40 +41,33 @@ public:
         return m_atlas;
     }
 
-    auto submit(const dom_tree&         tree,
-                handle_dom_node         root,
-                graphics::renderer&     engine,
-                graphics::render_scene& scene,
-                const ui_canvas*        p_canvas  = nullptr,
-                const dom_tree*         p_overlay = nullptr) const -> void {
+    // On the main thread. Reuse one batches value across frames to keep its storage.
+    auto collect_frame(const dom_tree& tree, handle_dom_node root, dom_render_batches& batches, const ui_canvas* p_canvas = nullptr, const dom_tree* p_overlay = nullptr) const -> void {
+        perf_zone_cpu zone("ui:collect");
+        batches.background_vertices.clear();
+        batches.background_indices.clear();
+        batches.glyph_vertices.clear();
+        batches.glyph_indices.clear();
+        if (!p_canvas || !p_canvas->wz_replace_dom)
+            collect(tree, root, batches.background_vertices, batches.background_indices, batches.glyph_vertices, batches.glyph_indices);
+        if (p_overlay)
+            collect(*p_overlay, p_overlay->root(), batches.background_vertices, batches.background_indices, batches.glyph_vertices, batches.glyph_indices);
+        if (p_canvas)
+            collect_canvas(*p_canvas, batches.background_vertices, batches.background_indices, batches.glyph_vertices, batches.glyph_indices);
+    }
+
+    // On the render thread.
+    auto submit(const dom_render_batches& batches, graphics::renderer& engine, graphics::render_scene& scene) const -> void {
         perf_zone_cpu zone("ui:submit");
         scene.clear_dynamic_simple_draws();
-
-        // Keep CPU storage across frames instead of reallocating dense timeline batches.
-        auto& background_vertices = m_background_vertices;
-        auto& background_indices  = m_background_indices;
-        auto& glyph_vertices      = m_glyph_vertices;
-        auto& glyph_indices       = m_glyph_indices;
-        background_vertices.clear();
-        background_indices.clear();
-        glyph_vertices.clear();
-        glyph_indices.clear();
-
-        if (!p_canvas || !p_canvas->wz_replace_dom)
-            collect(tree, root, background_vertices, background_indices, glyph_vertices, glyph_indices);
-        if (p_overlay)
-            collect(*p_overlay, p_overlay->root(), background_vertices, background_indices, glyph_vertices, glyph_indices);
-        if (p_canvas)
-            collect_canvas(*p_canvas, background_vertices, background_indices, glyph_vertices, glyph_indices);
-
         // Preflight before any allocations or draw references: growth is safe only after the
         // current frame slot's fence, and must retain every rectangle and clipped glyph.
-        const VkDeviceSize required = (background_vertices.size() + glyph_vertices.size()) * sizeof(graphics::rendered_object_simple_vertex) +
-                                      (background_indices.size() + glyph_indices.size()) * sizeof(std::uint32_t) + 128;
+        const VkDeviceSize required = (batches.background_vertices.size() + batches.glyph_vertices.size()) * sizeof(graphics::rendered_object_simple_vertex) +
+                                      (batches.background_indices.size() + batches.glyph_indices.size()) * sizeof(std::uint32_t) + 128;
         auto&              ring     = engine.begin_frame_uploads(required);
 
-        queue_batch(scene, ring, background_vertices, background_indices, m_white_texture);
-        queue_batch(scene, ring, glyph_vertices, glyph_indices, m_atlas_texture);
+        queue_batch(scene, ring, batches.background_vertices, batches.background_indices, m_white_texture);
+        queue_batch(scene, ring, batches.glyph_vertices, batches.glyph_indices, m_atlas_texture);
     }
 
 private:
@@ -278,11 +276,9 @@ private:
         });
     }
 
-    graphics::unifont_atlas                                      m_atlas;
-    handle_bindless_texture                                      m_atlas_texture;
-    handle_bindless_texture                                      m_white_texture;
-    mutable bool                                                 m_warned_dom_glyph{};
-    mutable bool                                                 m_warned_canvas_glyph{};
-    mutable std::vector<graphics::rendered_object_simple_vertex> m_background_vertices, m_glyph_vertices;
-    mutable std::vector<std::uint32_t>                           m_background_indices, m_glyph_indices;
+    graphics::unifont_atlas m_atlas;
+    handle_bindless_texture m_atlas_texture;
+    handle_bindless_texture m_white_texture;
+    mutable bool            m_warned_dom_glyph{};
+    mutable bool            m_warned_canvas_glyph{};
 };

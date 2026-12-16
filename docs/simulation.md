@@ -308,8 +308,7 @@ Already used with other meanings; do not reuse in this design:
 - Rendering and UI: frame, snapshot, bubble, present, sample
 - Other: world (`physics_world`, `terrain_world`, `world_anchor`), control (`control_until`,
   `player_game_control_mode`), clock (`std::chrono`), network (`src/network`), burst and catch-up
-  (client frame loop), object (`client_game_object`), anchor, host
+  (client frame loop), anchor, host
 
-Client names using "tick" for non-simulation work should be renamed when touched: `render_tick`
-(per frame), `tick_recursive` (scene transforms), `client_fixed_tick` and
+Client names using "tick" for non-simulation work should be renamed when touched:
 `client_session::tick_local`.

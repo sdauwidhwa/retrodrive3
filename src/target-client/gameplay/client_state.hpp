@@ -3,9 +3,8 @@
 #include "core/large_world.hpp"
 #include "gameplay/game_commands.hpp"
 #include "gameplay/gameplay_focus.hpp"
+#include "gameplay/gameplay_world_rendering.hpp"
 #include "graphics/camera_info.hpp"
-#include "graphics/terrain_render_manager.hpp"
-#include "scene/client_game_object.hpp"
 
 #include <glm/ext/vector_float2.hpp>
 
@@ -13,29 +12,25 @@ struct game_state;
 namespace input {
 class controls;
 }
-namespace graphics {
-class rendered_window;
-}
-class dom_tree;
-class dom_render;
-class ui_canvas;
 namespace net {
 class client_session;
 }
 
 // Each client chooses its own focus from the control modes allowed by the server.
 struct client_state {
-    player_id                   player{}; // assigned by the server
-    client_game_object_registry object_registry;
-    graphics::camera_info       camera;
+    player_id             player{}; // assigned by the server
+    graphics::camera_info camera;
     // Presentation-local only. Physics owns a distinct simulation origin: a headless server has
     // no camera, and two distant clients cannot drive one shared Jolt origin.
-    floating_origin             render_origin;
+    floating_origin       render_origin;
 
-    // The request handle refers to game-owned loading data. Mesh jobs, GPU staging, and the
-    // visible cover belong exclusively to this client and never feed back into game state.
-    terrain_system::interest_id      terrain_interest{};
-    graphics::terrain_render_manager terrain_renderer;
+    // The request handle refers to game-owned loading data. The render thread meshes a copy of the
+    // cover, taken when its revision changes, and never feeds back into game state.
+    terrain_system::interest_id                               terrain_interest{};
+    std::shared_ptr<const terrain_system::chunk_distance_map> terrain_cover;
+    uint64_t                                                  terrain_cover_revision{};
+    bool                                                      wz_terrain_lod_coloring{};
+    graphics::terrain_render::terrain_mesh_algorithm          terrain_mesh_algorithm{graphics::terrain_render::terrain_mesh_algorithm::smooth};
 
     // Spectator navigation basis, kept here rather than re-derived from camera.target every frame
     // (which would need an atan2/asin round-trip and can't disambiguate roll) — yaw/pitch are the
@@ -71,32 +66,12 @@ struct client_state {
     double                              vessel_render_time{};
     std::vector<vessel_state>           displayed_vessels;
     std::vector<character_walker_state> displayed_character_walkers;
-    // A humanoid of rigid pieces: the body, and arms that turn at the shoulders.
-    struct character_walker_visual {
-        handle_client_game_object                root;
-        std::array<handle_client_game_object, 2> arms;
-    };
-    std::unordered_map<character_walker_id, character_walker_visual> character_walker_objects;
-    handle_mesh_asset                                                character_walker_mesh, character_walker_arm_mesh;
-    handle_primary_pbr_material                                      character_walker_material;
-    std::vector<cargo_crate_state>                                   displayed_cargo_crates;
-    std::unordered_map<cargo_crate_id, handle_client_game_object>    cargo_crate_objects;
-    handle_mesh_asset                                                cargo_crate_mesh;
-    handle_primary_pbr_material                                      cargo_crate_material;
-    struct vessel_visual {
-        handle_client_game_object root;
-        uint32_t                  revision{};
-    };
-    std::unordered_map<vessel_id, vessel_visual>                                   vessel_objects;
-    std::array<handle_mesh_asset, static_cast<size_t>(part_kind::count)>           part_meshes{};
-    std::array<handle_primary_pbr_material, static_cast<size_t>(part_kind::count)> part_materials{};
-    handle_primary_pbr_material                                                    valid_preview_material, invalid_preview_material;
-    handle_client_game_object                                                      preview_object;
-    std::optional<structure_part>                                                  preview;
-    bool                                                                           preview_valid{};
-    part_kind                                                                      build_part{part_kind::main_engine};
-    glm::quat                                                                      build_rotation{1, 0, 0, 0};
-    std::string                                                                    build_status;
+    std::vector<cargo_crate_state>      displayed_cargo_crates;
+    std::optional<structure_part>       preview;
+    bool                                preview_valid{};
+    part_kind                           build_part{part_kind::main_engine};
+    glm::quat                           build_rotation{1, 0, 0, 0};
+    std::string                         build_status;
 };
 
 // Places the camera at a neutral default viewpoint and initializes its navigation basis.
@@ -108,21 +83,10 @@ auto release_client_terrain_interest(client_state& client, game_state& state) ->
 
 auto select_gameplay_focus(client_state& client, const game_state& state, gameplay_focus choice) -> bool;
 
-auto render_tick(const game_state&          state,
-                 client_state&              client,
-                 graphics::render_scene&    scene,
-                 graphics::renderer&        engine,
-                 graphics::rendered_window& window,
-                 thread_pool&               workers,
-                 float                      alpha,
-                 const dom_tree&            ui_tree,
-                 const dom_render&          ui_renderer,
-                 const ui_canvas*           p_canvas  = nullptr,
-                 const dom_tree*            p_overlay = nullptr) -> void;
+// Copies what the render thread needs for this frame; the terrain cover only when it changed.
+auto extract_gameplay_world_frame(client_state& client, const game_state& state, glm::vec2 viewport) -> gameplay_world_frame;
 
-auto client_fixed_tick(client_state& client, const game_state& state) -> void;
 auto update_client_gameplay(client_state& client, const game_state& state, net::client_session& session, const input::controls& input, float dt) -> void;
-auto close_client_vessels(client_state& client, graphics::renderer& engine, graphics::render_scene& scene) -> void;
 
 auto request_vessel_creation(client_state& client, net::client_session& session, const vessel_snapshot& latest) -> void;
 auto request_character_walker_creation(client_state& client, net::client_session& session, const vessel_snapshot& latest) -> void;
@@ -138,4 +102,3 @@ auto aimed_station(const client_state& client) -> std::optional<std::pair<vessel
 auto displayed_station(const client_state& client, const character_walker_state& walker) -> std::optional<std::pair<const vessel_state*, const structure_part*>>;
 auto update_vessel_builder(client_state& client, net::client_session& session, const input::controls& input, glm::vec2 viewport, float dt) -> void;
 auto vessel_status_text(command_status status) -> std::string_view;
-auto sync_vessel_visuals(client_state& client, graphics::renderer& engine, graphics::render_scene& scene) -> void;

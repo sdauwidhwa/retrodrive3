@@ -76,11 +76,15 @@ public:
     }
     [[nodiscard]] auto mesh_algorithm() const noexcept -> terrain_render::terrain_mesh_algorithm { return m_algorithm; }
 
-    auto update(renderer&                                             engine,
-                render_scene&                                         scene,
-                thread_pool&                                          workers,
-                const terrain_system::world&                          world,
-                const terrain_system::world_partition::interest_view& interest) -> void;
+    // The cover is an interest's data-ready chunks; the key only tells interests apart.
+    auto update(renderer&                                 engine,
+                render_scene&                             scene,
+                thread_pool&                              workers,
+                const terrain_system::world&              world,
+                const terrain_system::chunk_distance_map& cover,
+                const void*                               interest_key,
+                uint64_t                                  interest_revision,
+                uint64_t                                  selection_revision) -> void;
 
 private:
     auto material_for(renderer& engine, int lod) -> handle_primary_pbr_material;

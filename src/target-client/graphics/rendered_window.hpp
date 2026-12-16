@@ -18,6 +18,7 @@
 #include "graphics/vk_util.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -74,6 +75,7 @@ public:
 
         glfwSetWindowUserPointer(m_p_window, p_user_pointer);
         glfwSetFramebufferSizeCallback(m_p_window, p_resize_callback);
+        refresh_framebuffer_size();
     }
 
     static auto required_instance_extensions() -> std::vector<const char*> {
@@ -254,11 +256,18 @@ public:
         return m_v_images.at(index);
     }
 
-    auto framebuffer_size() const noexcept -> std::pair<int, int> {
+    // GLFW answers size queries on the main thread only, so the main thread caches the size here
+    // for the render thread.
+    auto refresh_framebuffer_size() noexcept -> void {
         int width{0};
         int height{0};
         glfwGetFramebufferSize(m_p_window, &width, &height);
-        return {width, height};
+        m_framebuffer_size.store({width, height}, std::memory_order_relaxed);
+    }
+
+    auto framebuffer_size() const noexcept -> std::pair<int, int> {
+        const auto size = m_framebuffer_size.load(std::memory_order_relaxed);
+        return {size.width, size.height};
     }
 
     auto wz_should_close() const noexcept -> bool {
@@ -273,29 +282,45 @@ public:
     }
 
     auto consume_framebuffer_resized() noexcept -> bool {
-        return std::exchange(m_wz_framebuffer_resized, false);
+        return m_wz_framebuffer_resized.exchange(false);
+    }
+
+    auto mark_framebuffer_resized() noexcept -> void {
+        m_wz_framebuffer_resized = true;
     }
 
     static auto poll_events() noexcept -> void {
         glfwPollEvents();
     }
 
-    static auto wait_events() noexcept -> void {
-        glfwWaitEvents();
+    static auto wait_events_timeout(double seconds) noexcept -> void {
+        glfwWaitEventsTimeout(seconds);
+    }
+
+    // Wakes the main thread from wait_events_timeout; callable from any thread.
+    static auto post_empty_event() noexcept -> void {
+        glfwPostEmptyEvent();
     }
 
 private:
-    static auto framebuffer_resize_callback(GLFWwindow* p_window, int, int) -> void {
+    static auto framebuffer_resize_callback(GLFWwindow* p_window, int width, int height) -> void {
         auto* p_rendered_window = static_cast<rendered_window*>(glfwGetWindowUserPointer(p_window));
-        if (p_rendered_window)
+        if (p_rendered_window) {
+            p_rendered_window->m_framebuffer_size.store({width, height}, std::memory_order_relaxed);
             p_rendered_window->m_wz_framebuffer_resized = true;
+        }
     }
+
+    struct framebuffer_extent {
+        int width{}, height{};
+    };
 
     inline static uint32_t s_glfw_window_count{0};
 
-    GLFWwindow* m_p_window{nullptr};
-    bool        m_wz_glfw_initialized{false};
-    bool        m_wz_framebuffer_resized{false};
+    GLFWwindow*                     m_p_window{nullptr};
+    bool                            m_wz_glfw_initialized{false};
+    std::atomic<bool>               m_wz_framebuffer_resized{false};
+    std::atomic<framebuffer_extent> m_framebuffer_size{};
 
     vk_surface   m_surface;
     vk_swapchain m_swapchain;

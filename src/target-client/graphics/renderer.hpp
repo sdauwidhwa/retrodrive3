@@ -173,10 +173,6 @@ public:
         fmt::print("RetroDrive Vulkan 1.4 renderer started on {}\n", device_context::instance().device_name());
     }
 
-    auto poll_events() -> void {
-        rendered_window::poll_events();
-    }
-
     auto wz_should_close() const noexcept -> bool {
         return !m_p_window || m_p_window->wz_should_close();
     }
@@ -392,6 +388,52 @@ public:
         return m_v_frame_uploads[m_current_frame_in_flight]->begin_frame(required_capacity);
     }
 
+    // Waits until this frame slot is free and a swapchain image is ready. False when the swapchain
+    // had to be rebuilt or the window has no area; try again later.
+    auto acquire_swapchain_image() -> bool {
+        if (m_wz_image_acquired)
+            return true;
+        const VkDevice device         = device_context::instance().device();
+        const VkFence  frame_finished = m_v_frame_finished[m_current_frame_in_flight].get();
+        {
+            perf_zone_cpu wait_zone("frame_fence_wait", std::source_location::current(), {}, zone_kind::cpu_wait);
+            throw_if_vk_fail(vkWaitForFences(device, 1, &frame_finished, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+        }
+        const VkSemaphore image_available = m_v_image_available[m_current_frame_in_flight].get();
+        VkResult          result;
+        {
+            perf_zone_cpu wait_zone("swapchain_acquire", std::source_location::current(), {}, zone_kind::cpu_wait);
+            result = vkAcquireNextImageKHR(device, window().swapchain(), UINT64_MAX, image_available, VK_NULL_HANDLE, &m_acquired_image_index);
+        }
+        if (result == VK_ERROR_OUT_OF_DATE_KHR) {
+            recreate_swapchain();
+            return false;
+        }
+        if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR)
+            throw_if_vk_fail(result, "vkAcquireNextImageKHR");
+        m_acquire_result    = result;
+        m_wz_image_acquired = true;
+        return true;
+    }
+
+    // Hands an acquired image back unused by consuming its semaphore, so none is left pending at
+    // shutdown.
+    auto release_swapchain_image() -> void {
+        if (!std::exchange(m_wz_image_acquired, false))
+            return;
+        const VkFence              frame_finished  = m_v_frame_finished[m_current_frame_in_flight].get();
+        const VkSemaphore          image_available = m_v_image_available[m_current_frame_in_flight].get();
+        const VkPipelineStageFlags wait_stage{VK_PIPELINE_STAGE_ALL_COMMANDS_BIT};
+        const VkSubmitInfo         submit_info{
+            .sType              = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+            .waitSemaphoreCount = 1,
+            .pWaitSemaphores    = &image_available,
+            .pWaitDstStageMask  = &wait_stage,
+        };
+        throw_if_vk_fail(vkResetFences(device_context::instance().device(), 1, &frame_finished), "vkResetFences");
+        throw_if_vk_fail(vkQueueSubmit(m_render_queue.handle, 1, &submit_info, frame_finished), "vkQueueSubmit");
+    }
+
     // A submission consumes one upload slot and returns its queue serial, or zero when skipped.
     auto render_submit(const render_submit_desc& submit) -> std::uint64_t {
         if (!submit.p_scene)
@@ -516,6 +558,9 @@ private:
     gpu_zone_recorder                                 m_gpu_zones;
     std::filesystem::path                             m_shader_directory;
     bool                                              m_wz_frame_uploads_begun{false};
+    bool                                              m_wz_image_acquired{false};
+    std::uint32_t                                     m_acquired_image_index{0};
+    VkResult                                          m_acquire_result{VK_SUCCESS};
 
     auto window() noexcept -> rendered_window& {
         return *m_p_window;
@@ -916,14 +961,11 @@ private:
         const VkSemaphore image_available = m_v_image_available[current].get();
         VkResult          acquire_result  = VK_SUCCESS;
         if (!offscreen) {
-            perf_zone_cpu wait_zone("swapchain_acquire", std::source_location::current(), {}, zone_kind::cpu_wait);
-            acquire_result = vkAcquireNextImageKHR(device, window().swapchain(), UINT64_MAX, image_available, VK_NULL_HANDLE, &image_index);
-            if (acquire_result == VK_ERROR_OUT_OF_DATE_KHR) {
-                recreate_swapchain();
+            if (!acquire_swapchain_image())
                 return 0;
-            }
-            if (acquire_result != VK_SUCCESS && acquire_result != VK_SUBOPTIMAL_KHR)
-                throw_if_vk_fail(acquire_result, "vkAcquireNextImageKHR");
+            image_index         = m_acquired_image_index;
+            acquire_result      = m_acquire_result;
+            m_wz_image_acquired = false;
         }
 
         // Count only submissions that are going to record commands, including offscreen draws.
@@ -982,12 +1024,11 @@ private:
     }
 
     auto recreate_swapchain() -> void {
-        auto [width, height] = window().framebuffer_size();
-        while ((width == 0 || height == 0) && !window().wz_should_close()) {
-            rendered_window::wait_events();
-            const auto framebuffer_size = window().framebuffer_size();
-            width                       = framebuffer_size.first;
-            height                      = framebuffer_size.second;
+        // A minimized window has no area; keep the old swapchain until it has one again.
+        const auto [width, height] = window().framebuffer_size();
+        if (width == 0 || height == 0) {
+            window().mark_framebuffer_resized();
+            return;
         }
         if (window().wz_should_close())
             return;
