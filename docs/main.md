@@ -777,6 +777,14 @@ resolver with the active scopes, and gameplay and UI code read actions: `once` f
 states and `axis` values. Nothing outside `input/` reads raw keys. Players override bindings in
 `keymap.json` under the config path. Default bindings are listed in [keys.md](keys.md).
 
+## Display settings
+`graphics::display_settings` (`graphics/display_settings.hpp`) is stored as `display.json` beside
+`keymap.json`: VSync (on by default), whether the frame rate is limited (off by default) and the
+limit (60 fps by default, 10 to 1000, kept while the limit is off). The Settings window's Display
+section edits them: the frame rate limit with an on/off button and a slider over 30 to 240 fps
+ticked at 30, 60, 120, 144 and 240, and VSync with an on/off button. Nothing reads them yet; the
+render thread's frame limiter and the present mode choice are planned.
+
 ## UI
 
 A DOM-style box-layout tree, screen-space, rendered through the existing simple/forward pipeline.
@@ -829,7 +837,15 @@ by hand:
   Profiler, Logs, and the merged frame. Its frame declares the `window` scope, so Esc closes any
   of them through one binding (see docs/input.md).
 - `settings_window` (`ui/settings_window.hpp`): the Settings window (F1, the main menu or the HUD),
-  with section, command and detail columns. It edits a draft keymap; see docs/input.md.
+  with section, item and detail columns. It edits a draft keymap and draft display settings; see
+  docs/input.md.
+- `dom_slider` (`ui/dom_slider.hpp`): a number dragged along a track, with a text field beside it.
+  Dragging moves by `increment` within `range` and snaps to `recommended_values` within six pixels;
+  those are ticked, labelled (a label too close to the previous one is left out) and clickable.
+  Typing may go outside `range` up to `override_range` when it is set; a value outside the track
+  puts the thumb at its end. While typing, a usable value is reported at once; submitting or leaving
+  the field clamps it or puts the last value back. `decimals` sets the shown and typed precision. The
+  caller keeps the value and calls `sync` each frame, which also dims it.
 - `dom_scroll_view` (`ui/dom_scroll_view.hpp`): like a Unity ScrollRect, a clipped viewport
   over a taller content box, with a scroll bar beside it. The wheel scrolls it while the pointer is
   over the viewport, and the track can be pressed and dragged. It needs a known height: a fixed

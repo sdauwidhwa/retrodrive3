@@ -2,6 +2,7 @@
 #include "exception.hpp"
 #include "gameplay/client_state.hpp"
 #include "gameplay/game_state.hpp"
+#include "graphics/display_settings.hpp"
 #include "graphics/renderer.hpp"
 #include "input/controls.hpp"
 #include "input/keymap_file.hpp"
@@ -181,6 +182,13 @@ void application::run() {
     for (const auto& issue : player_input.keymap().issues)
         if (issue.wz_error())
             log_warn("keymap: {}", issue.text);
+    graphics::display_settings display_settings;
+    const auto                 display_file = paths.config.front() / "display.json";
+    try {
+        display_settings = graphics::display_settings_load(display_file);
+    } catch (const std::exception& error) {
+        log_warn("display settings: {}", error.what());
+    }
     std::vector<input::scope_request> scope_requests;
 
     graphics::renderer    engine;
@@ -466,7 +474,7 @@ void application::run() {
             inventory.hide(ui_tree, ui_interaction);
         dom_tree& active_tree = mode_state == app_mode::main_menu ? menu_tree : ui_tree;
         if (settings.open)
-            settings.prepare(active_tree, active_tree.root(), keymap_settings, player_input, {window_extent.width, window_extent.height}, ui_interaction);
+            settings.prepare(active_tree, active_tree.root(), keymap_settings, display_settings, player_input, ui_renderer.atlas(), {window_extent.width, window_extent.height}, ui_interaction);
         else
             settings.hide(ui_interaction);
         if (mode_state == app_mode::main_menu && worlds.open)
@@ -577,6 +585,15 @@ void application::run() {
             }
             player_input.set_keymap(keymap_settings);
             log_info("keymap applied and saved to {}", keymap_file.string());
+        }
+        if (const auto applied = settings.take_apply_display()) {
+            display_settings = *applied;
+            try {
+                graphics::display_settings_save(display_file, display_settings);
+            } catch (const std::exception& error) {
+                log_warn("display settings: {}", error.what());
+            }
+            log_info("display settings saved to {}", display_file.string());
         }
         if (mode_state == app_mode::in_game) {
             if (std::exchange(explorer.create_requested, false)) {

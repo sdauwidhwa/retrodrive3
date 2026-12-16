@@ -139,15 +139,21 @@ auto kind_text(action_kind kind) -> std::string_view {
 auto scope_label(int scope) -> std::string_view {
     return scope < 0 ? "General" : std::string_view{game_schema().scopes[static_cast<size_t>(scope)].label};
 }
+
+auto frame_rate_text(const graphics::display_settings& settings) -> std::string {
+    return settings.wz_frame_rate_limited ? fmt::format("{:.0f} fps", settings.frame_rate_limit) : "Off";
+}
 }
 
-auto settings_window::prepare(dom_tree& tree, handle_dom_node parent, const input::keymap& applied, input::controls& controls, glm::vec2 extent, dom_interaction_state& interaction) -> void {
+auto settings_window::prepare(dom_tree& tree, handle_dom_node parent, const input::keymap& applied, const graphics::display_settings& applied_display, input::controls& controls, const graphics::unifont_atlas& atlas, glm::vec2 extent, dom_interaction_state& interaction) -> void {
     if (m_p_tree != &tree)
         hide(interaction);
     m_p_tree     = &tree;
     m_p_controls = &controls;
+    m_p_atlas    = &atlas;
     if (!std::exchange(m_wz_started, true)) {
         m_draft = m_applied = applied;
+        m_display_draft = m_display_applied = applied_display;
         changed();
     }
     if (m_window.bounds.size == glm::vec2{}) {
@@ -182,9 +188,12 @@ auto settings_window::prepare(dom_tree& tree, handle_dom_node parent, const inpu
     if (std::exchange(m_wz_stale_detail, false))
         fill_detail();
     update_test();
+    update_display();
 
-    const auto errors     = std::ranges::count_if(m_compiled.issues, &issue::wz_error);
-    const bool wz_changed = m_draft != m_applied;
+    const auto errors             = std::ranges::count_if(m_compiled.issues, &issue::wz_error);
+    const bool wz_keymap_changed  = m_draft != m_applied;
+    const bool wz_display_changed = m_display_draft != m_display_applied;
+    const bool wz_changed         = wz_keymap_changed || wz_display_changed;
     if (auto* p_status = tree.get(m_status)) {
         p_status->text             = to_u32string(m_question   ? m_question->text
                                                   : errors     ? fmt::format("{} problem{} to fix before applying: see the commands in red.", errors, errors == 1 ? "" : "s")
@@ -203,17 +212,29 @@ auto settings_window::prepare(dom_tree& tree, handle_dom_node parent, const inpu
                                                   run();
                                               }});
     } else {
-        dom_button_set(tree, m_reset_all, {.label = U"Reset all", .on_click = [this] {
-                                               ask("Reset every command to its default bindings?", U"Reset all", m_reset_all, [this] { m_draft = {}; changed(); });
+        const bool wz_display_section = m_section == k_display;
+        dom_button_set(tree, m_reset_all, {.label = U"Reset all", .on_click = [this, wz_display_section] {
+                                               if (wz_display_section)
+                                                   ask("Reset every display setting to its default?", U"Reset all", m_reset_all, [this] { m_display_draft = {}; display_changed(); });
+                                               else
+                                                   ask("Reset every command to its default bindings?", U"Reset all", m_reset_all, [this] { m_draft = {}; changed(); });
                                            },
-                                           .wz_enabled = m_draft != input::keymap{}});
+                                           .wz_enabled = wz_display_section ? m_display_draft != graphics::display_settings{} : m_draft != input::keymap{}});
         dom_button_set(tree, m_revert, {.label = U"Revert", .on_click = [this] {
-                                            ask("Discard the changes not applied yet?", U"Discard", m_revert, [this] { m_draft = m_applied; changed(); });
+                                            ask("Discard the changes not applied yet?", U"Discard", m_revert, [this] {
+                                                m_draft         = m_applied;
+                                                m_display_draft = m_display_applied;
+                                                changed();
+                                                display_changed();
+                                            });
                                         },
                                         .wz_enabled = wz_changed});
         dom_button_set(tree, m_apply_button, {.label = U"Apply", .on_click = [this] {
-                                                  m_apply = m_applied = m_draft;
-                                                  m_wz_stale_list     = true;
+                                                  if (m_draft != m_applied)
+                                                      m_apply = m_applied = m_draft;
+                                                  if (m_display_draft != m_display_applied)
+                                                      m_apply_display = m_display_applied = m_display_draft;
+                                                  m_wz_stale_list = true;
                                               },
                                               .wz_enabled = wz_changed && errors == 0});
     }
@@ -265,6 +286,7 @@ auto settings_window::fill_nav() -> void {
     auto&      tree    = *m_p_tree;
     const auto content = m_nav.content();
     clear(tree, content);
+    add_nav(content, k_display, "Display", 0);
     add_nav(content, k_all, "Key bindings", 0);
     if (std::ranges::contains(m_v_collapsed, k_all))
         return;
@@ -306,6 +328,10 @@ auto settings_window::fill_list() -> void {
     auto&      tree    = *m_p_tree;
     const auto content = m_list.content();
     clear(tree, content);
+    if (m_section == k_display) {
+        fill_display_list();
+        return;
+    }
     if (m_section == k_timing) {
         heading(tree, content, "Timing");
         add_stepper(content, "Tap and hold", m_draft.hold_seconds, 0.05f, 0.1f, 1.0f, "s", [this](float value) { m_draft.hold_seconds = value; changed(); });
@@ -344,8 +370,12 @@ auto settings_window::fill_detail() -> void {
     auto&      tree    = *m_p_tree;
     const auto content = m_detail.content();
     clear(tree, content);
-    m_test_text = m_test_marker = {};
+    m_test_text = m_test_marker = m_display_toggle = {};
     m_p_controls->set_preview_scopes({});
+    if (m_section == k_display) {
+        fill_display_detail();
+        return;
+    }
     if (m_section == k_timing) {
         heading(tree, content, "Timing");
         text(tree, content, "A tap is a press released within the tap and hold time; a hold fires once that time passes. Repeating bindings fire on press, again after the repeat delay, then at the repeat rate.", ui_theme::k_text_muted);
@@ -631,6 +661,88 @@ auto settings_window::update_test() -> void {
     }
 }
 
+auto settings_window::fill_display_list() -> void {
+    auto&       tree    = *m_p_tree;
+    const auto  content = m_list.content();
+    const auto& draft   = m_display_draft;
+    const auto& applied = m_display_applied;
+    const auto  item    = [&](display_item which, std::string_view label, std::string_view detail, bool wz_changed) {
+        list_item(tree, content, label, detail, wz_changed ? ui_theme::k_accent : ui_theme::k_text, m_display_item == which, fmt::format("display/{}", static_cast<int>(which)), [this, which] {
+            m_display_item  = which;
+            m_wz_stale_list = m_wz_stale_detail = true;
+        });
+    };
+    heading(tree, content, "Display");
+    item(display_item::frame_rate_limit, "Frame rate limit", frame_rate_text(draft), draft.wz_frame_rate_limited != applied.wz_frame_rate_limited || draft.frame_rate_limit != applied.frame_rate_limit);
+    item(display_item::vsync, "VSync", draft.wz_vsync ? "On" : "Off", draft.wz_vsync != applied.wz_vsync);
+}
+
+auto settings_window::fill_display_detail() -> void {
+    auto&      tree       = *m_p_tree;
+    const auto content    = m_detail.content();
+    const auto toggle_row = [&](std::string_view label, std::string_view key) {
+        const auto row = dom_row(tree, content);
+        caption(tree, row, label, ui_theme::k_text_muted, 140);
+        m_display_toggle = keyed(tree, dom_button(tree, row, {}, fit()), key);
+    };
+    switch (m_display_item) {
+    case display_item::frame_rate_limit: {
+        heading(tree, content, "Frame rate limit");
+        text(tree, content, "Draws at most this many frames per second, which saves power and keeps the graphics card cooler. With VSync on, the display's refresh rate limits it too.", ui_theme::k_text_muted);
+        toggle_row("Limit frame rate", "display/limited");
+        auto& slider              = m_frame_rate_slider;
+        slider.range              = {30, 240};
+        slider.override_range     = dom_slider_range{graphics::k_frame_rate_limit_low, graphics::k_frame_rate_limit_high};
+        slider.increment          = 1;
+        slider.decimals           = 0;
+        slider.recommended_values = {30, 60, 120, 144, 240};
+        slider.on_change          = [this](float value) {
+            m_display_draft.frame_rate_limit = value;
+            display_changed();
+        };
+        const auto row = dom_row(tree, content);
+        slider.create(tree, row, *m_p_atlas, {.flex_grow = 1});
+        caption(tree, row, "fps", ui_theme::k_text_muted, 24);
+        text(tree, content, fmt::format("Drag to pick a rate, or type one from {:.0f} to {:.0f}.", graphics::k_frame_rate_limit_low, graphics::k_frame_rate_limit_high), ui_theme::k_text_muted);
+        break;
+    }
+    case display_item::vsync:
+        heading(tree, content, "VSync");
+        text(tree, content, "Shows each frame at the display's next refresh: no tearing, and no more frames than the refresh rate. Off shows each frame as soon as it is ready, sooner but with possible tearing.", ui_theme::k_text_muted);
+        toggle_row("VSync", "display/vsync");
+        break;
+    }
+}
+
+auto settings_window::update_display() -> void {
+    if (m_section != k_display)
+        return;
+    auto& tree  = *m_p_tree;
+    auto& draft = m_display_draft;
+    switch (m_display_item) {
+    case display_item::frame_rate_limit:
+        dom_button_set(tree, m_display_toggle, {.label = draft.wz_frame_rate_limited ? U"On" : U"Off", .on_click = [this] {
+                                                    m_display_draft.wz_frame_rate_limited = !m_display_draft.wz_frame_rate_limited;
+                                                    display_changed();
+                                                },
+                                                .wz_selected = draft.wz_frame_rate_limited});
+        m_frame_rate_slider.sync(draft.frame_rate_limit, !draft.wz_frame_rate_limited);
+        break;
+    case display_item::vsync:
+        dom_button_set(tree, m_display_toggle, {.label = draft.wz_vsync ? U"On" : U"Off", .on_click = [this] {
+                                                    m_display_draft.wz_vsync = !m_display_draft.wz_vsync;
+                                                    display_changed();
+                                                },
+                                                .wz_selected = draft.wz_vsync});
+        break;
+    }
+}
+
+auto settings_window::display_changed() -> void {
+    m_wz_stale_list = true;
+    m_question.reset();
+}
+
 auto settings_window::add_stepper(handle_dom_node parent, std::string_view label, float value, float step, float low, float high, std::string_view unit, std::function<void(float)> set) -> void {
     auto&      tree  = *m_p_tree;
     const auto line  = dom_row(tree, parent);
@@ -648,6 +760,7 @@ auto settings_window::wz_in_section(int action) const -> bool {
     switch (m_section) {
     case k_all:
         return true;
+    case k_display:
     case k_timing:
         return false;
     case k_general:

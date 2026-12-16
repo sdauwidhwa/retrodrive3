@@ -297,8 +297,9 @@ entries are skipped and logged. The keymap is compiled at startup and its errors
 
 F1, the main menu and the HUD open it. It has three columns:
 
-- **Sections**: a folder tree. Key bindings holds General (the abstract actions), the scope tree
-  and Timing. A folder's arrow collapses it.
+- **Sections**: a folder tree. Display comes first (see [main.md](main.md#display-settings)); Key
+  bindings holds General (the abstract actions), the scope tree and Timing. A folder's arrow
+  collapses it.
 - **Commands** of the selected section and the scopes below it, grouped by scope, each with its
   keys. A mark before the name gives its kind: `•` once, `~` continuous, `↔` axis; the reference
   picker uses the same marks. A command in an error is red; one whose draft differs from the
@@ -324,8 +325,10 @@ ends at the first release, left and right modifier keys are stored as either sid
 a focus loss cancels. A captured wheel step becomes a toggle for continuous actions, since a wheel
 step can't be held.
 
-Nothing reaches the game until **Apply**, enabled when the draft differs and has no errors; it
-saves `keymap.json` and swaps the live keymap. The draft survives closing the window. **Reset to
+Nothing reaches the game until **Apply**, enabled when a draft differs and the keymap draft has no
+errors; it saves `keymap.json` and swaps the live keymap, and saves `display.json` when the display
+draft differs. In Display, **Reset all** resets the display settings only; **Revert** discards both
+drafts. The draft survives closing the window. **Reset to
 default** restores one command, **Reset all** every default, **Revert** the applied keymap. These
 three ask first: the footer shows the question, with Cancel and the answer in Apply's place, so a
 double click on the asking button cannot answer it. An edit that matches the defaults removes the
