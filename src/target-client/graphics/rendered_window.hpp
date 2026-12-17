@@ -14,6 +14,7 @@
 #include "exception.hpp"
 #include "graphics/device_context.hpp"
 #include "graphics/gpu_image.hpp"
+#include "graphics/graphics_settings.hpp"
 #include "graphics/vk_obj_raii.hpp"
 #include "graphics/vk_util.hpp"
 
@@ -139,11 +140,12 @@ public:
         if (!(capabilities.supportedCompositeAlpha & composite_alpha))
             composite_alpha = static_cast<VkCompositeAlphaFlagBitsKHR>(capabilities.supportedCompositeAlpha & -capabilities.supportedCompositeAlpha);
 
-        const VkPresentModeKHR present_mode = [&] {
-            // Mailbox gives low-latency presentation when available; FIFO is always supported.
-            return std::ranges::find(present_modes, VK_PRESENT_MODE_MAILBOX_KHR) == present_modes.end() ? VK_PRESENT_MODE_FIFO_KHR
-                                                                                                        : VK_PRESENT_MODE_MAILBOX_KHR;
-        }();
+        std::uint32_t supported_vertical_sync_modes{};
+        for (const auto mode : k_vertical_sync_modes)
+            if (std::ranges::find(present_modes, present_mode_of(mode)) != present_modes.end())
+                supported_vertical_sync_modes |= 1u << std::to_underlying(mode);
+        m_supported_vertical_sync_modes             = supported_vertical_sync_modes;
+        const VkPresentModeKHR         present_mode = wz_vertical_sync_mode_supported(m_vertical_sync_mode) ? present_mode_of(m_vertical_sync_mode) : VK_PRESENT_MODE_FIFO_KHR;
         const VkSwapchainCreateInfoKHR create_info{
             .sType            = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
             .surface          = m_surface.get(),
@@ -281,6 +283,17 @@ public:
         glfwSetWindowShouldClose(m_p_window, GLFW_TRUE);
     }
 
+    // Takes effect when the swapchain is next built, which an existing one is marked for.
+    auto set_vertical_sync_mode(vertical_sync_mode mode) noexcept -> void {
+        if (std::exchange(m_vertical_sync_mode, mode) != mode && m_swapchain.get())
+            mark_framebuffer_resized();
+    }
+
+    // As of the last swapchain built.
+    auto wz_vertical_sync_mode_supported(vertical_sync_mode mode) const noexcept -> bool {
+        return (m_supported_vertical_sync_modes.load(std::memory_order_relaxed) >> std::to_underlying(mode)) & 1u;
+    }
+
     auto consume_framebuffer_resized() noexcept -> bool {
         return m_wz_framebuffer_resized.exchange(false);
     }
@@ -303,6 +316,17 @@ public:
     }
 
 private:
+    static auto present_mode_of(vertical_sync_mode mode) noexcept -> VkPresentModeKHR {
+        switch (mode) {
+        case vertical_sync_mode::mailbox:
+            return VK_PRESENT_MODE_MAILBOX_KHR;
+        case vertical_sync_mode::off:
+            return VK_PRESENT_MODE_IMMEDIATE_KHR;
+        default:
+            return VK_PRESENT_MODE_FIFO_KHR;
+        }
+    }
+
     static auto framebuffer_resize_callback(GLFWwindow* p_window, int width, int height) -> void {
         auto* p_rendered_window = static_cast<rendered_window*>(glfwGetWindowUserPointer(p_window));
         if (p_rendered_window) {
@@ -319,6 +343,8 @@ private:
 
     GLFWwindow*                     m_p_window{nullptr};
     bool                            m_wz_glfw_initialized{false};
+    vertical_sync_mode              m_vertical_sync_mode{vertical_sync_mode::on};
+    std::atomic<std::uint32_t>      m_supported_vertical_sync_modes{};
     std::atomic<bool>               m_wz_framebuffer_resized{false};
     std::atomic<framebuffer_extent> m_framebuffer_size{};
 

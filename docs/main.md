@@ -683,8 +683,8 @@ main thread caches the framebuffer size for the render thread.
 ### Render thread
 
 After initialization only `render_thread` uses the renderer and `render_scene`, and it does all the
-waiting. Each frame it waits for a free frame slot and swapchain image, then asks the main thread for
-a frame and wakes it with `glfwPostEmptyEvent`. The main thread sleeps in `glfwWaitEventsTimeout`
+waiting. Each frame it waits for a free frame slot and swapchain image, then for the frame rate
+limit, then asks the main thread for a frame and wakes it with `glfwPostEmptyEvent`. The main thread sleeps in `glfwWaitEventsTimeout`
 until input, a frame request or the next server tick, and never waits for rendering. Every pass runs
 due server ticks, the network and terrain loading. On a frame request it also reads input, updates
 the UI and camera, samples the displayed states and answers with one `render_frame_packet`:
@@ -693,7 +693,8 @@ the UI and camera, samples the displayed states and answers with one `render_fra
 - in game, a `gameplay_world_frame`: view, displayed states, focus and build preview, terrain debug
   modes, and the terrain cover, copied only when the interest's revision changes. Vessel layouts and
   inventories are shared pointers, so copying the states is cheap;
-- once per session, the new `gameplay_world_rendering`, which the render thread owns from then on.
+- once per session, the new `gameplay_world_rendering`, which the render thread owns from then on;
+- the applied graphics settings, which the render thread uses from that frame on.
 
 One request gets one packet, so packets can carry changes. Closing a session is the one place the
 main thread waits: `release_world` returns once the render thread has closed the world rendering.
@@ -777,13 +778,23 @@ resolver with the active scopes, and gameplay and UI code read actions: `once` f
 states and `axis` values. Nothing outside `input/` reads raw keys. Players override bindings in
 `keymap.json` under the config path. Default bindings are listed in [keys.md](keys.md).
 
-## Display settings
-`graphics::display_settings` (`graphics/display_settings.hpp`) is stored as `display.json` beside
-`keymap.json`: VSync (on by default), whether the frame rate is limited (off by default) and the
-limit (60 fps by default, 10 to 1000, kept while the limit is off). The Settings window's Display
-section edits them: the frame rate limit with an on/off button and a slider over 30 to 240 fps
-ticked at 30, 60, 120, 144 and 240, and VSync with an on/off button. Nothing reads them yet; the
-render thread's frame limiter and the present mode choice are planned.
+## Graphics settings
+`graphics::graphics_settings` (`graphics/graphics_settings.hpp`) is stored as `graphics_settings.json` beside
+`keymap.json`: VSync (`graphics::vertical_sync_mode`: on by default, mailbox or off), whether the frame rate is limited (off by default) and the
+limit (60 fps by default, 30 to 360, kept while the limit is off). The Settings window's graphics
+panel (`ui/graphics_settings_panel.hpp`) edits them on one page, a row per setting with its
+explanation below: VSync with a button per mode the device offers (plus the chosen one), the frame
+rate limit with an on/off button, and the limit with a slider
+over 30 to 360 fps, without override, recommending 30, 60, 120, 144, 240 and 360. A setting whose
+draft differs from the applied one has an accented label.
+
+Applied settings reach the render thread in each `render_frame_packet`. VSync picks the present mode:
+on is FIFO, mailbox is mailbox and off is immediate (which tears). A mode the device lacks falls back
+to FIFO; `rendered_window` records the modes offered each time it builds the swapchain. A change marks
+the swapchain for rebuilding after the next present. Vulkan has no portable way to present slower
+than the display, so the limit paces frame requests on the render thread, which busy-waits until each
+request is due because timed sleeps are too coarse on Windows. A frame late by less than one period
+keeps the schedule, so the average holds; a later one restarts it.
 
 ## UI
 
@@ -836,15 +847,18 @@ by hand:
   DOM children. Every closable window uses it: the asset explorer, the inventory, Settings,
   Profiler, Logs, and the merged frame. Its frame declares the `window` scope, so Esc closes any
   of them through one binding (see docs/input.md).
-- `settings_window` (`ui/settings_window.hpp`): the Settings window (F1, the main menu or the HUD),
-  with section, item and detail columns. It edits a draft keymap and draft display settings; see
-  docs/input.md.
-- `dom_slider` (`ui/dom_slider.hpp`): a number dragged along a track, with a text field beside it.
-  Dragging moves by `increment` within `range` and snaps to `recommended_values` within six pixels;
-  those are ticked, labelled (a label too close to the previous one is left out) and clickable.
-  Typing may go outside `range` up to `override_range` when it is set; a value outside the track
-  puts the thumb at its end. While typing, a usable value is reported at once; submitting or leaving
-  the field clamps it or puts the last value back. `decimals` sets the shown and typed precision. The
+- `settings_window` (`ui/settings_window.hpp`): the Settings window (F1, the main menu or the HUD):
+  a sidebar of sections, a footer with Reset all, Revert, Apply and their questions, and the
+  selected settings panel, which lays out its own columns. The graphics panel is one page; the
+  control panel (`ui/control_settings_panel.hpp`) has a command list and a detail column. Each panel
+  keeps its own draft; see docs/input.md. `ui/settings_window_widgets.hpp` holds the rows, captions
+  and headings they share.
+- `dom_slider` (`ui/dom_slider.hpp`): a number dragged along a track, with a text field beside it
+  and a row of buttons below, one for each of `recommended_values`; the button of the current value
+  is selected. Dragging moves by `increment` within `range`. Typed values are clamped to `range`
+  unless `wz_allow_override_range`, meant for gameplay options a player may push past the recommended range (a negative starting fund, health that drains); a
+  value outside the track puts the thumb at its end. While typing, a usable value is reported at
+  once; submitting or leaving the field clamps it or puts the last value back. `decimals` sets the shown and typed precision. The
   caller keeps the value and calls `sync` each frame, which also dims it.
 - `dom_scroll_view` (`ui/dom_scroll_view.hpp`): like a Unity ScrollRect, a clipped viewport
   over a taller content box, with a scroll bar beside it. The wheel scrolls it while the pointer is

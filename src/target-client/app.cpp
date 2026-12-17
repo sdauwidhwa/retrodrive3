@@ -2,7 +2,7 @@
 #include "exception.hpp"
 #include "gameplay/client_state.hpp"
 #include "gameplay/game_state.hpp"
-#include "graphics/display_settings.hpp"
+#include "graphics/graphics_settings.hpp"
 #include "graphics/renderer.hpp"
 #include "input/controls.hpp"
 #include "input/keymap_file.hpp"
@@ -182,12 +182,12 @@ void application::run() {
     for (const auto& issue : player_input.keymap().issues)
         if (issue.wz_error())
             log_warn("keymap: {}", issue.text);
-    graphics::display_settings display_settings;
-    const auto                 display_file = paths.config.front() / "display.json";
+    graphics::graphics_settings graphics_settings;
+    const auto                  graphics_settings_file = paths.config.front() / "graphics_settings.json";
     try {
-        display_settings = graphics::display_settings_load(display_file);
+        graphics_settings = graphics::graphics_settings_load(graphics_settings_file);
     } catch (const std::exception& error) {
-        log_warn("display settings: {}", error.what());
+        log_warn("graphics settings: {}", error.what());
     }
     std::vector<input::scope_request> scope_requests;
 
@@ -205,6 +205,7 @@ void application::run() {
         if (shader_dir.empty())
             throw std::runtime_error("failed to find shader directory");
     }
+    window.set_vertical_sync_mode(graphics_settings.vertical_sync);
     engine.initialize(window, shader_dir);
 
     graphics::render_scene scene;
@@ -229,12 +230,13 @@ void application::run() {
     build_palette           palette;
     bool                    inventory_last{}; // Opened after the explorer.
     settings_window         settings;
-    world_window            worlds;
-    dom_tree                ui_tree;
+    settings.wz_vertical_sync_mode_supported = [&window](graphics::vertical_sync_mode mode) { return window.wz_vertical_sync_mode_supported(mode); };
+    world_window    worlds;
+    dom_tree        ui_tree;
     // Screen pixel coordinates, origin top-left, +X right, +Y down, matching pipeline_simple's screen_to_clip.
     // General information sits top left, key bindings bottom left, window buttons top right, and
     // windows such as the asset explorer float above them.
-    constexpr float         k_hud_margin = 20;
+    constexpr float k_hud_margin = 20;
     dom_root(ui_tree, static_cast<int>(input::scope_id::hud), {.height_mode = dom_size_mode::fixed});
     const auto      hud_info              = ui_tree.create_box({.padding_left = k_hud_margin, .padding_top = k_hud_margin, .gap = ui_theme::k_gap}, ui_tree.root());
     // Toggled by clearing its text and background rather than removing it, so interaction handles stay valid.
@@ -474,7 +476,7 @@ void application::run() {
             inventory.hide(ui_tree, ui_interaction);
         dom_tree& active_tree = mode_state == app_mode::main_menu ? menu_tree : ui_tree;
         if (settings.open)
-            settings.prepare(active_tree, active_tree.root(), keymap_settings, display_settings, player_input, ui_renderer.atlas(), {window_extent.width, window_extent.height}, ui_interaction);
+            settings.prepare(active_tree, active_tree.root(), keymap_settings, graphics_settings, player_input, ui_renderer.atlas(), {window_extent.width, window_extent.height}, ui_interaction);
         else
             settings.hide(ui_interaction);
         if (mode_state == app_mode::main_menu && worlds.open)
@@ -576,7 +578,7 @@ void application::run() {
             ui_interaction.reset(active_tree);
             player_input.set_text_input(std::nullopt);
         }
-        if (const auto applied = settings.take_apply()) {
+        if (const auto applied = settings.take_applied_keymap()) {
             keymap_settings = *applied;
             try {
                 input::keymap_save(keymap_file, keymap_settings);
@@ -586,14 +588,14 @@ void application::run() {
             player_input.set_keymap(keymap_settings);
             log_info("keymap applied and saved to {}", keymap_file.string());
         }
-        if (const auto applied = settings.take_apply_display()) {
-            display_settings = *applied;
+        if (const auto applied = settings.take_applied_graphics_settings()) {
+            graphics_settings = *applied;
             try {
-                graphics::display_settings_save(display_file, display_settings);
+                graphics::graphics_settings_save(graphics_settings_file, graphics_settings);
             } catch (const std::exception& error) {
-                log_warn("display settings: {}", error.what());
+                log_warn("graphics settings: {}", error.what());
             }
-            log_info("display settings saved to {}", display_file.string());
+            log_info("graphics settings saved to {}", graphics_settings_file.string());
         }
         if (mode_state == app_mode::in_game) {
             if (std::exchange(explorer.create_requested, false)) {
@@ -702,7 +704,7 @@ void application::run() {
             }
         }
 
-        render_frame_packet packet{.perf_frame_id = t_perf_context.frame_id, .p_opened_world = std::move(p_opened_world), .ui = rendering.take_spare_ui_batches()};
+        render_frame_packet packet{.perf_frame_id = t_perf_context.frame_id, .p_opened_world = std::move(p_opened_world), .ui = rendering.take_spare_ui_batches(), .graphics_settings = graphics_settings};
         ui_renderer.collect_frame(active_tree, active_tree.root(), packet.ui, p_timeline_canvas, p_diagnostics_tree);
         if (mode_state == app_mode::in_game)
             packet.world = extract_gameplay_world_frame(*client, *state, {window_extent.width, window_extent.height});

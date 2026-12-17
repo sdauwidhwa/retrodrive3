@@ -99,6 +99,7 @@ auto render_thread::run() -> void {
             }
             if (!m_engine.acquire_swapchain_image())
                 continue;
+            wait_for_frame_rate_limit();
             render_frame_packet packet;
             {
                 std::unique_lock lock(m_mutex);
@@ -115,6 +116,8 @@ auto render_thread::run() -> void {
                 packet = std::move(*m_packet);
                 m_packet.reset();
             }
+            m_graphics_settings = packet.graphics_settings;
+            m_window.set_vertical_sync_mode(m_graphics_settings.vertical_sync);
             draw(packet);
             std::scoped_lock lock(m_mutex);
             m_spare_ui = std::move(packet.ui);
@@ -130,6 +133,21 @@ auto render_thread::run() -> void {
         m_wz_frame_requested = false;
     }
     m_condition.notify_all();
+}
+
+auto render_thread::wait_for_frame_rate_limit() -> void {
+    if (!m_graphics_settings.wz_frame_rate_limited)
+        return;
+    using clock       = std::chrono::steady_clock;
+    const auto period = std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(1 / static_cast<double>(m_graphics_settings.frame_rate_limit)));
+    auto       now    = clock::now();
+    if (now < m_next_frame_request_time) {
+        perf_zone_cpu wait_zone("frame_rate_limit_wait", std::source_location::current(), {}, zone_kind::cpu_wait);
+        while ((now = clock::now()) < m_next_frame_request_time)
+            std::this_thread::yield();
+    }
+    // A frame late by less than a period keeps the schedule, so the average rate holds.
+    m_next_frame_request_time = now - m_next_frame_request_time < period ? m_next_frame_request_time + period : now + period;
 }
 
 auto render_thread::draw(render_frame_packet& packet) -> void {

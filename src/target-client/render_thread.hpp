@@ -1,9 +1,11 @@
 #pragma once
 
 #include "gameplay/gameplay_world_rendering.hpp"
+#include "graphics/graphics_settings.hpp"
 #include "ui/dom_render.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <exception>
 #include <memory>
@@ -25,11 +27,13 @@ struct render_frame_packet {
     std::unique_ptr<gameplay_world_rendering> p_opened_world;
     std::optional<gameplay_world_frame>       world;
     dom_render_batches                        ui;
+    graphics::graphics_settings               graphics_settings;
 };
 
 // After initialization only this thread uses the renderer and the scene. It does all the waiting:
-// for a free frame slot and swapchain image, then for the main thread's packet. It asks for each
-// frame and wakes the main thread, which answers once and never waits for rendering.
+// for a free frame slot and swapchain image, then for the frame rate limit, then for the main
+// thread's packet. It asks for each frame and wakes the main thread, which answers once and never
+// waits for rendering. The limit busy-waits, since timed sleeps are too coarse on some platforms.
 class render_thread {
 public:
     render_thread(graphics::renderer& engine, graphics::render_scene& scene, graphics::rendered_window& window, const dom_render& ui_renderer, thread_pool& workers);
@@ -50,6 +54,7 @@ public:
 private:
     auto run() -> void;
     auto draw(render_frame_packet& packet) -> void;
+    auto wait_for_frame_rate_limit() -> void;
     // Needs m_mutex, or the thread to have ended.
     auto release_world_now() -> void;
 
@@ -59,6 +64,8 @@ private:
     const dom_render&                         m_ui_renderer;
     thread_pool&                              m_workers;
     std::unique_ptr<gameplay_world_rendering> m_p_world;
+    graphics::graphics_settings               m_graphics_settings;
+    std::chrono::steady_clock::time_point     m_next_frame_request_time;
 
     std::mutex                         m_mutex;
     std::condition_variable            m_condition;

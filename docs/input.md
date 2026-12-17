@@ -9,7 +9,8 @@ Status: phases 1 to 5 are implemented: the client runs on actions and the Settin
 | `src/target-client/input/game_actions.*` | The client's scopes and actions with default bindings |
 | `src/target-client/input/controls.*` | Window event queue, typed text, input method, clipboard, key text and hints |
 | `src/target-client/input/keymap_file.*` | The player's keymap file |
-| `src/target-client/ui/settings_window.*` | The Settings window |
+| `src/target-client/ui/settings_window.*` | The Settings window: sidebar, footer and questions |
+| `src/target-client/ui/control_settings_panel.*` | Its control panel, described here |
 | `tests/input_test.cpp` | Tests, including the game keymap being free of conflicts |
 
 ## What the game receives
@@ -295,11 +296,13 @@ entries are skipped and logged. The keymap is compiled at startup and its errors
 
 ### Settings window
 
-F1, the main menu and the HUD open it. It has three columns:
+F1, the main menu and the HUD open it. A sidebar of sections sits beside the selected settings
+panel, which lays out its own columns. Graphics comes first, a one-page panel (see
+[main.md](main.md#graphics-settings)). Controls is the control panel: its sections join the
+sidebar, and it shows two columns beside it.
 
-- **Sections**: a folder tree. Display comes first (see [main.md](main.md#display-settings)); Key
-  bindings holds General (the abstract actions), the scope tree and Timing. A folder's arrow
-  collapses it.
+- **Sections** in the sidebar: a folder tree. Controls holds General (the abstract actions), the
+  scope tree and Timing. A folder's arrow collapses it.
 - **Commands** of the selected section and the scopes below it, grouped by scope, each with its
   keys. A mark before the name gives its kind: `•` once, `~` continuous, `↔` axis; the reference
   picker uses the same marks. A command in an error is red; one whose draft differs from the
@@ -325,11 +328,11 @@ ends at the first release, left and right modifier keys are stored as either sid
 a focus loss cancels. A captured wheel step becomes a toggle for continuous actions, since a wheel
 step can't be held.
 
-Nothing reaches the game until **Apply**, enabled when a draft differs and the keymap draft has no
-errors; it saves `keymap.json` and swaps the live keymap, and saves `display.json` when the display
-draft differs. In Display, **Reset all** resets the display settings only; **Revert** discards both
-drafts. The draft survives closing the window. **Reset to
-default** restores one command, **Reset all** every default, **Revert** the applied keymap. These
+Every panel edits its own draft. Nothing reaches the game until **Apply**, enabled when a draft
+differs and the keymap draft has no errors; it applies every panel: it saves `keymap.json` and swaps
+the live keymap, and saves `graphics_settings.json` when the graphics draft differs. The drafts
+survive closing the window. **Reset to default** restores one command, **Reset all** every default
+of the selected panel, **Revert** every panel's applied settings. These
 three ask first: the footer shows the question, with Cancel and the answer in Apply's place, so a
 double click on the asking button cannot answer it. An edit that matches the defaults removes the
 override.
