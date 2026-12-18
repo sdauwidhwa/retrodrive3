@@ -1,15 +1,22 @@
-Agents are authorized and welcomed to delete temporary files like build artifacts, logs, saved games and player settings. Do not waste effort preserving any of them.  
+# Project Instructions
 
-Please be conservative on writing comments.  
+Agents are authorized and encouraged to delete disposable files, including build artifacts, logs, saved games, and player settings. Do not waste effort preserving them.
 
-The game is to be shipped to Windows and Linux. Built on the native platform.  
+Agents may execute PowerShell commands, but PowerShell scripts must not be committed to the repository.
 
-One goal of this project to use similar ways to interact with different platforms. Avoid wasting efforts maintaining these difference and leave it to the libraries and APIs.  
+Be conservative when writing comments. Do not describe what is already evident from the code. Comments on methods are strongly discouraged. Comments documenting persistent representations, invariants, and unintuitive design decisions are more acceptable but should still be kept concise.
 
-Whenever refers to any concept, use the most complete naming that contains the context. For example,  
-In-game objects that holds items: "gameplay containers" better than "containers".  
-In-game tasks that will automatically issue commands to suitable characters so they work on them: "gameplay colony jobs" better than "jobs" and "gameplay jobs".  
-Runtime functions with packaged arguments, dependencies and context to be executed in a pool: "runtime jobs" better than "jobs".  
+The game targets Windows and Linux and must support building natively on both platforms.
 
-All humans you will work with have serious cerebral damage. Be conservative When introducing new complexities, dependencies and discrepancies. Use agent tools to elevate confirmation such that at least one human knows for sure.  
+Prefer libraries and APIs that provide consistent interfaces across platforms. Avoid introducing and maintaining platform-specific implementations when existing libraries or APIs adequately abstract those differences.
+
+When referring to a concept, use the most contextually complete and unambiguous name. For example:
+
+- In-game objects that hold items: "gameplay containers" rather than "containers".
+- In-game tasks that automatically issue commands to suitable characters: "gameplay colony jobs" rather than "jobs" or "gameplay jobs".
+- Runtime functions with packaged arguments, dependencies, and execution context dispatched to a worker pool: "runtime jobs" rather than "jobs".
+
+All humans you will work with have serious cerebral damage. Be conservative when introducing additional complexity, dependencies, architectural inconsistencies, and special cases. Do not assume that human silence constitutes informed approval. Use available agent tools to request explicit confirmation when introducing consequential design decisions, making their implications and trade-offs clear to at least one human.
+
+Do not manually hard-wrap paragraphs in Markdown source files to a fixed column width (e.g. 80 columns).
 
