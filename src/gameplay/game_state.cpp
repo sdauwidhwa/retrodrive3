@@ -213,7 +213,7 @@ auto game_state::close() noexcept -> void {
     m_vessel_history.clear();
     m_vessel_snapshot.vessels.clear();
 }
-auto gameplay_tick(game_state& state) -> void {
+auto gameplay_tick(game_state& state, thread_pool* p_workers) -> void {
     perf_execution_scope execution(perf_execution_kind::tick);
     perf_zone_cpu        zone("gameplay_tick");
     if (state.is_replica())
@@ -221,11 +221,12 @@ auto gameplay_tick(game_state& state) -> void {
     if (!state.apply_tick_commands())
         return;
     const auto head = state.tick_game_head();
-    for (auto& tick_group : state.m_v_group_sim_tick) {
-        for (auto& physics : tick_group.v_group_sim_physics)
-            state.tick_game_physics(tick_group, physics);
+    state.merge_groups_sim();
+    if (head % k_tick_game_grouping == 0)
+        state.split_groups_sim();
+    state.step_groups_sim(p_workers);
+    for (auto& tick_group : state.m_v_group_sim_tick)
         tick_group.tick = head;
-    }
     state.publish_vessels();
 }
 auto update_terrain_loading(game_state& state, thread_pool& workers) -> void {

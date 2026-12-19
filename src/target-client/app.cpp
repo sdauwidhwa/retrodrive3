@@ -345,7 +345,7 @@ void application::run() {
     // Server ticks and network traffic run on every pass, also between frames.
     const auto advance_session = [&] {
         while (accumulator >= smoke_fixed_dt) {
-            session->tick_local();
+            session->tick_local(background_thread_pool);
             accumulator -= smoke_fixed_dt;
         }
         session->pump(background_thread_pool);

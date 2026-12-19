@@ -354,15 +354,7 @@ the game state is closed; RAII task-group cancellation remains the fallback on a
 
 ### Physics and origins
 
-The authority holds one `group_sim_tick` with one `group_sim_physics` (see
-[simulation.md](simulation.md)). Its Jolt world is created on first use; replicas reject this.
-Spawning the first vessel or character enables physics in local or dedicated-server play. Sessions
-that never spawn one leave physics uninitialized. Jolt runs synchronously on the
-simulation thread with its single-threaded job system, sharing no bodies with the client and
-creating no extra worker pool. The wrapper uses zero gravity and zero body damping, local float Jolt coordinates, and a
-separate absolute double-precision world origin. The origin moves with the group's mean velocity
-and is rebased onto its centre, so fast fleets keep small Jolt coordinates. Vessels carry actors
-inside their influence and give them local gravity. Client render origins do not move that
+The authority keeps actors in simulation groups (see [simulation.md](simulation.md#grouping)): actors that could touch share one `group_sim_tick` with one `group_sim_physics`, and groups merge and split as actors approach and separate, so actors may be anywhere in the world. Each group's Jolt world is created with the group; replicas reject this. Sessions that never spawn an actor have no groups and leave physics uninitialized. Groups step in parallel as runtime jobs on the session's thread pool; each Jolt world uses its own single-threaded job system. The wrapper uses zero gravity and zero body damping, local float Jolt coordinates, and a separate absolute double-precision world origin. The origin moves with the group's mean velocity and is rebased onto its centre, so fast fleets keep small Jolt coordinates. Vessels carry actors inside their influence and give them local gravity. Client render origins do not move that
 simulation origin. Terrain collision integration, gravity fields, and temperature
 simulation remain unimplemented.
 
@@ -524,9 +516,7 @@ mode, marching tetrahedra transforms signed-distance samples into a rendered mes
 share identical global lattice positions. At a mixed-LOD face, the fine mesh samples the coarse face's
 piecewise-linear field, so both sides agree on the boundary zero crossing. Edge and corner contacts
 choose the coarsest incident field canonically, removing the ambiguity where several LODs meet.
-The face constraint fades smoothly over four fine cells instead of producing a one-cell ridge. Its
-coarse field is continued with the boundary cell's one-sided normal derivative, so the blend keeps
-the incoming surface slope instead of extruding a flat shelf that can form humps or closed holes.
+Inside the fine chunk, its own field is shifted by the coarse-minus-fine difference measured at the face, and the shift fades out over half a chunk (16 cells). Same-LOD neighbors read that difference from the lattice line they share, so they agree where they meet. A sample of exactly zero is treated as just outside, so cut vertices never coincide on a lattice point and the surface stays closed. Vertex normals average the gradients of the tetrahedra that cut them, which stays correct for sliver triangles.
 Transition geometry stays inside its owning chunk; there are no overlapping face skirts.
 
 LOD0 terrain collision meshes are planned. The Jolt wrapper has static triangle-mesh APIs, but the
@@ -535,8 +525,7 @@ compares a signed-distance sample at the query center against the radius; it doe
 coarse chunks or perform a full volume/collision test. Coarse-first gameplay space queries remain
 a design goal, not a wired simulation feature.
 
-Sparse sphere CSG edits change canonical terrain on the authority. Its cache freshness checks use
-sphere/chunk overlap; replicas conservatively invalidate chunks touching the edit-bounds box. Cached
+Sparse sphere CSG edits change canonical terrain on the authority. A CSG edit also changes field values outside its sphere, so chunk lattices apply an edit only within two cells of its sphere, and every edit lookup (chunk generation, cache freshness, LOD15 roots, replica edit bounds) widens the sphere by those same two cells of the chunk's LOD. Same-LOD neighbors therefore store identical samples on their shared faces; otherwise a hole dug near a chunk face cracked open. Cached
 old data remains available until replaced. `world::extract_sphere` runs on the server and returns
 an approximate pre-edit solid volume in cubic metres. It does not calculate extracted mass or
 update an inventory; a future material system could convert volume to mass using bulk density.
@@ -904,6 +893,7 @@ The profiler belongs to the executable. Pass `--profile` to the client or server
 before world loading and worker startup. The executable stops an active capture and writes reports
 to `--path-logs` after destroying the session and joining its workers, on normal exit or exception
 unwinding. This includes the built-in server's final save and snapshot-job teardown.
+Measured stutter causes and proposed fixes are in [performance.md](performance.md).
 
 Without `--profile`, recording starts disabled. In the graphical client, **F6** starts a capture
 in the menu or gameplay. **F7** stops it immediately, writes reports, and opens the native

@@ -93,15 +93,9 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
         }
         if (!m_next_vessel)
             throw std::overflow_error("vessel identities exhausted");
-        const auto group   = std::make_shared<structure_rigid_group>();
-        auto&      target  = physics_group();
-        auto&      physics = request_world(target);
-        if (target.wz_empty())
-            physics.rebase_world_origin(create->position);
-        if (glm::length(create->position - physics.world_origin()) > 32768.0) {
-            result.status = command_status::outside_physics_area;
-            return;
-        }
+        const auto      group   = std::make_shared<structure_rigid_group>();
+        auto&           target  = group_sim_for(create->position, structure_radius(*group) + k_influence_margin, {});
+        auto&           physics = *target.world;
         const glm::quat rotation{1, 0, 0, 0};
         if (placement_blocked(target, 0, group->parts.front(), create->position, rotation)) {
             result.status = command_status::occupied_space;
@@ -332,36 +326,44 @@ auto game_state::hash_state() const -> uint64_t {
 
 auto game_state::save_vessels() const -> vessel_checkpoint {
     std::scoped_lock  lock(m_command_mutex);
-    const auto&       world = m_v_group_sim_tick.front().v_group_sim_physics.front().world;
     vessel_checkpoint out{.tick                  = m_tick_game_head,
                           .next_vessel           = m_next_vessel,
                           .next_player           = m_next_player,
                           .next_character_walker = m_next_character_walker,
                           .next_cargo_crate      = m_next_cargo_crate,
                           .next_item             = m_next_item,
-                          .physics_origin        = world ? world->world_origin() : glm::dvec3{},
-                          .physics_velocity      = world ? world->origin_velocity() : glm::dvec3{}};
-    const auto        credential = [&](uint64_t owner) {
+                          .next_group_sim        = m_next_group_sim};
+    for (const auto& tick_group : m_v_group_sim_tick)
+        if (const auto& world = tick_group.v_group_sim_physics.front().world)
+            out.groups_sim.push_back({tick_group.id, world->world_origin(), world->origin_velocity()});
+    const auto credential = [&](uint64_t owner) {
         const auto key = m_owner_keys.find(owner);
         return key == m_owner_keys.end() ? owner_key{} : key->second;
     };
     for (const auto& v : m_vessel_snapshot.vessels)
-        out.vessels.push_back({v.id, v.owner, credential(v.owner), v.position, v.rotation, v.linear_velocity, v.angular_velocity, *v.group});
+        out.vessels.push_back({v.id, v.group_sim_tick, v.owner, credential(v.owner), v.position, v.rotation, v.linear_velocity, v.angular_velocity, *v.group});
     for (const auto& w : m_vessel_snapshot.character_walkers)
-        out.character_walkers.push_back({w.id, w.owner, credential(w.owner), w.position, w.linear_velocity, w.reference, w.yaw, w.pitch, *w.inventories, w.station_vessel, w.station_part});
+        out.character_walkers.push_back({w.id, w.group_sim_tick, w.owner, credential(w.owner), w.position, w.linear_velocity, w.reference, w.yaw, w.pitch, *w.inventories, w.station_vessel, w.station_part});
     for (const auto& c : m_vessel_snapshot.cargo_crates)
-        out.cargo_crates.push_back({c.id, c.position, c.rotation, c.linear_velocity, c.angular_velocity, *c.inventories});
+        out.cargo_crates.push_back({c.id, c.group_sim_tick, c.position, c.rotation, c.linear_velocity, c.angular_velocity, *c.inventories});
     return out;
 }
 
 auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const terrain_system::terrain_edit> edits) -> void {
-    if (m_replica || m_tick_game_head || m_terrain_world.edit_revision() || vessel_count() || !m_players.empty())
+    if (m_replica || m_tick_game_head || m_terrain_world.edit_revision() || vessel_count() || !m_players.empty() || !m_v_group_sim_tick.empty())
         throw std::logic_error("restore requires an inactive authority");
-    if (!saved.next_player || !saved.next_vessel || !saved.next_character_walker || !saved.next_cargo_crate || !saved.next_item || saved.tick == UINT64_MAX || !std::isfinite(glm::length(saved.physics_origin)) ||
-        !std::isfinite(glm::length(saved.physics_velocity)))
+    if (!saved.next_player || !saved.next_vessel || !saved.next_character_walker || !saved.next_cargo_crate || !saved.next_item || !saved.next_group_sim || saved.tick == UINT64_MAX)
         throw std::runtime_error("invalid saved simulation clocks or IDs");
-    auto&                          target = physics_group();
-    vessel_snapshot                poses{.tick = saved.tick, .groups_sim_tick = {{1, saved.tick}}, .groups_sim_physics = {{target.id, 1}}};
+    auto groups = saved.groups_sim;
+    std::ranges::sort(groups, {}, &saved_group_sim::id);
+    for (size_t i = 0; i < groups.size(); ++i)
+        if (!groups[i].id || groups[i].id >= saved.next_group_sim || (i && groups[i].id == groups[i - 1].id) || !std::isfinite(glm::length(groups[i].origin)) || !std::isfinite(glm::length(groups[i].origin_velocity)))
+            throw std::runtime_error("invalid saved simulation group");
+    vessel_snapshot poses{.tick = saved.tick};
+    for (const auto& group : groups) {
+        poses.groups_sim_tick.push_back({group.id, saved.tick});
+        poses.groups_sim_physics.push_back({group.id, group.id});
+    }
     std::set<owner_key>            keys;
     std::set<player_id>            owners, walker_owners;
     std::map<player_id, owner_key> credentials;
@@ -381,17 +383,17 @@ auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const t
                 throw std::runtime_error("saved part has an invalid weld");
             assembled.parts.push_back(part);
         }
-        poses.vessels.push_back({v.id, v.owner, v.position, v.rotation, v.linear_velocity, v.angular_velocity, v.group.revision, {}, 1, target.id});
+        poses.vessels.push_back({v.id, v.owner, v.position, v.rotation, v.linear_velocity, v.angular_velocity, v.group.revision, {}, v.group_sim, v.group_sim});
     }
     for (const auto& w : saved.character_walkers) {
         if (!w.id || w.id >= saved.next_character_walker || !w.owner || w.owner >= saved.next_player || !check_credential(w.owner, w.credential) || !walker_owners.insert(w.owner).second)
             throw std::runtime_error("invalid saved character identity");
-        poses.character_walkers.push_back({.id = w.id, .owner = w.owner, .position = w.position, .linear_velocity = w.linear_velocity, .reference = w.reference, .yaw = w.yaw, .pitch = w.pitch, .group_sim_tick = 1, .group_sim_physics = target.id});
+        poses.character_walkers.push_back({.id = w.id, .owner = w.owner, .position = w.position, .linear_velocity = w.linear_velocity, .reference = w.reference, .yaw = w.yaw, .pitch = w.pitch, .group_sim_tick = w.group_sim, .group_sim_physics = w.group_sim});
     }
     for (const auto& c : saved.cargo_crates) {
         if (!c.id || c.id >= saved.next_cargo_crate)
             throw std::runtime_error("invalid saved crate identity");
-        poses.cargo_crates.push_back({.id = c.id, .position = c.position, .rotation = c.rotation, .linear_velocity = c.linear_velocity, .angular_velocity = c.angular_velocity, .group_sim_tick = 1, .group_sim_physics = target.id});
+        poses.cargo_crates.push_back({.id = c.id, .position = c.position, .rotation = c.rotation, .linear_velocity = c.linear_velocity, .angular_velocity = c.angular_velocity, .group_sim_tick = c.group_sim, .group_sim_physics = c.group_sim});
     }
     std::vector<item_id> item_ids;
     for (const auto& w : saved.character_walkers)
@@ -403,6 +405,7 @@ auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const t
     std::ranges::sort(item_ids);
     if (std::ranges::adjacent_find(item_ids) != item_ids.end())
         throw std::runtime_error("duplicate saved item");
+    std::ranges::sort(poses.vessels, {}, &vessel_state::id);
     std::ranges::sort(poses.character_walkers, {}, &character_walker_state::id);
     if (std::ranges::adjacent_find(poses.character_walkers, {}, &character_walker_state::id) != poses.character_walkers.end())
         throw std::runtime_error("duplicate saved character");
@@ -411,51 +414,63 @@ auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const t
         throw std::runtime_error("duplicate saved crate");
     if (!valid_vessel_snapshot(poses))
         throw std::runtime_error("invalid saved vessel motion");
-    if (!saved.vessels.empty() || !saved.character_walkers.empty() || !saved.cargo_crates.empty()) {
-        auto& physics = request_world(target);
-        if (!physics.rebase_world_origin(saved.physics_origin))
+
+    m_tick_game_head = saved.tick;
+    m_next_group_sim = saved.next_group_sim;
+    for (const auto& group : groups) {
+        const auto wz_used = [&](const auto& actors) { return std::ranges::contains(actors, group.id, [](const auto& actor) { return actor.group_sim; }); };
+        if (!wz_used(saved.vessels) && !wz_used(saved.character_walkers) && !wz_used(saved.cargo_crates))
+            continue;
+        auto& tick_group = m_v_group_sim_tick.emplace_back(group_sim_tick{.id = group.id, .tick = saved.tick});
+        auto& physics    = request_world(tick_group.v_group_sim_physics.emplace_back(group_sim_physics{.id = group.id}));
+        if (!physics.rebase_world_origin(group.origin))
             throw std::runtime_error("invalid saved physics origin");
-        for (const auto& v : saved.vessels) {
-            auto group = std::make_shared<structure_rigid_group>(v.group);
-            auto shape = group_shape(*group);
-            auto body  = physics.create_rigid_body_world(shape, shape->GetMassProperties().mMass, v.position, v.rotation, v.linear_velocity);
-            if (!body)
-                throw std::runtime_error("could not restore vessel body");
-            physics.set_angular_velocity(body, v.angular_velocity);
-            target.vessels.emplace(v.id, simulated_vessel{.owner = v.owner, .body = body, .group = std::move(group)});
-        }
-        for (const auto& w : saved.character_walkers) {
-            const auto mass = k_character_walker_mass + static_cast<float>(inventories_mass(w.inventories));
-            const auto body = physics.create_rigid_body_world(character_walker_shape(), mass, w.position, {1, 0, 0, 0}, w.linear_velocity, true, 0.0f);
-            if (!body)
-                throw std::runtime_error("could not restore character body");
-            target.character_walkers.emplace(w.id, simulated_character_walker{.owner = w.owner, .body = body, .reference = glm::normalize(w.reference), .yaw = w.yaw, .pitch = w.pitch, .inventories = w.inventories.empty() ? empty_inventories(container_kind::character_walker) : std::make_shared<const std::vector<inventory_instance>>(w.inventories)});
-        }
-        // Stations are restored once every vessel exists; one that no longer resolves is dropped.
-        for (const auto& w : saved.character_walkers) {
-            auto& walker = target.character_walkers.at(w.id);
-            if (w.station_vessel && station_world_position(target, w.station_vessel, static_cast<structure_part_id>(w.station_part)) &&
-                std::ranges::none_of(target.character_walkers, [&](const auto& other) { return other.second.station_vessel == w.station_vessel && other.second.station_part == w.station_part; })) {
-                walker.station_vessel = w.station_vessel;
-                walker.station_part   = static_cast<structure_part_id>(w.station_part);
-            }
-        }
-        for (const auto& c : saved.cargo_crates) {
-            const auto mass = k_cargo_crate_mass + static_cast<float>(inventories_mass(c.inventories));
-            const auto body = physics.create_rigid_body_world(cargo_crate_shape(), mass, c.position, glm::normalize(c.rotation), c.linear_velocity);
-            if (!body)
-                throw std::runtime_error("could not restore crate body");
-            physics.set_angular_velocity(body, c.angular_velocity);
-            target.cargo_crates.emplace(c.id, simulated_cargo_crate{.body = body, .inventories = c.inventories.empty() ? empty_inventories(container_kind::cargo_crate) : std::make_shared<const std::vector<inventory_instance>>(c.inventories)});
-        }
-        physics.set_origin_velocity(saved.physics_velocity);
-        m_owner_keys.insert(credentials.begin(), credentials.end());
     }
+    for (const auto& v : saved.vessels) {
+        auto& target = *find_group_sim(v.group_sim);
+        auto  group  = std::make_shared<structure_rigid_group>(v.group);
+        auto  shape  = group_shape(*group);
+        auto  body   = target.world->create_rigid_body_world(shape, shape->GetMassProperties().mMass, v.position, v.rotation, v.linear_velocity);
+        if (!body)
+            throw std::runtime_error("could not restore vessel body");
+        target.world->set_angular_velocity(body, v.angular_velocity);
+        target.vessels.emplace(v.id, simulated_vessel{.owner = v.owner, .body = body, .group = std::move(group)});
+    }
+    for (const auto& w : saved.character_walkers) {
+        auto&      target = *find_group_sim(w.group_sim);
+        const auto mass   = k_character_walker_mass + static_cast<float>(inventories_mass(w.inventories));
+        const auto body   = target.world->create_rigid_body_world(character_walker_shape(), mass, w.position, {1, 0, 0, 0}, w.linear_velocity, true, 0.0f);
+        if (!body)
+            throw std::runtime_error("could not restore character body");
+        target.character_walkers.emplace(w.id, simulated_character_walker{.owner = w.owner, .body = body, .reference = glm::normalize(w.reference), .yaw = w.yaw, .pitch = w.pitch, .inventories = w.inventories.empty() ? empty_inventories(container_kind::character_walker) : std::make_shared<const std::vector<inventory_instance>>(w.inventories)});
+    }
+    // Stations are restored once every vessel exists; one that no longer resolves is dropped.
+    for (const auto& w : saved.character_walkers) {
+        auto& target = *find_group_sim(w.group_sim);
+        auto& walker = target.character_walkers.at(w.id);
+        if (w.station_vessel && station_world_position(target, w.station_vessel, static_cast<structure_part_id>(w.station_part)) &&
+            std::ranges::none_of(target.character_walkers, [&](const auto& other) { return other.second.station_vessel == w.station_vessel && other.second.station_part == w.station_part; })) {
+            walker.station_vessel = w.station_vessel;
+            walker.station_part   = static_cast<structure_part_id>(w.station_part);
+        }
+    }
+    for (const auto& c : saved.cargo_crates) {
+        auto&      target = *find_group_sim(c.group_sim);
+        const auto mass   = k_cargo_crate_mass + static_cast<float>(inventories_mass(c.inventories));
+        const auto body   = target.world->create_rigid_body_world(cargo_crate_shape(), mass, c.position, glm::normalize(c.rotation), c.linear_velocity);
+        if (!body)
+            throw std::runtime_error("could not restore crate body");
+        target.world->set_angular_velocity(body, c.angular_velocity);
+        target.cargo_crates.emplace(c.id, simulated_cargo_crate{.body = body, .inventories = c.inventories.empty() ? empty_inventories(container_kind::cargo_crate) : std::make_shared<const std::vector<inventory_instance>>(c.inventories)});
+    }
+    for (const auto& group : groups)
+        if (auto* p_physics = find_group_sim(group.id))
+            p_physics->world->set_origin_velocity(group.origin_velocity);
+    m_owner_keys.insert(credentials.begin(), credentials.end());
     for (const auto& edit : edits) {
         const auto id = m_terrain_world.terraform_sphere(edit.center, edit.radius, edit.operation, edit.material);
         m_regions.push_back({id, saved.tick, edit.center - glm::dvec3{edit.radius}, edit.center + glm::dvec3{edit.radius}});
     }
-    m_tick_game_head        = saved.tick;
     m_next_vessel           = saved.next_vessel;
     m_next_player           = saved.next_player;
     m_next_character_walker = saved.next_character_walker;

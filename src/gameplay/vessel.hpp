@@ -4,8 +4,10 @@
 #include "gameplay/group_sim.hpp"
 #include "gameplay/structure.hpp"
 
-using vessel_id                       = uint64_t;
-inline constexpr size_t k_max_vessels = 64;
+using vessel_id                          = uint64_t;
+inline constexpr size_t k_max_vessels    = 64;
+// Every actor may stand alone in its own group.
+inline constexpr size_t k_max_groups_sim = k_max_vessels + k_max_character_walkers + k_max_cargo_crates;
 
 // Wire/gameplay values, never Jolt IDs or client render handles.
 struct vessel_state {

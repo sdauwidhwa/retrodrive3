@@ -28,7 +28,7 @@ public:
     auto        listen(uint16_t port) -> void;
     auto        port() const -> uint16_t;
     auto        pump(thread_pool& workers) -> void;
-    auto        tick() -> void;
+    auto        tick(thread_pool& workers) -> void;
     auto        state() const -> const game_state&;
     auto        save_world(const std::filesystem::path& directory) const -> void;
     static auto create_world(const std::filesystem::path& directory, const world_options& options) -> std::unique_ptr<server_session>;
@@ -49,7 +49,7 @@ public:
     ~client_session();
     auto pump(thread_pool& workers) -> void;
     auto save_local(const std::filesystem::path& directory) const -> void;
-    auto tick_local() -> void;
+    auto tick_local(thread_pool& workers) -> void;
     auto ready() const noexcept -> bool;
     auto player() const -> player_id;
     auto state() -> game_state&;

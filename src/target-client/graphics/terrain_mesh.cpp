@@ -197,75 +197,6 @@ struct tet_vertex {
            (v01 - v00) * static_cast<float>(fv);
 }
 
-// The exact shared face uses the coarser chunk's piecewise-linear face field, making the fine
-// triangulation an exact refinement of the coarse one. Samples inside the fine chunk need more
-// than that face value, though: simply copying the face value through the transition band extrudes
-// the contour perpendicular to the seam. A tilted plane becomes a shelf, and curved surfaces can
-// fold into conspicuous humps or even acquire a small closed component.
-//
-// Continue the exact coarse tetrahedron touching the boundary across the boundary. The six-tet
-// split above fans around corner 0 -> corner 7. Consequently, on any cube face both adjacent face
-// triangles have the same normal derivative: from their shared projected diagonal corner to the
-// opposite end of the cube diagonal. Sampling a parallel face at the same (u,v) is not equivalent
-// for a non-affine cube and produces a visible derivative discontinuity even though the zero
-// crossing itself remains continuous.
-[[nodiscard]] auto sample_coarse_face_extension(const smooth_boundary_neighbor& source,
-                                                glm::dvec3                      boundary_position,
-                                                int                             fixed_axis,
-                                                double                          distance_into_fine) noexcept -> float {
-    const int direction = source.contact_direction[static_cast<size_t>(fixed_axis)];
-    const int boundary  = direction < 0 ? static_cast<int>(k_chunk_size_in_cells) : 0;
-    const int inward    = boundary + (direction < 0 ? -1 : 1);
-
-    const float boundary_sdf = sample_coarse_face_slice(source, boundary_position, fixed_axis, boundary);
-    if (distance_into_fine <= 0.0)
-        return boundary_sdf;
-
-    const glm::dvec3 coarse_origin = terrain_system::chunk_origin_in_meters(source.id);
-    const double     coarse_cell   = terrain_system::cell_size_in_meters(source.id.lod);
-    const glm::dvec3 lattice       = glm::clamp(
-        (boundary_position - coarse_origin) / coarse_cell,
-        glm::dvec3{0.0},
-        glm::dvec3{static_cast<double>(k_chunk_size_in_cells)});
-
-    int u_axis = 1;
-    int v_axis = 2;
-    if (fixed_axis == 1) {
-        u_axis = 0;
-    } else if (fixed_axis == 2) {
-        u_axis = 0;
-        v_axis = 1;
-    }
-    const auto tangential_cell = [&](int axis) {
-        return std::clamp(static_cast<int>(std::floor(lattice[axis])),
-                          0,
-                          static_cast<int>(k_chunk_size_in_cells) - 1);
-    };
-    const int u0 = tangential_cell(u_axis);
-    const int v0 = tangential_cell(v_axis);
-
-    // At the minimum face, corner 7 is the tetrahedra's inward vertex and projects to the
-    // high/high face corner. At the maximum face, corner 0 is inward and projects to low/low.
-    // Their value difference is the exact one-cell inward derivative of either face tetrahedron.
-    std::array<int, 3> projected_coordinate{};
-    projected_coordinate[static_cast<size_t>(fixed_axis)] = boundary;
-    projected_coordinate[static_cast<size_t>(u_axis)]     = boundary == 0 ? u0 + 1 : u0;
-    projected_coordinate[static_cast<size_t>(v_axis)]     = boundary == 0 ? v0 + 1 : v0;
-    std::array<int, 3> inward_coordinate                  = projected_coordinate;
-    inward_coordinate[static_cast<size_t>(fixed_axis)]    = inward;
-    const auto at                                         = [&](const std::array<int, 3>& coordinate) {
-        return source.snapshot.signed_distance_at(coordinate[2],
-                                                  coordinate[1],
-                                                  coordinate[0],
-                                                  source.id.lod);
-    };
-    const float projected_sdf = at(projected_coordinate);
-    const float inward_sdf    = at(inward_coordinate);
-    const float cells_outward = static_cast<float>(distance_into_fine /
-                                                   coarse_cell);
-    return boundary_sdf + (projected_sdf - inward_sdf) * cells_outward;
-}
-
 [[nodiscard]] auto sample_coarse_face(const smooth_boundary_neighbor& source,
                                       glm::dvec3                      world_position,
                                       int                             fixed_axis) noexcept -> float {
@@ -318,13 +249,16 @@ struct tet_vertex {
     return std::lerp(y0, y1, static_cast<float>(fraction[2]));
 }
 
-// Combines self_id's own field with whichever boundary_neighbors apply at (x,y,z). A face
-// neighbor fades in smoothly over a few cells so the seam is not a visible one-cell ridge; an
-// edge or corner neighbor only ever owns the exact shared lattice line/point (extending it into
-// the volume would create ridges following the LOD border instead of removing them). Where more
-// than one neighbor could apply at the same lattice point, the coarsest one wins -- every chunk
-// touching that point independently reaches the same neighbor-selection decision (it is a pure
-// function of should_render, not of arrival order), so they all bake in the identical value.
+// Combines self_id's own field with whichever boundary_neighbors apply at (x,y,z). On a shared face
+// the coarse face field replaces the own field, so the fine triangulation refines the coarse one
+// exactly. Inward, the own field is shifted by the coarse-minus-own difference at the face point
+// straight out, fading over half a chunk. Same-LOD chunks beside each other read that difference
+// from the lattice line they share, so they agree on their shared face; a coarse extrapolation
+// would differ between two coarse chunks there and crack. An edge or corner neighbor only ever
+// owns the exact shared lattice line/point. Where more than one neighbor could apply at the same
+// lattice point, the coarsest one wins -- every chunk touching that point independently reaches
+// the same neighbor-selection decision (it is a pure function of should_render, not of arrival
+// order), so they all bake in the identical value.
 [[nodiscard]] auto sample_smooth_sdf(const terrain_mesh_input& input,
                                      int                       lod,
                                      int                       z,
@@ -336,8 +270,7 @@ struct tet_vertex {
     const double             self_cell   = terrain_system::cell_size_in_meters(lod);
     const double             self_span   = terrain_system::chunk_span_in_meters(lod);
 
-    constexpr int transition_blend_layers = 4;
-    constexpr int exact_derivative_layers = 1;
+    constexpr int transition_blend_layers = static_cast<int>(k_chunk_size_in_cells) / 2;
     int           exact_lod               = -1;
     float         exact_coarse_sum        = 0.0f;
     int           exact_coarse_count      = 0;
@@ -371,12 +304,12 @@ struct tet_vertex {
             if (direction != 0)
                 world_position[axis] = self_origin[axis] + (direction < 0 ? 0.0 : self_span);
         }
-        const float coarse_sdf = contact_axes == 1
-                                     ? sample_coarse_face_extension(source,
-                                                                    world_position,
-                                                                    fixed_axis,
-                                                                    layers_inward * self_cell)
-                                     : sample_coarse_edge_or_corner(source, world_position);
+        float target = contact_axes == 1 ? sample_coarse_face(source, world_position, fixed_axis) : sample_coarse_edge_or_corner(source, world_position);
+        if (layers_inward > 0) {
+            std::array<int, 3> face                = coordinate;
+            face[static_cast<size_t>(fixed_axis)]  = source.contact_direction[static_cast<size_t>(fixed_axis)] < 0 ? 0 : static_cast<int>(k_chunk_size_in_cells);
+            target                                += sdf - input.self.signed_distance_at(face[2], face[1], face[0], lod);
+        }
         if (layers_inward == 0) {
             if (source.id.lod < exact_lod)
                 continue;
@@ -385,7 +318,7 @@ struct tet_vertex {
                 exact_coarse_sum   = 0.0f;
                 exact_coarse_count = 0;
             }
-            exact_coarse_sum += coarse_sdf;
+            exact_coarse_sum += target;
             ++exact_coarse_count;
             continue;
         }
@@ -397,16 +330,9 @@ struct tet_vertex {
             total_weight     = 0.0f;
             strongest_weight = 0.0f;
         }
-        // Marching tetrahedra is piecewise linear between lattice layers. Holding the exact coarse
-        // extension through the first fine layer makes the first fine cell share the coarse
-        // tetrahedron's derivative. A smooth weight whose derivative is zero only at the boundary
-        // is insufficient here: its first discrete sample would already change that cell's slope.
-        const float t       = contact_axes == 1 && layers_inward > exact_derivative_layers
-                                  ? static_cast<float>(layers_inward - exact_derivative_layers) /
-                                        static_cast<float>(transition_blend_layers - exact_derivative_layers)
-                                  : 0.0f;
+        const float t       = static_cast<float>(layers_inward) / static_cast<float>(transition_blend_layers);
         const float weight  = 1.0f - t * t * (3.0f - 2.0f * t);
-        weighted_coarse    += coarse_sdf * weight;
+        weighted_coarse    += target * weight;
         total_weight       += weight;
         strongest_weight    = std::max(strongest_weight, weight);
     }
@@ -428,22 +354,19 @@ struct welded_mesh_data {
 
 // A tetrahedral lattice has seven positively directed edge types. Two rolling vertex planes
 // retain every edge shared with the next Z slice, using O(side^2) scratch rather than a hash
-// lookup and triangle soup. Exact zero samples share one vertex across all incident edge types.
+// lookup and triangle soup.
 struct indexed_surface {
     static constexpr size_t   side  = k_chunk_size_in_cells + 1;
     static constexpr size_t   plane = side * side;
     static constexpr uint32_t empty = std::numeric_limits<uint32_t>::max();
     welded_mesh_data          mesh;
     std::vector<uint32_t>     edges = std::vector<uint32_t>(2 * plane * 7, empty);
-    std::vector<uint32_t>     zeros = std::vector<uint32_t>(2 * plane, empty);
-    std::vector<uint8_t>      used;
 
     auto begin_slice(int z) -> void {
         if (z == 0)
             return;
         const size_t first = static_cast<size_t>((z + 1) % 2) * plane;
         std::fill_n(edges.begin() + first * 7, plane * 7, empty);
-        std::fill_n(zeros.begin() + first, plane, empty);
     }
     auto edge(const tet_vertex& first, const tet_vertex& second) -> uint32_t {
         const auto&  a         = first.sample < second.sample ? first : second;
@@ -453,51 +376,23 @@ struct indexed_surface {
         auto&        cached    = edges[(a.sample % (2 * plane)) * 7 + direction - 1];
         if (cached != empty)
             return cached;
-        uint32_t* zero = a.signed_distance == 0 ? &zeros[a.sample % (2 * plane)] : b.signed_distance == 0 ? &zeros[b.sample % (2 * plane)]
-                                                                                                          : nullptr;
-        if (zero && *zero != empty)
-            return cached = *zero;
         cached = static_cast<uint32_t>(mesh.positions.size());
         mesh.positions.push_back(interpolate_edge(a, b));
         mesh.normals.push_back({0, 0, 0});
-        used.push_back(0);
-        if (zero)
-            *zero = cached;
         return cached;
     }
-    auto triangle(uint32_t a, uint32_t b, uint32_t c, glm::vec3 outward) -> void {
-        glm::vec3 normal = glm::cross(mesh.positions[b] - mesh.positions[a], mesh.positions[c] - mesh.positions[a]);
-        if (glm::dot(normal, outward) < 0) {
+    // normal is the cutting tetrahedron's field gradient, exact for every triangle cut from it, so
+    // slivers and degenerate triangles still shade correctly. Degenerate triangles are kept:
+    // dropping them would open the surface.
+    auto triangle(uint32_t a, uint32_t b, uint32_t c, glm::vec3 normal) -> void {
+        if (glm::dot(glm::cross(mesh.positions[b] - mesh.positions[a], mesh.positions[c] - mesh.positions[a]), normal) < 0)
             std::swap(b, c);
-            normal = -normal;
-        }
-        const float length = glm::length(normal);
-        if (length <= 1e-8f)
-            return;
-        normal /= length;
         for (const auto index : {a, b, c}) {
             mesh.normals[index] += normal;
-            used[index]          = 1;
             mesh.indices.push_back(index);
         }
     }
     auto finish() -> void {
-        // Degenerate cuts may have requested vertices without emitting a triangle.
-        if (std::ranges::find(used, uint8_t{0}) != used.end()) {
-            std::vector<uint32_t> remap(used.size());
-            size_t                next = 0;
-            for (size_t i = 0; i < used.size(); ++i) {
-                if (!used[i])
-                    continue;
-                remap[i]             = static_cast<uint32_t>(next);
-                mesh.positions[next] = mesh.positions[i];
-                mesh.normals[next++] = mesh.normals[i];
-            }
-            mesh.positions.resize(next);
-            mesh.normals.resize(next);
-            for (auto& index : mesh.indices)
-                index = remap[index];
-        }
         for (auto& normal : mesh.normals) {
             const float length = glm::length(normal);
             normal             = length > 1e-8f ? normal / length : glm::vec3{0, 0, 1};
@@ -508,19 +403,17 @@ struct indexed_surface {
 auto polygonize_indexed_tetrahedron(const std::array<tet_vertex, 4>& vertices, indexed_surface& surface) -> void {
     std::array<int, 4> inside{}, outside{};
     int                solid_count = 0, open_count = 0;
-    glm::vec3          solid_sum{0}, open_sum{0};
     for (int i = 0; i < 4; ++i) {
-        if (vertices[i].signed_distance <= 0) {
-            inside[solid_count++]  = i;
-            solid_sum             += vertices[i].position;
-        } else {
-            outside[open_count++]  = i;
-            open_sum              += vertices[i].position;
-        }
+        if (vertices[i].signed_distance <= 0)
+            inside[solid_count++] = i;
+        else
+            outside[open_count++] = i;
     }
     if (!solid_count || !open_count)
         return;
-    const auto outward = open_sum / static_cast<float>(open_count) - solid_sum / static_cast<float>(solid_count);
+    const glm::mat3 edges{vertices[1].position - vertices[0].position, vertices[2].position - vertices[0].position, vertices[3].position - vertices[0].position};
+    const glm::vec3 rise{vertices[1].signed_distance - vertices[0].signed_distance, vertices[2].signed_distance - vertices[0].signed_distance, vertices[3].signed_distance - vertices[0].signed_distance};
+    const auto      outward = glm::normalize(glm::inverse(glm::transpose(edges)) * rise);
     if (solid_count == 1 || solid_count == 3) {
         const int               lone = solid_count == 1 ? inside[0] : outside[0];
         std::array<uint32_t, 3> cut{};
@@ -537,6 +430,13 @@ auto polygonize_indexed_tetrahedron(const std::array<tet_vertex, 4>& vertices, i
         surface.triangle(ac, bc, bd, outward);
         surface.triangle(ac, bd, ad, outward);
     }
+}
+
+// A sample of exactly zero would put several cut vertices on one lattice point. Moving it just
+// outside keeps every cut vertex on its own edge. The offset is in metres, the same at every LOD, so
+// a fine face sampled from a coarse neighbor crosses where the coarse face does.
+[[nodiscard]] auto open_at_zero(float signed_distance) noexcept -> float {
+    return signed_distance == 0.0f ? 1e-6f : signed_distance;
 }
 
 [[nodiscard]] auto build_smooth_terrain_mesh(const terrain_mesh_input& input, int lod) -> cpu_mesh {
@@ -562,7 +462,7 @@ auto polygonize_indexed_tetrahedron(const std::array<tet_vertex, 4>& vertices, i
         for (int z = 0; z <= static_cast<int>(k_chunk_size_in_cells); ++z)
             for (int y = 0; y <= static_cast<int>(k_chunk_size_in_cells); ++y)
                 for (int x = 0; x <= static_cast<int>(k_chunk_size_in_cells); ++x)
-                    field[sample_index(z, y, x)] = sample_smooth_sdf(input, lod, z, y, x);
+                    field[sample_index(z, y, x)] = open_at_zero(sample_smooth_sdf(input, lod, z, y, x));
     }
 
     {

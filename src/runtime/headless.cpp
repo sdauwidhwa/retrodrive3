@@ -12,6 +12,70 @@
 #include <fmt/format.h>
 #include <fmt/std.h>
 
+// Places every actor of a hand-built checkpoint in simulation group 1, framed at origin.
+auto in_one_group_sim(vessel_checkpoint& scenario, glm::dvec3 origin = {}) -> void {
+    scenario.next_group_sim = 2;
+    scenario.groups_sim     = {
+        {.id = 1, .origin = origin}
+    };
+    for (auto& v : scenario.vessels)
+        v.group_sim = 1;
+    for (auto& w : scenario.character_walkers)
+        w.group_sim = 1;
+    for (auto& c : scenario.cargo_crates)
+        c.group_sim = 1;
+}
+
+// Vessels 1 and 2 pass 8 m apart at a closing speed of 20 m/s while vessel 3 waits 100 km away,
+// and a crate is spawned another 100 km out. Serial and parallel stepping must hash equal.
+auto run_group_sim_check(thread_pool& workers) -> void {
+    const auto run = [&](thread_pool* p_workers) {
+        game_state        state(0xC0FFEE1234ULL);
+        vessel_checkpoint scenario{.next_vessel = 4, .next_player = 4, .next_character_walker = 1, .next_cargo_crate = 1, .next_item = 1, .next_group_sim = 4};
+        scenario.groups_sim = {
+            {.id = 1, .origin = {-200, 0, 0}  },
+            {.id = 2, .origin = {200, 0, 8}   },
+            {.id = 3, .origin = {100000, 0, 0}}
+        };
+        scenario.vessels.push_back({
+            .id              = 1,
+            .group_sim       = 1,
+            .owner           = 1,
+            .position        = {-200, 0, 0},
+            .linear_velocity = {10,   0, 0}
+        });
+        scenario.vessels.push_back({
+            .id              = 2,
+            .group_sim       = 2,
+            .owner           = 2,
+            .position        = {200, 0, 8},
+            .linear_velocity = {-10, 0, 0}
+        });
+        scenario.vessels.push_back({
+            .id        = 3,
+            .group_sim = 3,
+            .owner     = 3,
+            .position  = {100000, 0, 0}
+        });
+        state.restore_world(scenario, {});
+        state.submit_command(state.register_player(), {1, spawn_cargo_crate_command{.position = {0, 0, 100000}}});
+        std::string counts;
+        size_t      last{};
+        for (int tick = 0; tick < 3600; ++tick) {
+            gameplay_tick(state, p_workers);
+            if (const auto count = state.vessels().groups_sim_tick.size(); count != last) {
+                counts += fmt::format("{}{} at tick {}", counts.empty() ? "" : ", ", count, state.tick_game_head());
+                last    = count;
+            }
+        }
+        const auto snapshot = state.vessels();
+        return std::tuple{state.hash_state(), counts, snapshot.cargo_crates.size()};
+    };
+    const auto [serial_hash, counts, crates]                     = run(nullptr);
+    const auto [parallel_hash, parallel_counts, parallel_crates] = run(&workers);
+    fmt::print("Simulation groups: {}; {} crate spawned 100 km out; serial {:016x}, parallel {:016x} ({})\n", counts, crates, serial_hash, parallel_hash, serial_hash == parallel_hash && counts == parallel_counts ? "equal" : "DIFFER");
+}
+
 namespace {
 volatile std::sig_atomic_t stop_requested{};
 void                       request_stop(int) { stop_requested = 1; }
@@ -54,7 +118,7 @@ auto                       run_network_loop(const launch_options& options, const
         if (server) {
             server->pump(workers);
             while (accumulated >= 1.0 / 60) {
-                server->tick();
+                server->tick(workers);
                 accumulated -= 1.0 / 60;
             }
             const auto revision = server->state().terrain_world().edit_revision();
@@ -132,6 +196,7 @@ auto run_carry_check(carry_model model, std::string_view label) -> void {
             .credential = {1, 1},
             .position   = walker_position
         });
+        in_one_group_sim(scenario);
         state.restore_world(scenario, {});
         const auto player = state.register_player(build_identity::id, {1, 1});
         outcome    out;
@@ -262,7 +327,7 @@ auto run_airship_check(uint64_t seed) -> void {
         mass += part_mass(part.kind);
     const auto run = [&](bool manned) {
         game_state        state(seed);
-        vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 2, .next_cargo_crate = 1, .next_item = 1, .physics_origin = location};
+        vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 2, .next_cargo_crate = 1, .next_item = 1};
         scenario.vessels.push_back({
             .id         = 1,
             .owner      = 1,
@@ -276,6 +341,7 @@ auto run_airship_check(uint64_t seed) -> void {
             .credential = {1, 1},
             .position   = location + glm::dvec3{0, -0.25, 2.7}
         });
+        in_one_group_sim(scenario, location);
         state.restore_world(scenario, {});
         const auto player = state.register_player(build_identity::id, {1, 1});
         uint64_t   sequence{};
@@ -399,6 +465,7 @@ auto run_shared_launch(launch_configuration& configuration) -> std::optional<int
             auto backpack = new_item_stack(item_kind::backpack, 1, 1);
             backpack.inventories[0].content.push_back(new_item_stack(item_kind::ration_pack, 1));
             scenario.cargo_crates.back().inventories = {{.content = {std::move(backpack), new_item_stack(item_kind::flour_sack, 1), new_item_stack(item_kind::ration_pack, 6)}}};
+            in_one_group_sim(scenario);
             state.restore_world(scenario, {});
             const auto pilot         = state.register_player(build_identity::id, {1, 1});
             const auto walker        = state.register_player(build_identity::id, {2, 2});
@@ -445,7 +512,7 @@ auto run_shared_launch(launch_configuration& configuration) -> std::optional<int
                 }
             }
             const auto snapshot = state.vessels();
-            fmt::print("{}Headless simulation: {} ticks, state hash {:016x}, vessel 1 at {:.1f} m/s, walker carried by {} drifted {:.4f} m on deck, crate carried by {} drifted {:.4f} m, origin moving {:.1f} m/s, "
+            fmt::print("{}Headless simulation: {} ticks, state hash {:016x}, vessel 1 at {:.1f} m/s, walker carried by {} drifted {:.4f} m on deck, crate carried by {} drifted {:.4f} m, origin moving {:.1f} m/s in {} simulation groups, "
                        "{}-cell chunks, build {}\n",
                        label,
                        state.tick_game_head(),
@@ -456,6 +523,7 @@ auto run_shared_launch(launch_configuration& configuration) -> std::optional<int
                        snapshot.cargo_crates.front().carrier,
                        glm::length(crate_position() - crate_settled),
                        glm::length(snapshot.groups_sim_physics.front().origin_velocity),
+                       snapshot.groups_sim_tick.size(),
                        terrain_system::k_chunk_size_in_cells,
                        build_identity::id);
             const auto  mass_of = [](float base, const auto& actor) { return base + inventories_mass(*actor.inventories); };
@@ -482,6 +550,8 @@ auto run_shared_launch(launch_configuration& configuration) -> std::optional<int
         run_carry_check(carry_model::deferred_reaction, "deferred reaction");
         run_carry_check(carry_model::resting_reaction, "resting reaction");
         run_carry_check(carry_model::interior_copies, "interior copies");
+        thread_pool workers;
+        run_group_sim_check(workers);
         return 0;
     }
     case launch_mode::create_saved_game:

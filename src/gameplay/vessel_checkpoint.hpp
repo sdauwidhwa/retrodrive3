@@ -3,8 +3,15 @@
 #include "gameplay/player_identity.hpp"
 #include "gameplay/vessel.hpp"
 
+// A group_sim_tick with its group_sim_physics frame, so a reload continues exactly.
+struct saved_group_sim {
+    group_sim_tick_id id{};
+    glm::dvec3        origin{}, origin_velocity{};
+};
+
 struct saved_vessel {
     vessel_id             id{};
+    group_sim_tick_id     group_sim{};
     uint64_t              owner{};
     owner_key             credential{};
     glm::dvec3            position{};
@@ -15,6 +22,7 @@ struct saved_vessel {
 
 struct saved_character_walker {
     character_walker_id             id{};
+    group_sim_tick_id               group_sim{};
     uint64_t                        owner{};
     owner_key                       credential{};
     glm::dvec3                      position{};
@@ -28,6 +36,7 @@ struct saved_character_walker {
 
 struct saved_cargo_crate {
     cargo_crate_id                  id{};
+    group_sim_tick_id               group_sim{};
     glm::dvec3                      position{};
     glm::quat                       rotation{1, 0, 0, 0};
     glm::vec3                       linear_velocity{}, angular_velocity{};
@@ -36,11 +45,13 @@ struct saved_cargo_crate {
 
 struct vessel_checkpoint {
     uint64_t                            tick{}, next_vessel{1}, next_player{1}, next_character_walker{1}, next_cargo_crate{1}, next_item{1};
-    glm::dvec3                          physics_origin{}, physics_velocity{};
+    group_sim_tick_id                   next_group_sim{1};
+    std::vector<saved_group_sim>        groups_sim;
     std::vector<saved_vessel>           vessels;
     std::vector<saved_character_walker> character_walkers;
     std::vector<saved_cargo_crate>      cargo_crates;
 };
 inline auto serial_valid(const vessel_checkpoint& value) noexcept -> bool {
-    return value.vessels.size() <= k_max_vessels && value.character_walkers.size() <= k_max_character_walkers && value.cargo_crates.size() <= k_max_cargo_crates;
+    return value.vessels.size() <= k_max_vessels && value.character_walkers.size() <= k_max_character_walkers && value.cargo_crates.size() <= k_max_cargo_crates &&
+           value.groups_sim.size() <= k_max_groups_sim;
 }

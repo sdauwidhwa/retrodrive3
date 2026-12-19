@@ -115,7 +115,7 @@ server_session::~server_session() = default;
 auto server_session::listen(uint16_t port) -> void { m_impl->listener = std::make_unique<tcp_listener>(port); }
 auto server_session::port() const -> uint16_t { return m_impl->listener ? m_impl->listener->port() : 0; }
 auto server_session::state() const -> const game_state& { return m_impl->game; }
-auto server_session::tick() -> void { gameplay_tick(m_impl->game); }
+auto server_session::tick(thread_pool& workers) -> void { gameplay_tick(m_impl->game, &workers); }
 auto server_session::save_world(const std::filesystem::path& directory) const -> void {
     perf_zone_cpu zone("server:save_world");
     std::filesystem::create_directories(directory);
@@ -382,9 +382,9 @@ auto client_session::save_local(const std::filesystem::path& directory) const ->
         throw std::logic_error("only the authority may save a game");
     m_impl->local_server->save_world(directory);
 }
-auto client_session::tick_local() -> void {
+auto client_session::tick_local(thread_pool& workers) -> void {
     if (m_impl->local_server)
-        m_impl->local_server->tick();
+        m_impl->local_server->tick(workers);
 }
 auto client_session::submit(game_command command) -> void {
     if (!ready())

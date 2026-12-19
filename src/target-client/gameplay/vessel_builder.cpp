@@ -9,8 +9,6 @@ auto vessel_status_text(command_status status) -> std::string_view {
         return "The session has reached its vessel limit.";
     case command_status::occupied_space:
         return "Something already occupies that space.";
-    case command_status::outside_physics_area:
-        return "This location is too far from the active physics area.";
     case command_status::not_owner:
         return "This vessel belongs to another player.";
     case command_status::building_disabled:

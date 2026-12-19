@@ -25,9 +25,9 @@ auto verdict_status(inventory_verdict verdict) -> command_status {
 }
 
 auto game_state::apply_inventory_command(player_id player, const game_command& command, command_result& result) -> void {
-    auto& physics = physics_group();
     struct holder {
         container_ref                                           ref;
+        group_sim_physics*                                      p_physics{};
         handle_rigid_body                                       body;
         std::shared_ptr<const std::vector<inventory_instance>>* p_inventories{};
         uint32_t*                                               p_revision{};
@@ -35,29 +35,32 @@ auto game_state::apply_inventory_command(player_id player, const game_command& c
     };
     const auto find_actor = [&](container_ref ref) -> std::optional<holder> {
         if (ref.kind == container_kind::character_walker)
-            if (const auto found = physics.character_walkers.find(ref.id); found != physics.character_walkers.end())
-                return holder{ref, found->second.body, &found->second.inventories, &found->second.inventory_revision, *found->second.inventories};
+            if (const auto [p_physics, p_walker] = find_character_walker(ref.id); p_walker)
+                return holder{ref, p_physics, p_walker->body, &p_walker->inventories, &p_walker->inventory_revision, *p_walker->inventories};
         if (ref.kind == container_kind::cargo_crate)
-            if (const auto found = physics.cargo_crates.find(ref.id); found != physics.cargo_crates.end())
-                return holder{ref, found->second.body, &found->second.inventories, &found->second.inventory_revision, *found->second.inventories};
+            if (const auto [p_physics, p_crate] = find_cargo_crate(ref.id); p_crate)
+                return holder{ref, p_physics, p_crate->body, &p_crate->inventories, &p_crate->inventory_revision, *p_crate->inventories};
         return std::nullopt;
     };
     const auto actor_of = [&](const inventory_address& address) -> std::optional<holder> {
         if (address.container.kind != container_kind::item)
             return find_actor(address.container);
-        for (const auto& [id, walker] : physics.character_walkers)
-            if (wz_holds_item(*walker.inventories, address.container.id))
-                return find_actor({container_kind::character_walker, id});
-        for (const auto& [id, crate] : physics.cargo_crates)
-            if (wz_holds_item(*crate.inventories, address.container.id))
-                return find_actor({container_kind::cargo_crate, id});
+        for (const auto& tick_group : m_v_group_sim_tick)
+            for (const auto& physics : tick_group.v_group_sim_physics) {
+                for (const auto& [id, walker] : physics.character_walkers)
+                    if (wz_holds_item(*walker.inventories, address.container.id))
+                        return find_actor({container_kind::character_walker, id});
+                for (const auto& [id, crate] : physics.cargo_crates)
+                    if (wz_holds_item(*crate.inventories, address.container.id))
+                        return find_actor({container_kind::cargo_crate, id});
+            }
         return std::nullopt;
     };
     const auto commit = [&](holder& actor) {
         const auto mass      = base_mass(actor.ref.kind) + inventories_mass(actor.draft);
         *actor.p_inventories = std::make_shared<const std::vector<inventory_instance>>(std::move(actor.draft));
         ++*actor.p_revision;
-        physics.world->set_mass(actor.body, static_cast<float>(mass));
+        actor.p_physics->world->set_mass(actor.body, static_cast<float>(mass));
     };
     const auto name_actor = [&](const holder& actor) {
         if (actor.ref.kind == container_kind::cargo_crate)
@@ -100,12 +103,12 @@ auto game_state::apply_inventory_command(player_id player, const game_command& c
 
     const auto& move  = std::get<move_item_command>(command);
     result.character  = move.character;
-    const auto walker = physics.character_walkers.find(move.character);
-    if (walker == physics.character_walkers.end()) {
+    const auto walker = find_character_walker(move.character);
+    if (!walker.p_walker) {
         result.status = command_status::unknown_character;
         return;
     }
-    if (walker->second.owner != player || !allowed_control_modes.may_pilot(player, walker->second.owner)) {
+    if (walker.p_walker->owner != player || !allowed_control_modes.may_pilot(player, walker.p_walker->owner)) {
         result.status = command_status::not_owner;
         return;
     }
@@ -114,11 +117,12 @@ auto game_state::apply_inventory_command(player_id player, const game_command& c
         result.status = command_status::unknown_container;
         return;
     }
-    const auto here      = physics.world->get_world_transform(walker->second.body).position;
+    auto&      world     = *walker.p_physics->world;
+    const auto here      = world.get_world_transform(walker.p_walker->body).position;
     const auto reachable = [&](const holder& actor) {
         if (actor.ref.kind == container_kind::character_walker)
             return actor.ref.id == move.character;
-        return glm::length(physics.world->get_world_transform(actor.body).position - here) <= k_inventory_reach;
+        return actor.p_physics == walker.p_physics && glm::length(world.get_world_transform(actor.body).position - here) <= k_inventory_reach;
     };
     if (!reachable(*source) || !reachable(*destination)) {
         result.status = command_status::out_of_reach;

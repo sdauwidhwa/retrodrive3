@@ -37,46 +37,41 @@ auto game_state::station_world_position(const group_sim_physics& physics, vessel
 }
 
 auto game_state::apply_character_walker_command(player_id player, const game_command& command, command_result& result) -> void {
-    auto& physics = physics_group();
     if (const auto* create = std::get_if<spawn_character_walker_command>(&command)) {
         if (!allowed_control_modes.spectator) {
             result.status = command_status::building_disabled;
             return;
         }
-        if (physics.character_walkers.size() >= k_max_character_walkers) {
+        if (character_walker_count() >= k_max_character_walkers) {
             result.status = command_status::character_limit;
             return;
         }
         if (!m_next_character_walker)
             throw std::overflow_error("character identities exhausted");
-        auto& world = request_world(physics);
-        if (physics.wz_empty())
-            world.rebase_world_origin(create->position);
-        if (glm::length(create->position - world.world_origin()) > 32768.0) {
-            result.status = command_status::outside_physics_area;
-            return;
-        }
-        const auto body = world.create_rigid_body_world(character_walker_shape(), k_character_walker_mass, create->position, {1, 0, 0, 0}, world.origin_velocity(), true, 0.0f);
+        auto&      physics = group_sim_for(create->position, k_character_walker_bounding_radius, {});
+        auto&      world   = *physics.world;
+        const auto body    = world.create_rigid_body_world(character_walker_shape(), k_character_walker_mass, create->position, {1, 0, 0, 0}, world.origin_velocity(), true, 0.0f);
         if (!body)
             throw std::runtime_error("could not create character body");
         result.character = m_next_character_walker++;
         physics.character_walkers.emplace(result.character, simulated_character_walker{.owner = player, .body = body, .inventories = empty_inventories(container_kind::character_walker)});
         return;
     }
-    const auto id    = std::visit([](const auto& value) -> character_walker_id {
+    const auto id      = std::visit([](const auto& value) -> character_walker_id {
         if constexpr (requires { value.character; })
             return value.character;
         else
             return 0;
     },
-                                  command);
-    result.character = id;
-    const auto found = physics.character_walkers.find(id);
-    if (found == physics.character_walkers.end()) {
+                                    command);
+    result.character   = id;
+    const auto located = find_character_walker(id);
+    if (!located.p_walker) {
         result.status = command_status::unknown_character;
         return;
     }
-    auto& walker = found->second;
+    auto& physics = *located.p_physics;
+    auto& walker  = *located.p_walker;
     if (walker.owner != player) {
         result.status = command_status::not_owner;
         return;
@@ -89,7 +84,7 @@ auto game_state::apply_character_walker_command(player_id player, const game_com
             return;
         }
         if (!physics.vessels.contains(operate->vessel)) {
-            result.status = command_status::unknown_vessel;
+            result.status = find_vessel(operate->vessel).p_vessel ? command_status::out_of_reach : command_status::unknown_vessel;
             return;
         }
         const auto handle = station_world_position(physics, operate->vessel, operate->part);
@@ -121,7 +116,7 @@ auto game_state::apply_character_walker_command(player_id player, const game_com
         }
     } else {
         physics.world->destroy(walker.body);
-        physics.character_walkers.erase(found);
+        physics.character_walkers.erase(id);
     }
 }
 

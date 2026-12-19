@@ -458,9 +458,12 @@ using generated_terrain_noise = std::vector<generated_terrain_noise_layer>;
 
 [[nodiscard]] auto apply_terrain_edits(double                        sdf,
                                        glm::dvec3                    position,
-                                       std::span<const terrain_edit> edits) noexcept -> double {
+                                       std::span<const terrain_edit> edits,
+                                       double                        influence_margin) noexcept -> double {
     for (const terrain_edit& edit : edits) {
         const double brush_sdf = glm::distance(position, edit.center) - edit.radius;
+        if (brush_sdf >= influence_margin)
+            continue;
         if (edit.operation == terraform_operation::add_solid)
             sdf = std::min(sdf, brush_sdf);
         else
@@ -480,7 +483,7 @@ using generated_terrain_noise = std::vector<generated_terrain_noise_layer>;
         if (weight > 0.0)
             sdf += layer.amplitude_meters * weight * terrain_layer_noise(seed, position, layer);
     }
-    return apply_terrain_edits(sdf, position, edits);
+    return apply_terrain_edits(sdf, position, edits, std::numeric_limits<double>::infinity());
 }
 
 [[nodiscard]] auto encode_sdf(double sdf, double cell_size) noexcept -> int16_t {
@@ -488,10 +491,20 @@ using generated_terrain_noise = std::vector<generated_terrain_noise_layer>;
     return static_cast<int16_t>(std::lround(in_cells * k_sdf_units_per_cell));
 }
 
-[[nodiscard]] auto sphere_intersects_aabb(const terrain_edit& edit,
-                                          glm::dvec3          min_corner,
-                                          glm::dvec3          max_corner) noexcept -> bool {
-    return point_aabb_distance(edit.center, min_corner, max_corner) <= edit.radius;
+// A CSG edit also changes field values outside its sphere, so a lattice sample would depend on
+// which edits its chunk happened to gather. Lattice samples ignore an edit beyond this margin, and
+// every chunk, root and authoritative region gathers edits by the same margin, so every chunk
+// holding a sample computes the same value for it. Two cells keep every lattice edge that crosses
+// the sphere inside the margin.
+[[nodiscard]] auto edit_influence_margin(int lod) noexcept -> double {
+    return 2.0 * cell_size_in_meters(lod);
+}
+
+[[nodiscard]] auto edit_influences_aabb(const terrain_edit& edit,
+                                        int                 lod,
+                                        glm::dvec3          min_corner,
+                                        glm::dvec3          max_corner) noexcept -> bool {
+    return point_aabb_distance(edit.center, min_corner, max_corner) < edit.radius + edit_influence_margin(lod);
 }
 
 [[nodiscard]] auto revision_for_edits(std::span<const terrain_edit> edits) noexcept -> uint64_t {
@@ -614,7 +627,7 @@ auto generate_terrain_chunk(uint64_t                      seed,
                                                                                  static_cast<double>(z) * cell_size);
                     double           sdf                   = accelerated_distance_to_web(position, *web);
                     sdf                                    = apply_generated_terrain_noise(sdf, generated_noise, z, y, x);
-                    sdf                                    = apply_terrain_edits(sdf, position, edits);
+                    sdf                                    = apply_terrain_edits(sdf, position, edits, edit_influence_margin(id.lod));
                     surface->signed_distance.data[z][y][x] = encode_sdf(sdf, cell_size);
                 }
             }
@@ -656,7 +669,7 @@ auto world::capture_generation_input_locked(chunk_id id) const -> generation_inp
         result.edits.reserve(root_it->second.size());
         for (terrain_edit_id edit_id : root_it->second) {
             if (const auto edit_it = m_edits.find(edit_id);
-                edit_it != m_edits.end() && sphere_intersects_aabb(edit_it->second, min_corner, max_corner))
+                edit_it != m_edits.end() && edit_influences_aabb(edit_it->second, id.lod, min_corner, max_corner))
                 result.edits.push_back(edit_it->second);
         }
     }
@@ -681,8 +694,8 @@ auto world::required_revision_locked(chunk_id id) const -> uint64_t {
     const auto found    = m_regions_by_root.find(id.get_root());
     if (found == m_regions_by_root.end())
         return 0;
-    const auto minimum = chunk_origin_in_meters(id);
-    const auto maximum = minimum + glm::dvec3{chunk_span_in_meters(id.lod)};
+    const auto minimum = chunk_origin_in_meters(id) - glm::dvec3{edit_influence_margin(id.lod)};
+    const auto maximum = chunk_origin_in_meters(id) + glm::dvec3{chunk_span_in_meters(id.lod) + edit_influence_margin(id.lod)};
     for (const auto index : found->second) {
         const auto& region = m_regions[index];
         if (region.minimum.x <= maximum.x && minimum.x <= region.maximum.x && region.minimum.y <= maximum.y && minimum.y <= region.maximum.y && region.minimum.z <= maximum.z && minimum.z <= region.maximum.z)
@@ -728,9 +741,10 @@ auto world::apply_authoritative_region(const authoritative_region& value) -> voi
         throw std::runtime_error("terrain revision gap");
     const auto index = m_regions.size();
     m_regions.push_back(value);
-    const auto        low  = locate(glm::dvec3{std::nextafter(value.minimum.x, -INFINITY), std::nextafter(value.minimum.y, -INFINITY), std::nextafter(value.minimum.z, -INFINITY)}, 15).id;
-    const auto        high = locate(value.maximum, 15).id;
-    constexpr int64_t span = int64_t{1} << 15;
+    const auto        minimum = value.minimum - glm::dvec3{edit_influence_margin(15)};
+    const auto        low     = locate(glm::dvec3{std::nextafter(minimum.x, -INFINITY), std::nextafter(minimum.y, -INFINITY), std::nextafter(minimum.z, -INFINITY)}, 15).id;
+    const auto        high    = locate(value.maximum + glm::dvec3{edit_influence_margin(15)}, 15).id;
+    constexpr int64_t span    = int64_t{1} << 15;
     for (int64_t z = low.z; z <= high.z; z += span)
         for (int64_t y = low.y; y <= high.y; y += span)
             for (int64_t x = low.x; x <= high.x; x += span)
@@ -1109,9 +1123,10 @@ auto world::terraform_sphere(glm::dvec3          center,
                             .material  = material};
     m_edits.emplace(edit.id, edit);
 
-    const auto     minimum   = center - glm::dvec3{radius};
+    const double   reach     = radius + edit_influence_margin(15);
+    const auto     minimum   = center - glm::dvec3{reach};
     const chunk_id min_root  = locate(glm::dvec3{std::nextafter(minimum.x, -INFINITY), std::nextafter(minimum.y, -INFINITY), std::nextafter(minimum.z, -INFINITY)}, 15).id;
-    const chunk_id max_root  = locate(center + glm::dvec3(radius), 15).id;
+    const chunk_id max_root  = locate(center + glm::dvec3(reach), 15).id;
     const int64_t  root_span = int64_t{1} << 15;
     for (int64_t z = min_root.z; z <= max_root.z; z += root_span)
         for (int64_t y = min_root.y; y <= max_root.y; y += root_span)

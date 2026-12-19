@@ -59,7 +59,7 @@ under the `interior_copies` [carry model](#carry-models).
 | stratum (pl. strata) | A family of groups with its own rules and rate, e.g. machines (`group_sim_circuit`), later logistics and AI |
 | envelope | A conservative bound an actor cannot leave during an interval, from velocity, maximum thrust and local field strength |
 | horizon | The last tick a `group_sim_tick` can reach without outside interaction |
-| sprint | One task advancing a lagging `group_sim_tick` many ticks in a row |
+| sprint | One task advancing a lagging `group_sim_tick` many ticks in a row. Every tick is still simulated in full; batching only keeps the group's state in CPU cache. Too many mechanisms are hard to estimate for shortcuts to be trusted. |
 | summon | Advance a lagging `group_sim_tick` to a required tick before an interaction, command, edit or save |
 | reckoning / glide | Advancing actors without Jolt: free fall in the gravity field, constant angular velocity, no contacts |
 | quiescent | Nothing mechanical moves: no thrust, no arms, settled actuators, Jolt bodies asleep. Free fall and resting while landed or docked qualify. |
@@ -74,12 +74,9 @@ under the `interior_copies` [carry model](#carry-models).
 1. At every tick each actor belongs to exactly one `group_sim_tick` and one `group_sim_physics`.
 2. Actors interact only within one `group_sim_physics` at one tick. Anything crossing groups first
    summons the groups involved to a common tick.
-3. Batching is unobservable. Membership for `[m, m + K)` is a pure function of state at the
-   `tick_game_grouping` `m`, and variable advances are chosen from state alone, never from frame time or warp speed.
-   Lockstep and sprinted runs of the same input produce the same state hash.
+3. Batching is unobservable. Membership is a pure function of state: merges are decided from the state at the start of each tick and splits from the state at each `tick_game_grouping`. Variable advances are chosen from state alone, never from frame time or warp speed. Lockstep and sprinted runs of the same input, and serial and parallel stepping, produce the same state hash.
 4. Every `group_sim_tick` is at or before the head tick. Attended ones reach the head every server tick.
-5. Membership and carriers are not saved; they are recomputed from saved state. Saving summons
-   everything to the head.
+5. Membership, each group's origin and origin velocity, and the next group ID are saved, so a reload continues the same run. Carriers are not saved; they are recomputed from saved state. Saving summons everything to the head.
 
 ## Physics world and origin
 
@@ -247,7 +244,7 @@ Each server tick:
    per group.
 3. Submit sprints for unattended `group_sim_tick`s whose lag reached a full sprint and whose horizon
    allows it, spread across frames.
-4. At each `tick_game_grouping`, compare envelopes (stretched for lag) and merge or split `group_sim_tick`s.
+4. Before stepping, merge groups that could touch this tick. At each `tick_game_grouping`, split groups that have drifted apart; see [Grouping](#grouping). With lag, envelopes (stretched for lag) replace the velocity bounds used there.
 5. An actor leaving its envelope halts its sprint; neighbours are summoned and membership is
    recomputed at that tick.
 
@@ -256,8 +253,24 @@ at their pose relative to the carrier. Attending summons the group to the head a
 Jolt world from actor state at a `tick_game_grouping`; releasing writes bodies back and destroys
 the world.
 
-Jolt resources are shared across worlds: immutable shapes, one job system on `thread_pool`, a
-temp allocator per worker, and per-world body capacity sized small and grown or pooled.
+Immutable shapes are shared across worlds. Each world has its own temp allocator and single-threaded Jolt job system, so worlds step in parallel as runtime jobs on `thread_pool`, with the calling thread stepping the first group. Per-world body capacity should later be sized small and grown or pooled.
+
+### Grouping
+
+Each actor is a bounding sphere: a vessel's structure radius plus the influence margin, a walker's capsule, a crate's box diagonal. Two actors are linked when the gap between their spheres is less than a margin plus twice their relative speed over a horizon:
+
+| Check | When | Margin | Horizon |
+|---|---|---|---|
+| Merge | Every tick, before stepping | 4 m | 1 tick |
+| Split | Each `tick_game_grouping` (K = 20) | 32 m | K ticks |
+
+An actor is also linked to its carrier and to the vessel whose station it mans. The larger split margin keeps actors that drift slowly at the edge from merging and splitting repeatedly.
+
+- Merge: linked groups join the one with the most actors, ties going to the lowest ID.
+- Split: the connected components of a group become groups. The largest stays in the group; each other component gets a new group whose origin is its mean position and whose origin velocity is its mean velocity.
+- Spawns join every group they would merge with, or start a new group at the spawn point.
+
+Bodies move between worlds with their absolute pose and motion converted through double precision. Contacts are not carried over, so a merge or split costs one tick of Jolt warm starting at most. Actors cannot be closer than the merge margin while in different groups, so commands that need reach (stations, inventories) treat another group as out of reach.
 
 ## Warp
 
@@ -277,7 +290,7 @@ temp allocator per worker, and per-world body capacity sized small and grown or 
 | 0. Extract | Time as `tick_game`, one `group_sim_tick` with one `group_sim_physics`, state hashing | Done |
 | 1. Carry | Moving origin, influence and carriers, carry, `character_walker` with EVA, `cargo_crate` | Smoke prototype done. Remaining: airlocks as compartments (needs phase 2 pressure), carry tuning |
 | 2. Machine stratum | `group_sim_circuit`, implicit flow and heat, sensors, triggers, cadence, controllers | Same results at forced 1-cadence steps and at chosen steps, within tolerance |
-| 3. Many tick groups | Per-group origin (removes the 32 km limit), `tick_game_grouping`, envelopes, merge and split, parallel stepping | Hashes equal single- and multi-threaded |
+| 3. Many tick groups | Per-group origin (removes the 32 km limit), `tick_game_grouping`, merge and split, parallel stepping, saved groups | Done: serial and parallel hashes equal in `--headless-simulate`. Envelopes wait for phase 4. |
 | G. Gravity | Field from world generation, per-body force | Free-fall paths match between Jolt and glide within tolerance; needed before A and phase 4 |
 | A. Air | Density by altitude, buoyancy, drag, control-surface forces, terrain colliders; see [flight.md](flight.md) | The first airship lifts off, trims, turns and lands |
 | 4. Lag and warp | Attend and release, glide, sprints, summons, `warp_physics`, `warp_glide` | Lockstep and sprinted hashes equal |
@@ -285,7 +298,7 @@ temp allocator per worker, and per-world body capacity sized small and grown or 
 
 ## Open questions
 
-- `tick_game_grouping` period K (suggested 20), maximum lag (300), maximum sprint (100).
+- Maximum lag (suggested 300) and maximum sprint (100). `tick_game_grouping` uses K = 20.
 - Controller cadence (suggested 10 Hz). Fixed once players tune controllers against it.
 - Exactly what makes a `group_sim_tick` attended: player vessels and focus, plus which radius.
 - Unattended actors whose envelopes meet: pass through (suggested) or become attended.

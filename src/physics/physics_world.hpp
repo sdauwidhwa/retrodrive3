@@ -642,6 +642,53 @@ public:
         return {glm::vec3{m_origin_velocity + glm::dvec3{to_glm(linear)}}, to_glm(angular)};
     }
 
+    // Recreates a dynamic body in target with the same absolute pose, motion, mass and inertia,
+    // converting through double precision, and destroys the original. Contacts are not carried.
+    auto transfer_rigid_body(handle_rigid_body handle, physics_world& target) -> handle_rigid_body {
+        const auto* entry = m_bodies.get(handle);
+        if (!entry || !entry->dynamic || !m_physics_system || !target.m_physics_system)
+            return {};
+        JPH::RefConst<JPH::Shape> shape;
+        glm::dvec3                world_position, linear_velocity;
+        glm::quat                 rotation;
+        glm::vec3                 angular_velocity, inverse_inertia_diagonal;
+        JPH::Quat                 inertia_rotation;
+        float                     mass{}, friction{};
+        bool                      wz_rotation_locked{};
+        {
+            JPH::BodyLockRead lock(m_physics_system->GetBodyLockInterface(), entry->id);
+            if (!lock.Succeeded())
+                return {};
+            const JPH::Body& body       = lock.GetBody();
+            const auto*      properties = body.GetMotionProperties();
+            const JPH::Quat  q          = body.GetRotation();
+            shape                       = body.GetShape();
+            world_position              = local_to_world_unchecked(to_glm(body.GetPosition()));
+            rotation                    = glm::quat{q.GetW(), q.GetX(), q.GetY(), q.GetZ()};
+            linear_velocity             = m_origin_velocity + glm::dvec3{to_glm(body.GetLinearVelocity())};
+            angular_velocity            = to_glm(body.GetAngularVelocity());
+            mass                        = 1.0f / properties->GetInverseMass();
+            inverse_inertia_diagonal    = to_glm(properties->GetInverseInertiaDiagonal());
+            inertia_rotation            = properties->GetInertiaRotation();
+            friction                    = body.GetFriction();
+            wz_rotation_locked          = properties->GetAllowedDOFs() == (JPH::EAllowedDOFs::TranslationX | JPH::EAllowedDOFs::TranslationY | JPH::EAllowedDOFs::TranslationZ);
+        }
+        glm::vec3 local_position;
+        if (!target.try_world_to_local(world_position, local_position))
+            return {};
+        const auto moved = target.create_rigid_body(shape.GetPtr(), mass, local_position, rotation, glm::vec3{linear_velocity - target.m_origin_velocity}, wz_rotation_locked, friction);
+        if (!moved)
+            return {};
+        target.set_angular_velocity(moved, angular_velocity);
+        {
+            JPH::BodyLockWrite lock(target.m_physics_system->GetBodyLockInterface(), target.m_bodies.get(moved)->id);
+            if (lock.Succeeded())
+                lock.GetBody().GetMotionProperties()->SetInverseInertia(to_jolt(inverse_inertia_diagonal), inertia_rotation);
+        }
+        destroy(handle);
+        return moved;
+    }
+
     auto destroy(handle_rigid_body handle) noexcept -> void {
         if (rigid_body_entry* entry = m_bodies.get(handle); entry && m_body_interface) {
             m_body_interface->RemoveBody(entry->id);

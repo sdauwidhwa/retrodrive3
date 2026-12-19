@@ -18,6 +18,14 @@ inline constexpr float k_local_gravity         = 9.81f; // Along the vessel's lo
 inline constexpr float k_origin_velocity_slack = 1.0f;  // m/s before the physics origin follows.
 inline constexpr float k_origin_position_slack = 256.0f;
 
+// Grouping (docs/simulation.md). Groups are checked for merging every tick and split every
+// tick_game_grouping. Two actors share a group when the gap between their bounding spheres is
+// under a margin plus what their relative speed covers twice over the horizon: one tick for
+// merging, a grouping period for splitting, so a split pair cannot merge again within a period.
+inline constexpr uint64_t k_tick_game_grouping     = 20;
+inline constexpr double   k_group_sim_merge_margin = 4.0;
+inline constexpr double   k_group_sim_split_margin = 32.0;
+
 // Wire views of the server's groups. Membership is recomputed, never saved.
 struct group_sim_tick_state {
     group_sim_tick_id id{};

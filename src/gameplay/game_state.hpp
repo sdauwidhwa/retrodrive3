@@ -6,7 +6,9 @@
 #include "gameplay/vessel_checkpoint.hpp"
 #include "physics/physics_world.hpp"
 #include "runtime/build_compatibility.hpp"
+#include <array>
 #include <map>
+#include <span>
 
 // Server simulation, or a world replica with command execution and identity allocation disabled.
 // Presentation reads the replica; only the connection may import authoritative region/chunk data.
@@ -17,10 +19,6 @@ struct game_state {
         , m_terrain_world(seed, replica)
         , m_replica(replica) {
         terrain_loading.attach_jobs(m_session_jobs);
-        if (!replica) {
-            auto& tick_group = m_v_group_sim_tick.emplace_back(group_sim_tick{.id = 1});
-            tick_group.v_group_sim_physics.push_back({.id = 1});
-        }
     }
     ~game_state() { close(); }
     const player_game_control_mode_allowed allowed_control_modes;
@@ -57,7 +55,7 @@ struct game_state {
     auto sample_cargo_crates(double server_time, std::span<const vessel_state> vessels) const -> std::vector<cargo_crate_state>;
 
 private:
-    friend auto gameplay_tick(game_state&) -> void;
+    friend auto gameplay_tick(game_state&, thread_pool*) -> void;
     friend auto update_terrain_loading(game_state&, thread_pool&) -> void;
     auto        apply_tick_commands() -> bool;
     auto        apply_vessel_command(player_id player, const game_command& command, command_result& result) -> void;
@@ -130,6 +128,7 @@ private:
 
         auto wz_empty() const -> bool { return vessels.empty() && character_walkers.empty() && cargo_crates.empty(); }
     };
+    // Holds exactly one group_sim_physics, with the same ID.
     struct group_sim_tick {
         group_sim_tick_id              id{};
         uint64_t                       tick{};
@@ -139,10 +138,42 @@ private:
         group_sim_physics* p_physics{};
         simulated_vessel*  p_vessel{};
     };
-    auto                                              physics_group() -> group_sim_physics& { return m_v_group_sim_tick.front().v_group_sim_physics.front(); }
+    struct located_character_walker {
+        group_sim_physics*          p_physics{};
+        simulated_character_walker* p_walker{};
+    };
+    struct located_cargo_crate {
+        group_sim_physics*     p_physics{};
+        simulated_cargo_crate* p_crate{};
+    };
+    // An actor as grouping sees it: a bounding sphere, its velocity, and the vessels it must stay
+    // with (its carrier and the vessel whose station it mans).
+    struct group_sim_member {
+        uint64_t                key{};
+        glm::dvec3              position{}, velocity{};
+        double                  radius{};
+        std::array<uint64_t, 2> v_bound_to{};
+    };
     auto                                              request_world(group_sim_physics& physics) -> physics_world&;
     auto                                              find_vessel(vessel_id id) -> located_vessel;
+    auto                                              find_character_walker(character_walker_id id) -> located_character_walker;
+    auto                                              find_cargo_crate(cargo_crate_id id) -> located_cargo_crate;
     auto                                              vessel_count() const -> size_t;
+    auto                                              character_walker_count() const -> size_t;
+    auto                                              cargo_crate_count() const -> size_t;
+    auto                                              find_group_sim(group_sim_tick_id id) -> group_sim_physics*;
+    auto                                              create_group_sim(glm::dvec3 origin, glm::dvec3 origin_velocity) -> group_sim_physics&;
+    // The group a new actor at position joins: every group within merging distance merged into one,
+    // or a new group there.
+    auto                                              group_sim_for(glm::dvec3 position, double radius, glm::dvec3 velocity) -> group_sim_physics&;
+    auto                                              group_sim_members(const group_sim_physics& physics) const -> std::vector<group_sim_member>;
+    auto                                              merge_groups_sim() -> void;
+    auto                                              split_groups_sim() -> void;
+    // Moves the actors with these keys, with interiors they own, into another group's world. Takes
+    // IDs because creating a group may move the others.
+    auto                                              move_to_group_sim(group_sim_tick_id from, group_sim_tick_id to, std::span<const uint64_t> keys) -> void;
+    auto                                              erase_empty_groups_sim() -> void;
+    auto                                              step_groups_sim(thread_pool* p_workers) -> void;
     auto                                              tick_game_physics(group_sim_tick& tick_group, group_sim_physics& physics) -> void;
     auto                                              follow_physics_origin(group_sim_physics& physics) -> void;
     auto                                              update_carriers(group_sim_physics& physics) -> void;
@@ -150,6 +181,8 @@ private:
     auto                                              apply_carry(group_sim_physics& physics) -> void;
     // Actor keys: a vessel's ID, or a walker's or crate's ID plus its kind.
     static constexpr uint64_t                         k_walker_key = uint64_t{1} << 62, k_crate_key = uint64_t{2} << 62;
+    static constexpr double                           k_character_walker_bounding_radius = k_character_walker_cylinder_half + k_character_walker_radius;
+    static constexpr double                           k_cargo_crate_bounding_radius      = k_cargo_crate_half_extent * 1.7320508075688772;
     auto                                              update_interiors(group_sim_physics& physics) -> void;
     auto                                              settle_interiors(group_sim_physics& physics) -> void;
     // Innermost interior first, the outer body last.
@@ -159,7 +192,8 @@ private:
     auto                                              station_world_position(const group_sim_physics& physics, vessel_id vessel, structure_part_id part) const -> std::optional<glm::dvec3>;
     auto                                              wz_manned(const group_sim_physics& physics, vessel_id vessel, structure_part_id part) const -> bool;
     auto                                              placement_blocked(const group_sim_physics& physics, vessel_id ignore, const structure_part& part, glm::dvec3 origin, glm::quat rotation) const -> bool;
-    std::vector<group_sim_tick>                       m_v_group_sim_tick;
+    std::vector<group_sim_tick>                       m_v_group_sim_tick; // Sorted by ID.
+    group_sim_tick_id                                 m_next_group_sim{1};
     vessel_id                                         m_next_vessel{1};
     character_walker_id                               m_next_character_walker{1};
     cargo_crate_id                                    m_next_cargo_crate{1};
@@ -191,8 +225,9 @@ public:
     terrain_system::world_partition terrain_loading;
 };
 
-// Advances the head by one tick_game and brings every group_sim_tick to it.
-auto gameplay_tick(game_state& state) -> void;
+// Advances the head by one tick_game and brings every group_sim_tick to it. With workers, groups
+// step in parallel; the result is the same either way.
+auto gameplay_tick(game_state& state, thread_pool* p_workers = nullptr) -> void;
 auto update_terrain_loading(game_state& state, thread_pool& workers) -> void;
 auto character_walker_shape() -> const JPH::Shape*;
 auto cargo_crate_shape() -> const JPH::Shape*;

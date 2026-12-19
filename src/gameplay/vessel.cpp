@@ -1,8 +1,8 @@
 #include "gameplay/vessel.hpp"
 
 auto valid_vessel_snapshot(const vessel_snapshot& value) noexcept -> bool {
-    if (value.vessels.size() > k_max_vessels || value.character_walkers.size() > k_max_character_walkers || value.cargo_crates.size() > k_max_cargo_crates || value.groups_sim_tick.size() > k_max_vessels + 1 ||
-        value.groups_sim_physics.size() > k_max_vessels + 1)
+    if (value.vessels.size() > k_max_vessels || value.character_walkers.size() > k_max_character_walkers || value.cargo_crates.size() > k_max_cargo_crates || value.groups_sim_tick.size() > k_max_groups_sim ||
+        value.groups_sim_physics.size() > k_max_groups_sim)
         return false;
     group_sim_tick_id last_tick{};
     for (const auto& group : value.groups_sim_tick) {
