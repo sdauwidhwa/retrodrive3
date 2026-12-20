@@ -3,6 +3,7 @@
 #include "gameplay/terrain_cover.hpp"
 #include "log/log.hpp"
 #include "perf/zone_marker.hpp"
+#include <map>
 #include <numbers>
 #include <source_location>
 
@@ -490,6 +491,55 @@ using generated_terrain_noise = std::vector<generated_terrain_noise_layer>;
     const double in_cells = std::clamp(sdf / cell_size, -127.996, 127.996);
     return static_cast<int16_t>(std::lround(in_cells * k_sdf_units_per_cell));
 }
+// Exact: cell sizes are powers of two, so encode_sdf(decode_sdf(q)) == q.
+[[nodiscard]] auto decode_sdf(int16_t value, double cell_size) noexcept -> double {
+    return static_cast<double>(value) / k_sdf_units_per_cell * cell_size;
+}
+
+constexpr size_t k_lattice_samples = k_chunk_size_in_vertices * k_chunk_size_in_vertices * k_chunk_size_in_vertices;
+
+// Walks a baked chunk's runs in lattice order.
+class baked_reader {
+public:
+    explicit baked_reader(const baked_chunk* p_baked) noexcept
+        : m_p_baked(p_baked) {}
+    auto next() noexcept -> std::optional<int16_t> {
+        if (!m_p_baked)
+            return std::nullopt;
+        while (!m_skip && !m_store && m_run + 2 <= m_p_baked->runs.size()) {
+            m_skip   = m_p_baked->runs[m_run];
+            m_store  = m_p_baked->runs[m_run + 1];
+            m_run   += 2;
+        }
+        if (m_skip) {
+            --m_skip;
+            return std::nullopt;
+        }
+        if (!m_store)
+            return std::nullopt;
+        --m_store;
+        return m_p_baked->values[m_value++];
+    }
+
+private:
+    const baked_chunk* m_p_baked;
+    size_t             m_run{}, m_value{};
+    uint32_t           m_skip{}, m_store{};
+};
+
+[[nodiscard]] auto baked_value_at(const baked_chunk& baked, size_t index) noexcept -> std::optional<int16_t> {
+    size_t at = 0, value = 0;
+    for (size_t run = 0; run + 2 <= baked.runs.size(); run += 2) {
+        at += baked.runs[run];
+        if (index < at)
+            return std::nullopt;
+        if (index < at + baked.runs[run + 1])
+            return baked.values[value + (index - at)];
+        at    += baked.runs[run + 1];
+        value += baked.runs[run + 1];
+    }
+    return std::nullopt;
+}
 
 // A CSG edit also changes field values outside its sphere, so a lattice sample would depend on
 // which edits its chunk happened to gather. Lattice samples ignore an edit beyond this margin, and
@@ -507,11 +557,103 @@ using generated_terrain_noise = std::vector<generated_terrain_noise_layer>;
     return point_aabb_distance(edit.center, min_corner, max_corner) < edit.radius + edit_influence_margin(lod);
 }
 
-[[nodiscard]] auto revision_for_edits(std::span<const terrain_edit> edits) noexcept -> uint64_t {
-    uint64_t revision = 0;
+[[nodiscard]] auto revision_for_edits(std::span<const terrain_edit> edits, const baked_chunk* p_baked) noexcept -> uint64_t {
+    uint64_t revision = p_baked ? hash_mix(p_baked->watermark ^ 0xba4edba4edULL) : 0;
     for (const terrain_edit& edit : edits)
         revision = hash_mix(revision ^ edit.id);
     return revision;
+}
+
+auto for_each_root_of(const terrain_edit& edit, const auto& visit) -> void {
+    const double   reach     = edit.radius + edit_influence_margin(15);
+    const auto     minimum   = edit.center - glm::dvec3{reach};
+    const chunk_id min_root  = locate(glm::dvec3{std::nextafter(minimum.x, -INFINITY), std::nextafter(minimum.y, -INFINITY), std::nextafter(minimum.z, -INFINITY)}, 15).id;
+    const chunk_id max_root  = locate(edit.center + glm::dvec3(reach), 15).id;
+    const int64_t  root_span = int64_t{1} << 15;
+    for (int64_t z = min_root.z; z <= max_root.z; z += root_span)
+        for (int64_t y = min_root.y; y <= max_root.y; y += root_span)
+            for (int64_t x = min_root.x; x <= max_root.x; x += root_span)
+                visit(chunk_id{15, z, y, x});
+}
+
+// Every chunk, at every LOD, whose lattice the edit can change.
+auto for_each_chunk_influenced(const terrain_edit& edit, const auto& visit) -> void {
+    for (int lod = 0; lod <= 15; ++lod) {
+        const double  reach   = edit.radius + edit_influence_margin(lod);
+        const auto    minimum = edit.center - glm::dvec3{reach};
+        const auto    low     = locate(glm::dvec3{std::nextafter(minimum.x, -INFINITY), std::nextafter(minimum.y, -INFINITY), std::nextafter(minimum.z, -INFINITY)}, lod).id;
+        const auto    high    = locate(edit.center + glm::dvec3{reach}, lod).id;
+        const int64_t span    = int64_t{1} << lod;
+        for (int64_t z = low.z; z <= high.z; z += span)
+            for (int64_t y = low.y; y <= high.y; y += span)
+                for (int64_t x = low.x; x <= high.x; x += span) {
+                    const chunk_id id{lod, z, y, x};
+                    const auto     origin = chunk_origin_in_meters(id);
+                    if (edit_influences_aabb(edit, lod, origin, origin + glm::dvec3{chunk_span_in_meters(lod)}))
+                        visit(id);
+                }
+    }
+}
+
+// The encoded lattice of a chunk: the generated field, then the baked lattice where there is one,
+// then the edits. Without a bake this is exactly encode(edits(generated)).
+auto compute_lattice(uint64_t                                    seed,
+                     chunk_id                                    id,
+                     std::span<const terrain_edit>               edits,
+                     const baked_chunk*                          p_baked,
+                     array3d<int16_t, k_chunk_size_in_vertices>& result,
+                     array3d<int16_t, k_chunk_size_in_vertices>* p_generated) -> void {
+    perf_zone_cpu                                  lattice_zone("terrain:sdf_lattice");
+    const double                                   cell_size       = cell_size_in_meters(id.lod);
+    const glm::dvec3                               origin          = chunk_origin_in_meters(id);
+    const std::shared_ptr<const web_gather_result> web             = gather_web_for_root(seed, id.get_root());
+    const generated_terrain_noise                  generated_noise = generate_terrain_noise(seed, id);
+    baked_reader                                   baked(p_baked);
+    for (size_t z = 0; z < k_chunk_size_in_vertices; ++z) {
+        for (size_t y = 0; y < k_chunk_size_in_vertices; ++y) {
+            for (size_t x = 0; x < k_chunk_size_in_vertices; ++x) {
+                const glm::dvec3 position = origin + glm::dvec3(static_cast<double>(x) * cell_size,
+                                                                static_cast<double>(y) * cell_size,
+                                                                static_cast<double>(z) * cell_size);
+                double           sdf      = accelerated_distance_to_web(position, *web);
+                sdf                       = apply_generated_terrain_noise(sdf, generated_noise, z, y, x);
+                if (p_generated || p_baked) {
+                    const auto generated = encode_sdf(sdf, cell_size);
+                    if (p_generated)
+                        p_generated->data[z][y][x] = generated;
+                    if (p_baked)
+                        sdf = decode_sdf(baked.next().value_or(generated), cell_size);
+                }
+                sdf                  = apply_terrain_edits(sdf, position, edits, edit_influence_margin(id.lod));
+                result.data[z][y][x] = encode_sdf(sdf, cell_size);
+            }
+        }
+    }
+}
+
+// The chunk's lattice after the given edits, kept where it differs from the generated field.
+auto bake_chunk(uint64_t seed, chunk_id id, std::span<const terrain_edit> edits, const baked_chunk* p_baked, terrain_edit_id watermark) -> std::shared_ptr<const baked_chunk> {
+    auto lattice   = std::make_unique<array3d<int16_t, k_chunk_size_in_vertices>>();
+    auto generated = std::make_unique<array3d<int16_t, k_chunk_size_in_vertices>>();
+    compute_lattice(seed, id, edits, p_baked, *lattice, generated.get());
+    auto           baked = std::make_shared<baked_chunk>(baked_chunk{.id = id, .watermark = watermark});
+    const int16_t* final = &lattice->data[0][0][0];
+    const int16_t* base  = &generated->data[0][0][0];
+    for (size_t at = 0; at < k_lattice_samples;) {
+        size_t skip = 0;
+        while (at + skip < k_lattice_samples && final[at + skip] == base[at + skip])
+            ++skip;
+        size_t store = 0;
+        while (at + skip + store < k_lattice_samples && final[at + skip + store] != base[at + skip + store])
+            ++store;
+        if (store) {
+            baked->runs.push_back(static_cast<uint32_t>(skip));
+            baked->runs.push_back(static_cast<uint32_t>(store));
+            baked->values.insert(baked->values.end(), final + at + skip, final + at + skip + store);
+        }
+        at += skip + store;
+    }
+    return baked;
 }
 
 } // namespace
@@ -593,46 +735,35 @@ auto chunk_ids_in_range(glm::dvec3 position, int lod, int margin_chunks) -> std:
     return result;
 }
 
+// Value noise's bounded quintic derivative plus the exact SDF and CSG operators gives a
+// conservative global Lipschitz bound below this.
+constexpr double k_field_lipschitz_bound = 5.0;
+
 auto generate_terrain_chunk(uint64_t                      seed,
                             chunk_id                      id,
                             std::span<const terrain_edit> edits,
-                            uint64_t                      source_revision) -> chunk {
+                            uint64_t                      source_revision,
+                            const baked_chunk*            p_baked) -> chunk {
     perf_zone_cpu                                  zone("terrain:chunk_generate", std::source_location::current(), {.lod = id.lod, .chunk_x = id.x, .chunk_y = id.y, .chunk_z = id.z, .revision = source_revision});
     const double                                   cell_size = cell_size_in_meters(id.lod);
     const double                                   span      = chunk_span_in_meters(id.lod);
     const glm::dvec3                               origin    = chunk_origin_in_meters(id);
     const std::shared_ptr<const web_gather_result> web       = gather_web_for_root(seed, id.get_root());
 
-    // Value noise's bounded quintic derivative plus the exact SDF and CSG operators gives a
-    // conservative global Lipschitz bound below 5.0. This test is therefore safe: it cannot throw
-    // away a surface hidden inside the chunk.
-    constexpr double field_lipschitz_bound = 5.0;
-    const glm::dvec3 center                = origin + glm::dvec3(span * 0.5);
-    const double     center_sdf            = sample_cascade_sdf(seed, center, id.lod, *web, edits);
-    const double     radius                = std::sqrt(3.0) * span * 0.5;
-    if (center_sdf - field_lipschitz_bound * radius > 0.0)
-        return {.m_content = chunk_content::empty, .m_source_revision = source_revision};
-    if (center_sdf + field_lipschitz_bound * radius < 0.0)
-        return {.m_content = chunk_content::solid, .m_source_revision = source_revision};
-
-    const generated_terrain_noise generated_noise = generate_terrain_noise(seed, id);
-    auto                          surface         = std::make_shared<chunk_surface_data>();
-    {
-        perf_zone_cpu lattice_zone("terrain:sdf_lattice");
-        for (size_t z = 0; z < k_chunk_size_in_vertices; ++z) {
-            for (size_t y = 0; y < k_chunk_size_in_vertices; ++y) {
-                for (size_t x = 0; x < k_chunk_size_in_vertices; ++x) {
-                    const glm::dvec3 position              = origin + glm::dvec3(static_cast<double>(x) * cell_size,
-                                                                                 static_cast<double>(y) * cell_size,
-                                                                                 static_cast<double>(z) * cell_size);
-                    double           sdf                   = accelerated_distance_to_web(position, *web);
-                    sdf                                    = apply_generated_terrain_noise(sdf, generated_noise, z, y, x);
-                    sdf                                    = apply_terrain_edits(sdf, position, edits, edit_influence_margin(id.lod));
-                    surface->signed_distance.data[z][y][x] = encode_sdf(sdf, cell_size);
-                }
-            }
-        }
+    // The Lipschitz bound makes this test safe: it cannot throw away a surface hidden inside the
+    // chunk. Baked edits are gone, so a baked chunk is never classified from its centre.
+    if (!p_baked) {
+        const glm::dvec3 center     = origin + glm::dvec3(span * 0.5);
+        const double     center_sdf = sample_cascade_sdf(seed, center, id.lod, *web, edits);
+        const double     radius     = std::sqrt(3.0) * span * 0.5;
+        if (center_sdf - k_field_lipschitz_bound * radius > 0.0)
+            return {.m_content = chunk_content::empty, .m_source_revision = source_revision};
+        if (center_sdf + k_field_lipschitz_bound * radius < 0.0)
+            return {.m_content = chunk_content::solid, .m_source_revision = source_revision};
     }
+
+    auto surface = std::make_shared<chunk_surface_data>();
+    compute_lattice(seed, id, edits, p_baked, surface->signed_distance, nullptr);
 
     // Eight vertex samples form a bounded, cell-centred volume-fraction estimate. This data is
     // for gameplay density queries; marching never mistakes it for a vertex field.
@@ -661,13 +792,18 @@ auto generate_terrain_chunk(uint64_t                      seed,
             .m_source_revision = source_revision};
 }
 
-auto world::capture_generation_input_locked(chunk_id id) const -> generation_input {
+auto world::capture_generation_input_locked(chunk_id id, terrain_edit_id up_to) const -> generation_input {
     generation_input result;
-    const glm::dvec3 min_corner = chunk_origin_in_meters(id);
-    const glm::dvec3 max_corner = min_corner + glm::dvec3(chunk_span_in_meters(id.lod));
+    if (const auto baked = m_baked.find(id); baked != m_baked.end())
+        result.baked = baked->second;
+    const terrain_edit_id after      = result.baked ? result.baked->watermark : 0;
+    const glm::dvec3      min_corner = chunk_origin_in_meters(id);
+    const glm::dvec3      max_corner = min_corner + glm::dvec3(chunk_span_in_meters(id.lod));
     if (const auto root_it = m_edit_ids_by_root.find(id.get_root()); root_it != m_edit_ids_by_root.end()) {
         result.edits.reserve(root_it->second.size());
         for (terrain_edit_id edit_id : root_it->second) {
+            if (edit_id <= after || edit_id > up_to)
+                continue;
             if (const auto edit_it = m_edits.find(edit_id);
                 edit_it != m_edits.end() && edit_influences_aabb(edit_it->second, id.lod, min_corner, max_corner))
                 result.edits.push_back(edit_it->second);
@@ -676,8 +812,156 @@ auto world::capture_generation_input_locked(chunk_id id) const -> generation_inp
     std::sort(result.edits.begin(), result.edits.end(), [](const terrain_edit& a, const terrain_edit& b) {
         return a.id < b.id;
     });
-    result.revision = revision_for_edits(result.edits);
+    result.revision = revision_for_edits(result.edits, result.baked.get());
     return result;
+}
+
+auto world::register_edit_locked(const terrain_edit& edit) -> void {
+    m_edits.emplace(edit.id, edit);
+    for_each_root_of(edit, [&](chunk_id root) { m_edit_ids_by_root[root].push_back(edit.id); });
+}
+
+auto world::edit_count() const -> size_t {
+    std::scoped_lock lock(m_lock);
+    return m_edits.size();
+}
+
+auto world::next_edit_id() const -> terrain_edit_id {
+    std::scoped_lock lock(m_lock);
+    return m_next_edit_id;
+}
+
+auto world::volumes_revision() const -> uint64_t {
+    std::scoped_lock lock(m_lock);
+    return m_volumes_revision;
+}
+
+auto world::volumes_snapshot() const -> terrain_volumes {
+    std::scoped_lock lock(m_lock);
+    terrain_volumes  result{.boxes = m_baked_boxes};
+    for (const auto& [id, baked] : m_baked)
+        result.chunks.push_back(*baked);
+    std::ranges::sort(result.chunks, {}, [](const baked_chunk& baked) { return std::tuple{baked.id.lod, baked.id.z, baked.id.y, baked.id.x}; });
+    return result;
+}
+
+auto world::restore(std::span<const terrain_edit> edits, terrain_volumes volumes, terrain_edit_id next_edit_id) -> std::vector<authoritative_region> {
+    std::scoped_lock lock(m_lock);
+    if (m_replica || !m_edits.empty() || !m_baked.empty() || m_next_edit_id != 1 || m_edit_revision.load())
+        throw std::logic_error("terrain restore requires an empty authority");
+    if (!next_edit_id)
+        throw std::runtime_error("invalid saved terrain edit counter");
+    terrain_edit_id previous = 0;
+    for (const auto& edit : edits) {
+        if (edit.id <= previous || edit.id >= next_edit_id || edit.operation >= terraform_operation::count || !serial_valid(edit))
+            throw std::runtime_error("invalid saved terrain edit");
+        previous = edit.id;
+    }
+    for (auto& baked : volumes.chunks) {
+        if (baked.watermark >= next_edit_id || !serial_valid(baked))
+            throw std::runtime_error("invalid saved terrain volume");
+        const auto id = baked.id;
+        if (!m_baked.emplace(id, std::make_shared<const baked_chunk>(std::move(baked))).second)
+            throw std::runtime_error("duplicate saved terrain volume");
+    }
+    std::vector<authoritative_region> regions;
+    for (const auto& box : volumes.boxes)
+        regions.push_back({.revision = regions.size() + 1, .minimum = box.minimum, .maximum = box.maximum});
+    for (const auto& edit : edits) {
+        register_edit_locked(edit);
+        regions.push_back({.revision = regions.size() + 1, .minimum = edit.center - glm::dvec3{edit.radius}, .maximum = edit.center + glm::dvec3{edit.radius}, .edit = edit});
+    }
+    if (!std::ranges::all_of(regions, valid_region))
+        throw std::runtime_error("invalid saved terrain bounds");
+    m_baked_boxes  = std::move(volumes.boxes);
+    m_next_edit_id = next_edit_id;
+    m_edit_revision.store(regions.size(), std::memory_order_release);
+    return regions;
+}
+
+auto world::bake_step(size_t budget, size_t threshold, thread_pool* p_workers, task_group* p_jobs) -> std::vector<authoritative_region> {
+    if (m_replica)
+        throw std::logic_error("only the server bakes terrain");
+    terrain_edit_id watermark;
+    {
+        std::scoped_lock lock(m_lock);
+        if (!m_bake) {
+            if (m_edits.size() < threshold || m_edits.empty())
+                return {};
+            bake_job                                                     job{.watermark = m_next_edit_id - 1};
+            std::unordered_set<chunk_id, chunk_id::hasher>               chunks;
+            std::map<std::tuple<int64_t, int64_t, int64_t>, terrain_box> boxes;
+            constexpr double                                             k_box_cell = 64.0;
+            for (const auto& [id, edit] : m_edits) {
+                for_each_chunk_influenced(edit, [&](chunk_id chunk) { chunks.insert(chunk); });
+                const auto cell = glm::floor(edit.center / k_box_cell);
+                const auto key  = std::tuple{static_cast<int64_t>(cell.x), static_cast<int64_t>(cell.y), static_cast<int64_t>(cell.z)};
+                const auto low = edit.center - glm::dvec3{edit.radius}, high = edit.center + glm::dvec3{edit.radius};
+                const auto [found, inserted] = boxes.try_emplace(key, terrain_box{low, high});
+                if (!inserted)
+                    found->second = {glm::min(found->second.minimum, low), glm::max(found->second.maximum, high)};
+            }
+            job.pending.assign(chunks.begin(), chunks.end());
+            for (const auto& [key, box] : boxes)
+                job.boxes.push_back(box);
+            m_bake = std::move(job);
+        }
+        watermark = m_bake->watermark;
+    }
+    const auto install = [this](chunk_id id, std::shared_ptr<const baked_chunk> baked) {
+        if (baked->values.empty())
+            m_baked.erase(id);
+        else
+            m_baked.insert_or_assign(id, std::move(baked));
+    };
+    for (size_t step = 0; step < budget; ++step) {
+        chunk_id         id;
+        generation_input input;
+        {
+            std::scoped_lock lock(m_lock);
+            if (m_bake->pending.empty() || (p_workers && m_bake->running >= budget))
+                break;
+            id = m_bake->pending.back();
+            m_bake->pending.pop_back();
+            input = capture_generation_input_locked(id, watermark);
+            ++m_bake->running;
+        }
+        auto work = [this, id, input = std::move(input), watermark, install] {
+            auto             baked = bake_chunk(m_seed, id, input.edits, input.baked.get(), watermark);
+            std::scoped_lock lock(m_lock);
+            install(id, std::move(baked));
+            --m_bake->running;
+        };
+        if (!p_workers) {
+            work();
+            continue;
+        }
+        if (!p_jobs->submit(*p_workers, std::move(work), 0, "terrain:bake")) {
+            std::scoped_lock lock(m_lock);
+            m_bake->pending.push_back(id);
+            --m_bake->running;
+            break;
+        }
+    }
+    std::scoped_lock lock(m_lock);
+    if (!m_bake->pending.empty() || m_bake->running)
+        return {};
+    std::erase_if(m_edits, [&](const auto& item) { return item.first <= watermark; });
+    m_edit_ids_by_root.clear();
+    std::vector<terrain_edit_id> remaining;
+    for (const auto& [id, edit] : m_edits)
+        remaining.push_back(id);
+    std::ranges::sort(remaining);
+    for (const auto id : remaining)
+        for_each_root_of(m_edits.at(id), [&](chunk_id root) { m_edit_ids_by_root[root].push_back(id); });
+    std::vector<authoritative_region> regions;
+    for (const auto& box : m_bake->boxes) {
+        m_baked_boxes.push_back(box);
+        regions.push_back({.revision = m_edit_revision.fetch_add(1, std::memory_order_acq_rel) + 1, .minimum = box.minimum, .maximum = box.maximum});
+    }
+    ++m_volumes_revision;
+    m_bake.reset();
+    return regions;
 }
 
 auto world::edits_snapshot() const -> std::vector<terrain_edit> {
@@ -689,19 +973,23 @@ auto world::edits_snapshot() const -> std::vector<terrain_edit> {
     return result;
 }
 
+// Chunks a baked box covers come from the server, and must include every later edit too.
 auto world::required_revision_locked(chunk_id id) const -> uint64_t {
-    uint64_t   revision = 0;
-    const auto found    = m_regions_by_root.find(id.get_root());
+    uint64_t   revision = 0, baked = 0;
+    const auto found = m_regions_by_root.find(id.get_root());
     if (found == m_regions_by_root.end())
         return 0;
     const auto minimum = chunk_origin_in_meters(id) - glm::dvec3{edit_influence_margin(id.lod)};
     const auto maximum = chunk_origin_in_meters(id) + glm::dvec3{chunk_span_in_meters(id.lod) + edit_influence_margin(id.lod)};
     for (const auto index : found->second) {
         const auto& region = m_regions[index];
-        if (region.minimum.x <= maximum.x && minimum.x <= region.maximum.x && region.minimum.y <= maximum.y && minimum.y <= region.maximum.y && region.minimum.z <= maximum.z && minimum.z <= region.maximum.z)
+        if (region.minimum.x <= maximum.x && minimum.x <= region.maximum.x && region.minimum.y <= maximum.y && minimum.y <= region.maximum.y && region.minimum.z <= maximum.z && minimum.z <= region.maximum.z) {
             revision = std::max(revision, region.revision);
+            if (!region.edit)
+                baked = std::max(baked, region.revision);
+        }
     }
-    return revision;
+    return baked ? revision : 0;
 }
 auto world::required_authoritative_revision(chunk_id id) const -> uint64_t {
     std::scoped_lock lock(m_lock);
@@ -739,6 +1027,11 @@ auto world::apply_authoritative_region(const authoritative_region& value) -> voi
         return;
     if (value.revision != m_edit_revision.load() + 1)
         throw std::runtime_error("terrain revision gap");
+    if (value.edit) {
+        if (!value.edit->id || m_edits.contains(value.edit->id) || value.edit->operation >= terraform_operation::count || !serial_valid(*value.edit))
+            throw std::runtime_error("invalid replicated terrain edit");
+        register_edit_locked(*value.edit);
+    }
     const auto index = m_regions.size();
     m_regions.push_back(value);
     const auto        minimum = value.minimum - glm::dvec3{edit_influence_margin(15)};
@@ -810,7 +1103,7 @@ auto world::get_or_create_chunk(chunk_id id) -> chunk {
                         found != m_chunks.end() && found->second.m_source_revision == input.revision)
                         return found->second;
                 }
-                return generate_terrain_chunk(m_seed, id, input.edits, input.revision);
+                return generate_terrain_chunk(m_seed, id, input.edits, input.revision, input.baked.get());
             });
 
         std::optional<chunk> result;
@@ -849,6 +1142,41 @@ auto world::generation_root_is_ready(chunk_id id) const -> bool {
     return static_cast<bool>(g_web_gather_cache.try_get({m_seed, id.get_root()}));
 }
 
+auto world::build_chunk(chunk_id id) const -> chunk {
+    if (m_replica)
+        throw std::logic_error("replicas build chunks through the cache");
+    generation_input input;
+    {
+        std::scoped_lock lock(m_lock);
+        input = capture_generation_input_locked(id);
+    }
+    return generate_terrain_chunk(m_seed, id, input.edits, input.revision, input.baked.get());
+}
+
+auto world::chunk_source_revision(chunk_id id) const -> uint64_t {
+    std::scoped_lock lock(m_lock);
+    return capture_generation_input_locked(id).revision;
+}
+
+auto world::surface_may_be_near(glm::dvec3 point, double reach) const -> bool {
+    {
+        std::scoped_lock lock(m_lock);
+        for (const auto& box : m_baked_boxes)
+            if (glm::distance(glm::clamp(point, box.minimum, box.maximum), point) <= reach)
+                return true;
+        const auto        low = locate(point - glm::dvec3(reach), 15).id, high = locate(point + glm::dvec3(reach), 15).id;
+        constexpr int64_t step = int64_t{1} << 15;
+        for (int64_t z = low.z; z <= high.z; z += step)
+            for (int64_t y = low.y; y <= high.y; y += step)
+                for (int64_t x = low.x; x <= high.x; x += step)
+                    if (const auto root = m_edit_ids_by_root.find({15, z, y, x}); root != m_edit_ids_by_root.end())
+                        for (const auto edit_id : root->second)
+                            if (const auto edit = m_edits.find(edit_id); edit != m_edits.end() && glm::distance(edit->second.center, point) <= reach + edit->second.radius)
+                                return true;
+    }
+    return std::abs(generated_signed_distance(m_seed, point, 0)) <= k_field_lipschitz_bound * reach;
+}
+
 auto world::try_get_chunk(chunk_id id) const -> std::optional<chunk> {
     std::scoped_lock lock(m_lock);
     const auto       it = m_chunks.find(id);
@@ -860,13 +1188,11 @@ auto world::chunk_is_current(chunk_id id) const -> bool {
     const auto       it = m_chunks.find(id);
     if (it == m_chunks.end())
         return false;
-    if (m_replica) {
-        const auto required = required_revision_locked(id);
-        if (!required)
-            return true;
-        const auto received = m_received_revisions.find(id);
-        return received != m_received_revisions.end() && received->second >= required;
-    }
+    if (m_replica)
+        if (const auto required = required_revision_locked(id)) {
+            const auto received = m_received_revisions.find(id);
+            return received != m_received_revisions.end() && received->second >= required;
+        }
     return it->second.m_source_revision == capture_generation_input_locked(id).revision;
 }
 
@@ -898,16 +1224,70 @@ auto world::sample_signed_distance(glm::dvec3 world_position, int detail_lod) co
             edits.push_back(edit);
     }
     std::sort(edits.begin(), edits.end(), [](const terrain_edit& a, const terrain_edit& b) { return a.id < b.id; });
-    const chunk_id root = locate(world_position, 15).id;
-    return sample_cascade_sdf(m_seed,
-                              world_position,
-                              std::clamp(detail_lod, 0, 15),
-                              *gather_web_for_root(m_seed, root),
-                              edits);
+    return sample_authority(world_position, std::clamp(detail_lod, 0, 15), edits);
+}
+
+// In a baked chunk the field is the lattice's trilinear interpolation, as replicas see snapshots.
+auto world::sample_authority(glm::dvec3 position, int detail_lod, std::span<const terrain_edit> edits) const -> double {
+    const auto                         address = locate(position, detail_lod).id;
+    std::shared_ptr<const baked_chunk> baked;
+    {
+        std::scoped_lock lock(m_lock);
+        if (const auto found = m_baked.find(address); found != m_baked.end())
+            baked = found->second;
+    }
+    const auto& web = *gather_web_for_root(m_seed, address.get_root());
+    if (!baked)
+        return sample_cascade_sdf(m_seed, position, detail_lod, web, edits);
+    std::vector<terrain_edit> later;
+    for (const auto& edit : edits)
+        if (edit.id > baked->watermark)
+            later.push_back(edit);
+    const double cell   = cell_size_in_meters(address.lod);
+    const auto   origin = chunk_origin_in_meters(address);
+    const auto   point  = (position - origin) / cell;
+    const int    x      = std::clamp(static_cast<int>(point.x), 0, static_cast<int>(k_chunk_size_in_cells) - 1);
+    const int    y      = std::clamp(static_cast<int>(point.y), 0, static_cast<int>(k_chunk_size_in_cells) - 1);
+    const int    z      = std::clamp(static_cast<int>(point.z), 0, static_cast<int>(k_chunk_size_in_cells) - 1);
+    const auto   f      = point - glm::dvec3{x, y, z};
+    double       sum    = 0;
+    for (int dz = 0; dz < 2; ++dz)
+        for (int dy = 0; dy < 2; ++dy)
+            for (int dx = 0; dx < 2; ++dx) {
+                const auto corner  = origin + glm::dvec3{x + dx, y + dy, z + dz} * cell;
+                const auto index   = (static_cast<size_t>(z + dz) * k_chunk_size_in_vertices + static_cast<size_t>(y + dy)) * k_chunk_size_in_vertices + static_cast<size_t>(x + dx);
+                const auto stored  = baked_value_at(*baked, index).value_or(encode_sdf(sample_cascade_sdf(m_seed, corner, address.lod, web, {}), cell));
+                const auto value   = apply_terrain_edits(decode_sdf(stored, cell), corner, later, edit_influence_margin(address.lod));
+                sum               += value * (dx ? f.x : 1 - f.x) * (dy ? f.y : 1 - f.y) * (dz ? f.z : 1 - f.z);
+            }
+    return sum;
 }
 
 auto generated_signed_distance(uint64_t seed, glm::dvec3 position, int detail_lod) -> double {
     return sample_cascade_sdf(seed, position, std::clamp(detail_lod, 0, 15), *gather_web_for_root(seed, locate(position, 15).id), {});
+}
+
+auto terrain_color(uint64_t seed, glm::dvec3 position, int lod) noexcept -> glm::vec3 {
+    static constexpr std::array<glm::vec3, 6> palette{
+        {{0.62f, 0.38f, 0.24f},
+         {0.70f, 0.56f, 0.36f},
+         {0.48f, 0.50f, 0.30f},
+         {0.36f, 0.42f, 0.52f},
+         {0.55f, 0.40f, 0.52f},
+         {0.72f, 0.66f, 0.58f}}
+    };
+    const double cell = cell_size_in_meters(lod);
+    const auto   band = [&](double wavelength, uint64_t salt) {
+        const double weight = std::clamp(wavelength / (4.0 * cell) - 1.0, 0.0, 1.0);
+        return weight > 0.0 ? weight * value_noise(seed, position, wavelength, salt) : 0.0;
+    };
+    const double region = 0.75 * value_noise(seed, position, 9000.0, 0xc0102ULL) + 0.25 * value_noise(seed, position, 3000.0, 0xc0103ULL);
+    const double index  = std::clamp((region * 1.4 + 1.0) * 0.5 + 0.35 * band(400.0, 0xc0104ULL), 0.0, 1.0) * static_cast<double>(palette.size() - 1);
+    const auto   low    = std::min(static_cast<size_t>(index), palette.size() - 2);
+    const double blend  = smoothstep5(std::clamp(index - static_cast<double>(low), 0.0, 1.0));
+    const double shade  = 1.0 + 0.18 * band(60.0, 0xc0105ULL) + 0.08 * band(4.0, 0xc0106ULL);
+    const auto   albedo = glm::mix(palette[low], palette[low + 1], static_cast<float>(blend));
+    return glm::clamp(albedo * static_cast<float>(shade), glm::vec3{0.0f}, glm::vec3{1.0f});
 }
 
 auto describe_generation(uint64_t seed, glm::dvec3 position) -> std::string {
@@ -1115,25 +1495,11 @@ auto world::terraform_sphere(glm::dvec3          center,
     if (!(radius > 0.0) || !std::isfinite(radius))
         throw std::invalid_argument("terraform sphere radius must be finite and positive");
 
-    std::scoped_lock   lock(m_lock);
-    const terrain_edit edit{.id        = m_next_edit_id++,
-                            .operation = operation,
-                            .center    = center,
-                            .radius    = radius,
-                            .material  = material};
-    m_edits.emplace(edit.id, edit);
-
-    const double   reach     = radius + edit_influence_margin(15);
-    const auto     minimum   = center - glm::dvec3{reach};
-    const chunk_id min_root  = locate(glm::dvec3{std::nextafter(minimum.x, -INFINITY), std::nextafter(minimum.y, -INFINITY), std::nextafter(minimum.z, -INFINITY)}, 15).id;
-    const chunk_id max_root  = locate(center + glm::dvec3(reach), 15).id;
-    const int64_t  root_span = int64_t{1} << 15;
-    for (int64_t z = min_root.z; z <= max_root.z; z += root_span)
-        for (int64_t y = min_root.y; y <= max_root.y; y += root_span)
-            for (int64_t x = min_root.x; x <= max_root.x; x += root_span)
-                m_edit_ids_by_root[{15, z, y, x}].push_back(edit.id);
+    std::scoped_lock lock(m_lock);
+    register_edit_locked({.id = m_next_edit_id++, .operation = operation, .center = center, .radius = radius, .material = material});
     m_edit_revision.fetch_add(1, std::memory_order_release);
-    return edit.id;
+    const terrain_edit_id id = m_next_edit_id - 1;
+    return id;
 }
 
 auto world::extract_sphere(glm::dvec3 center, double radius, uint32_t samples_per_axis)
@@ -1173,13 +1539,7 @@ auto world::extract_sphere(glm::dvec3 center, double radius, uint32_t samples_pe
                 if (glm::dot(offset, offset) > radius * radius)
                     continue;
                 ++inside_samples;
-                const chunk_id root  = locate(position, 15).id;
-                const double   sdf   = sample_cascade_sdf(m_seed,
-                                                          position,
-                                                          0,
-                                                          *gather_web_for_root(m_seed, root),
-                                                          edits);
-                solid_samples       += sdf <= 0.0 ? 1u : 0u;
+                solid_samples += sample_authority(position, 0, edits) <= 0.0 ? 1u : 0u;
             }
         }
     }
@@ -1189,18 +1549,6 @@ auto world::extract_sphere(glm::dvec3 center, double radius, uint32_t samples_pe
             .estimated_removed_volume_m3 = static_cast<double>(solid_samples) * cell_volume,
             .sample_spacing_meters       = spacing,
             .samples_inside_brush        = inside_samples};
-}
-
-auto world::remove_terrain_edit(terrain_edit_id id) -> bool {
-    if (m_replica)
-        throw std::logic_error("only the server removes edits");
-    std::scoped_lock lock(m_lock);
-    if (!m_edits.erase(id))
-        return false;
-    for (auto& [root, ids] : m_edit_ids_by_root)
-        std::erase(ids, id);
-    m_edit_revision.fetch_add(1, std::memory_order_release);
-    return true;
 }
 
 auto sample_open_space(world& target_world, glm::dvec3 world_position, double radius) -> open_space_result {
@@ -1454,6 +1802,16 @@ auto serial_valid(const terrain_edit& edit) noexcept -> bool {
 }
 auto serial_valid(const terrain_extraction_result& e) noexcept -> bool {
     return std::isfinite(e.estimated_removed_volume_m3) && std::isfinite(e.sample_spacing_meters) && e.estimated_removed_volume_m3 >= 0 && e.sample_spacing_meters > 0;
+}
+auto serial_valid(const baked_chunk& value) noexcept -> bool {
+    if (!valid_chunk_id(value.id) || !value.watermark || value.runs.size() % 2)
+        return false;
+    uint64_t samples = 0, stored = 0;
+    for (size_t run = 0; run < value.runs.size(); run += 2) {
+        samples += uint64_t{value.runs[run]} + value.runs[run + 1];
+        stored  += value.runs[run + 1];
+    }
+    return samples <= k_lattice_samples && stored == value.values.size();
 }
 auto serial_valid(const chunk& value) noexcept -> bool {
     return (value.m_content == chunk_content::surface) == static_cast<bool>(value.m_surface) && value.m_version && !(value.m_version >> 63);

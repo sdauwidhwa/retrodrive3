@@ -2,6 +2,7 @@
 #include "exception.hpp"
 #include "gameplay/client_state.hpp"
 #include "gameplay/game_state.hpp"
+#include "gameplay/orientation.hpp"
 #include "graphics/graphics_settings.hpp"
 #include "graphics/renderer.hpp"
 #include "input/controls.hpp"
@@ -59,6 +60,39 @@ auto begin_perf_capture(perf_timeline& timeline, const input::controls& keys) ->
         log_info("profiling start ignored or failed (recording={})", active_perf_capture_id() != 0);
 }
 
+struct unit_motion_reading {
+    glm::vec3 velocity{};
+    glm::vec3 gravity{};
+    double    air_density{};
+};
+// Against the carrier and in its local gravity while carried; against the world and in the
+// terrain's gravity otherwise.
+auto unit_motion(const client_state& client, const game_state& state, glm::dvec3 position, glm::vec3 velocity, vessel_id carrier) -> unit_motion_reading {
+    const auto          environment = terrain_system::environment_at(state.terrain_world().seed(), position);
+    unit_motion_reading out{.velocity = velocity, .gravity = glm::vec3{environment.gravity}, .air_density = environment.air_density};
+    if (const auto found = std::ranges::find(client.displayed_vessels, carrier, &vessel_state::id); carrier && found != client.displayed_vessels.end()) {
+        out.velocity -= found->linear_velocity + glm::cross(found->angular_velocity, glm::vec3{position - found->position});
+        out.gravity   = found->rotation * glm::vec3{0, -k_local_gravity, 0};
+    }
+    return out;
+}
+
+// Speed, vertical speed where gravity holds, the gravity felt and the air outside.
+auto unit_readout(glm::vec3 velocity, glm::vec3 gravity, double air_density) -> std::string {
+    const float strength  = glm::length(gravity);
+    const float alignment = gravity_alignment(gravity);
+    auto        text      = fmt::format("{:.1f} m/s", glm::length(velocity));
+    if (alignment > 0)
+        text += fmt::format(", vertical {:+.1f} m/s", glm::dot(velocity, -gravity / strength));
+    if (alignment >= 1)
+        text += fmt::format(" | Gravity {:.2f} m/s2", strength);
+    else if (alignment > 0)
+        text += fmt::format(" | Weak gravity {:.2f} m/s2", strength);
+    else
+        text += strength >= 0.01f ? fmt::format(" | Zero gravity ({:.2f} m/s2)", strength) : std::string{" | Zero gravity"};
+    return text + fmt::format(" | Air {:.2f} kg/m3", air_density);
+}
+
 // Lightweight client-local debug readout.
 auto build_debug_text(const client_state& client, const game_state& state, float frame_time, const input::controls& keys) -> std::u32string {
     using input::act;
@@ -66,6 +100,7 @@ auto build_debug_text(const client_state& client, const game_state& state, float
     const auto       seed        = state.terrain_world().seed();
     const auto       environment = terrain_system::environment_at(seed, position);
     const auto       down        = glm::length(environment.gravity) > 0 ? glm::normalize(environment.gravity) : glm::dvec3{};
+    const auto       forward     = client.camera_view * glm::vec3{0, 0, 1};
     return to_u32string(fmt::format(
         "RetroDrive Debug ({})\n"
         "FPS: {:.0f} ({:.1f} ms)\n"
@@ -77,6 +112,7 @@ auto build_debug_text(const client_state& client, const game_state& state, float
         "Profiling: {} ({} start / {} stop / {} timeline)\n"
         "Gravity: {:.2f} m/s2 toward {:+.2f} {:+.2f} {:+.2f}\n"
         "Air: altitude {:+.0f} m, {:.2f} kPa, {:.1f} C, {:.3f} kg/m3, blurred density {:.3f}\n"
+        "{}\n"
         "{}",
         keys.keys_text(act::game_debug),
         frame_time > 0.0f ? 1.0f / frame_time : 0.0f,
@@ -84,8 +120,8 @@ auto build_debug_text(const client_state& client, const game_state& state, float
         position.x,
         position.y,
         position.z,
-        glm::degrees(client.camera_yaw),
-        glm::degrees(client.camera_pitch),
+        glm::degrees(std::atan2(forward.x, forward.z)),
+        glm::degrees(std::asin(std::clamp(forward.y, -1.0f, 1.0f))),
         client.spectator_move_speed,
         terrain_system::k_chunk_size_in_cells,
         client.player,
@@ -104,7 +140,8 @@ auto build_debug_text(const client_state& client, const game_state& state, float
         environment.temperature - 273.15,
         environment.air_density,
         environment.blurred_density,
-        terrain_system::describe_generation(seed, position)));
+        terrain_system::describe_generation(seed, position),
+        describe_nearby_deposits(client)));
 }
 
 auto wz_camera_detached(const client_state& client) -> bool {
@@ -125,7 +162,7 @@ auto mode_scopes(const client_state& client) -> std::vector<input::scope_id> {
     case player_game_control_mode::pilot:
         return {detached ? camera_free : mode_pilot};
     case player_game_control_mode::walker:
-        return {detached ? camera_free : mode_walker};
+        return detached ? std::vector{camera_free} : std::vector{mode_walker, walker_tools};
     default:
         return {game_view};
     }
@@ -210,7 +247,8 @@ void application::run() {
 
     graphics::render_scene scene;
 
-    dom_render ui_renderer;
+    dom_render            ui_renderer;
+    std::filesystem::path deposit_asset_directory;
     {
         std::filesystem::path unifont_path;
         for (const auto& candidate : paths.assets) {
@@ -221,6 +259,13 @@ void application::run() {
         }
         if (unifont_path.empty())
             throw std::runtime_error("failed to find assets/Unifont_Full_Map.png");
+        for (const auto& candidate : paths.assets)
+            if (std::filesystem::is_directory(candidate / "deposits")) {
+                deposit_asset_directory = candidate / "deposits";
+                break;
+            }
+        if (deposit_asset_directory.empty())
+            log_warn("assets/deposits not found; deposits are not drawn");
 
         ui_renderer.initialize(engine, unifont_path);
     }
@@ -322,7 +367,8 @@ void application::run() {
         state = &session->state();
         client.emplace();
         initialize_client_state(*client, *state, session->player());
-        p_opened_world = std::make_unique<gameplay_world_rendering>();
+        p_opened_world                          = std::make_unique<gameplay_world_rendering>();
+        p_opened_world->deposit_asset_directory = deposit_asset_directory;
         state->attach_client_jobs(p_opened_world->terrain_renderer.background_work());
         mode_state = app_mode::in_game;
         log_info("connected as server player {}, {}-cell chunks", session->player(), terrain_system::k_chunk_size_in_cells);
@@ -500,13 +546,15 @@ void application::run() {
         // at all.
         if (mode_state == app_mode::in_game) {
             std::string status;
+            bool        roll_hidden = false;
             if (client->focus.mode == player_game_control_mode::pilot) {
                 const auto shown = std::ranges::find(client->displayed_vessels, client->focus.vessel, &vessel_state::id);
                 if (shown != client->displayed_vessels.end()) {
                     const auto engines = std::ranges::count_if(shown->group->parts, [](const auto& part) { return part_definition(part.kind).thrust != glm::vec3{}; });
-                    status             = fmt::format("{}{:.1f} m/s | {:.1f} deg/s spin",
+                    const auto motion  = unit_motion(*client, *state, shown->position, shown->linear_velocity, shown->carrier);
+                    status             = fmt::format("{}{} | {:.1f} deg/s spin",
                                                      engines ? "" : fmt::format("No engine installed. Open {} and select Build. ", player_input.keys_text(act::game_explorer)),
-                                                     glm::length(shown->linear_velocity),
+                                                     unit_readout(motion.velocity, motion.gravity, motion.air_density),
                                                      glm::degrees(glm::length(shown->angular_velocity)));
                 }
             } else if (client->focus.mode == player_game_control_mode::build)
@@ -514,14 +562,24 @@ void application::run() {
             else if (client->focus.mode == player_game_control_mode::walker) {
                 const auto shown = std::ranges::find(client->displayed_character_walkers, client->focus.character, &character_walker_state::id);
                 if (shown != client->displayed_character_walkers.end()) {
-                    status = fmt::format("{} | {}", shown->carrier ? fmt::format("Carried by vessel {}", shown->carrier) : "Free", shown->grounded ? "Grounded" : "EVA");
+                    const auto motion = unit_motion(*client, *state, shown->position, shown->linear_velocity, shown->carrier);
+                    status            = fmt::format("{} | {}\n{}", shown->carrier ? fmt::format("Carried by vessel {}", shown->carrier) : "Free", shown->grounded ? "Grounded" : "EVA", unit_readout(motion.velocity, motion.gravity, motion.air_density));
+                    if (gravity_alignment(motion.gravity) >= 1)
+                        roll_hidden = true;
                     if (const auto station = displayed_station(*client, *shown))
                         status += fmt::format(" | On the {} station, {} gets off", part_definition(station->second->kind).name, player_input.keys_text(act::walker_interact));
+                    else if (const auto* p_deposit = aimed_deposit(*client))
+                        status += fmt::format(" | {}, {} of {} left, {}", deposit_name(p_deposit->value.resource, p_deposit->value.id.kind), p_deposit->remaining, p_deposit->value.amount, shown->inventories && wz_holds_kind(*shown->inventories, item_kind::hand_extractor) ? fmt::format("hold {} to extract", player_input.keys_text(act::walker_extract)) : std::string{"needs a hand extractor"});
                 }
             }
-            // Hide what the view ignores: zoom only orbits, and only an asset can be followed.
+            // Hide what the view ignores: zoom only orbits, only an asset can be followed, and full
+            // gravity keeps a view level.
             const bool       follows = client->focus.vessel || client->focus.mode == player_game_control_mode::walker;
             std::vector<act> hidden;
+            if (roll_hidden || gravity_alignment(glm::vec3{terrain_system::environment_at(state->terrain_world().seed(), client->camera.position).gravity}) >= 1)
+                hidden.push_back(act::camera_roll);
+            if (roll_hidden)
+                hidden.push_back(act::walker_roll);
             if (!slot)
                 hidden.push_back(act::game_save);
             if (!follows)
@@ -538,7 +596,7 @@ void application::run() {
             ui_tree.get(window_buttons)->style.position = glm::vec2{extent.x - k_hud_margin - k_window_button_width, k_hud_margin};
             if (client->focus.mode == player_game_control_mode::build && !wz_camera_detached(*client)) {
                 std::array<std::string, k_build_palette.size()> slot_keys;
-                for (size_t slot = 0; slot < slot_keys.size(); ++slot)
+                for (size_t slot = 0; slot < k_build_slot_keys; ++slot)
                     slot_keys[slot] = player_input.keys_text(static_cast<act>(std::to_underlying(act::build_slot_1) + slot));
                 const auto& buttons = *ui_tree.get(window_buttons);
                 palette.prepare(ui_tree, ui_tree.root(), client->build_part, slot_keys, {extent.x - k_hud_margin - 300, k_hud_margin + buttons.computed_size.y + 2 * ui_theme::k_gap});

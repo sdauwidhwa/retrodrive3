@@ -26,6 +26,8 @@ auto part_description(part_kind kind) -> std::string_view {
         return "Fits a hull port. A quarter turn makes a rudder or an elevator. Forces are not simulated yet.";
     case part_kind::main_engine:
         return "Rocket. Works anywhere and needs no operator.";
+    case part_kind::core_drill:
+        return "Fits a hull port. While the vessel rests within 60 m of a buried core, it fills a cargo crate beside it with ore.";
     default:
         return {};
     }

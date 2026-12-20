@@ -3,6 +3,7 @@
 #include "serial/binary.hpp"
 #include <algorithm>
 #include <array>
+#include <fmt/format.h>
 #include <fstream>
 #include <span>
 #include <string>
@@ -22,6 +23,66 @@ auto checksum(std::span<const uint8_t> bytes) -> uint64_t {
         hash = (hash ^ byte) * 1099511628211ull;
     return hash;
 }
+
+// Terrain volumes: magic | build ID | terrain_volumes as untagged serial binary. The file name
+// carries the FNV-1a checksum of all of it, so a world refers to exactly one version.
+constexpr std::array<uint8_t, 8> volumes_magic{'R', 'D', 'V', 'O', 'L', 'U', 'M', 0};
+constexpr size_t                 max_volumes_bytes = size_t{1} << 30;
+
+auto read_file(const std::filesystem::path& path, size_t limit) -> std::vector<uint8_t> {
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    if (!file)
+        throw std::runtime_error("cannot open " + path.string());
+    const auto length = file.tellg();
+    if (length <= 0 || length > static_cast<std::streamoff>(limit))
+        throw std::runtime_error("invalid file size: " + path.string());
+    std::vector<uint8_t> bytes(static_cast<size_t>(length));
+    file.seekg(0);
+    file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    if (!file)
+        throw std::runtime_error("read failed: " + path.string());
+    return bytes;
+}
+
+auto write_file(const std::filesystem::path& path, std::span<const uint8_t> bytes) -> void {
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    file.flush();
+    if (!file)
+        throw std::runtime_error("write failed: " + path.string());
+    file.close();
+    if (!file)
+        throw std::runtime_error("close failed: " + path.string());
+}
+}
+
+auto terrain_volumes_file_name(uint64_t checksum) -> std::string { return fmt::format("terrain-{:016x}.bin", checksum); }
+
+auto write_terrain_volumes(const std::filesystem::path& directory, const terrain_system::terrain_volumes& volumes) -> uint64_t {
+    std::vector<uint8_t> bytes(volumes_magic.begin(), volumes_magic.end());
+    bytes.insert(bytes.end(), build_identity::id.begin(), build_identity::id.end());
+    serial::append_binary(bytes, volumes);
+    if (bytes.size() > max_volumes_bytes)
+        throw std::runtime_error("terrain volumes too large");
+    const auto sum  = checksum(bytes);
+    const auto path = directory / terrain_volumes_file_name(sum);
+    if (std::filesystem::exists(path))
+        return sum;
+    const auto staged = directory / (terrain_volumes_file_name(sum) + ".tmp");
+    write_file(staged, bytes);
+    std::filesystem::rename(staged, path);
+    return sum;
+}
+
+auto read_terrain_volumes(const std::filesystem::path& directory, uint64_t sum) -> terrain_system::terrain_volumes {
+    const auto bytes = read_file(directory / terrain_volumes_file_name(sum), max_volumes_bytes);
+    if (checksum(bytes) != sum)
+        throw std::runtime_error("terrain volumes checksum mismatch");
+    constexpr size_t prefix = volumes_magic.size() + build_identity::id.size();
+    if (bytes.size() < prefix || !std::equal(volumes_magic.begin(), volumes_magic.end(), bytes.begin()) ||
+        !std::equal(bytes.begin() + volumes_magic.size(), bytes.begin() + prefix, build_identity::id.begin(), build_identity::id.end()))
+        throw std::runtime_error("terrain volumes from another build");
+    return serial::from_binary<terrain_system::terrain_volumes>(std::span<const uint8_t>{bytes}.subspan(prefix));
 }
 
 auto read_world_checkpoint(const std::filesystem::path& path) -> world_checkpoint {

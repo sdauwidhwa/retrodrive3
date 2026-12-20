@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gameplay/deposit.hpp"
 #include "gameplay/player_identity.hpp"
 #include "gameplay/vessel.hpp"
 
@@ -27,8 +28,7 @@ struct saved_character_walker {
     owner_key                       credential{};
     glm::dvec3                      position{};
     glm::vec3                       linear_velocity{};
-    glm::quat                       reference{1, 0, 0, 0};
-    float                           yaw{}, pitch{};
+    glm::quat                       look{1, 0, 0, 0}; // World rotation.
     std::vector<inventory_instance> inventories;
     uint64_t                        station_vessel{};
     uint32_t                        station_part{};
@@ -50,6 +50,7 @@ struct vessel_checkpoint {
     std::vector<saved_vessel>           vessels;
     std::vector<saved_character_walker> character_walkers;
     std::vector<saved_cargo_crate>      cargo_crates;
+    std::vector<deposit_state>          deposits; // Finite deposits something was taken from.
 };
 inline auto serial_valid(const vessel_checkpoint& value) noexcept -> bool {
     return value.vessels.size() <= k_max_vessels && value.character_walkers.size() <= k_max_character_walkers && value.cargo_crates.size() <= k_max_cargo_crates &&

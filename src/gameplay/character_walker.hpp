@@ -26,9 +26,10 @@ struct character_walker_state {
     glm::dvec3                                             position{};
     glm::vec3                                              linear_velocity{};
     glm::vec3                                              carrier_position{};
-    glm::quat                                              reference{1, 0, 0, 0}; // World rotation of the frame yaw and pitch refer to.
-    float                                                  yaw{}, pitch{};
-    uint32_t                                               reference_epoch{};     // Changes when yaw and pitch are re-expressed in a new frame.
+    glm::quat                                              reference{1, 0, 0, 0}; // World rotation of the frame look and stance refer to.
+    glm::quat                                              look{1, 0, 0, 0};
+    glm::quat                                              stance{1, 0, 0, 0};    // The body; see stance_from_look.
+    uint32_t                                               reference_epoch{};     // Changes when look is re-expressed in a new frame.
     bool                                                   grounded{};
     group_sim_tick_id                                      group_sim_tick{};
     group_sim_physics_id                                   group_sim_physics{};

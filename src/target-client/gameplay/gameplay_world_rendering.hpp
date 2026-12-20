@@ -1,11 +1,24 @@
 #pragma once
 
+#include "gameplay/deposit.hpp"
 #include "gameplay/game_commands.hpp"
 #include "gameplay/gameplay_focus.hpp"
 #include "graphics/render_scene.hpp"
 #include "graphics/terrain_render_manager.hpp"
 
+#include <map>
 #include <span>
+
+struct displayed_deposit {
+    deposit  value;
+    uint32_t remaining{}; // Units left in a finite deposit.
+};
+// A finite deposit shrinks as it is emptied.
+inline auto deposit_display_radius(const displayed_deposit& shown) -> float {
+    if (shown.value.id.kind != deposit_class::finite || !shown.value.amount)
+        return shown.value.radius;
+    return shown.value.radius * (0.45f + 0.55f * std::cbrt(static_cast<float>(shown.remaining) / static_cast<float>(shown.value.amount)));
+}
 
 // What the render thread draws one session's world from, extracted by the main thread for each
 // frame. The displayed states are already sampled between snapshots at the render clock.
@@ -18,6 +31,7 @@ struct gameplay_world_frame {
     std::vector<vessel_state>                                 vessels;
     std::vector<character_walker_state>                       character_walkers;
     std::vector<cargo_crate_state>                            cargo_crates;
+    std::vector<displayed_deposit>                            deposits;
     gameplay_focus                                            focus;
     bool                                                      wz_camera_detached{};
     std::optional<structure_part>                             preview;
@@ -57,8 +71,16 @@ struct gameplay_world_rendering {
     std::array<handle_mesh_asset, static_cast<size_t>(part_kind::count)>           part_meshes{};
     std::array<handle_primary_pbr_material, static_cast<size_t>(part_kind::count)> part_materials{};
     handle_primary_pbr_material                                                    valid_preview_material, invalid_preview_material;
-    handle_rendered_object_primary                                                 preview_render;
-    graphics::terrain_render_manager                                               terrain_renderer;
+    // Deposit models by resource and class, loaded from glTF on first use; empty if missing.
+    struct deposit_model {
+        std::vector<std::pair<handle_mesh_asset, handle_primary_pbr_material>> pieces;
+        bool                                                                   wz_loaded{};
+    };
+    std::filesystem::path                                                                                             deposit_asset_directory;
+    std::array<deposit_model, std::to_underlying(deposit_resource::count) * std::to_underlying(deposit_class::count)> deposit_models{};
+    std::map<deposit_id, std::vector<handle_rendered_object_primary>>                                                 deposit_visuals;
+    handle_rendered_object_primary                                                                                    preview_render;
+    graphics::terrain_render_manager                                                                                  terrain_renderer;
 };
 
 auto render_gameplay_world(gameplay_world_rendering& rendering, const gameplay_world_frame& frame, graphics::renderer& engine, graphics::render_scene& scene, thread_pool& workers) -> void;

@@ -13,6 +13,9 @@ auto definitions() -> const std::array<item_definition, static_cast<size_t>(item
             item_definition{.name = "Flour sack", .category = general, .mass = 25.0f, .volume_folded = 0.04, .volume_full = 0.04},
             item_definition{.name = "Backpack", .category = back, .mass = 1.2f, .volume_folded = 0.004, .volume_full = 0.04, .inventories = {{.name = "Main", .capacity_volume = 0.035}}},
             item_definition{.name = "Tactical vest", .category = torso, .mass = 1.5f, .volume_folded = 0.004, .volume_full = 0.008, .inventories = {pocket("Pocket 1"), pocket("Pocket 2"), pocket("Pocket 3"), pocket("Pocket 4")}},
+            item_definition{.name = "Coal", .category = general, .mass = 0.5f, .volume_folded = 0.0004, .volume_full = 0.0004},
+            item_definition{.name = "White metal", .category = general, .mass = 0.5f, .volume_folded = 0.0001, .volume_full = 0.0001},
+            item_definition{.name = "Hand extractor", .category = general, .mass = 2.0f, .volume_folded = 0.0015, .volume_full = 0.0015},
         };
         for (const auto& definition : out) {
             double capacity{};
@@ -204,6 +207,35 @@ auto wz_holds_item(const std::vector<inventory_instance>& inventories, item_id i
             if (stack.id && (stack.id == id || wz_holds_item(stack.inventories, id)))
                 return true;
     return false;
+}
+
+auto wz_holds_kind(const std::vector<inventory_instance>& inventories, item_kind kind) -> bool {
+    for (const auto& inventory : inventories)
+        for (const auto& stack : inventory.content)
+            if (stack.kind == kind || wz_holds_kind(stack.inventories, kind))
+                return true;
+    return false;
+}
+
+namespace {
+auto deliver(std::span<const inventory_definition> definitions, std::vector<inventory_instance>& inventories, const item_stack& stack) -> bool {
+    for (size_t i = 0; i < inventories.size() && i < definitions.size(); ++i)
+        if (inventory_admits(definitions[i], inventories[i], stack) == inventory_verdict::admitted) {
+            inventory_insert(inventories[i], stack);
+            return true;
+        }
+    for (size_t i = 0; i < inventories.size() && i < definitions.size(); ++i)
+        for (auto& owner : inventories[i].content) {
+            const bool wz_packed = !definitions[i].wz_worn && wz_flexible(owner.kind) && wz_empty(owner);
+            if (wz_container(owner.kind) && !wz_packed && deliver(item_definition_of(owner.kind).inventories, owner.inventories, stack))
+                return true;
+        }
+    return false;
+}
+}
+
+auto inventory_deliver(container_kind kind, std::vector<inventory_instance>& inventories, const item_stack& stack) -> bool {
+    return !wz_container(stack.kind) && deliver(inventory_definitions_of(kind), inventories, stack);
 }
 
 auto valid_inventories(container_kind kind, const std::vector<inventory_instance>& inventories, item_id next_item, std::vector<item_id>& ids) -> bool {

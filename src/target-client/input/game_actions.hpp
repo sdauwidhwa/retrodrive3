@@ -23,6 +23,7 @@ enum class scope_id : int {
     mode_walker,
     mode_spectator,
     mode_build,
+    walker_tools,
     count,
 };
 
@@ -96,6 +97,7 @@ enum class act : int {
 
     terrain_extract,
     terrain_add,
+    camera_roll,
 
     build_slot_1,
     build_slot_2,
@@ -122,6 +124,8 @@ enum class act : int {
     walker_move_z,
     walker_inventory,
     walker_interact,
+    walker_extract,
+    walker_roll,
     count,
 };
 

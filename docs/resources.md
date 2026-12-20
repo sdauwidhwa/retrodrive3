@@ -1,0 +1,41 @@
+# Resources
+
+How raw materials sit in the world and how they are taken. Terrain has only a colour; resources are separate objects. Digging never changes a deposit, and extracting never changes the terrain.
+
+## Material classes
+
+To avoid clashing with real-world chemistry, the game names its basic resources by class. A material is a descriptive word plus one of these:
+
+| Class | Property | Role |
+|---|---|---|
+| metal | Mechanical | Structure, tools, machines |
+| silver | Energy | Consumed and converted; real alkaline metals fold into this class. A catalyst. |
+| gold | Stable, soul | A catalyst |
+
+Burning is named by role the same way. The **acid agent** is what burns other substances, in the narrative and in code alike; air carries some. The **combustible** is what it burns: fuels such as coal. Neither word claims a real chemical model.
+
+The first resources are **coal** and **white metal**. The full gameplay design is still to be written.
+
+## Deposits
+
+`gameplay/deposit.hpp` places deposits from the world seed and the generated (unedited) terrain field alone. A deposit therefore never moves, and only how much was taken from it is state.
+
+- **Finite deposits** sit half buried at the surface: one cell in 40 m holds at most one, and about one cell in five does. The body's centre is 0.3 radii below the surface. Placement is refused unless a ring of points under its base is all rock, so deposits never float in the air. A deposit holds 30 to 90 units of coal or 20 to 60 of white metal.
+- **Cores** are large bodies, 25 to 45 m in radius, buried 15 to 40 m under the surface: one cell in 3 km holds at most one. Placement is refused unless rock surrounds the whole body. A core never runs out.
+
+A deposit's ID is its class and grid cell. The client finds deposits near the camera a few cells per frame; the debug overlay (F3) lists the nearest ones.
+
+## Extraction
+
+- **By hand.** A character holding a hand extractor anywhere in its inventories, within 2.5 m of a finite deposit's surface, holds `walker.extract` (H) while aiming at it. One unit goes into the character's inventories every half second: its own inventories first, then container items inside them, depth first. A full inventory wastes the unit's work but takes nothing from the deposit. An emptied deposit disappears. A deposit shrinks as it empties.
+- **Core drill.** A vessel part fitted in a hull port. While the vessel moves slower than 1 m/s and the drill is within 60 m of a core's surface, it puts one unit a second into a cargo crate within 3 m of the drill, in the same simulation group. Without such a crate, the unit is lost.
+
+Both run in the authority's tick, between commands and physics, in group and ID order.
+
+## State, saves and the wire
+
+The authority keeps the taken count of each finite deposit something was taken from, with a revision. Saves store that list in the simulation checkpoint. A server sends changed counts as `deposit_states` before each vessel snapshot, in revision order. The state hash includes the counts and extraction progress.
+
+## Models
+
+`assets/deposits/{coal,white_metal}_{deposit,core}.gltf` are written by `scripts/generate_deposit_assets.py`: flat-shaded repetitions of icosahedra, octahedra and hexagonal crystals on a rock base, within a unit radius with +Y along the surface normal. The game scales them to each deposit's radius. Run the script again after changing it; the output only changes when the script does.

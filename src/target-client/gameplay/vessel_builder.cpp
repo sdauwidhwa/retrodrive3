@@ -61,7 +61,7 @@ auto update_vessel_builder(client_state& client, net::client_session& session, c
     client.preview.reset();
     if (!input.scope_active(input::scope_id::mode_build) || client.focus.mode != player_game_control_mode::build || viewport.x <= 0 || viewport.y <= 0)
         return;
-    for (size_t slot = 0; slot < k_build_palette.size(); ++slot)
+    for (size_t slot = 0; slot < k_build_slot_keys; ++slot)
         if (input.fired(static_cast<act>(std::to_underlying(act::build_slot_1) + slot)))
             client.build_part = k_build_palette[slot];
     const glm::vec3 spin{input.axis(act::build_spin_x).value, input.axis(act::build_spin_y).value, input.axis(act::build_spin_z).value};

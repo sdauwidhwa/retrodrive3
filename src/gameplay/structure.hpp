@@ -12,6 +12,7 @@ enum class part_kind : uint8_t { frame            = 0,
                                  control_surface  = 6,
                                  burner           = 7,
                                  gas_envelope     = 8,
+                                 core_drill       = 9,
                                  count };
 constexpr size_t max_structure_parts = 64;
 

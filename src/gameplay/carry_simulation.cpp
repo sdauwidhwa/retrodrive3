@@ -77,6 +77,7 @@ auto game_state::tick_game_physics(group_sim_tick& tick_group, group_sim_physics
     if (!physics.world)
         return;
     const auto tick = tick_group.tick + 1;
+    update_terrain_colliders(physics, tick);
     follow_physics_origin(physics);
     for (auto& [id, vessel] : physics.vessels) {
         {
@@ -105,6 +106,7 @@ auto game_state::tick_game_physics(group_sim_tick& tick_group, group_sim_physics
         }
     }
     update_carriers(physics);
+    apply_terrain_gravity(physics);
     if (carry == carry_model::interior_copies)
         update_interiors(physics);
     control_character_walkers(physics, tick);
@@ -116,6 +118,7 @@ auto game_state::tick_game_physics(group_sim_tick& tick_group, group_sim_physics
 }
 
 // The origin follows the group's mass-weighted motion, so Jolt keeps small velocities and positions.
+// Near terrain colliders only its position follows.
 auto game_state::follow_physics_origin(group_sim_physics& physics) -> void {
     auto&      world = *physics.world;
     double     mass_sum{};
@@ -137,7 +140,7 @@ auto game_state::follow_physics_origin(group_sim_physics& physics) -> void {
         add(crate.body);
     if (mass_sum <= 0)
         return;
-    const auto velocity = momentum / mass_sum;
+    const auto velocity = physics.terrain_colliders.empty() ? momentum / mass_sum : glm::dvec3{};
     if (glm::length(velocity - world.origin_velocity()) > k_origin_velocity_slack)
         world.set_origin_velocity(velocity);
     const auto offset = moment / mass_sum;
@@ -214,14 +217,10 @@ auto game_state::update_carriers(group_sim_physics& physics) -> void {
         release(walker.carrier, carrier, walker.body, walker.support_debt);
         if (carrier == walker.carrier)
             continue;
-        // Re-express the look in the new frame; a freed walker keeps its last frame.
-        const auto old_reference = character_walker_reference(physics, walker);
-        walker.carrier           = carrier;
-        if (!carrier)
-            walker.reference = old_reference;
-        const auto forward = glm::conjugate(character_walker_reference(physics, walker)) * (old_reference * glm::vec3{std::sin(walker.yaw), 0, std::cos(walker.yaw)});
-        if (forward.x * forward.x + forward.z * forward.z > 1e-6f)
-            walker.yaw = std::atan2(forward.x, forward.z);
+        // Re-express the look in the new frame, so the world view does not move.
+        const auto look = character_walker_reference(physics, walker) * walker.look;
+        walker.carrier  = carrier;
+        walker.look     = glm::normalize(glm::conjugate(character_walker_reference(physics, walker)) * look);
         ++walker.reference_epoch;
     }
 }
@@ -238,8 +237,36 @@ auto game_state::carrier_at(const group_sim_physics& physics, const glm::dvec3& 
     return best;
 }
 
-// Carried actors follow their carrier's controlled motion: its thrust (not contacts), rotation and
-// the carrier's own carry, plus local gravity. See docs/simulation.md.
+// Terrain gravity reaches uncarried bodies directly; sleeping ones keep resting. A vessel passes its
+// share to the actors it carries, except while it rests on terrain: the ground holds it then, and
+// its actors feel only its local gravity, as they do in its own world with interior copies.
+auto game_state::apply_terrain_gravity(group_sim_physics& physics) -> void {
+    auto&      world = *physics.world;
+    const auto pull  = [&](handle_rigid_body body) -> glm::vec3 {
+        if (!world.wz_active(body))
+            return {};
+        const glm::vec3 gravity{terrain_system::environment_at(m_terrain_world.seed(), world.motion(body).center_of_mass).gravity};
+        world.add_velocity(body, gravity * k_tick_game_seconds, {});
+        return gravity;
+    };
+    for (auto& [id, vessel] : physics.vessels) {
+        vessel.terrain_gravity = {};
+        if (vessel.carrier)
+            continue;
+        const auto gravity = pull(vessel.body);
+        if (physics.terrain_colliders.empty() || !world.wz_touching_static(vessel.body, k_support_margin))
+            vessel.terrain_gravity = gravity;
+    }
+    for (auto& [id, walker] : physics.character_walkers)
+        if (!walker.carrier)
+            pull(walker.body);
+    for (auto& [id, crate] : physics.cargo_crates)
+        if (!crate.carrier)
+            pull(crate.body);
+}
+
+// Carried actors follow their carrier's controlled motion: its thrust and terrain gravity (not
+// contacts), rotation and the carrier's own carry, plus local gravity. See docs/simulation.md.
 auto game_state::apply_carry(group_sim_physics& physics) -> void {
     auto&                                                 world = *physics.world;
     std::map<vessel_id, physics_world::rigid_body_motion> motions;
@@ -302,7 +329,7 @@ auto game_state::apply_carry(group_sim_physics& physics) -> void {
         auto&       carrier_frame = accelerations[carrier];
         if (!carrier_frame.done) {
             const auto& vessel    = physics.vessels.at(carrier);
-            carrier_frame.linear  = vessel.known_force * motion.inverse_mass;
+            carrier_frame.linear  = vessel.known_force * motion.inverse_mass + vessel.terrain_gravity;
             carrier_frame.angular = motion.inverse_inertia * vessel.known_torque;
             if (vessel.carrier) {
                 const auto [linear, angular]  = self(vessel.carrier, motion.center_of_mass, motion.linear_velocity, !rests(vessel.body));

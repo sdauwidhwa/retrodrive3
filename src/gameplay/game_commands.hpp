@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gameplay/deposit.hpp"
 #include "gameplay/terrain.hpp"
 #include "gameplay/vessel.hpp"
 #include <variant>
@@ -59,12 +60,14 @@ struct spawn_item_command {
     uint32_t          count{1};
 };
 // move is in the walker's heading frame: x right, y up (jump or thrust), z forward, each -1..1.
-// yaw and pitch are absolute in the frame named by reference_epoch; a stale epoch keeps the old look.
+// look is absolute in the frame named by reference_epoch; a stale epoch keeps the old look.
+// extract names the deposit worked with a hand extractor while the control lasts.
 struct control_character_walker_command {
-    character_walker_id character{};
-    glm::vec3           move{};
-    float               yaw{}, pitch{};
-    uint32_t            reference_epoch{};
+    character_walker_id       character{};
+    glm::vec3                 move{};
+    glm::quat                 look{1, 0, 0, 0};
+    uint32_t                  reference_epoch{};
+    std::optional<deposit_id> extract;
 };
 struct weld_part_command {
     vessel_id      vessel{};

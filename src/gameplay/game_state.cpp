@@ -40,8 +40,9 @@ auto valid_command(const game_command& command) -> bool {
         } else if constexpr (std::is_same_v<T, operate_station_command>) {
             return value.character && !value.vessel == !value.part;
         } else if constexpr (std::is_same_v<T, control_character_walker_command>) {
-            return value.character && std::isfinite(value.yaw) && std::isfinite(value.pitch) && std::isfinite(value.move.x) && std::isfinite(value.move.y) &&
-                   std::isfinite(value.move.z);
+            const float length = glm::dot(value.look, value.look);
+            return value.character && std::isfinite(length) && length > 0.5f && length < 2.0f && std::isfinite(value.move.x) && std::isfinite(value.move.y) &&
+                   std::isfinite(value.move.z) && (!value.extract || value.extract->kind == deposit_class::finite);
         } else {
             if (!std::isfinite(value.center.x) || !std::isfinite(value.center.y) || !std::isfinite(value.center.z) || !std::isfinite(value.radius) || value.radius <= 0)
                 return false;
@@ -168,14 +169,19 @@ auto game_state::apply_tick_commands() -> bool {
         } else {
             std::visit([&](const auto& value) {
                 using T = std::decay_t<decltype(value)>;
-                if constexpr (std::is_same_v<T, extract_terrain_command>) {
-                    result.extraction = m_terrain_world.extract_sphere(value.center, value.radius, value.samples_per_axis);
-                    result.edit       = result.extraction->edit_id;
-                } else if constexpr (std::is_same_v<T, terraform_command>) {
-                    result.edit = m_terrain_world.terraform_sphere(value.center, value.radius, value.operation, value.material);
+                if constexpr (std::is_same_v<T, extract_terrain_command> || std::is_same_v<T, terraform_command>) {
+                    terrain_system::terrain_edit edit{.operation = terrain_system::terraform_operation::remove_solid, .center = value.center, .radius = value.radius};
+                    if constexpr (std::is_same_v<T, extract_terrain_command>) {
+                        result.extraction = m_terrain_world.extract_sphere(value.center, value.radius, value.samples_per_axis);
+                        result.edit       = result.extraction->edit_id;
+                    } else {
+                        result.edit    = m_terrain_world.terraform_sphere(value.center, value.radius, value.operation, value.material);
+                        edit.operation = value.operation;
+                        edit.material  = value.material;
+                    }
+                    edit.id = result.edit;
+                    region  = terrain_system::authoritative_region{.revision = m_terrain_world.edit_revision(), .tick = tick, .minimum = value.center - glm::dvec3{value.radius}, .maximum = value.center + glm::dvec3{value.radius}, .edit = edit};
                 }
-                if constexpr (std::is_same_v<T, extract_terrain_command> || std::is_same_v<T, terraform_command>)
-                    region = terrain_system::authoritative_region{.revision = m_terrain_world.edit_revision(), .tick = tick, .minimum = value.center - glm::dvec3{value.radius}, .maximum = value.center + glm::dvec3{value.radius}};
             },
                        command.request.payload);
         }
@@ -221,10 +227,13 @@ auto gameplay_tick(game_state& state, thread_pool* p_workers) -> void {
     if (!state.apply_tick_commands())
         return;
     const auto head = state.tick_game_head();
+    state.bake_terrain(head, p_workers);
+    state.extract_deposits();
     state.merge_groups_sim();
     if (head % k_tick_game_grouping == 0)
         state.split_groups_sim();
     state.step_groups_sim(p_workers);
+    state.evict_terrain_shapes(head);
     for (auto& tick_group : state.m_v_group_sim_tick)
         tick_group.tick = head;
     state.publish_vessels();
@@ -232,6 +241,18 @@ auto gameplay_tick(game_state& state, thread_pool* p_workers) -> void {
 auto update_terrain_loading(game_state& state, thread_pool& workers) -> void {
     perf_zone_cpu zone("terrain_loading");
     state.terrain_loading.update(state.m_terrain_world, workers);
+}
+
+auto game_state::bake_terrain(uint64_t tick, thread_pool* p_workers) -> void {
+    auto regions = m_terrain_world.bake_step(k_terrain_bake_chunks, k_terrain_bake_edits, p_workers, &m_session_jobs);
+    if (regions.empty())
+        return;
+    log_gameplay(log_level::message, "Terrain baked at tick {}: {} boxes, {} edits remain", tick, regions.size(), m_terrain_world.edit_count());
+    std::scoped_lock lock(m_command_mutex);
+    for (auto& region : regions) {
+        region.tick = tick;
+        m_regions.push_back(region);
+    }
 }
 
 auto game_state::regions_since(size_t index) const -> std::vector<terrain_system::authoritative_region> {

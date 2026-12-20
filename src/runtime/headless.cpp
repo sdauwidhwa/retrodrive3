@@ -1,12 +1,14 @@
 #include "runtime/headless.hpp"
 #include "core/thread_pool.hpp"
 #include "gameplay/game_state.hpp"
+#include "gameplay/orientation.hpp"
 #include "log/log.hpp"
 #include "network/owner_profile.hpp"
 #include "network/session.hpp"
 #include "runtime/build_compatibility.hpp"
 #include "serial/binary.hpp"
 #include "utils/defer.hpp"
+#include "utils/platform_specific.hpp"
 #include <charconv>
 #include <csignal>
 #include <fmt/format.h>
@@ -24,6 +26,43 @@ auto in_one_group_sim(vessel_checkpoint& scenario, glm::dvec3 origin = {}) -> vo
         w.group_sim = 1;
     for (auto& c : scenario.cargo_crates)
         c.group_sim = 1;
+}
+
+// A view rolled past upside down levels in gravity without changing where it looks, pitch stops
+// at the limit, roll works only in free space, and the body stands on gravity's up.
+auto run_orientation_check() -> void {
+    constexpr glm::vec3 forward_axis{0, 0, 1}, up_axis{0, 1, 0};
+    const glm::vec3     gravity{0.6f, -9.7f, 0.4f};
+    const auto          up        = -glm::normalize(gravity);
+    const auto          degrees   = [](glm::vec3 a, glm::vec3 b) { return glm::degrees(std::atan2(glm::length(glm::cross(a, b)), glm::dot(a, b))); };
+    const auto          elevation = [&](glm::quat view) { return glm::degrees(std::asin(std::clamp(glm::dot(view * forward_axis, up), -1.0f, 1.0f))); };
+    const auto          direction = glm::normalize(glm::vec3{0.3f, 0.35f, 1});
+    auto                view      = glm::angleAxis(glm::radians(150.0f), direction) * view_toward(direction, up);
+    for (int frame = 0; frame < 120; ++frame)
+        view = level_view(view, gravity, k_tick_game_seconds);
+    const auto  across = up - direction * glm::dot(up, direction);
+    const float roll   = degrees(view * up_axis, glm::normalize(across));
+    const float moved  = degrees(view * forward_axis, direction);
+
+    auto raised = view_toward(glm::cross(up, glm::vec3{1, 0, 0}), up);
+    for (int frame = 0; frame < 60; ++frame)
+        raised = turn_view(raised, gravity, {0, 0.05f, 0});
+    const auto rolled = [&](glm::vec3 pull) { return degrees(turn_view(raised, pull, {0, 0, 0.5f}) * up_axis, raised * up_axis); };
+
+    const auto stance = stance_from_look(view, gravity);
+    fmt::print("Orientation: after 2 s a view rolled 150 deg is {:.2f} deg from level, looking {:.2f} deg away; pitch stops at {:.1f} deg; "
+               "roll 0.5 rad turns {:.1f} deg in free space, {:.1f} deg in gravity; stance {:.2f} deg off gravity's up, facing {:.1f} deg from the look across the ground; "
+               "alignment {:.2f} / {:.2f} / {:.2f} at 0.5 / 1.25 / 2 m/s2\n",
+               roll,
+               moved,
+               elevation(raised),
+               rolled({}),
+               rolled(gravity),
+               degrees(stance * up_axis, up),
+               degrees(stance * forward_axis, glm::normalize(view * forward_axis - up * glm::dot(view * forward_axis, up))),
+               gravity_alignment({0, -0.5f, 0}),
+               gravity_alignment({0, -1.25f, 0}),
+               gravity_alignment({0, -2.0f, 0}));
 }
 
 // Vessels 1 and 2 pass 8 m apart at a closing speed of 20 m/s while vessel 3 waits 100 km away,
@@ -253,17 +292,18 @@ auto run_carry_check(carry_model model, std::string_view label) -> void {
 
 // An airship assembled with the builder's snapping: two hull sections on the starter frame, a
 // bulkhead, propellers, control surfaces, a burner, a port cover and an envelope.
-auto airship_layout() -> structure_rigid_group {
+// Welds parts the way the builder snaps them.
+struct layout_welder {
     structure_rigid_group group;
-    const auto            weld = [&](structure_part part) {
+    auto                  weld(structure_part part) -> structure_part_id {
         part.id = group.revision + 1;
         if (!can_weld(group, part))
-            throw std::logic_error(fmt::format("the airship layout refuses {}", part_definition(part.kind).name));
+            throw std::logic_error(fmt::format("the layout refuses {}", part_definition(part.kind).name));
         group.parts.push_back(part);
         ++group.revision;
         return part.id;
-    };
-    const auto snap = [&](part_kind kind, structure_part_id target, size_t mount, int turns) {
+    }
+    auto snap(part_kind kind, structure_part_id target, size_t mount, int turns) -> structure_part_id {
         const auto& owner    = *std::ranges::find(group.parts, target, &structure_part::id);
         const auto& theirs   = part_definition(owner.kind).mounts.at(mount);
         const auto  position = owner.position + owner.rotation * theirs.position;
@@ -273,17 +313,27 @@ auto airship_layout() -> structure_rigid_group {
         if (!part || part->welded_to != target)
             throw std::logic_error(fmt::format("{} does not snap to part {} at {} {} {}: got part {} at {} {} {}", part_definition(kind).name, target, position.x, position.y, position.z, part ? part->welded_to : 0, part ? part->position.x : 0, part ? part->position.y : 0, part ? part->position.z : 0));
         return weld(*part);
-    };
-    const auto front = weld(place_on_surface({
-                                                 .part        = 1,
-                                                 .point       = {0, 0, 1},
-                                                 .normal      = {0, 0, 1},
-                                                 .face_center = {0, 0, 1}
-    },
-                                             part_kind::hull_section,
-                                             {1, 0, 0, 0},
-                                             true));
-    const auto back  = snap(part_kind::hull_section, front, 0, 0);
+    }
+    auto hull_on_frame() -> structure_part_id {
+        return weld(place_on_surface({
+                                         .part        = 1,
+                                         .point       = {0, 0, 1},
+                                         .normal      = {0, 0, 1},
+                                         .face_center = {0, 0, 1}
+        },
+                                     part_kind::hull_section,
+                                     {1, 0, 0, 0},
+                                     true));
+    }
+};
+
+auto airship_layout() -> structure_rigid_group {
+    layout_welder layout;
+    const auto    weld  = [&](structure_part part) { return layout.weld(part); };
+    const auto    snap  = [&](part_kind kind, structure_part_id target, size_t mount, int turns) { return layout.snap(kind, target, mount, turns); };
+    auto&         group = layout.group;
+    const auto    front = layout.hull_on_frame();
+    const auto    back  = snap(part_kind::hull_section, front, 0, 0);
     snap(part_kind::hull_bulkhead, back, 0, 0);
     snap(part_kind::propeller_engine, front, 2, 0);
     snap(part_kind::propeller_engine, front, 3, 0);
@@ -319,10 +369,11 @@ auto run_airship_check(uint64_t seed) -> void {
     double      radius = 0;
     while (radius < 40000 && terrain_system::generated_signed_distance(seed, axis + out * radius, 12) < 0)
         radius += 25;
-    const auto location  = axis + out * (radius + 300);
-    const auto layout    = airship_layout();
-    const auto propeller = std::ranges::find(layout.parts, part_kind::propeller_engine, &structure_part::kind)->id;
-    float      mass{};
+    const auto      location = axis + out * (radius + 300);
+    const glm::vec3 up{-glm::normalize(terrain_system::environment_at(seed, location).gravity)};
+    const auto      layout    = airship_layout();
+    const auto      propeller = std::ranges::find(layout.parts, part_kind::propeller_engine, &structure_part::kind)->id;
+    float           mass{};
     for (const auto& part : layout.parts)
         mass += part_mass(part.kind);
     const auto run = [&](bool manned) {
@@ -367,14 +418,373 @@ auto run_airship_check(uint64_t seed) -> void {
             restored.restore_world(serial::from_tagged_binary<vessel_checkpoint>(serial::to_tagged_binary(state.save_vessels())), {});
             return restored.vessels().character_walkers.front().station_part;
         }();
-        return std::tuple{glm::length(snapshot.vessels.front().linear_velocity), snapshot.character_walkers.front().station_part, station, restored_station};
+        const auto velocity = snapshot.vessels.front().linear_velocity;
+        return std::tuple{glm::length(velocity - up * glm::dot(velocity, up)), -glm::dot(velocity, up), snapshot.character_walkers.front().station_part, station, restored_station};
     };
-    const auto [idle, idle_station, idle_status, idle_restored] = run(false);
-    const auto [speed, station, status, restored]               = run(true);
-    fmt::print("Airship: {} parts, {:.0f} kg, air {:.3f} kg/m3; after 2 s at full throttle unmanned {:.3f} m/s, manned {:.3f} m/s (station part {}, result {}, after save {})\n", layout.parts.size(), mass, terrain_system::environment_at(seed, location).air_density, idle, speed, station, static_cast<int>(status), restored);
+    const auto [idle, idle_fall, idle_station, idle_status, idle_restored] = run(false);
+    const auto [speed, fall, station, status, restored]                    = run(true);
+    fmt::print("Airship: {} parts, {:.0f} kg, air {:.3f} kg/m3; after 2 s at full throttle unmanned {:.3f} m/s across gravity, manned {:.3f} m/s (station part {}, result {}, after save {}); "
+               "both falling {:.2f} m/s without buoyancy\n",
+               layout.parts.size(),
+               mass,
+               terrain_system::environment_at(seed, location).air_density,
+               idle,
+               speed,
+               station,
+               static_cast<int>(status),
+               restored,
+               fall);
 }
 
 // Readings along a ray from the first link's axis out through its surface into open space.
+// Deposits around a link surface: placement repeats exactly, finite deposits sit in the ground and
+// cores are wrapped in rock. A character empties some of the nearest deposit by hand, a resting
+// core drill fills a crate, and both survive a save round trip.
+auto run_deposit_check(uint64_t seed) -> void {
+    const auto junctions = terrain_system::generate_junctions_near(seed, glm::dvec3{-200000}, glm::dvec3{200000});
+    const auto links     = terrain_system::generate_links(seed, junctions);
+    if (links.links.empty())
+        return;
+    const auto& link   = links.links.front();
+    const auto  axis   = (link[0] + link[1]) * 0.5;
+    const auto  along  = glm::normalize(link[1] - link[0]);
+    const auto  out    = glm::normalize(glm::cross(along, std::abs(along.y) < 0.9 ? glm::dvec3{0, 1, 0} : glm::dvec3{1, 0, 0}));
+    double      radius = 0;
+    while (radius < 40000 && terrain_system::generated_signed_distance(seed, axis + out * radius, 0) < 0)
+        radius += 1;
+    const auto surface = axis + out * radius;
+    const auto solid   = [&](glm::dvec3 point) { return terrain_system::generated_signed_distance(seed, point, 0) < 0; };
+
+    std::vector<deposit> finite, cores;
+    size_t               repeated = 0, buried = 0, wrapped = 0;
+    for (const auto& [kind, reach, p_found] : {
+             std::tuple{deposit_class::finite, 400.0,  &finite},
+             std::tuple{deposit_class::core,   8000.0, &cores }
+    })
+        for (const auto cell : deposit_cells_near(surface, reach, kind))
+            if (const auto found = deposit_at(seed, cell)) {
+                p_found->push_back(*found);
+                const auto again  = deposit_at(seed, cell);
+                repeated         += again && serial::to_binary(*again) == serial::to_binary(*found);
+            }
+    for (const auto& d : finite)
+        buried += solid(d.center) && solid(d.center + glm::dvec3{
+                                                          d.rotation * glm::vec3{0, -0.5f, 0}
+        } *
+                                                          static_cast<double>(d.radius));
+    for (const auto& d : cores)
+        wrapped += std::ranges::all_of(std::array{
+                                           glm::vec3{1,  0,  0 },
+                                           glm::vec3{-1, 0,  0 },
+                                           glm::vec3{0,  1,  0 },
+                                           glm::vec3{0,  -1, 0 },
+                                           glm::vec3{0,  0,  1 },
+                                           glm::vec3{0,  0,  -1}
+        },
+                                       [&](glm::vec3 direction) { return solid(d.center + glm::dvec3{direction} * (d.radius + 2.0)); });
+    fmt::print("Deposits: {} finite within 400 m and {} cores within 8 km of a link surface; {} placed identically twice, {} finite buried at their base, {} cores wrapped in rock\n",
+               finite.size(),
+               cores.size(),
+               repeated,
+               buried,
+               wrapped);
+    if (finite.empty() || cores.empty())
+        return;
+
+    const auto count_kind = [](const std::vector<inventory_instance>& inventories, item_kind kind) {
+        uint64_t total = 0;
+        for (const auto& inventory : inventories)
+            for (const auto& stack : inventory.content)
+                total += stack.kind == kind ? stack.count : 0;
+        return total;
+    };
+    const auto& nearest = finite.front();
+    const auto  up      = glm::dvec3{
+        nearest.rotation * glm::vec3{0, 1, 0}
+    };
+    auto tools = *empty_inventories(container_kind::character_walker);
+    if (!inventory_deliver(container_kind::character_walker, tools, new_item_stack(item_kind::hand_extractor, 1)))
+        throw std::logic_error("a character cannot hold a hand extractor");
+
+    // The rig stands on the ground above the core, upright in its gravity, with the crate beside the drill.
+    const auto& core      = cores.front();
+    const auto  ground_up = -glm::normalize(terrain_system::environment_at(seed, core.center).gravity);
+    double      depth     = 0;
+    while (depth < 200 && solid(core.center + ground_up * depth))
+        depth += 0.25;
+    layout_welder   rig;
+    const auto      hull     = rig.hull_on_frame();
+    const auto      drill_id = rig.snap(part_kind::core_drill, hull, 2, 0);
+    const auto&     drill    = *std::ranges::find(rig.group.parts, drill_id, &structure_part::id);
+    const glm::vec3 rig_up{ground_up};
+    const auto      rig_turn = view_toward(glm::cross(rig_up, std::abs(rig_up.x) < 0.9f ? glm::vec3{1, 0, 0} : glm::vec3{0, 0, 1}), rig_up);
+    const auto      rig_at   = core.center + ground_up * (depth + 3.0);
+    const auto      crate_at = rig_at + glm::dvec3{
+                                            rig_turn * (drill.position - drill.rotation * glm::vec3{0, 0, 1.0f})};
+
+    game_state        state(seed);
+    vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 2, .next_cargo_crate = 2, .next_item = 1};
+    scenario.vessels.push_back({
+        .id         = 1,
+        .owner      = 1,
+        .credential = {1, 1},
+        .position   = rig_at,
+        .rotation   = rig_turn,
+        .group      = rig.group
+    });
+    scenario.character_walkers.push_back({
+        .id          = 1,
+        .owner       = 1,
+        .credential  = {1, 1},
+        .position    = nearest.center + up * (static_cast<double>(nearest.radius) + 1.0),
+        .inventories = tools
+    });
+    scenario.cargo_crates.push_back({.id = 1, .position = crate_at});
+    in_one_group_sim(scenario, nearest.center);
+    scenario.groups_sim.push_back({.id = 2, .origin = rig_at});
+    scenario.next_group_sim            = 3;
+    scenario.vessels[0].group_sim      = 2;
+    scenario.cargo_crates[0].group_sim = 2;
+    state.restore_world(scenario, {});
+    const auto player = state.register_player(build_identity::id, {1, 1});
+    for (int tick = 0; tick < 400; ++tick) {
+        state.submit_command(player, {
+                                         static_cast<uint64_t>(tick + 1),
+                                         control_character_walker_command{.character = 1, .reference_epoch = state.vessels().character_walkers.front().reference_epoch, .extract = nearest.id}
+        });
+        gameplay_tick(state);
+    }
+    const auto after    = state.vessels();
+    const auto ore      = deposit_item(nearest.resource);
+    const auto core_ore = deposit_item(core.resource);
+    const auto saved    = state.save_vessels();
+    game_state restored(seed);
+    restored.restore_world(saved, {});
+    fmt::print("Deposits: by hand, {} of {} {} taken, {} carried; core drill put {} {} in the crate; after a save round trip {} taken, deposits, characters and crates saved again {}\n",
+               state.deposit_taken(nearest.id),
+               nearest.amount,
+               item_definition_of(ore).name,
+               count_kind(*after.character_walkers.front().inventories, ore),
+               count_kind(*after.cargo_crates.front().inventories, core_ore),
+               item_definition_of(core_ore).name,
+               restored.deposit_taken(nearest.id),
+               [&] {
+                   const auto again = restored.save_vessels();
+                   return serial::to_binary(again.deposits) == serial::to_binary(saved.deposits) && serial::to_binary(again.character_walkers) == serial::to_binary(saved.character_walkers) &&
+                          serial::to_binary(again.cargo_crates) == serial::to_binary(saved.cargo_crates);
+               }()
+                   ? "equal"
+                   : "differ");
+}
+
+// A character, a crate and a small vessel dropped 3 m above a link surface come to rest on its
+// colliders; digging under the crate drops it into the hole. Serial and parallel stepping must
+// hash equal.
+auto run_terrain_gravity_check(uint64_t seed, thread_pool& workers) -> void {
+    const auto junctions = terrain_system::generate_junctions_near(seed, glm::dvec3{-200000}, glm::dvec3{200000});
+    const auto links     = terrain_system::generate_links(seed, junctions);
+    if (links.links.empty())
+        return;
+    const auto& link   = links.links.front();
+    const auto  axis   = (link[0] + link[1]) * 0.5;
+    const auto  along  = glm::normalize(link[1] - link[0]);
+    const auto  out    = glm::normalize(glm::cross(along, std::abs(along.y) < 0.9 ? glm::dvec3{0, 1, 0} : glm::dvec3{1, 0, 0}));
+    const auto  solid  = [&](glm::dvec3 point) { return terrain_system::generated_signed_distance(seed, point, 0) < 0; };
+    double      radius = 0;
+    while (radius < 40000 && solid(axis + out * radius))
+        radius += 1;
+    const auto surface   = axis + out * radius;
+    const auto up        = -glm::normalize(terrain_system::environment_at(seed, surface).gravity);
+    const auto side      = glm::normalize(glm::cross(up, along));
+    // Clearance down gravity to generated rock, to the nearest centimetre.
+    const auto clearance = [&](glm::dvec3 point) {
+        double distance = 0;
+        while (distance < 50 && !solid(point - up * distance))
+            distance += 0.01;
+        return distance;
+    };
+    layout_welder rig;
+    rig.hull_on_frame();
+    const auto turn = view_toward(glm::vec3{along}, glm::vec3{up});
+
+    const auto run = [&](thread_pool* p_workers) {
+        game_state        state(seed);
+        vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 2, .next_cargo_crate = 2, .next_item = 1};
+        scenario.vessels.push_back({
+            .id         = 1,
+            .owner      = 1,
+            .credential = {1, 1},
+            .position   = surface + up * 6.0 - side * 8.0,
+            .rotation   = turn,
+            .group      = rig.group
+        });
+        scenario.character_walkers.push_back({
+            .id         = 1,
+            .owner      = 1,
+            .credential = {1, 1},
+            .position   = surface + up * 3.0
+        });
+        scenario.cargo_crates.push_back({.id = 1, .position = surface + up * 3.0 + side * 3.0});
+        in_one_group_sim(scenario, surface);
+        state.restore_world(scenario, {});
+        const auto player = state.register_player(build_identity::id, {1, 1});
+        for (int tick = 0; tick < 300; ++tick)
+            gameplay_tick(state, p_workers);
+        const auto rested = state.vessels();
+        state.submit_command(player, {
+                                         1,
+                                         terraform_command{.center = rested.cargo_crates.front().position - up * 1.0, .radius = 1.5, .operation = terrain_system::terraform_operation::remove_solid}
+        });
+        for (int tick = 0; tick < 120; ++tick)
+            gameplay_tick(state, p_workers);
+        return std::tuple{state.hash_state(), rested, state.vessels()};
+    };
+    const auto [serial_hash, rested, dug]       = run(nullptr);
+    const auto [parallel_hash, unused, ignored] = run(&workers);
+    const auto& walker                          = rested.character_walkers.front();
+    const auto& crate                           = rested.cargo_crates.front();
+    const auto& vessel                          = rested.vessels.front();
+    fmt::print("Terrain gravity: {:.2f} m/s2 at a link surface; after 5 s the character is {} {:.2f} m above rock at {:.3f} m/s, the crate {:.2f} m above at {:.3f} m/s, "
+               "the vessel {:.3f} m/s; digging under the crate drops it {:.2f} m; serial {:016x}, parallel {:016x} ({})\n",
+               glm::length(terrain_system::environment_at(seed, surface).gravity),
+               walker.grounded ? "standing" : "NOT standing",
+               clearance(walker.position),
+               glm::length(walker.linear_velocity),
+               clearance(crate.position),
+               glm::length(crate.linear_velocity),
+               glm::length(vessel.linear_velocity),
+               glm::dot(crate.position - dug.cargo_crates.front().position, up),
+               serial_hash,
+               parallel_hash,
+               serial_hash == parallel_hash ? "equal" : "DIFFER");
+}
+
+// Digs around a link surface, bakes part of the edits away, and compares chunks with an unbaked
+// world: after the bake, after a save round trip, and on a replica that only received regions.
+auto run_terrain_bake_check(uint64_t seed, thread_pool& workers) -> void {
+    using namespace terrain_system;
+    const auto junctions = generate_junctions_near(seed, glm::dvec3{-200000}, glm::dvec3{200000});
+    const auto links     = generate_links(seed, junctions);
+    if (links.links.empty())
+        return;
+    const auto& link   = links.links.front();
+    const auto  axis   = (link[0] + link[1]) * 0.5;
+    const auto  along  = glm::normalize(link[1] - link[0]);
+    const auto  out    = glm::normalize(glm::cross(along, std::abs(along.y) < 0.9 ? glm::dvec3{0, 1, 0} : glm::dvec3{1, 0, 0}));
+    double      radius = 0;
+    while (radius < 40000 && generated_signed_distance(seed, axis + out * radius, 0) < 0)
+        radius += 1;
+    const auto surface = axis + out * radius;
+
+    std::vector<terrain_edit> edits;
+    uint64_t                  state = 0x5eed;
+    const auto                next  = [&] {
+        state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+        return static_cast<double>(state >> 11) * 0x1.0p-53;
+    };
+    for (int i = 0; i < 60; ++i)
+        edits.push_back({
+            .operation = next() < 0.8 ? terraform_operation::remove_solid : terraform_operation::add_solid,
+            .center    = surface + glm::dvec3{next() - 0.5, next() - 0.5, next() - 0.5}
+                   * 24.0,
+            .radius    = 0.6 + 2.0 * next()
+        });
+    world unbaked(seed), baked(seed);
+    for (const auto& edit : edits)
+        unbaked.terraform_sphere(edit.center, edit.radius, edit.operation);
+    for (size_t i = 0; i < 40; ++i)
+        baked.terraform_sphere(edits[i].center, edits[i].radius, edits[i].operation);
+    const auto start = std::chrono::steady_clock::now();
+    size_t     steps = 0;
+    while (baked.bake_step(1, 1).empty())
+        ++steps;
+    const auto seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    world      threaded(seed);
+    for (size_t i = 0; i < 40; ++i)
+        threaded.terraform_sphere(edits[i].center, edits[i].radius, edits[i].operation);
+    {
+        task_group jobs;
+        while (threaded.bake_step(4, 1, &workers, &jobs).empty())
+            std::this_thread::yield();
+    }
+    const bool wz_threaded_equal = serial::to_binary(threaded.volumes_snapshot()) == serial::to_binary(baked.volumes_snapshot());
+    for (size_t i = 40; i < edits.size(); ++i)
+        baked.terraform_sphere(edits[i].center, edits[i].radius, edits[i].operation);
+
+    std::vector<chunk_id> chunks;
+    for (int lod = 0; lod <= 4; ++lod)
+        for (const auto& edit : edits)
+            for (const auto id : chunk_ids_in_range(edit.center, lod, 1))
+                if (std::ranges::find(chunks, id) == chunks.end())
+                    chunks.push_back(id);
+    const auto same = [](const chunk& a, const chunk& b) {
+        if (a.m_content != b.m_content)
+            return false;
+        return a.m_content != chunk_content::surface || std::memcmp(&a.m_surface->signed_distance, &b.m_surface->signed_distance, sizeof a.m_surface->signed_distance) == 0;
+    };
+    // An unbaked chunk may be classified empty or solid from its centre where the baked one holds
+    // a lattice of one sign.
+    const auto equivalent = [&](const chunk& a, const chunk& b) {
+        if (same(a, b))
+            return true;
+        const auto& lattice  = (a.m_content == chunk_content::surface ? a : b).m_surface->signed_distance.data;
+        const bool  wz_empty = (a.m_content == chunk_content::surface ? b : a).m_content == chunk_content::empty;
+        for (const auto& plane : lattice)
+            for (const auto& row : plane)
+                for (const auto value : row)
+                    if ((value > 0) != wz_empty)
+                        return false;
+        return true;
+    };
+    const auto compare = [&](world& candidate) {
+        std::pair<size_t, size_t> counts{};
+        for (const auto id : chunks) {
+            const auto a = unbaked.get_or_create_chunk(id), b = candidate.get_or_create_chunk(id);
+            counts.first  += same(a, b);
+            counts.second += equivalent(a, b);
+        }
+        return counts;
+    };
+    const auto after_bake = compare(baked);
+    const auto volumes    = baked.volumes_snapshot();
+    size_t     stored     = 0;
+    for (const auto& chunk : volumes.chunks)
+        stored += chunk.values.size();
+    const auto directory = std::filesystem::temp_directory_path() / fmt::format("retrodrive-bake-check-{}", process_run_id());
+    std::filesystem::create_directories(directory);
+    const auto read_back = read_terrain_volumes(directory, write_terrain_volumes(directory, volumes));
+    std::filesystem::remove_all(directory);
+    world      restored(seed);
+    const auto regions       = restored.restore(baked.edits_snapshot(), read_back, baked.next_edit_id());
+    const auto after_restore = compare(restored);
+
+    world replica(seed, true);
+    for (const auto& region : regions)
+        replica.apply_authoritative_region(region);
+    size_t local = 0, identical = 0;
+    for (const auto id : chunks)
+        if (replica.can_generate_locally(id)) {
+            ++local;
+            identical += same(unbaked.get_or_create_chunk(id), replica.get_or_create_chunk(id));
+        }
+    fmt::print("Terrain bake: 40 of 60 edits baked into {} chunks ({} stored samples, {} boxes) in {} steps, {:.2f} s, {} with runtime jobs; {} left; of {} chunks {} identical and {} equivalent after the bake, {} and {} after a save round trip; "
+               "a replica generates {} itself, {} identical, the rest need snapshots\n",
+               volumes.chunks.size(),
+               stored,
+               volumes.boxes.size(),
+               steps + 1,
+               seconds,
+               wz_threaded_equal ? "equal" : "DIFFERENT",
+               baked.edit_count(),
+               chunks.size(),
+               after_bake.first,
+               after_bake.second,
+               after_restore.first,
+               after_restore.second,
+               local,
+               identical);
+}
+
 auto print_environment_profile(uint64_t seed) -> void {
     const auto junctions = terrain_system::generate_junctions_near(seed, glm::dvec3{-200000}, glm::dvec3{200000});
     const auto links     = terrain_system::generate_links(seed, junctions);
@@ -546,12 +956,16 @@ auto run_shared_launch(launch_configuration& configuration) -> std::optional<int
         run_deck(carry_model::resting_reaction, "[resting reaction] ");
         run_deck(carry_model::interior_copies, "[interior copies] ");
         print_environment_profile(0xC0FFEE1234ULL);
+        run_orientation_check();
         run_airship_check(0xC0FFEE1234ULL);
+        run_deposit_check(0xC0FFEE1234ULL);
         run_carry_check(carry_model::deferred_reaction, "deferred reaction");
         run_carry_check(carry_model::resting_reaction, "resting reaction");
         run_carry_check(carry_model::interior_copies, "interior copies");
         thread_pool workers;
+        run_terrain_bake_check(0xC0FFEE1234ULL, workers);
         run_group_sim_check(workers);
+        run_terrain_gravity_check(0xC0FFEE1234ULL, workers);
         return 0;
     }
     case launch_mode::create_saved_game:

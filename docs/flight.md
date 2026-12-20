@@ -77,7 +77,6 @@ last values, so a trimmed airship keeps cruising straight.
 
 ## Physics needed
 
-- Gravity near terrain (phase G) and terrain colliders, so vessels can land.
 - Air: density by altitude; buoyancy from envelope volume and gas temperature; drag. Control
   surfaces produce force growing with the square of airspeed, and propeller thrust falls with
   density. Wind comes later.
@@ -92,8 +91,9 @@ last values, so a trimmed airship keeps cruising straight.
 - Propeller engines push only while manned, scaled by air density, and still follow the old pilot
   throttle (hold W), not vessel commands. The rocket engine needs no operator.
 - Gravity, pressure, temperature and air density from the blurred terrain
-  ([main.md](main.md#environment)). Nothing applies gravity, buoyancy, drag or control-surface
-  forces yet.
+  ([main.md](main.md#environment)). Gravity pulls uncarried vessels and terrain colliders let them
+  land ([main.md](main.md#gravity-and-orientation)); nothing applies buoyancy, drag or
+  control-surface forces yet, so an airship falls.
 
 ## First slice
 

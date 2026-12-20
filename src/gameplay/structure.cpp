@@ -249,9 +249,16 @@ auto part_definition(part_kind kind) -> const structure_part_definition& {
                                       .category = "Lift",
                                       .pieces   = {loft(envelope_ring, -10, -6, 0.8f, 2.9f), loft(envelope_ring, -6, 0, 2.9f, 3.5f), loft(envelope_ring, 0, 6, 3.5f, 2.9f), loft(envelope_ring, 6, 10, 2.9f, 0.8f)},
                                       .density  = 0.25f},
+            structure_part_definition{.name     = "Core drill",
+                                      .category = "Industry",
+                                      .pieces   = {collar_box,
+                                                   loft(polygon(8, 0.35f), h, h + 0.4f, 1, 1),
+                                                   loft(polygon(8, 0.18f), h + 0.4f, h + 1.6f, 1, 0.15f)},
+                                      .density  = 600,
+                                      .mounts   = plug_mount},
         };
     }();
-    static_assert(static_cast<size_t>(part_kind::count) == 9);
+    static_assert(static_cast<size_t>(part_kind::count) == 10);
     return definitions.at(static_cast<size_t>(kind));
 }
 

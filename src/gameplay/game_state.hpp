@@ -9,6 +9,7 @@
 #include <array>
 #include <map>
 #include <span>
+#include <tuple>
 
 // Server simulation, or a world replica with command execution and identity allocation disabled.
 // Presentation reads the replica; only the connection may import authoritative region/chunk data.
@@ -45,8 +46,13 @@ struct game_state {
         return m_terrain_world.get_or_create_chunk(id);
     }
 
+    // Finite deposits something was taken from, changed after the given revision.
+    auto deposits_since(uint64_t revision) const -> std::vector<deposit_state>;
+    auto apply_server_deposits(std::span<const deposit_state> changed) -> void;
+    auto deposit_taken(deposit_id id) const -> uint32_t;
     auto save_vessels() const -> vessel_checkpoint;
-    auto restore_world(const vessel_checkpoint& saved, std::span<const terrain_system::terrain_edit> edits) -> void;
+    // A next_edit_id of zero follows the last edit.
+    auto restore_world(const vessel_checkpoint& saved, std::span<const terrain_system::terrain_edit> edits, terrain_system::terrain_volumes volumes = {}, terrain_system::terrain_edit_id next_edit_id = 0) -> void;
     auto vessels() const -> vessel_snapshot;
     auto apply_server_vessels(vessel_snapshot value) -> bool;
     auto sample_vessels(double server_time) const -> std::vector<vessel_state>;
@@ -62,6 +68,11 @@ private:
     auto        apply_character_walker_command(player_id player, const game_command& command, command_result& result) -> void;
     auto        apply_cargo_crate_command(const game_command& command, command_result& result) -> void;
     auto        apply_inventory_command(player_id player, const game_command& command, command_result& result) -> void;
+    // Hand extraction and core drills, once per tick between commands and stepping.
+    auto        extract_deposits() -> void;
+    auto        bake_terrain(uint64_t tick, thread_pool* p_workers) -> void;
+    auto        cached_deposit(deposit_id id) -> const std::optional<deposit>&;
+    auto        take_from_deposit(deposit_id id) -> void;
     auto        publish_vessels() -> void;
     struct simulated_vessel {
         player_id                                    owner{};
@@ -72,14 +83,16 @@ private:
         vessel_id                                    carrier{};
         float                                        support_debt{};                // See apply_carry.
         glm::vec3                                    known_force{}, known_torque{}; // World space, this tick.
+        glm::vec3                                    terrain_gravity{};             // Passed to carried actors this tick; see apply_terrain_gravity.
+        std::map<structure_part_id, uint64_t>        drill_progress;                // Ticks toward the next unit, by core drill.
     };
     struct simulated_character_walker {
         player_id                                              owner{};
         handle_rigid_body                                      body;
         vessel_id                                              carrier{};
         float                                                  support_debt{};
-        glm::quat                                              reference{1, 0, 0, 0}; // Frame of yaw and pitch while free.
-        float                                                  yaw{}, pitch{};
+        glm::quat                                              look{1, 0, 0, 0};   // In the carrier's frame, or the world's while free.
+        glm::quat                                              stance{1, 0, 0, 0}; // World rotation of the body.
         uint32_t                                               reference_epoch{};
         glm::vec3                                              move{};
         uint64_t                                               control_until{};
@@ -91,6 +104,8 @@ private:
         // Replaced whole on change, so snapshots share it.
         std::shared_ptr<const std::vector<inventory_instance>> inventories;
         uint32_t                                               inventory_revision{1};
+        std::optional<deposit_id>                              extract;
+        uint64_t                                               extract_progress{};
     };
     struct simulated_cargo_crate {
         handle_rigid_body                                      body;
@@ -108,6 +123,25 @@ private:
         handle_rigid_body                     hull;
         std::map<uint64_t, handle_rigid_body> copies; // By actor key.
     };
+    struct chunk_order {
+        auto operator()(const terrain_system::chunk_id& a, const terrain_system::chunk_id& b) const -> bool {
+            return std::tie(a.lod, a.z, a.y, a.x) < std::tie(b.lod, b.z, b.y, b.x);
+        }
+    };
+    struct terrain_collider {
+        handle_static_triangle_mesh_collision handle; // Invalid for a chunk without surface.
+        bool                                  wz_built{};
+        uint64_t                              content{};
+        uint64_t                              needed_until{}; // Exclusive tick_game.
+    };
+    // content hashes the lattice: a bake changes revisions but not the terrain, and must not
+    // reinstall colliders at whatever tick its runtime jobs finish.
+    struct terrain_shape {
+        uint64_t                  revision{};
+        uint64_t                  content{};
+        JPH::RefConst<JPH::Shape> shape;
+        uint64_t                  used{};
+    };
     // One of an actor's bodies, and the rotation from its world's coordinates to the outer world's.
     struct actor_body {
         physics_world*    p_world{};
@@ -116,15 +150,19 @@ private:
         vessel_id         owner{}; // The interior's vessel; 0 for the outer world.
     };
     struct group_sim_physics {
-        group_sim_physics_id                                      id{};
-        std::unique_ptr<physics_world>                            world; // Created on first use.
-        std::map<vessel_id, simulated_vessel>                     vessels;
-        std::map<character_walker_id, simulated_character_walker> character_walkers;
-        std::map<cargo_crate_id, simulated_cargo_crate>           cargo_crates;
-        std::map<vessel_id, carrier_interior>                     interiors;
-        JPH::Ref<JPH::GroupFilter>                                outer_filter;
+        group_sim_physics_id                                              id{};
+        std::unique_ptr<physics_world>                                    world; // Created on first use.
+        std::map<vessel_id, simulated_vessel>                             vessels;
+        std::map<character_walker_id, simulated_character_walker>         character_walkers;
+        std::map<cargo_crate_id, simulated_cargo_crate>                   cargo_crates;
+        std::map<vessel_id, carrier_interior>                             interiors;
+        JPH::Ref<JPH::GroupFilter>                                        outer_filter;
         // By actor key: the vessel itself first for a vessel, then its carriers outward.
-        std::map<uint64_t, std::vector<vessel_id>>                enclosures;
+        std::map<uint64_t, std::vector<vessel_id>>                        enclosures;
+        // LOD0 terrain near the actors. A static collider cannot follow a moving frame, so the frame
+        // rests while any exist.
+        std::map<terrain_system::chunk_id, terrain_collider, chunk_order> terrain_colliders;
+        std::pair<uint64_t, uint64_t>                                     terrain_revisions; // Edit and volumes revisions last checked.
 
         auto wz_empty() const -> bool { return vessels.empty() && character_walkers.empty() && cargo_crates.empty(); }
     };
@@ -176,9 +214,14 @@ private:
     auto                                              step_groups_sim(thread_pool* p_workers) -> void;
     auto                                              tick_game_physics(group_sim_tick& tick_group, group_sim_physics& physics) -> void;
     auto                                              follow_physics_origin(group_sim_physics& physics) -> void;
+    auto                                              update_terrain_colliders(group_sim_physics& physics, uint64_t tick) -> void;
+    // Shared by every group; built from the authority's chunk when its revision changes.
+    auto                                              terrain_collider_shape(terrain_system::chunk_id id, uint64_t tick) -> const terrain_shape;
+    auto                                              evict_terrain_shapes(uint64_t tick) -> void;
     auto                                              update_carriers(group_sim_physics& physics) -> void;
     auto                                              carrier_at(const group_sim_physics& physics, const glm::dvec3& point) const -> vessel_id;
     auto                                              apply_carry(group_sim_physics& physics) -> void;
+    auto                                              apply_terrain_gravity(group_sim_physics& physics) -> void;
     // Actor keys: a vessel's ID, or a walker's or crate's ID plus its kind.
     static constexpr uint64_t                         k_walker_key = uint64_t{1} << 62, k_crate_key = uint64_t{2} << 62;
     static constexpr double                           k_character_walker_bounding_radius = k_character_walker_cylinder_half + k_character_walker_radius;
@@ -189,6 +232,8 @@ private:
     auto                                              actor_bodies(group_sim_physics& physics, uint64_t key, handle_rigid_body body) -> std::vector<actor_body>;
     auto                                              control_character_walkers(group_sim_physics& physics, uint64_t tick) -> void;
     auto                                              character_walker_reference(const group_sim_physics& physics, const simulated_character_walker& walker) const -> glm::quat;
+    // The carrier's local gravity, or the terrain's while free.
+    auto                                              character_walker_gravity(const group_sim_physics& physics, const simulated_character_walker& walker) const -> glm::vec3;
     auto                                              station_world_position(const group_sim_physics& physics, vessel_id vessel, structure_part_id part) const -> std::optional<glm::dvec3>;
     auto                                              wz_manned(const group_sim_physics& physics, vessel_id vessel, structure_part_id part) const -> bool;
     auto                                              placement_blocked(const group_sim_physics& physics, vessel_id ignore, const structure_part& part, glm::dvec3 origin, glm::quat rotation) const -> bool;
@@ -204,6 +249,15 @@ private:
     task_group                                        m_session_jobs;
     bool                                              m_replica{};
     std::vector<terrain_system::authoritative_region> m_regions;
+    struct taken_deposit {
+        uint32_t taken{};
+        uint64_t revision{};
+    };
+    std::map<deposit_id, taken_deposit>                                                           m_deposits; // Guarded by m_command_mutex.
+    uint64_t                                                                                      m_deposit_revision{};
+    std::map<deposit_id, std::optional<deposit>>                                                  m_deposit_cache;
+    std::mutex                                                                                    m_terrain_shape_mutex;
+    std::unordered_map<terrain_system::chunk_id, terrain_shape, terrain_system::chunk_id::hasher> m_terrain_shapes;
     struct pending_command {
         server_command_id id;
         player_id         player;
@@ -224,6 +278,19 @@ public:
     // Declared after the world so its task group also closes before world destruction.
     terrain_system::world_partition terrain_loading;
 };
+
+// Baking starts once this many edits exist. With workers, this many chunks bake as runtime jobs at
+// a time; without, this many bake in each tick.
+inline constexpr size_t k_terrain_bake_edits  = 4096;
+inline constexpr size_t k_terrain_bake_chunks = 2;
+
+// Terrain colliders cover each actor's bounding sphere grown by a margin and by what its speed covers
+// in two ticks, up to the lookahead, and stay a second after they are last needed. Unused shapes
+// are evicted once the cache passes its size.
+inline constexpr double   k_terrain_collider_margin    = 1.0;
+inline constexpr double   k_terrain_collider_lookahead = 16.0;
+inline constexpr uint64_t k_terrain_collider_linger    = k_tick_game_per_second;
+inline constexpr size_t   k_terrain_shape_cache        = 1024;
 
 // Advances the head by one tick_game and brings every group_sim_tick to it. With workers, groups
 // step in parallel; the result is the same either way.

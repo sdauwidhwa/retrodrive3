@@ -212,8 +212,8 @@ auto game_state::publish_vessels() -> void {
                     .linear_velocity    = physics.world->velocities(walker.body).first,
                     .carrier_position   = carrier_position,
                     .reference          = character_walker_reference(physics, walker),
-                    .yaw                = walker.yaw,
-                    .pitch              = walker.pitch,
+                    .look               = walker.look,
+                    .stance             = glm::normalize(glm::conjugate(character_walker_reference(physics, walker)) * walker.stance),
                     .reference_epoch    = walker.reference_epoch,
                     .grounded           = walker.grounded,
                     .group_sim_tick     = tick_group.id,
@@ -283,6 +283,10 @@ auto game_state::hash_state() const -> uint64_t {
                 mix(angular);
                 mix(vessel.carrier);
                 mix(vessel.support_debt);
+                for (const auto& [part, progress] : vessel.drill_progress) {
+                    mix(part);
+                    mix(progress);
+                }
             }
             for (const auto& [id, walker] : physics.character_walkers) {
                 const auto pose              = physics.world->get_world_transform(walker.body);
@@ -291,9 +295,8 @@ auto game_state::hash_state() const -> uint64_t {
                 mix(walker.owner);
                 mix(walker.carrier);
                 mix(walker.support_debt);
-                mix(walker.reference);
-                mix(walker.yaw);
-                mix(walker.pitch);
+                mix(walker.look);
+                mix(walker.stance);
                 mix(walker.reference_epoch);
                 mix(walker.move);
                 mix(walker.control_until);
@@ -301,6 +304,10 @@ auto game_state::hash_state() const -> uint64_t {
                 mix(walker.inventory_revision);
                 mix(walker.station_vessel);
                 mix(walker.station_part);
+                if (walker.extract || walker.extract_progress) {
+                    mix(walker.extract.value_or(deposit_id{}));
+                    mix(walker.extract_progress);
+                }
                 mix_inventories(*walker.inventories);
                 mix(pose.position);
                 mix(pose.rotation);
@@ -320,6 +327,11 @@ auto game_state::hash_state() const -> uint64_t {
                 mix(angular);
             }
         }
+    }
+    for (const auto& [id, state] : m_deposits) {
+        mix(id);
+        mix(state.taken);
+        mix(state.revision);
     }
     return hash;
 }
@@ -343,13 +355,15 @@ auto game_state::save_vessels() const -> vessel_checkpoint {
     for (const auto& v : m_vessel_snapshot.vessels)
         out.vessels.push_back({v.id, v.group_sim_tick, v.owner, credential(v.owner), v.position, v.rotation, v.linear_velocity, v.angular_velocity, *v.group});
     for (const auto& w : m_vessel_snapshot.character_walkers)
-        out.character_walkers.push_back({w.id, w.group_sim_tick, w.owner, credential(w.owner), w.position, w.linear_velocity, w.reference, w.yaw, w.pitch, *w.inventories, w.station_vessel, w.station_part});
+        out.character_walkers.push_back({w.id, w.group_sim_tick, w.owner, credential(w.owner), w.position, w.linear_velocity, glm::normalize(w.reference * w.look), *w.inventories, w.station_vessel, w.station_part});
     for (const auto& c : m_vessel_snapshot.cargo_crates)
         out.cargo_crates.push_back({c.id, c.group_sim_tick, c.position, c.rotation, c.linear_velocity, c.angular_velocity, *c.inventories});
+    for (const auto& [id, state] : m_deposits)
+        out.deposits.push_back({id, state.taken, state.revision});
     return out;
 }
 
-auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const terrain_system::terrain_edit> edits) -> void {
+auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const terrain_system::terrain_edit> edits, terrain_system::terrain_volumes volumes, terrain_system::terrain_edit_id next_edit_id) -> void {
     if (m_replica || m_tick_game_head || m_terrain_world.edit_revision() || vessel_count() || !m_players.empty() || !m_v_group_sim_tick.empty())
         throw std::logic_error("restore requires an inactive authority");
     if (!saved.next_player || !saved.next_vessel || !saved.next_character_walker || !saved.next_cargo_crate || !saved.next_item || !saved.next_group_sim || saved.tick == UINT64_MAX)
@@ -388,7 +402,7 @@ auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const t
     for (const auto& w : saved.character_walkers) {
         if (!w.id || w.id >= saved.next_character_walker || !w.owner || w.owner >= saved.next_player || !check_credential(w.owner, w.credential) || !walker_owners.insert(w.owner).second)
             throw std::runtime_error("invalid saved character identity");
-        poses.character_walkers.push_back({.id = w.id, .owner = w.owner, .position = w.position, .linear_velocity = w.linear_velocity, .reference = w.reference, .yaw = w.yaw, .pitch = w.pitch, .group_sim_tick = w.group_sim, .group_sim_physics = w.group_sim});
+        poses.character_walkers.push_back({.id = w.id, .owner = w.owner, .position = w.position, .linear_velocity = w.linear_velocity, .look = w.look, .group_sim_tick = w.group_sim, .group_sim_physics = w.group_sim});
     }
     for (const auto& c : saved.cargo_crates) {
         if (!c.id || c.id >= saved.next_cargo_crate)
@@ -414,6 +428,14 @@ auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const t
         throw std::runtime_error("duplicate saved crate");
     if (!valid_vessel_snapshot(poses))
         throw std::runtime_error("invalid saved vessel motion");
+    std::map<deposit_id, taken_deposit> deposits;
+    uint64_t                            deposit_revision = 0;
+    for (const auto& d : saved.deposits) {
+        const auto found = deposit_at(m_terrain_world.seed(), d.id);
+        if (!found || !d.taken || d.taken > found->amount || !deposits.emplace(d.id, taken_deposit{d.taken, d.revision}).second)
+            throw std::runtime_error("invalid saved deposit");
+        deposit_revision = std::max(deposit_revision, d.revision);
+    }
 
     m_tick_game_head = saved.tick;
     m_next_group_sim = saved.next_group_sim;
@@ -442,7 +464,7 @@ auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const t
         const auto body   = target.world->create_rigid_body_world(character_walker_shape(), mass, w.position, {1, 0, 0, 0}, w.linear_velocity, true, 0.0f);
         if (!body)
             throw std::runtime_error("could not restore character body");
-        target.character_walkers.emplace(w.id, simulated_character_walker{.owner = w.owner, .body = body, .reference = glm::normalize(w.reference), .yaw = w.yaw, .pitch = w.pitch, .inventories = w.inventories.empty() ? empty_inventories(container_kind::character_walker) : std::make_shared<const std::vector<inventory_instance>>(w.inventories)});
+        target.character_walkers.emplace(w.id, simulated_character_walker{.owner = w.owner, .body = body, .look = glm::normalize(w.look), .inventories = w.inventories.empty() ? empty_inventories(container_kind::character_walker) : std::make_shared<const std::vector<inventory_instance>>(w.inventories)});
     }
     // Stations are restored once every vessel exists; one that no longer resolves is dropped.
     for (const auto& w : saved.character_walkers) {
@@ -467,10 +489,13 @@ auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const t
         if (auto* p_physics = find_group_sim(group.id))
             p_physics->world->set_origin_velocity(group.origin_velocity);
     m_owner_keys.insert(credentials.begin(), credentials.end());
-    for (const auto& edit : edits) {
-        const auto id = m_terrain_world.terraform_sphere(edit.center, edit.radius, edit.operation, edit.material);
-        m_regions.push_back({id, saved.tick, edit.center - glm::dvec3{edit.radius}, edit.center + glm::dvec3{edit.radius}});
-    }
+    m_deposits         = std::move(deposits);
+    m_deposit_revision = deposit_revision;
+    if (!next_edit_id)
+        next_edit_id = edits.empty() ? 1 : edits.back().id + 1;
+    m_regions = m_terrain_world.restore(edits, std::move(volumes), next_edit_id);
+    for (auto& region : m_regions)
+        region.tick = saved.tick;
     m_next_vessel           = saved.next_vessel;
     m_next_player           = saved.next_player;
     m_next_character_walker = saved.next_character_walker;

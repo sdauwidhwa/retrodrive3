@@ -70,6 +70,7 @@ auto build() -> schema {
     scope(scope_id::mode_walker, "mode.walker", "game.view", "drive", {.label = "Character"});
     scope(scope_id::mode_spectator, "mode.spectator", "game.view", "tools", {.label = "Spectator"});
     scope(scope_id::mode_build, "mode.build", "game.view", "tools", {.label = "Build"});
+    scope(scope_id::walker_tools, "walker.tools", "game.view", "tools", {.label = "Character tools"});
 
     const auto action = [&](act id, std::string name, std::string scope_name, action_kind kind, std::string label, binding defaults, int hint = 0, std::string activates = {}) {
         if (out.actions.size() != static_cast<size_t>(id))
@@ -146,6 +147,8 @@ auto build() -> schema {
 
     action(act::terrain_extract, "terrain.extract", "mode.spectator", once, "Dig", keys({"LMB"}), 14);
     action(act::terrain_add, "terrain.add", "mode.spectator", once, "Fill", keys({"MMB"}), 13);
+    // Roll lives with the tools, since build mode rolls parts with the same keys.
+    action(act::camera_roll, "camera.roll", "mode.spectator", axis, "Roll", pair(held("E"), held("Q")), 12);
 
     // The part palette shows these keys, so they have no hint.
     for (int slot = 1; slot <= 9; ++slot) {
@@ -167,6 +170,8 @@ auto build() -> schema {
     action(act::walker_move_z, "walker.move_z", "mode.walker", axis, "Walk", pair(ref("general.up"), ref("general.down")), 19);
     action(act::walker_inventory, "walker.inventory", "mode.walker", once, "Inventory", keys({"I"}), 16);
     action(act::walker_interact, "walker.interact", "mode.walker", once, "Use station or crate", keys({"T"}), 15);
+    action(act::walker_extract, "walker.extract", "mode.walker", continuous, "Extract deposit", keys({"H"}), 14);
+    action(act::walker_roll, "walker.roll", "walker.tools", axis, "Roll", pair(held("E"), held("Q")), 13);
     if (out.scopes.size() != static_cast<size_t>(scope_id::count) || out.actions.size() != static_cast<size_t>(act::count))
         throw std::logic_error("the game schema does not match its enumerations");
     return out;

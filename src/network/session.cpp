@@ -62,10 +62,18 @@ struct server_session::impl {
         uint64_t                                connection_id{};
         bool                                    rejected{};
         size_t                                  region_cursor{};
+        uint64_t                                deposit_revision{};
         std::optional<uint64_t>                 vessel_tick;
         std::unordered_map<vessel_id, uint32_t> layout_revisions;
         std::map<container_ref, uint32_t>       inventory_revisions;
-        void                                    send_vessels(const vessel_snapshot& snapshot) {
+        void                                    send_deposits(const game_state& game) {
+            auto changed = game.deposits_since(deposit_revision);
+            if (changed.empty())
+                return;
+            deposit_revision = changed.back().revision;
+            connection->queue(deposit_states{std::move(changed)});
+        }
+        void send_vessels(const vessel_snapshot& snapshot) {
             std::map<container_ref, uint32_t> current;
             const auto                        send_inventory = [&](container_ref ref, uint32_t revision, const auto& inventories) {
                 current[ref] = revision;
@@ -101,6 +109,10 @@ struct server_session::impl {
     std::mutex              completed_mutex;
     std::vector<completion> completed;
     task_group              jobs;
+    // The volumes file the last save wrote or the loaded world named, so unchanged volumes are not
+    // written again and files no checkpoint names can be removed.
+    std::filesystem::path   volumes_directory;
+    uint64_t                volumes_revision{}, volumes_file{};
     impl(uint64_t seed, player_game_control_mode_allowed allowed_control_modes, carry_model carry)
         : game(seed, false, allowed_control_modes, carry) { game.attach_client_jobs(jobs); }
     ~impl() {
@@ -129,16 +141,40 @@ auto server_session::save_world(const std::filesystem::path& directory) const ->
         std::filesystem::remove(staged, ignored);
         std::filesystem::remove(previous, ignored);
     });
+    const auto&                  terrain          = state().terrain_world();
+    auto&                        self             = *m_impl;
+    const bool                   same_directory   = self.volumes_directory == directory;
+    const auto                   revision         = terrain.volumes_revision();
+    const auto                   previous_volumes = same_directory ? self.volumes_file : 0;
+    uint64_t                     volumes          = previous_volumes;
+    if (!same_directory || revision != self.volumes_revision || (volumes && !std::filesystem::exists(directory / terrain_volumes_file_name(volumes)))) {
+        const auto snapshot = terrain.volumes_snapshot();
+        volumes             = snapshot.chunks.empty() && snapshot.boxes.empty() ? 0 : write_terrain_volumes(directory, snapshot);
+    }
     write_world_checkpoint(staged, {
-                                       {state().terrain_world().seed(), state().carry, state().allowed_control_modes, name},
-                                       state().terrain_world().edits_snapshot(),
-                                       state().save_vessels()
+                                       .options         = {terrain.seed(), state().carry, state().allowed_control_modes, name},
+                                       .edits           = terrain.edits_snapshot(),
+                                       .next_edit_id    = terrain.next_edit_id(),
+                                       .terrain_volumes = volumes,
+                                       .simulation      = state().save_vessels(),
     });
     if (std::filesystem::exists(path)) {
         std::filesystem::copy_file(path, previous);
         replace_file(previous, directory / "world.bin.bak");
     }
     replace_file(staged, path);
+    // world.bin names the new volumes and world.bin.bak the previous ones; others are unused.
+    if (same_directory)
+        for (const auto& entry : std::filesystem::directory_iterator(directory)) {
+            const auto file = entry.path().filename().string();
+            if (file.starts_with("terrain-") && file != terrain_volumes_file_name(volumes) && file != terrain_volumes_file_name(previous_volumes)) {
+                std::error_code ignored;
+                std::filesystem::remove(entry.path(), ignored);
+            }
+        }
+    self.volumes_directory = directory;
+    self.volumes_revision  = revision;
+    self.volumes_file      = volumes;
 }
 auto server_session::create_world(const std::filesystem::path& directory, const world_options& options) -> std::unique_ptr<server_session> {
     if (!directory.parent_path().empty())
@@ -197,13 +233,19 @@ auto server_session::load_world(const std::filesystem::path& directory, std::opt
         log_warn("Wiping incompatible saved game in {}: {}", directory.string(), error.what());
         std::filesystem::remove(backup);
         std::filesystem::remove(primary);
+        for (const auto& entry : std::filesystem::directory_iterator(directory))
+            if (entry.path().filename().string().starts_with("terrain-"))
+                std::filesystem::remove(entry.path());
         return result;
     }
     const auto& options = changes.value_or(checkpoint.options);
     auto        result  = std::make_unique<server_session>(checkpoint.options.seed, options.allowed_control_modes, checkpoint.options.carry);
     result->name        = options.name;
     auto& game          = result->m_impl->game;
-    game.restore_world(checkpoint.simulation, checkpoint.edits);
+    game.restore_world(checkpoint.simulation, checkpoint.edits, checkpoint.terrain_volumes ? read_terrain_volumes(directory, checkpoint.terrain_volumes) : terrain_system::terrain_volumes{}, checkpoint.next_edit_id);
+    result->m_impl->volumes_directory = directory;
+    result->m_impl->volumes_revision  = game.terrain_world().volumes_revision();
+    result->m_impl->volumes_file      = checkpoint.terrain_volumes;
     return result;
 }
 auto server_session::pump(thread_pool& workers) -> void {
@@ -249,6 +291,7 @@ auto server_session::pump(thread_pool& workers) -> void {
                     peer.player        = self.game.register_player(greeting->build, greeting->credential);
                     peer.connection->queue(welcome{peer.player, self.game.terrain_world().seed(), self.game.allowed_control_modes, self.game.carry});
                     const auto vessels = self.game.vessels();
+                    peer.send_deposits(self.game);
                     peer.send_vessels(vessels);
                     // Regions precede ready. The client cannot generate edited terrain during join.
                     for (const auto& region : self.game.regions_since(0)) {
@@ -283,6 +326,7 @@ auto server_session::pump(thread_pool& workers) -> void {
             // Send fresh motion before bulk terrain, and avoid building a queue of stale poses.
             const auto vessels = self.game.vessels();
             if ((!peer.vessel_tick || vessels.tick >= *peer.vessel_tick + 3) && peer.connection->pending_bytes() < 256u * 1024u) {
+                peer.send_deposits(self.game);
                 peer.send_vessels(vessels);
             }
             for (const auto& done : completed)
@@ -446,6 +490,10 @@ auto client_session::pump(thread_pool& workers) -> void {
             if (!self.inventories.contains(contents->container) && self.inventories.size() >= 2 * (k_max_character_walkers + k_max_cargo_crates))
                 throw std::runtime_error("excessive container contents");
             self.inventories[contents->container] = {contents->revision, std::make_shared<const std::vector<inventory_instance>>(std::move(contents->inventories))};
+        } else if (const auto* deposits = std::get_if<deposit_states>(&value)) {
+            if (deposits->changed.size() > 65536)
+                throw std::runtime_error("excessive deposit states");
+            self.replica->apply_server_deposits(deposits->changed);
         } else if (auto* vessels = std::get_if<vessel_snapshot>(&value)) {
             const auto resolve = [&](container_ref ref, uint32_t revision) {
                 const auto found = self.inventories.find(ref);

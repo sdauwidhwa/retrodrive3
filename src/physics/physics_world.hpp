@@ -538,6 +538,27 @@ public:
         return out;
     }
 
+    // Whether the body is within margin of a static collider.
+    auto wz_touching_static(handle_rigid_body handle, float margin) const -> bool {
+        const auto* entry = m_bodies.get(handle);
+        if (!m_physics_system || !entry)
+            return false;
+        JPH::RefConst<JPH::Shape> shape;
+        JPH::RMat44               transform;
+        {
+            JPH::BodyLockRead lock(m_physics_system->GetBodyLockInterface(), entry->id);
+            if (!lock.Succeeded())
+                return false;
+            shape     = lock.GetBody().GetShape();
+            transform = lock.GetBody().GetCenterOfMassTransform();
+        }
+        JPH::CollideShapeSettings settings;
+        settings.mMaxSeparationDistance = margin;
+        JPH::AnyHitCollisionCollector<JPH::CollideShapeCollector> collector;
+        m_physics_system->GetNarrowPhaseQuery().CollideShape(shape, JPH::Vec3::sOne(), transform, settings, JPH::RVec3::sZero(), collector, JPH::SpecifiedBroadPhaseLayerFilter{physics_broad_phase_layers::non_moving}, JPH::SpecifiedObjectLayerFilter{physics_layers::non_moving});
+        return collector.HadHit();
+    }
+
     // Whether a shape placed here would touch any body, terrain included.
     auto wz_overlaps(const JPH::Shape* shape, const glm::dvec3& world_position, glm::quat rotation) const -> bool {
         glm::vec3 position;
@@ -709,51 +730,66 @@ public:
     // provided each worker owns its input spans for the duration of the call.
     static auto prepare_static_triangle_mesh_collision(const static_triangle_mesh_collision_desc& desc)
         -> prepared_static_triangle_mesh_collision {
-        prepared_static_triangle_mesh_collision result;
-        if (desc.vertices.empty() || desc.indices.empty() || desc.indices.size() % 3 != 0 ||
-            !wz_finite(desc.world_position) || !wz_valid_rotation(desc.rotation))
-            return result;
+        if (!wz_valid_rotation(desc.rotation))
+            return {};
+        auto result = prepare_static_collision(make_static_triangle_mesh_shape(desc.vertices, desc.indices), desc.world_position);
+        if (result)
+            result.m_storage->rotation = normalize_rotation(desc.rotation);
+        return result;
+    }
+
+    // The mesh shape alone, so one can be shared between worlds. Null when the input is unusable.
+    static auto make_static_triangle_mesh_shape(std::span<const glm::vec3> vertices, std::span<const std::uint32_t> indices)
+        -> JPH::RefConst<JPH::Shape> {
+        if (vertices.empty() || indices.empty() || indices.size() % 3 != 0)
+            return {};
         // Jolt's indexed triangles reference vertices with a 32-bit index.
-        if (desc.vertices.size() > static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max()))
-            return result;
-        for (std::uint32_t index : desc.indices) {
-            if (index >= desc.vertices.size())
-                return result;
+        if (vertices.size() > static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max()))
+            return {};
+        for (std::uint32_t index : indices) {
+            if (index >= vertices.size())
+                return {};
         }
 
-        glm::dvec3 bounds_min{desc.vertices.front()};
-        glm::dvec3 bounds_max{desc.vertices.front()};
-        for (const glm::vec3& vertex : desc.vertices) {
+        glm::dvec3 bounds_min{vertices.front()};
+        glm::dvec3 bounds_max{vertices.front()};
+        for (const glm::vec3& vertex : vertices) {
             if (!wz_finite(vertex))
-                return result;
+                return {};
             const glm::dvec3 precise_vertex{vertex};
             bounds_min = glm::min(bounds_min, precise_vertex);
             bounds_max = glm::max(bounds_max, precise_vertex);
         }
         if (!wz_representable(bounds_min) || !wz_representable(bounds_max) || !wz_representable(bounds_max - bounds_min))
-            return result;
+            return {};
 
         ensure_jolt_initialized();
 
         JPH::VertexList jolt_vertices;
-        jolt_vertices.reserve(desc.vertices.size());
-        for (const glm::vec3& vertex : desc.vertices)
+        jolt_vertices.reserve(vertices.size());
+        for (const glm::vec3& vertex : vertices)
             jolt_vertices.emplace_back(vertex.x, vertex.y, vertex.z);
 
         JPH::IndexedTriangleList jolt_triangles;
-        jolt_triangles.reserve(desc.indices.size() / 3);
-        for (std::size_t index = 0; index < desc.indices.size(); index += 3)
-            jolt_triangles.emplace_back(desc.indices[index], desc.indices[index + 1], desc.indices[index + 2]);
+        jolt_triangles.reserve(indices.size() / 3);
+        for (std::size_t index = 0; index < indices.size(); index += 3)
+            jolt_triangles.emplace_back(indices[index], indices[index + 1], indices[index + 2]);
 
         JPH::MeshShapeSettings          mesh_settings(std::move(jolt_vertices), std::move(jolt_triangles));
         JPH::ShapeSettings::ShapeResult mesh_result = mesh_settings.Create();
         if (mesh_result.HasError())
-            return result;
+            return {};
+        return mesh_result.Get();
+    }
 
+    static auto prepare_static_collision(JPH::RefConst<JPH::Shape> shape, glm::dvec3 world_position)
+        -> prepared_static_triangle_mesh_collision {
+        prepared_static_triangle_mesh_collision result;
+        if (!shape || !wz_finite(world_position))
+            return result;
         auto storage            = std::make_unique<prepared_static_triangle_mesh_collision::storage>();
-        storage->world_position = desc.world_position;
-        storage->rotation       = normalize_rotation(desc.rotation);
-        storage->shape          = mesh_result.Get();
+        storage->world_position = world_position;
+        storage->shape          = std::move(shape);
         result.m_storage        = std::move(storage);
         return result;
     }

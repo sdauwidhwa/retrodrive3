@@ -19,6 +19,7 @@
 
 #include <glm/common.hpp>
 #include <glm/ext/vector_double3.hpp>
+#include <glm/ext/vector_float3.hpp>
 
 class thread_pool;
 
@@ -176,6 +177,9 @@ struct lod15_meta_list_links {
                                    const lod15_meta_list_links&    links) noexcept -> double;
 // The generated field without edits, with noise bands up to detail_lod.
 [[nodiscard]] auto generated_signed_distance(uint64_t seed, glm::dvec3 position, int detail_lod) -> double;
+// Rock albedo at a position: broad colour regions with finer variation. Bands finer than about four
+// cells of lod are left out, so distant meshes do not alias.
+[[nodiscard]] auto terrain_color(uint64_t seed, glm::dvec3 position, int lod) noexcept -> glm::vec3;
 // The random values behind the generated field at a position, from the root down to LOD0.
 [[nodiscard]] auto describe_generation(uint64_t seed, glm::dvec3 position) -> std::string;
 
@@ -215,9 +219,8 @@ enum class terraform_operation : uint8_t {
     count,
 };
 
-// Terraforming is stored as sparse, deterministic CSG commands rather than baked into generated
-// chunks. Generated chunks are disposable caches; these commands are the only state that a save
-// file eventually needs to persist.
+// Terraforming is stored as sparse, deterministic CSG commands. Generated chunks are disposable
+// caches. Once there are many commands, baking keeps their effect as terrain_volumes and drops them.
 struct terrain_edit {
     terrain_edit_id     id;
     terraform_operation operation;
@@ -277,17 +280,40 @@ struct chunk {
     }
 };
 
+// A chunk's encoded lattice after every edit up to watermark, where it differs from the generated
+// field. runs alternates samples skipped and samples stored, in z, y, x order; values holds the
+// stored ones. Generation starts from it and applies only later edits. Encoding and the CSG
+// operators are monotone, so the result equals applying every edit to the generated field.
+struct baked_chunk {
+    chunk_id              id;
+    terrain_edit_id       watermark{};
+    std::vector<uint32_t> runs;
+    std::vector<int16_t>  values;
+};
+struct terrain_box {
+    glm::dvec3 minimum{0}, maximum{0};
+};
+// What baking keeps of dropped edits: the chunks they changed, and the boxes they covered, where
+// replicas need authoritative snapshots.
+struct terrain_volumes {
+    std::vector<baked_chunk> chunks;
+    std::vector<terrain_box> boxes;
+};
+
 [[nodiscard]] auto generate_terrain_chunk(uint64_t                      seed,
                                           chunk_id                      id,
                                           std::span<const terrain_edit> edits,
-                                          uint64_t                      source_revision) -> chunk;
+                                          uint64_t                      source_revision,
+                                          const baked_chunk*            p_baked = nullptr) -> chunk;
 
-// Result metadata only: replicas use these boxes to request data, never to execute a brush/CSG.
+// With an edit, a replica applies it and generates the terrain itself. Without one the box covers
+// baked terrain, and chunks overlapping it come from the server as authoritative snapshots.
 struct authoritative_region {
-    uint64_t   revision{};
-    uint64_t   tick{};
-    glm::dvec3 minimum{0};
-    glm::dvec3 maximum{0};
+    uint64_t                    revision{};
+    uint64_t                    tick{};
+    glm::dvec3                  minimum{0};
+    glm::dvec3                  maximum{0};
+    std::optional<terrain_edit> edit;
 };
 struct authoritative_chunk {
     chunk_id id;
@@ -301,6 +327,7 @@ inline auto serial_valid(const authoritative_region& region) noexcept -> bool { 
 auto        serial_valid(const terrain_edit& edit) noexcept -> bool;
 auto        serial_valid(const terrain_extraction_result& result) noexcept -> bool;
 auto        serial_valid(const chunk& value) noexcept -> bool;
+auto        serial_valid(const baked_chunk& value) noexcept -> bool;
 class authoritative_chunk_pending : public std::exception {
 public:
     auto what() const noexcept -> const char* override { return "authoritative terrain snapshot pending"; }
@@ -313,6 +340,18 @@ public:
         , m_replica(replica) {}
     [[nodiscard]] auto seed() const noexcept -> uint64_t { return m_seed; }
     [[nodiscard]] auto edits_snapshot() const -> std::vector<terrain_edit>;
+    [[nodiscard]] auto edit_count() const -> size_t;
+    [[nodiscard]] auto next_edit_id() const -> terrain_edit_id;
+    [[nodiscard]] auto volumes_snapshot() const -> terrain_volumes;
+    // Changes whenever baking completes, so savers know when to write volumes again.
+    [[nodiscard]] auto volumes_revision() const -> uint64_t;
+    // An empty authority takes saved terrain with its edit IDs. Returns the regions a replica
+    // replays: one per baked box, then one per edit, numbered from the first revision.
+    auto               restore(std::span<const terrain_edit> edits, terrain_volumes volumes, terrain_edit_id next_edit_id) -> std::vector<authoritative_region>;
+    // Once threshold edits exist, bakes every chunk they influence, then drops them. With a pool, up
+    // to budget chunks are runtime jobs in jobs at a time; without, budget chunks bake in the call.
+    // Returns the regions of the baked boxes when a bake completes.
+    auto               bake_step(size_t budget, size_t threshold, thread_pool* p_workers = nullptr, task_group* p_jobs = nullptr) -> std::vector<authoritative_region>;
     [[nodiscard]] auto can_generate_locally(chunk_id id) const -> bool;
     [[nodiscard]] auto required_authoritative_revision(chunk_id id) const -> uint64_t;
     [[nodiscard]] auto missing_authoritative_chunks(const chunk_distance_map& requested) const -> std::vector<std::pair<chunk_id, double>>;
@@ -327,6 +366,12 @@ public:
     auto               prepare_generation_root(chunk_id id) const -> void;
     [[nodiscard]] auto generation_root_is_ready(chunk_id id) const -> bool;
     [[nodiscard]] auto try_get_chunk(chunk_id id) const -> std::optional<chunk>;
+    // The authority's current chunk, built without entering the cache, for users that keep only
+    // what they derive from it. chunk_source_revision tells whether that is still current.
+    [[nodiscard]] auto build_chunk(chunk_id id) const -> chunk;
+    [[nodiscard]] auto chunk_source_revision(chunk_id id) const -> uint64_t;
+    // Conservative: false only when no surface, edited or generated, lies within reach of point.
+    [[nodiscard]] auto surface_may_be_near(glm::dvec3 point, double reach) const -> bool;
     [[nodiscard]] auto chunk_is_current(chunk_id id) const -> bool;
 
     // Publication/edit notifications let loading and clients sleep when nothing changed. Chunk
@@ -342,12 +387,18 @@ public:
                                         uint8_t             material = 0) -> terrain_edit_id;
     [[nodiscard]] auto extract_sphere(glm::dvec3 center, double radius, uint32_t samples_per_axis = 24)
         -> terrain_extraction_result;
-    auto remove_terrain_edit(terrain_edit_id id) -> bool;
 
 private:
     struct generation_input {
-        std::vector<terrain_edit> edits;
-        uint64_t                  revision;
+        std::vector<terrain_edit>          edits;
+        uint64_t                           revision;
+        std::shared_ptr<const baked_chunk> baked;
+    };
+    struct bake_job {
+        terrain_edit_id          watermark{};
+        std::vector<chunk_id>    pending;
+        std::vector<terrain_box> boxes;
+        size_t                   running{};
     };
 
     struct chunk_generation_key {
@@ -365,7 +416,9 @@ private:
         };
     };
 
-    [[nodiscard]] auto capture_generation_input_locked(chunk_id id) const -> generation_input;
+    [[nodiscard]] auto capture_generation_input_locked(chunk_id id, terrain_edit_id up_to = UINT64_MAX) const -> generation_input;
+    [[nodiscard]] auto sample_authority(glm::dvec3 position, int detail_lod, std::span<const terrain_edit> edits) const -> double;
+    auto               register_edit_locked(const terrain_edit& edit) -> void;
     [[nodiscard]] auto required_revision_locked(chunk_id id) const -> uint64_t;
 
     uint64_t                                                                                  m_seed;
@@ -381,6 +434,10 @@ private:
     bool                                                                                      m_replica{};
     std::vector<authoritative_region>                                                         m_regions;
     std::unordered_map<chunk_id, std::vector<size_t>, chunk_id::hasher>                       m_regions_by_root;
+    std::unordered_map<chunk_id, std::shared_ptr<const baked_chunk>, chunk_id::hasher>        m_baked;
+    std::vector<terrain_box>                                                                  m_baked_boxes;
+    std::optional<bake_job>                                                                   m_bake;
+    uint64_t                                                                                  m_volumes_revision{};
     std::unordered_map<chunk_id, uint64_t, chunk_id::hasher>                                  m_received_revisions;
 };
 

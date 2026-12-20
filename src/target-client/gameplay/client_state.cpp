@@ -1,5 +1,6 @@
 #include "gameplay/client_state.hpp"
 #include "gameplay/game_state.hpp"
+#include "gameplay/orientation.hpp"
 #include "input/controls.hpp"
 #include "log/log.hpp"
 #include "network/session.hpp"
@@ -13,6 +14,7 @@ constexpr float k_sprint_end_threshold{0.1f};
 constexpr float k_look_sensitivity{0.0035f}; // radians per pixel of mouse delta
 constexpr float k_pitch_limit{1.5533f};      // ~89 degrees — stays just short of vertical, where
                                              // cross(forward, world_up) would degenerate
+constexpr float k_roll_speed{1.5f};          // Radians per second.
 
 // Mouse-wheel move-speed adjustment is multiplicative so it remains useful at different scales.
 constexpr float k_scroll_speed_step{1.12f};
@@ -39,8 +41,7 @@ auto initialize_client_state(client_state& client, game_state& state, player_id 
     client.camera.far_z    = k_camera_far_z;
 
     const glm::vec3 forward = glm::normalize(glm::vec3{look_target - client.camera.position});
-    client.camera_pitch     = std::asin(std::clamp(forward.y, -1.0f, 1.0f));
-    client.camera_yaw       = std::atan2(forward.x, forward.z);
+    client.camera_view      = view_toward(forward, k_world_up);
     client.camera.target    = client.camera.position + glm::dvec3{forward};
     client.camera.up        = k_world_up;
     client.render_origin.update(client.camera.position);
@@ -63,27 +64,27 @@ auto release_client_terrain_interest(client_state& client, game_state& state) ->
 
 
 namespace {
-auto update_spectator_camera(client_state& client, const input::controls& input, glm::vec2 mouse_delta, float dt) -> void {
+// Mouse right and down turn right and down; positive yaw and pitch turn left and up.
+auto look_turn(glm::vec2 mouse_delta, float roll) -> glm::vec3 {
+    return {-mouse_delta.x * k_look_sensitivity, -mouse_delta.y * k_look_sensitivity, roll};
+}
+
+// Rising follows gravity's up where it holds, and the view's own up in free space.
+auto update_spectator_camera(client_state& client, const input::controls& input, glm::vec2 mouse_delta, glm::vec3 gravity, float dt) -> void {
     using input::act;
     if (const float scroll_y = input.axis(act::camera_speed).delta; scroll_y != 0.0f) {
         client.spectator_move_speed =
             std::clamp(client.spectator_move_speed * std::pow(k_scroll_speed_step, scroll_y), k_min_move_speed, k_max_move_speed);
     }
+    client.camera_view = level_view(turn_view(client.camera_view, gravity, look_turn(mouse_delta, input.axis(act::camera_roll).value * k_roll_speed * dt)), gravity, dt);
 
-    {
-        // Subtracting here (not adding) is deliberate: with forward_from_yaw_pitch's convention,
-        // increasing yaw actually rotates the view toward its own left (d(forward)/d(yaw) points
-        // opposite cross(forward, world_up), this class's own "right") — so dragging the mouse
-        // right must *decrease* yaw for the view to turn right, matching everyday drag-to-look
-        // expectations.
-        client.camera_yaw   -= mouse_delta.x * k_look_sensitivity;
-        client.camera_pitch  = std::clamp(client.camera_pitch - mouse_delta.y * k_look_sensitivity, -k_pitch_limit, k_pitch_limit);
-    }
+    const glm::vec3 forward = client.camera_view * glm::vec3{0, 0, 1};
+    const glm::vec3 right   = client.camera_view * glm::vec3{-1, 0, 0};
+    auto            rise    = client.camera_view * k_world_up;
+    if (const float alignment = gravity_alignment(gravity); alignment > 0)
+        rise = glm::normalize(glm::mix(rise, -glm::normalize(gravity), alignment));
 
-    const glm::vec3 forward = forward_from_yaw_pitch(client.camera_yaw, client.camera_pitch);
-    const glm::vec3 right   = glm::normalize(glm::cross(forward, k_world_up));
-
-    const glm::vec3 move = forward * input.axis(act::camera_move_z).value + right * input.axis(act::camera_move_x).value + k_world_up * input.axis(act::camera_move_y).value;
+    const glm::vec3 move = forward * input.axis(act::camera_move_z).value + right * input.axis(act::camera_move_x).value + rise * input.axis(act::camera_move_y).value;
     if (input.fired(act::camera_sprint))
         client.wz_sprint_latched = true;
     if (glm::length(move) < k_sprint_end_threshold)
@@ -96,6 +97,7 @@ auto update_spectator_camera(client_state& client, const input::controls& input,
     }
 
     client.camera.target = client.camera.position + glm::dvec3{forward};
+    client.camera.up     = client.camera_view * k_world_up;
 }
 
 constexpr double k_orbit_zoom_step{1.12};
@@ -115,29 +117,41 @@ auto follow_focus(client_state& client) -> void {
 auto follow_limit(float radius) -> double { return std::max(50.0, 20.0 * radius); }
 
 auto look_at(client_state& client, glm::dvec3 target) -> void {
-    const auto forward  = glm::normalize(glm::vec3{target - client.camera.position});
-    client.camera_yaw   = std::atan2(forward.x, forward.z);
-    client.camera_pitch = std::clamp(std::asin(std::clamp(forward.y, -1.0f, 1.0f)), -k_pitch_limit, k_pitch_limit);
+    client.camera_view = view_toward(glm::vec3{target - client.camera.position}, client.camera.up);
 }
 
-// Places the orbit on the camera's current direction from the asset.
+// The fraction of the way from the frame's up to up.
+auto turn_up(glm::quat frame, glm::vec3 up, float fraction) -> glm::quat {
+    const auto  current = frame * k_world_up;
+    auto        axis    = glm::cross(current, up);
+    const float angle   = std::atan2(glm::length(axis), glm::dot(current, up));
+    if (glm::length(axis) < 1e-6f)
+        axis = frame * glm::vec3{1, 0, 0};
+    return glm::normalize(glm::angleAxis(angle * fraction, glm::normalize(axis)) * frame);
+}
+
+// Places the orbit on the camera's current direction from the asset, in a frame standing on the
+// camera's up.
 auto orbit_from_camera(client_state& client, glm::dvec3 asset, float radius) -> void {
-    const auto   offset   = glm::vec3{client.camera.position - asset};
-    const double distance = glm::length(offset);
+    const double distance = glm::length(client.camera.position - asset);
     if (distance <= 0)
         return;
+    client.orbit_frame    = turn_up({1, 0, 0, 0}, client.camera.up, 1);
+    const auto offset     = glm::conjugate(client.orbit_frame) * glm::vec3{client.camera.position - asset};
     client.orbit_yaw      = std::atan2(offset.x, offset.z);
     client.orbit_pitch    = std::clamp(std::asin(std::clamp(offset.y / static_cast<float>(distance), -1.0f, 1.0f)), -k_pitch_limit, k_pitch_limit);
     client.orbit_distance = std::clamp(distance, std::max(1.5, 1.2 * radius), follow_limit(radius));
 }
 
-auto update_orbit_camera(client_state& client, const input::controls& input, glm::vec2 mouse_delta, glm::dvec3 asset, float radius) -> void {
+auto update_orbit_camera(client_state& client, const input::controls& input, glm::vec2 mouse_delta, glm::dvec3 asset, float radius, glm::vec3 gravity, float dt) -> void {
+    if (const float alignment = gravity_alignment(gravity); alignment > 0)
+        client.orbit_frame = turn_up(client.orbit_frame, -glm::normalize(gravity), 1 - std::exp(-dt * alignment * k_view_level_rate));
     client.orbit_yaw       -= mouse_delta.x * k_look_sensitivity;
     client.orbit_pitch      = std::clamp(client.orbit_pitch + mouse_delta.y * k_look_sensitivity, -k_pitch_limit, k_pitch_limit);
     client.orbit_distance   = std::clamp(client.orbit_distance * std::pow(k_orbit_zoom_step, -input.axis(input::act::camera_zoom).delta), std::max(1.5, 1.2 * radius), follow_limit(radius));
-    client.camera.position  = asset + glm::dvec3{forward_from_yaw_pitch(client.orbit_yaw, client.orbit_pitch)} * client.orbit_distance;
+    client.camera.position  = asset + glm::dvec3{client.orbit_frame * forward_from_yaw_pitch(client.orbit_yaw, client.orbit_pitch)} * client.orbit_distance;
     client.camera.target    = asset;
-    client.camera.up        = k_world_up;
+    client.camera.up        = client.orbit_frame * k_world_up;
     look_at(client, asset);
 }
 
@@ -182,6 +196,7 @@ auto extract_gameplay_world_frame(client_state& client, const game_state& state,
         .vessels                 = client.displayed_vessels,
         .character_walkers       = client.displayed_character_walkers,
         .cargo_crates            = client.displayed_cargo_crates,
+        .deposits                = client.displayed_deposits,
         .focus                   = client.focus,
         .wz_camera_detached      = client.wz_camera_detached,
         .preview                 = client.preview,
@@ -217,8 +232,9 @@ auto update_client_gameplay(client_state& client, const game_state& state, net::
     client.displayed_vessels           = state.sample_vessels(client.vessel_render_time);
     client.displayed_character_walkers = state.sample_character_walkers(client.vessel_render_time, client.displayed_vessels);
     client.displayed_cargo_crates      = state.sample_cargo_crates(client.vessel_render_time, client.displayed_vessels);
-    const auto owned                   = std::ranges::find(latest.vessels, client.player, &vessel_state::owner);
-    const auto owned_walker            = std::ranges::find(latest.character_walkers, client.player, &character_walker_state::owner);
+    update_client_deposits(client, state);
+    const auto owned        = std::ranges::find(latest.vessels, client.player, &vessel_state::owner);
+    const auto owned_walker = std::ranges::find(latest.character_walkers, client.player, &character_walker_state::owner);
     if (!allows_focus(state.allowed_control_modes, client.player, latest, client.focus))
         client.focus = default_gameplay_focus(state.allowed_control_modes);
     // IDs only grow, so the first owned asset above the baseline is the one just created.
@@ -267,7 +283,7 @@ auto update_client_gameplay(client_state& client, const game_state& state, net::
         stop(control_vessel_command{.vessel = client.last_controlled_vessel});
     if (client.last_controlled_character && client.last_controlled_character != walking &&
         allows_focus(state.allowed_control_modes, client.player, latest, {.mode = player_game_control_mode::walker, .character = client.last_controlled_character}))
-        stop(control_character_walker_command{.character = client.last_controlled_character, .yaw = client.walker_yaw, .pitch = client.walker_pitch, .reference_epoch = client.walker_reference_epoch});
+        stop(control_character_walker_command{.character = client.last_controlled_character, .look = client.walker_look, .reference_epoch = client.walker_reference_epoch});
     client.last_controlled_vessel    = controlled;
     client.last_controlled_character = walking;
     if (controlled) {
@@ -281,8 +297,7 @@ auto update_client_gameplay(client_state& client, const game_state& state, net::
     if (wz_walker && (client.walker_look_character != walker->id || client.walker_reference_epoch != walker->reference_epoch)) {
         client.walker_look_character  = walker->id;
         client.walker_reference_epoch = walker->reference_epoch;
-        client.walker_yaw             = walker->yaw;
-        client.walker_pitch           = walker->pitch;
+        client.walker_look            = walker->look;
     }
     std::optional<glm::dvec3> followed;
     float                     radius = 1;
@@ -303,29 +318,33 @@ auto update_client_gameplay(client_state& client, const game_state& state, net::
         orbit_from_camera(client, *followed, radius);
     }
 
+    const auto terrain_gravity = [&](glm::dvec3 position) { return glm::vec3{terrain_system::environment_at(state.terrain_world().seed(), position).gravity}; };
     if (followed && detached) {
-        client.camera.up = k_world_up;
-        update_spectator_camera(client, input, mouse_delta, dt);
+        update_spectator_camera(client, input, mouse_delta, terrain_gravity(client.camera.position), dt);
         follow_asset(client, *followed, radius);
     } else if (wz_walker) {
-        client.walker_yaw   = std::remainder(client.walker_yaw - mouse_delta.x * k_look_sensitivity, 2 * std::numbers::pi_v<float>);
-        client.walker_pitch = std::clamp(client.walker_pitch - mouse_delta.y * k_look_sensitivity, -1.5f, 1.5f);
+        const auto reference = walker_shown->reference;
+        const auto gravity   = walker_shown->carrier ? reference * glm::vec3{0, -k_local_gravity, 0} : terrain_gravity(walker_shown->position);
+        const auto view      = level_view(turn_view(reference * client.walker_look, gravity, look_turn(mouse_delta, input.axis(act::walker_roll).value * k_roll_speed * dt)), gravity, dt);
+        client.walker_look   = glm::normalize(glm::conjugate(reference) * view);
         const glm::vec3 move{input.axis(act::walker_move_x).value, input.axis(act::walker_move_y).value, input.axis(act::walker_move_z).value};
-        if (walking)
-            session.set_control(control_character_walker_command{.character = walking, .move = move, .yaw = client.walker_yaw, .pitch = client.walker_pitch, .reference_epoch = client.walker_reference_epoch});
-        const auto reference   = walker_shown->reference;
+        if (walking) {
+            const auto* p_aimed = input.active(act::walker_extract) ? aimed_deposit(client) : nullptr;
+            session.set_control(control_character_walker_command{.character = walking, .move = move, .look = client.walker_look, .reference_epoch = client.walker_reference_epoch, .extract = p_aimed ? std::optional{p_aimed->value.id} : std::nullopt});
+        }
         const auto eye         = walker_shown->position + glm::dvec3{
-                                                              reference * glm::vec3{0, k_character_walker_eye_height, 0}
+                                                              stance_from_look(view, gravity) * glm::vec3{0, k_character_walker_eye_height, 0}
         };
         client.camera.position = eye;
-        client.camera.target   = eye + glm::dvec3{reference * forward_from_yaw_pitch(client.walker_yaw, client.walker_pitch)};
-        client.camera.up       = reference * k_world_up;
-        look_at(client, client.camera.target);
+        client.camera.target   = eye + glm::dvec3{
+                                           view * glm::vec3{0, 0, 1}
+        };
+        client.camera.up       = view * k_world_up;
+        client.camera_view     = view;
     } else if (followed) {
-        update_orbit_camera(client, input, mouse_delta, *followed, radius);
+        update_orbit_camera(client, input, mouse_delta, *followed, radius, terrain_gravity(*followed), dt);
     } else if (client.focus.mode == player_game_control_mode::spectator) {
-        client.camera.up = k_world_up;
-        update_spectator_camera(client, input, mouse_delta, dt);
+        update_spectator_camera(client, input, mouse_delta, terrain_gravity(client.camera.position), dt);
     }
     if (followed)
         client.follow_anchor = followed;
@@ -386,11 +405,12 @@ auto request_sample_items(client_state& client, net::client_session& session, co
         0
     };
     for (const auto& [kind, count] : {
-             std::pair{item_kind::backpack,      1u},
-             {item_kind::tactical_vest, 1u},
-             {item_kind::ration_pack,   6u},
-             {item_kind::tool_kit,      1u},
-             {item_kind::flour_sack,    1u}
+             std::pair{item_kind::backpack,       1u},
+             {item_kind::tactical_vest,  1u},
+             {item_kind::ration_pack,    6u},
+             {item_kind::tool_kit,       1u},
+             {item_kind::flour_sack,     1u},
+             {item_kind::hand_extractor, 1u}
     })
         session.submit(spawn_item_command{.destination = hold, .kind = kind, .count = count});
     client.build_status = "Filling the newest crate...";

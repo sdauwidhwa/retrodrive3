@@ -1,8 +1,11 @@
 #include "gameplay/gameplay_world_rendering.hpp"
 #include "graphics/asset_manager.hpp"
+#include "graphics/cpu/gltf.hpp"
 #include "graphics/cpu/mesh.hpp"
 #include "graphics/renderer.hpp"
+#include "log/log.hpp"
 #include "perf/zone_marker.hpp"
+#include <fmt/std.h>
 
 namespace {
 auto pieces_mesh(std::span<const convex_piece> pieces) -> graphics::cpu_mesh {
@@ -148,6 +151,50 @@ auto sync_cargo_crate_visuals(gameplay_world_rendering& rendering, const gamepla
     }
 }
 
+auto deposit_model_file(deposit_resource resource, deposit_class kind) -> std::string {
+    return fmt::format("{}_{}.gltf", resource == deposit_resource::coal ? "coal" : "white_metal", kind == deposit_class::core ? "core" : "deposit");
+}
+
+auto deposit_model_of(gameplay_world_rendering& rendering, const deposit& value, graphics::renderer& engine) -> const gameplay_world_rendering::deposit_model& {
+    auto& model = rendering.deposit_models[std::to_underlying(value.resource) * std::to_underlying(deposit_class::count) + std::to_underlying(value.id.kind)];
+    if (model.wz_loaded)
+        return model;
+    model.wz_loaded = true;
+    if (rendering.deposit_asset_directory.empty())
+        return model;
+    const auto path = rendering.deposit_asset_directory / deposit_model_file(value.resource, value.id.kind);
+    try {
+        const auto              scene = graphics::load_gltf_scene(path);
+        graphics::asset_manager assets(engine);
+        for (const auto& primitive : scene.primitives) {
+            const auto look = primitive.material >= 0 ? scene.materials.at(static_cast<size_t>(primitive.material)) : graphics::cpu_gltf_material{};
+            model.pieces.emplace_back(engine.upload_primary_mesh_blocking(primitive.vertices, primitive.indices), assets.upload_solid_material(look.base_color_factor, look.metallic_factor, look.roughness_factor));
+        }
+    } catch (const std::exception& error) {
+        log_warn("deposit model {}: {}", path, error.what());
+    }
+    return model;
+}
+
+auto sync_deposit_visuals(gameplay_world_rendering& rendering, const gameplay_world_frame& frame, graphics::renderer& engine, graphics::render_scene& scene) -> void {
+    std::erase_if(rendering.deposit_visuals, [&](auto& item) {
+        if (std::ranges::contains(frame.deposits, item.first, [](const displayed_deposit& shown) { return shown.value.id; }))
+            return false;
+        for (auto& render : item.second)
+            destroy_rendered(scene, render);
+        return true;
+    });
+    for (const auto& shown : frame.deposits) {
+        auto& renders = rendering.deposit_visuals[shown.value.id];
+        if (renders.empty())
+            for (const auto& [mesh, material] : deposit_model_of(rendering, shown.value, engine).pieces)
+                renders.push_back(create_rendered(scene, mesh, material));
+        const auto pose = glm::scale(glm::mat4_cast(shown.value.rotation), glm::vec3{deposit_display_radius(shown)});
+        for (const auto render : renders)
+            place_rendered(scene, render, shown.value.center, pose);
+    }
+}
+
 auto sync_character_walker_visuals(gameplay_world_rendering& rendering, const gameplay_world_frame& frame, graphics::renderer& engine, graphics::render_scene& scene) -> void {
     if (!frame.character_walkers.empty() && !rendering.character_walker_mesh) {
         graphics::asset_manager assets(engine);
@@ -173,7 +220,7 @@ auto sync_character_walker_visuals(gameplay_world_rendering& rendering, const ga
         }
         // On a station the body turns to the handle and both arms reach for it; this stands in for
         // animation until the renderer has skinning.
-        auto                     rotation = walker.reference * glm::angleAxis(walker.yaw, glm::vec3{0, 1, 0});
+        auto                     rotation = walker.reference * walker.stance;
         std::optional<glm::vec3> handle;
         if (const auto station = displayed_station(frame.vessels, walker))
             if (const auto local = station_position(*station->second))
@@ -213,6 +260,7 @@ auto sync_vessel_visuals(gameplay_world_rendering& rendering, const gameplay_wor
              {{.85f, .80f, .66f, 1}, .05f, .65f},
              {{.62f, .34f, .20f, 1}, .80f, .35f},
              {{.88f, .86f, .80f, 1}, 0, .85f},
+             {{.93f, .72f, .16f, 1}, .65f, .40f},
              }
         };
         for (size_t i = 0; i < looks.size(); ++i) {
@@ -269,6 +317,7 @@ auto render_gameplay_world(gameplay_world_rendering& rendering, const gameplay_w
     sync_vessel_visuals(rendering, frame, engine, scene);
     sync_character_walker_visuals(rendering, frame, engine, scene);
     sync_cargo_crate_visuals(rendering, frame, engine, scene);
+    sync_deposit_visuals(rendering, frame, engine, scene);
     auto& terrain = rendering.terrain_renderer;
     if (terrain.lod_coloring_enabled() != frame.wz_terrain_lod_coloring)
         terrain.toggle_lod_coloring();
@@ -298,6 +347,15 @@ auto close_gameplay_world_rendering(gameplay_world_rendering& rendering, graphic
     if (rendering.cargo_crate_mesh)
         engine.destroy_primary_mesh(rendering.cargo_crate_mesh);
     rendering.cargo_crate_mesh = {};
+    for (auto& [id, renders] : rendering.deposit_visuals)
+        for (auto& render : renders)
+            destroy_rendered(scene, render);
+    rendering.deposit_visuals.clear();
+    for (auto& model : rendering.deposit_models) {
+        for (const auto& [mesh, material] : model.pieces)
+            engine.destroy_primary_mesh(mesh);
+        model = {};
+    }
     for (auto& mesh : rendering.part_meshes) {
         if (mesh)
             engine.destroy_primary_mesh(mesh);

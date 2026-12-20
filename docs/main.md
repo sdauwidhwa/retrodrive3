@@ -7,8 +7,8 @@ Game targeting Linux and Windows, built natively on each system.
 - GLM
 - DXC (lib shipped with application, compile to SPIR-V at runtime)
 - Jolt Physics
-- web assembly engine (not planned)
-- web assembly peripheral for player building wasm artifact (not planned)
+- WebAssembly scripting through Wasmtime (planned, see [game_data.md](game_data.md))
+- WebAssembly controllers for player vessels and buildings (planned, see [game_data.md](game_data.md))
 
 This file describes the current implementation, with future work labeled explicitly.
 [Documentation audit](audit.md) records discrepancies, source evidence, and intended designs that
@@ -233,16 +233,17 @@ to session permissions. Terrain editing uses the free spectator view.
 
 ```text
 client intent -> connection-bound player -> server command queue -> fixed gameplay tick
-             -> edit bounds + command result -> requested authoritative chunks -> client mesh
+             -> region with its edit + command result -> client generates -> client mesh
 ```
 
-The client never runs a brush, CSG edit, or extraction estimate. Bounds are result metadata, not
-brushes. A replica rejects command execution and local generation for any chunk intersecting an
-edited region. It requests complete chunk snapshots (content, vertex SDF, density, server version,
-source revision, edit watermark) at each required LOD. Unedited chunks remain deterministic local
-generation. The server retains its CSG privately for gameplay and lazy generation of requested chunks.
+The client never decides a brush, CSG edit, or extraction estimate. Each edit region carries the
+edit the server executed, and a replica adds it to its own list and generates edited chunks
+itself, exactly as the server does. A region without an edit covers baked terrain (see
+[Terrain](#terrain)): a replica rejects local generation for any chunk intersecting one and requests
+complete chunk snapshots (content, vertex SDF, density, server version, source revision) at each
+required LOD, which include every later edit too.
 
-Initial join receives the seed, server player ID, and ordered historical edit bounds before ready.
+Initial join receives the seed, server player ID, and ordered historical regions before ready.
 Only then can local base loading start. Later notices invalidate intersecting data; old drawable
 terrain remains until replacements arrive. Stale snapshots cannot clear a newer invalidation.
 Server jobs whose edit watermark changed are retried. Reconnect receives the same metadata and
@@ -256,22 +257,24 @@ at most 16 connections, eight outstanding chunk requests per peer, two running s
 and 65,536 terrain edits per server session, plus a 4,096-command ingress queue. In the combined
 application pool, snapshot jobs use priority 14 and local base generation uses 13. The headless
 pool has one priority level and no camera-driven base loader.
-This first transport is IPv4 TCP; account authentication, entity replication, compression/deltas, and
-terrain history compaction are future work. Build compatibility binds a connection to a server-assigned
+This first transport is IPv4 TCP; account authentication, entity replication and compression/deltas
+are future work. Build compatibility binds a connection to a server-assigned
 player; it is not an account login.
 
-The authority writes a world checkpoint to `<slot>/world.bin`. It contains the terrain seed
-and edits, one completed simulation tick, physics origin and origin velocity, ID allocator
+The authority writes a world checkpoint to `<slot>/world.bin`. It contains the terrain seed,
+edits and next edit ID, the checksum of the baked terrain file, one completed simulation tick, physics origin and origin velocity, ID allocator
 positions, persistent vessels with their welded layouts, poses, and linear and angular velocities,
-and character walkers with their pose, velocity and look. The writer rotates
-the preceding checkpoint to `world.bin.bak`. A missing primary can be recovered from that backup.
+character walkers with their pose, velocity and look, and the units taken from deposits. Baked
+terrain is in `<slot>/terrain-<checksum>.bin`, written only when it changed; a save removes such
+files that neither `world.bin` nor `world.bin.bak` names. world.bin is limited to 4 MB, the
+volumes file to 1 GB. The writer rotates the preceding checkpoint to `world.bin.bak`. A missing primary can be recovered from that backup.
 By default, an incompatible or damaged primary is reported and left intact.
 
 **A save can only be loaded by the exact game version that wrote it.** The project build ID,
 shared by Windows and Linux, identifies that version. The loader rejects foreign IDs, older
 formats and unversioned files before restoring gameplay. Saves use explicit little-endian numbers,
-IEEE floating point, stable object and weld IDs, and a checksum. Runtime pointers, physics
-handles and terrain edit IDs are reconstructed. There is no cross-version migration. This also
+IEEE floating point, stable object, weld and terrain edit IDs, and a checksum. Runtime pointers
+and physics handles are reconstructed. There is no cross-version migration. This also
 refuses saves from builds that only changed unrelated code; that is accepted for now.
 
 A returning single-player user controls the local seat in the slot, including after copying the
@@ -355,8 +358,8 @@ the game state is closed; RAII task-group cancellation remains the fallback on a
 ### Physics and origins
 
 The authority keeps actors in simulation groups (see [simulation.md](simulation.md#grouping)): actors that could touch share one `group_sim_tick` with one `group_sim_physics`, and groups merge and split as actors approach and separate, so actors may be anywhere in the world. Each group's Jolt world is created with the group; replicas reject this. Sessions that never spawn an actor have no groups and leave physics uninitialized. Groups step in parallel as runtime jobs on the session's thread pool; each Jolt world uses its own single-threaded job system. The wrapper uses zero gravity and zero body damping, local float Jolt coordinates, and a separate absolute double-precision world origin. The origin moves with the group's mean velocity and is rebased onto its centre, so fast fleets keep small Jolt coordinates. Vessels carry actors inside their influence and give them local gravity. Client render origins do not move that
-simulation origin. Terrain collision integration, gravity fields, and temperature
-simulation remain unimplemented.
+simulation origin. Terrain colliders and terrain gravity are described under Gravity and
+orientation; temperature simulation remains unimplemented.
 
 ### Building and piloting a vessel
 
@@ -379,6 +382,7 @@ key (**1**-**9**) to select it; below the list are its mass and a description.
 | 7 | Propeller engine | Goes in a side port: engine body and lever inside, pylon and propeller outside. Pushes only while a character is on its station, scaled by air density. |
 | 8 | Control surface | Goes in a port: lever inside, fin outside. Forces are not simulated yet. |
 | 9 | Rocket engine | Works anywhere with no operator. |
+| (click) | Core drill | Goes in a port. Fills a crate within 3 m with ore while the vessel rests near a buried core; see [resources.md](resources.md). |
 
 Parts with mounts snap: aiming near a free hull end or port places the selected part on it,
 preferring the mount nearest the view ray and the orientation closest to the build rotation. Port
@@ -395,14 +399,15 @@ Pilot view says "No engine installed" when nothing on the vessel thrusts.
 
 A propeller engine pushes only while a character is on its station (see Character walkers) and
 there is air: its thrust is scaled by air density over 1.225 kg/m³, so it does nothing in open
-space. Gravity and buoyancy do not act on vessels yet. Planned flight (stations, vessel commands,
+space. Terrain gravity pulls vessels, but buoyancy does not act yet, so an airship falls. Planned flight (stations, vessel commands,
 wires and automation) is in [flight.md](flight.md).
 
 ### Follow camera
 
 Piloting, building and observing orbit the vessel: RMB drag orbits and the wheel sets the
-distance. The orbit's offset is held in world axes, so the camera travels with the vessel but
-doesn't spin with it. A new view starts behind and above the vessel. Walking looks through the
+distance. The orbit's offset is held in its own frame, whose up turns toward gravity's up where
+gravity holds and stays put in free space, so the camera travels with the vessel but doesn't spin
+with it. A new view starts behind and above the vessel. Walking looks through the
 character's eyes.
 
 **V** detaches the camera in any of these views. It then flies like the free spectator (RMB look,
@@ -420,7 +425,7 @@ The server checks ownership, layout revision, surface contact, and penetration o
 The session supports 64 vessels with up to 64 parts each, and 64 characters. The first vessel or
 character establishes the physics origin. Further spawns must lie within 32,768 metres of the
 current origin, which follows the group; this limit stays until there are several tick groups. Vessels collide with
-other vessels. Terrain colliders are pending. Vessels persist across owner disconnects and world saves.
+other vessels and with terrain. Vessels persist across owner disconnects and world saves.
 
 Protocol v5 sends the complete layout at join and on revision changes, before its matching motion
 snapshot. Motion normally publishes at 20 Hz with a 100 ms presentation delay. Throttle expires
@@ -434,8 +439,9 @@ are listed in [keys.md](keys.md#character). Look is relative to the carrying ves
 the camera stops the character.
 
 Inside a vessel's influence the character is carried: it follows the vessel's thrust and spin and
-falls toward the vessel's local -Y at 9.81 m/s². Outside, it floats. The EVA backpack pushes with
-400 N, so carried items slow it. The HUD shows the carrier.
+falls toward the vessel's local -Y at 9.81 m/s². Outside, terrain gravity pulls it, and it stands
+on terrain where gravity holds it upright; elsewhere it floats. The EVA backpack pushes with 400 N
+along the look, so carried items slow it. The HUD shows the carrier.
 Characters are yellow humanoids of rigid pieces (body and two arms); the visor marks the front.
 Your own character is hidden in first person and shown while the camera is detached.
 
@@ -445,6 +451,34 @@ again gets off. A station holds one character. On a station the character does n
 turns to the handle and both arms reach for it. Walking away is not possible, but being pushed more
 than 2.1 m from the handle, or the part being removed, gets it off. The character stays on the
 station when focus moves elsewhere, and the station is saved with the world.
+
+### Gravity and orientation
+
+Uncarried vessels, characters and crates fall in the terrain's gravity (see Environment); sleeping
+bodies stay asleep. A vessel passes its share to what it carries, so passengers fall with it, except
+while it rests on terrain: the ground holds it then, and passengers feel only its local gravity.
+Inside a vessel the felt gravity is therefore always its own 9.81 m/s² along its -Y.
+
+Gravity holds views and characters upright by an alignment of smoothstep(0.5, 2, |g|) with g in
+m/s² (`src/gameplay/orientation.hpp`): 1 below about 3.2 km over a flat link surface and inside any
+vessel, 0 above about 3.7 km. Views keep a full orientation, so nothing is locked to world Y.
+
+- Yaw turns about a blend of the view's up and gravity's up, so the horizon stays level where
+  gravity holds and the view turns about its own head in free space.
+- Pitch stops 86° from the horizon at full alignment. Roll (Q/E) fades out as the alignment grows.
+- Each frame the view rolls about its own forward axis toward gravity's up, with a time constant of
+  0.25 s at full alignment, and eases back inside the pitch limit. Where it looks never jumps; a
+  view arriving upside down rolls upright.
+- A character's body stands on gravity's up and faces its look across the ground; in free space it
+  takes the whole look. Characters walk only where gravity holds them. Floating, W/S/A/D, Space and
+  Ctrl thrust along the look.
+- Boarding or leaving a vessel re-expresses the look in the new frame without moving it; levelling
+  then eases it to the new up.
+- The free spectator camera uses the gravity at the camera, and the vessel orbit the gravity at the
+  vessel.
+
+Under the focus, the HUD shows speed against the carrier or the world, vertical speed where gravity
+holds, the gravity felt (Gravity, Weak gravity or Zero gravity) and the air density outside.
 
 ### Cargo crates
 
@@ -467,7 +501,7 @@ next to the character's mass. Only your character moves items; carried mass coun
 
 ### Planned simulation architecture
 
-Parallel and lagging simulation groups, fluid and heat circuits, gravity and time warp are planned
+Lagging simulation groups, fluid and heat circuits, gravity on the glide path and time warp are planned
 in [simulation.md](simulation.md). The current simulation uses one authority tick.
 
 ## Gameplay world and terrain
@@ -489,9 +523,19 @@ LOD15 **Root chunk** 8192m cell, 262144m chunk
 LOD0  **Leaf chunk, canonical** 0.25m cell, 8m chunk  
 **downward, detailed, precise, small**   
 
-On the authority, canonical terrain is a continuous, deterministic signed-distance field plus an
-ordered sparse set of terraform CSG commands. A client replica has no CSG history: it combines local
-unedited base generation with received authoritative chunk snapshots. Generated chunks are
+On the authority, canonical terrain is a continuous, deterministic signed-distance field, baked
+volumes, and an ordered sparse set of terraform CSG commands. A replica receives the commands and
+generates the same chunks; where terrain is baked it uses received authoritative chunk snapshots.
+
+Once 4,096 edits exist, the authority bakes them: for every chunk at every LOD they influence, it
+keeps the encoded lattice after those edits where it differs from the generated field, with the
+last baked edit ID as its watermark, and then drops the edits. With workers, two chunks bake at a
+time as runtime jobs. Generating a baked chunk starts from its baked lattice and applies only
+later edits. The int16 encoding and the CSG minimum and maximum are monotone, so this equals
+applying every edit to the generated field, bit for bit; the headless check compares both. A baked
+chunk is never classified empty or solid from its centre. Gameplay samples in a baked chunk
+interpolate its lattice, as a replica does with snapshots. Rock colour is a separate
+deterministic function of the seed and position (`terrain_color`) and is never stored. Generated chunks are
 disposable caches of that field, not canonical world state. A request for one LOD creates exactly
 that chunk and never materializes descendants.
 
@@ -519,8 +563,15 @@ choose the coarsest incident field canonically, removing the ambiguity where sev
 Inside the fine chunk, its own field is shifted by the coarse-minus-fine difference measured at the face, and the shift fades out over half a chunk (16 cells). Same-LOD neighbors read that difference from the lattice line they share, so they agree where they meet. A sample of exactly zero is treated as just outside, so cut vertices never coincide on a lattice point and the surface stays closed. Vertex normals average the gradients of the tetrahedra that cut them, which stays correct for sliver triangles.
 Transition geometry stays inside its owning chunk; there are no overlapping face skirts.
 
-LOD0 terrain collision meshes are planned. The Jolt wrapper has static triangle-mesh APIs, but the
-terrain renderer/loader does not currently install terrain colliders. `sample_open_space` currently
+Each simulation group installs static LOD0 terrain colliders around its actors: every chunk within
+an actor's bounding sphere grown by 1 m and by what its speed covers in two ticks (up to 16 m), kept
+for a second after it was last needed. `world::surface_may_be_near` skips actors farther from any
+surface than the field's Lipschitz bound allows, counting edits and baked boxes. Collider chunks are
+built without entering the world's chunk cache and cut by the renderer's own marching tetrahedra
+(`src/gameplay/terrain_surface.hpp`); a shared cache keeps 1024 shapes by chunk and source revision.
+A collider is replaced only when its lattice content changes, so a bake finishing at any tick
+changes nothing. A group's frame rests while it has colliders (see
+[simulation.md](simulation.md#physics-world-and-origin)). Interiors have none. `sample_open_space` currently
 compares a signed-distance sample at the query center against the radius; it does not query cached
 coarse chunks or perform a full volume/collision test. Coarse-first gameplay space queries remain
 a design goal, not a wired simulation feature.
@@ -552,8 +603,8 @@ pressure, temperature and air density from the generated terrain alone. Terrafor
 - **Altitude.** Above a flat surface, b falls from 0.5 at the surface to 0 at height w. Inverting that
   curve, h = w * 2cos(acos(2b - 1)/3 - 2π/3), turns b back into metres.
 - **Gravity** points down the gradient of b and is 9.81 m/s² from the surface to w/4, then fades
-  smoothly to zero at w. It depends only on b, so it is conservative. It is computed but not applied
-  to anything yet.
+  smoothly to zero at w. It depends only on b, so it is conservative. Uncarried actors fall in it
+  (see Gravity and orientation).
 - **Air.** Pressure is 101.3 kPa * exp(-h / (w/2)), faded to zero over the top 40 % of the kernel.
   Temperature falls linearly from 288 K at the surface to 200 K at w and rises 25 K/km below the
   surface. Density follows the ideal gas law.

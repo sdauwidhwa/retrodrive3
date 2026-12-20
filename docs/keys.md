@@ -78,7 +78,7 @@ the inventory, drag a stack or a container onto an inventory, and click a contai
 | Keys | Action |
 |---|---|
 | W / S, A / D | Move forward / back, strafe |
-| Space / LCtrl | Rise / sink |
+| Space / LCtrl | Rise / sink, along gravity's up where it holds the view |
 | Hold Shift | Sprint |
 | Wheel | Speed |
 
@@ -90,12 +90,13 @@ Start sprint (a toggle) has no default key.
 |---|---|
 | LMB | Dig terrain |
 | MMB | Fill terrain |
+| Q / E | Roll left / right where gravity is weak; hidden where it holds the view level |
 
 ## Build
 
 | Keys | Action |
 |---|---|
-| 1-9 | Select the part in that slot of the Parts panel (see [main.md](main.md#building-and-piloting-a-vessel)). The rocket engine is selected initially. |
+| 1-9 | Select the part in that slot of the Parts panel (see [main.md](main.md#building-and-piloting-a-vessel)). The rocket engine is selected initially. Parts past the ninth slot, such as the core drill, are chosen by clicking. |
 | Move pointer / LMB | Preview a part on the aimed surface / weld it |
 | Hold LAlt | Center the placement on the aimed face |
 | Hold R / F, Z / X, Q / E | Rotate the part about the vessel's pitch, yaw and roll axes |
@@ -112,10 +113,12 @@ Start sprint (a toggle) has no default key.
 
 | Keys | Action |
 |---|---|
-| W / S, A / D | Walk when grounded, thrust with the EVA backpack when floating |
-| Space / LCtrl | Jump when grounded; when floating, thrust up / down |
+| W / S, A / D | Walk when grounded, thrust along the look with the EVA backpack when floating |
+| Space / LCtrl | Jump when grounded (LCtrl is kept for stealth, not built yet); when floating, thrust up / down along the look |
+| Q / E | Roll left / right where gravity is weak; hidden where it holds the view level |
 | I | Open or close the inventory |
 | T | Get off the station you are on; otherwise get on the station you aim at, or open the inventory on the crate you aim at, within 3 m |
+| Hold H | Extract the deposit you aim at, within 2.5 m, with a hand extractor in the inventory ([resources.md](resources.md)) |
 
 ## Planned vessel commands
 

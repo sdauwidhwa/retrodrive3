@@ -9,6 +9,9 @@ enum class item_kind : uint16_t { ration_pack,
                                   flour_sack,
                                   backpack,
                                   tactical_vest,
+                                  coal,
+                                  white_metal,
+                                  hand_extractor,
                                   count };
 enum class item_category : uint8_t { general,
                                      back,
@@ -95,6 +98,10 @@ enum class inventory_verdict : uint8_t { admitted,
 auto inventory_admits(const inventory_definition& definition, const inventory_instance& inventory, const item_stack& stack) -> inventory_verdict;
 // Merges a plain stack into the first equal one, otherwise appends.
 auto inventory_insert(inventory_instance& inventory, item_stack stack) -> void;
+// Puts a plain stack into the first inventory that admits it: the actor's own in order, then those
+// of the container items inside, depth first. Packed containers are skipped.
+auto inventory_deliver(container_kind kind, std::vector<inventory_instance>& inventories, const item_stack& stack) -> bool;
+auto wz_holds_kind(const std::vector<inventory_instance>& inventories, item_kind kind) -> bool;
 
 struct inventory_location {
     inventory_instance*         p_inventory{};

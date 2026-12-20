@@ -35,6 +35,7 @@ struct smooth_boundary_neighbor {
 // the exact coarser neighbors this chunk's owner intends to be visible when this mesh commits --
 // see terrain_render_manager's revision/dependency commit design for why that matters.
 struct terrain_mesh_input {
+    uint64_t                              seed{};
     terrain_system::chunk_id              self_id{};
     terrain_system::chunk                 self;
     std::vector<smooth_boundary_neighbor> boundary_neighbors;

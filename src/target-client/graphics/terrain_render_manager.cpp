@@ -142,16 +142,21 @@ static_assert(!cover_changes_affect_mesh_plan({.lod = 0, .z = 0, .y = 0, .x = 2}
 
 [[nodiscard]] auto to_primary_vertices(const cpu_mesh& mesh) -> std::vector<primary_meshing_simple_vertex> {
     perf_zone_cpu                              zone("terrain:vertex_conversion");
-    const auto                                 positions = mesh.vertices().positions();
-    const auto                                 normals   = mesh.vertices().normals();
-    const auto                                 texcoords = mesh.vertices().texcoords0();
-    const auto                                 tangents  = mesh.vertices().tangents();
+    const auto                                 positions  = mesh.vertices().positions();
+    const auto                                 normals    = mesh.vertices().normals();
+    const auto                                 texcoords  = mesh.vertices().texcoords0();
+    const auto                                 tangents   = mesh.vertices().tangents();
+    const bool                                 wz_colored = mesh.vertices().has_channel(cpu_mesh_vert::channel::color);
+    const auto                                 colors     = wz_colored ? mesh.vertices().colors() : std::span<const glm::vec4>{};
     std::vector<primary_meshing_simple_vertex> result(mesh.vertices().vertex_count());
     for (size_t i = 0; i < result.size(); ++i) {
         result[i] = {.position = positions[i],
                      .normal   = normals[i],
                      .tangent  = tangents[i],
                      .texcoord = texcoords[i]};
+        if (wz_colored)
+            for (int channel = 0; channel < 4; ++channel)
+                result[i].tint_rgba8[static_cast<size_t>(channel)] = static_cast<uint8_t>(std::lround(std::clamp(colors[i][channel], 0.0f, 1.0f) * 255.0f));
     }
     return result;
 }
@@ -281,7 +286,7 @@ auto terrain_render_manager::material_for(renderer& engine, int lod) -> handle_p
     if (!m_color_by_lod) {
         if (!m_default_material) {
             asset_manager assets(engine);
-            m_default_material = assets.upload_solid_material({0.55f, 0.55f, 0.58f, 1.0f}, 0.0f, 0.9f);
+            m_default_material = assets.upload_solid_material({1.0f, 1.0f, 1.0f, 1.0f}, 0.0f, 0.9f);
         }
         return *m_default_material;
     }
@@ -1003,7 +1008,7 @@ auto terrain_render_manager::update_streaming(renderer& engine, render_scene& sc
             }
             ++submitted;
             m_in_flight.insert(target.id);
-            terrain_render::terrain_mesh_input input{.self_id = target.id, .self = *target.source, .boundary_neighbors = target.plan.boundary_neighbors};
+            terrain_render::terrain_mesh_input input{.seed = world.seed(), .self_id = target.id, .self = *target.source, .boundary_neighbors = target.plan.boundary_neighbors};
             const auto                         id              = target.id;
             const auto                         signature       = target.plan.signature;
             const auto                         algorithm       = m_algorithm;

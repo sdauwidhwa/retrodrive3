@@ -40,7 +40,7 @@ auto valid_vessel_snapshot(const vessel_snapshot& value) noexcept -> bool {
     character_walker_id last_walker{};
     for (const auto& walker : value.character_walkers) {
         if (!walker.id || walker.id <= last_walker || !walker.owner || !in_groups(walker.group_sim_tick, walker.group_sim_physics) ||
-            !valid_carrier(walker.carrier, 0) || !unit(walker.reference) || !std::isfinite(walker.yaw) || !std::isfinite(walker.pitch))
+            !valid_carrier(walker.carrier, 0) || !unit(walker.reference) || !unit(walker.look) || !unit(walker.stance))
             return false;
         for (int i = 0; i < 3; ++i)
             if (!std::isfinite(walker.position[i]) || !std::isfinite(walker.linear_velocity[i]) || !std::isfinite(walker.carrier_position[i]))
@@ -72,8 +72,8 @@ auto interpolate_character_walkers(const vessel_snapshot& previous, const vessel
             walker.linear_velocity  = glm::mix(old->linear_velocity, walker.linear_velocity, alpha);
             walker.carrier_position = glm::mix(old->carrier_position, walker.carrier_position, alpha);
             if (old->reference_epoch == walker.reference_epoch) {
-                walker.yaw   = old->yaw + alpha * std::remainder(walker.yaw - old->yaw, 2 * std::numbers::pi_v<float>);
-                walker.pitch = glm::mix(old->pitch, walker.pitch, alpha);
+                walker.look   = glm::normalize(glm::slerp(old->look, walker.look, alpha));
+                walker.stance = glm::normalize(glm::slerp(old->stance, walker.stance, alpha));
             }
             if (!walker.carrier)
                 walker.reference = glm::normalize(glm::slerp(old->reference, walker.reference, alpha));

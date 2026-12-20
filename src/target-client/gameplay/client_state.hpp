@@ -32,46 +32,50 @@ struct client_state {
     bool                                                      wz_terrain_lod_coloring{};
     graphics::terrain_render::terrain_mesh_algorithm          terrain_mesh_algorithm{graphics::terrain_render::terrain_mesh_algorithm::smooth};
 
-    // Spectator navigation basis, kept here rather than re-derived from camera.target every frame
-    // (which would need an atan2/asin round-trip and can't disambiguate roll) — yaw/pitch are the
-    // authoritative orientation, camera.target is recomputed from them each update.
-    float camera_yaw{0.0f};
-    float camera_pitch{0.0f};
+    // The camera's orientation, kept rather than re-derived from camera.target, which loses roll.
+    glm::quat camera_view{1, 0, 0, 0};
 
     // Started by the start sprint action, ended when movement input drops below a threshold.
     bool wz_sprint_latched{};
 
-    // The camera follows the focused vessel or character. Attached, it orbits a vessel (world-axis
-    // offset) or looks through the character's eyes. Detached, it flies freely and only follows
-    // once the asset gets farther than the follow limit, keeping its offset from then on.
+    // The camera follows the focused vessel or character. Attached, it orbits a vessel or looks
+    // through the character's eyes. Detached, it flies freely and only follows once the asset gets
+    // farther than the follow limit, keeping its offset from then on. The orbit's yaw and pitch are
+    // in orbit_frame, whose up gravity turns toward its own and free space leaves alone.
     gameplay_focus            camera_focus;
     bool                      wz_camera_detached{};
     float                     orbit_yaw{}, orbit_pitch{};
+    glm::quat                 orbit_frame{1, 0, 0, 0};
     double                    orbit_distance{}; // Zero until the orbit is placed around a new asset.
     std::optional<glm::dvec3> follow_anchor;    // The followed asset's position last frame.
 
     // Wheel-adjustable spectator navigation speed in world units per second.
-    float                               spectator_move_speed{8.0f};
-    gameplay_focus                      focus;
+    float                                        spectator_move_speed{8.0f};
+    gameplay_focus                               focus;
     // While a creation is pending: the highest ID known when it was requested.
-    std::optional<vessel_id>            build_on_spawn;
-    std::optional<character_walker_id>  walk_on_spawn;
-    vessel_id                           last_controlled_vessel{};
-    character_walker_id                 last_controlled_character{};
+    std::optional<vessel_id>                     build_on_spawn;
+    std::optional<character_walker_id>           walk_on_spawn;
+    vessel_id                                    last_controlled_vessel{};
+    character_walker_id                          last_controlled_character{};
     // Look relative to the walker's reference frame; resynced when the server changes the frame.
-    float                               walker_yaw{}, walker_pitch{};
-    uint32_t                            walker_reference_epoch{};
-    character_walker_id                 walker_look_character{};
-    bool                                vessel_clock_started{};
-    double                              vessel_render_time{};
-    std::vector<vessel_state>           displayed_vessels;
-    std::vector<character_walker_state> displayed_character_walkers;
-    std::vector<cargo_crate_state>      displayed_cargo_crates;
-    std::optional<structure_part>       preview;
-    bool                                preview_valid{};
-    part_kind                           build_part{part_kind::main_engine};
-    glm::quat                           build_rotation{1, 0, 0, 0};
-    std::string                         build_status;
+    glm::quat                                    walker_look{1, 0, 0, 0};
+    uint32_t                                     walker_reference_epoch{};
+    character_walker_id                          walker_look_character{};
+    bool                                         vessel_clock_started{};
+    double                                       vessel_render_time{};
+    std::vector<vessel_state>                    displayed_vessels;
+    std::vector<character_walker_state>          displayed_character_walkers;
+    std::vector<cargo_crate_state>               displayed_cargo_crates;
+    // Deposits are found from the seed near the camera, a few cells per frame.
+    std::map<deposit_id, std::optional<deposit>> deposit_cache;
+    std::vector<deposit_id>                      deposit_scan;
+    std::optional<glm::dvec3>                    deposit_scan_center;
+    std::vector<displayed_deposit>               displayed_deposits;
+    std::optional<structure_part>                preview;
+    bool                                         preview_valid{};
+    part_kind                                    build_part{part_kind::main_engine};
+    glm::quat                                    build_rotation{1, 0, 0, 0};
+    std::string                                  build_status;
 };
 
 // Places the camera at a neutral default viewpoint and initializes its navigation basis.
@@ -98,6 +102,10 @@ auto request_sample_items(client_state& client, net::client_session& session, co
 auto aimed_cargo_crate(const client_state& client, const vessel_snapshot& latest) -> cargo_crate_id;
 // The station handle the focused character looks at within reach, by vessel and part.
 auto aimed_station(const client_state& client) -> std::optional<std::pair<vessel_id, structure_part_id>>;
+auto update_client_deposits(client_state& client, const game_state& state) -> void;
+// The finite deposit on the view ray whose surface the focused character can reach.
+auto aimed_deposit(const client_state& client) -> const displayed_deposit*;
+auto describe_nearby_deposits(const client_state& client) -> std::string;
 // The displayed vessel and part of a character's station, if both are shown.
 auto displayed_station(const client_state& client, const character_walker_state& walker) -> std::optional<std::pair<const vessel_state*, const structure_part*>>;
 auto update_vessel_builder(client_state& client, net::client_session& session, const input::controls& input, glm::vec2 viewport, float dt) -> void;

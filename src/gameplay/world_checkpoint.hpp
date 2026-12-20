@@ -20,10 +20,14 @@ struct world_options {
 };
 
 // The complete persistent world: its options, terrain edits and the simulation state.
-// A checkpoint loads only in the exact build that wrote it (build_identity::id).
+// A checkpoint loads only in the exact build that wrote it (build_identity::id). Baked terrain is
+// in a separate file named by its checksum, terrain_volumes_file_name(terrain_volumes); zero when
+// nothing is baked.
 struct world_checkpoint {
     world_options                             options;
     std::vector<terrain_system::terrain_edit> edits;
+    terrain_system::terrain_edit_id           next_edit_id{1};
+    uint64_t                                  terrain_volumes{};
     vessel_checkpoint                         simulation;
 };
 // An intact checkpoint (valid checksum) written by a different build.
@@ -32,3 +36,7 @@ struct checkpoint_build_mismatch : std::runtime_error {
 };
 auto read_world_checkpoint(const std::filesystem::path& path) -> world_checkpoint;
 auto write_world_checkpoint(const std::filesystem::path& path, const world_checkpoint& checkpoint) -> void;
+auto terrain_volumes_file_name(uint64_t checksum) -> std::string;
+// Writes the volumes beside the checkpoint unless that file exists, and returns its checksum.
+auto write_terrain_volumes(const std::filesystem::path& directory, const terrain_system::terrain_volumes& volumes) -> uint64_t;
+auto read_terrain_volumes(const std::filesystem::path& directory, uint64_t checksum) -> terrain_system::terrain_volumes;

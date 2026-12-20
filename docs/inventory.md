@@ -20,7 +20,7 @@ circuit node, not an inventory.
 | Name | Meaning |
 |---|---|
 | item | A storable thing. Data while stored, a body only when dropped (not built yet). |
-| `item_kind` | Which item it is: ration pack, tool kit, flour sack, backpack, tactical vest |
+| `item_kind` | Which item it is: ration pack, tool kit, flour sack, backpack, tactical vest, coal, white metal, hand extractor |
 | `item_definition` | Per-kind constants: name, category, mass, folded and full volume, the inventories it has |
 | `item_category` | What an item counts as for admission: general, back, torso |
 | `item_traits` | Per-stack data such as expiry tick and quality. Stacks merge only when their traits are equal. Not simulated yet. |
@@ -111,7 +111,8 @@ admission rules. Despawning a character or crate destroys its contents.
 - Drag a stack onto any inventory row, onto a container row with one inventory, or onto the right
   side. Holding `inventory.split` (Shift) moves half, rounded up. The footer shows the character's
   mass and the last refusal.
-- **Fill newest crate with sample items** in the Gameplay assets window spawns a starter set.
+- **Fill newest crate with sample items** in the Gameplay assets window spawns a starter set, including a hand extractor.
+- Ores from deposits arrive in the character's inventories, or a crate beside a core drill; see [resources.md](resources.md).
 
 ## Requirements not built yet
 

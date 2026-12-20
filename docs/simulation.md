@@ -112,7 +112,9 @@ Before the Jolt step, a carried actor receives the carrier's frame acceleration 
 
     a = a_C + α_C × r + ω × (ω × r) + 2 ω × v_rel + R_C · (0, −9.81, 0)
 
-`a_C` and `α_C` come from the carrier's known forces only: thrust, plus the carrier's own carry.
+`a_C` and `α_C` come from the carrier's known forces only: thrust, terrain gravity unless the
+carrier rests on terrain, plus the carrier's own carry. Passengers thus fall with a falling vessel,
+and in a landed one feel only its local gravity, as under `interior_copies`.
 Carried vessels also receive `α_C` as an angular velocity change. Contacts are not compensated, so
 collisions and impacts are felt by the crew.
 
@@ -134,7 +136,7 @@ Local gravity has a reaction, applied to what the actor rests on rather than at 
   frame acceleration its actors receive.
 
 Momentum is therefore conserved. The frame terms have no reaction. A free actor feels no local
-gravity.
+gravity; terrain gravity pulls it directly ([main.md](main.md#gravity-and-orientation)).
 
 ### Carry models
 
@@ -214,6 +216,33 @@ Fluids, heat and automation form `group_sim_circuit`s, independent of Jolt.
 
 Cost scales with triggers, not elapsed time: a settled vessel advances in maximal steps, a
 cycling thermostat costs a few triggers per cycle.
+
+### Gas and heat (plan)
+
+The goal is an economy of heating and cooling that players optimize: an engine runs better with a cold intake and hot combustion, but its parts have temperature limits. The model is lumped, with tens of nodes per vessel, solved implicitly as above.
+
+- **Gas nodes:** a volume holding a mass of each species (acid agent, the inert rest of air, combustible vapour, exhaust) and an internal energy. Temperature follows from energy, pressure from the ideal gas law.
+- **Conduits:** pipes move mass, and the heat it carries, by pressure difference against a resistance set by length and diameter. See [pipes_and_cables.md](pipes_and_cables.md).
+- **Thermal masses:** part walls and coolant.
+  - Heat flows by conductance between gas nodes and thermal masses.
+  - It flows to the atmosphere by convection, which grows with air density and speed.
+  - In vacuum it leaves only by radiation.
+- **Combustion:** burns as much combustible as the acid agent present allows.
+  - Lean mixtures run cooler.
+  - Rich ones waste combustible as unburnt exhaust.
+- **Work:** a converter turns heat into work with efficiency `quality * (1 - T_intake / T_combustion)`, a fixed fraction of the ideal limit. A colder intake and hotter combustion both help.
+- **Limits:**
+  - Every part has a maximum wall temperature. Above it, efficiency falls and damage accumulates.
+  - The hot gas heats walls, and coolant loops, radiators and passing air cool them.
+  - Intercoolers, radiators and pumps are the player's tools.
+- **Atmosphere:** the intake starts from the environment's temperature, pressure and density. Ram compression at speed heats it. High air is cold, which helps, but thin, which hurts.
+- **Propulsion modules (proposal):**
+  - a converter turns combustible and acid agent into shaft power, exhaust, or both;
+  - a rotor turns shaft power into thrust, using air as reaction mass;
+  - a nozzle turns exhaust into thrust;
+  - a shaft is a circuit domain with spin speed and inertia.
+
+  A turboprop or turbofan is a converter with both outputs.
 
 ## Gravity
 
