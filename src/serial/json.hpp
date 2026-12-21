@@ -4,14 +4,16 @@
 #include <cmath>
 #include <limits>
 
-// JSON. Objects are keyed by member name; unknown keys are skipped, missing members keep their
-// defaults, and empty optionals are omitted. Enums are integers, variants are [index, value],
-// and non-finite floats are written as null and read back as NaN.
+// JSON. Objects are keyed by member name; unknown keys are skipped (an error when strict),
+// missing members keep their defaults, and empty optionals are omitted. Enums are written by name
+// and read by name or number. Variants are [index, value], or objects with a "type" member when
+// tagged (serial.hpp). Non-finite floats are written as null and read back as NaN.
 namespace serial {
 struct json_reader {
     std::string_view text;
     size_t           offset{};
     unsigned         depth{};
+    bool             wz_strict{};
 
     [[noreturn]] auto fail(std::string_view what) const -> void {
         throw error("invalid JSON at offset " + std::to_string(offset) + ": " + std::string(what));
@@ -107,8 +109,8 @@ struct json_reader {
                 if (code >= 0xD800 && code < 0xDC00) {
                     if (!text.substr(offset).starts_with("\\u"))
                         fail("unpaired surrogate");
-                    offset += 2;
-                    const auto low = hex4();
+                    offset         += 2;
+                    const auto low  = hex4();
                     if (low < 0xDC00 || low >= 0xE000)
                         fail("unpaired surrogate");
                     code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
@@ -173,8 +175,8 @@ struct json_reader {
 
 namespace detail {
 inline auto write_string(std::string& out, std::string_view value) -> void {
-    constexpr char hex[] = "0123456789abcdef";
-    out                 += '"';
+    constexpr char hex[]  = "0123456789abcdef";
+    out                  += '"';
     for (const char c : value) {
         const auto byte = static_cast<uint8_t>(c);
         if (c == '"' || c == '\\') {
@@ -207,14 +209,15 @@ constexpr auto omitted(const T& value) -> bool {
 }
 
 template <class T>
+auto write_members(std::string& out, const T& value) -> void;
+template <class T>
 auto write_json(std::string& out, const T& value) -> void {
     serial::check(value);
     if constexpr (boolean<T>)
         out += value ? "true" : "false";
-    else if constexpr (std::is_enum_v<T>) {
-        serial::check_enum(value);
-        detail::write_number(out, std::to_underlying(value));
-    } else if constexpr (integer<T>)
+    else if constexpr (std::is_enum_v<T>)
+        detail::write_string(out, serial::check_enum(value).name);
+    else if constexpr (integer<T>)
         detail::write_number(out, value);
     else if constexpr (std::is_floating_point_v<T>) {
         if (std::isfinite(value))
@@ -226,8 +229,8 @@ auto write_json(std::string& out, const T& value) -> void {
     else if constexpr (std::is_same_v<T, const char*>)
         detail::write_string(out, value ? value : "");
     else if constexpr (fixed_sequence<T> || vector<T>) {
-        out += '[';
-        const auto item = [&](const auto& element) {
+        out             += '[';
+        const auto item  = [&](const auto& element) {
             if (out.back() != '[')
                 out += ',';
             detail::write_json(out, element);
@@ -244,6 +247,17 @@ auto write_json(std::string& out, const T& value) -> void {
             detail::write_json(out, *value);
         else
             out += "null";
+    } else if constexpr (tagged_variant<T>) {
+        if (value.valueless_by_exception())
+            throw error("valueless " + std::string(type_name<T>()));
+        std::visit([&](const auto& alternative) {
+            serial::check(alternative);
+            out += "{\"type\":";
+            detail::write_string(out, serial_tag(&alternative));
+            detail::write_members(out, alternative);
+            out += '}';
+        },
+                   value);
     } else if constexpr (variant<T>) {
         if (value.valueless_by_exception())
             throw error("valueless " + std::string(type_name<T>()));
@@ -254,18 +268,22 @@ auto write_json(std::string& out, const T& value) -> void {
         out += ']';
     } else if constexpr (object<T>) {
         out += '{';
-        serial::for_each_member(value, [&](std::string_view name, const auto& member) {
-            if (detail::omitted(member))
-                return;
-            if (out.back() != '{')
-                out += ',';
-            detail::write_string(out, name);
-            out += ':';
-            detail::write_json(out, member);
-        });
+        detail::write_members(out, value);
         out += '}';
     } else
         static_assert(unsupported<T>, "type is not serializable");
+}
+template <class T>
+auto write_members(std::string& out, const T& value) -> void {
+    serial::for_each_member(value, [&](std::string_view name, const auto& member) {
+        if (detail::omitted(member))
+            return;
+        if (out.back() != '{')
+            out += ',';
+        detail::write_string(out, name);
+        out += ':';
+        detail::write_json(out, member);
+    });
 }
 
 template <class T>
@@ -277,6 +295,8 @@ auto read_number(json_reader& in, T& value) -> void {
 }
 
 template <class T>
+auto read_members(json_reader& in, T& value, std::string_view ignored) -> void;
+template <class T>
 auto read_json(json_reader& in, T& value) -> void {
     if constexpr (boolean<T>) {
         if (in.literal("true"))
@@ -286,10 +306,18 @@ auto read_json(json_reader& in, T& value) -> void {
         else
             in.fail("expected a bool");
     } else if constexpr (std::is_enum_v<T>) {
-        std::underlying_type_t<T> raw{};
-        detail::read_number(in, raw);
-        value = static_cast<T>(raw);
-        serial::check_enum(value);
+        if (in.peek() == '"') {
+            const auto name  = in.string();
+            const auto found = std::ranges::find(enumerators<T>, name, &enumerator<T>::name);
+            if (found == enumerators<T>.end())
+                in.fail("unknown " + std::string(type_name<T>()) + " " + name);
+            value = found->value;
+        } else {
+            std::underlying_type_t<T> raw{};
+            detail::read_number(in, raw);
+            value = static_cast<T>(raw);
+            serial::check_enum(value);
+        }
     } else if constexpr (integer<T>)
         detail::read_number(in, value);
     else if constexpr (std::is_floating_point_v<T>) {
@@ -324,6 +352,30 @@ auto read_json(json_reader& in, T& value) -> void {
             detail::read_json(in, *item);
             value = std::move(item);
         }
+    } else if constexpr (tagged_variant<T>) {
+        const auto                 start = in.offset;
+        std::optional<std::string> tag;
+        in.list('{', '}', [&] {
+            const auto key = in.string();
+            in.expect(':');
+            if (key == "type")
+                tag = in.string();
+            else
+                in.skip();
+        });
+        if (!tag)
+            in.fail("missing type of " + std::string(type_name<T>()));
+        in.offset    = start;
+        size_t index = std::variant_size_v<T>;
+        [&]<size_t... I>(std::index_sequence<I...>) {
+            (void)((serial_tag(static_cast<const std::variant_alternative_t<I, T>*>(nullptr)) == *tag && (index = I, true)) || ...);
+        }(std::make_index_sequence<std::variant_size_v<T>>{});
+        if (index == std::variant_size_v<T>)
+            in.fail("unknown type " + *tag);
+        serial::emplace_alternative(value, index, [&](auto& alternative) {
+            detail::read_members(in, alternative, "type");
+            serial::check(alternative);
+        });
     } else if constexpr (variant<T>) {
         in.expect('[');
         in.enter();
@@ -333,23 +385,30 @@ auto read_json(json_reader& in, T& value) -> void {
         serial::emplace_alternative(value, index, [&](auto& alternative) { detail::read_json(in, alternative); });
         in.expect(']');
         --in.depth;
-    } else if constexpr (object<T>) {
-        in.list('{', '}', [&] {
-            const auto key = in.string();
-            in.expect(':');
-            bool found{};
-            serial::for_each_member(value, [&](std::string_view name, auto& member) {
-                if (!found && name == key) {
-                    found = true;
-                    detail::read_json(in, member);
-                }
-            });
-            if (!found)
-                in.skip();
-        });
-    } else
+    } else if constexpr (object<T>)
+        detail::read_members(in, value, {});
+    else
         static_assert(unsupported<T>, "type is not serializable");
     serial::check(value);
+}
+template <class T>
+auto read_members(json_reader& in, T& value, std::string_view ignored) -> void {
+    in.list('{', '}', [&] {
+        const auto key = in.string();
+        in.expect(':');
+        bool found{};
+        serial::for_each_member(value, [&](std::string_view name, auto& member) {
+            if (!found && name == key) {
+                found = true;
+                detail::read_json(in, member);
+            }
+        });
+        if (found)
+            return;
+        if (in.wz_strict && key != ignored)
+            in.fail("unknown member " + key + " of " + std::string(type_name<T>()));
+        in.skip();
+    });
 }
 }
 
@@ -361,9 +420,62 @@ auto to_json(const T& value) -> std::string {
     detail::write_json(out, value);
     return out;
 }
+// Lays compact JSON out one member or element per line, keeping arrays of plain values on one line.
+inline auto readable_json(std::string_view compact) -> std::string {
+    std::string       out;
+    std::vector<bool> v_inline;
+    size_t            level{};
+    const auto        new_line = [&] {
+        out += '\n';
+        out.append(level * 2, ' ');
+    };
+    for (size_t i = 0; i < compact.size(); ++i) {
+        const char c = compact[i];
+        if (c == '"') {
+            const auto start = i;
+            for (++i; compact[i] != '"'; ++i)
+                if (compact[i] == '\\')
+                    ++i;
+            out.append(compact.substr(start, i - start + 1));
+        } else if (c == '{' || c == '[') {
+            bool plain = c == '[';
+            for (size_t j = i + 1; plain && j < compact.size(); ++j) {
+                if (compact[j] == '"')
+                    for (++j; compact[j] != '"'; ++j)
+                        j += compact[j] == '\\';
+                else if (compact[j] == '{' || compact[j] == '[')
+                    plain = false;
+                else if (compact[j] == ']')
+                    break;
+            }
+            out += c;
+            v_inline.push_back(plain || compact[i + 1] == (c == '{' ? '}' : ']'));
+            ++level;
+            if (!v_inline.back())
+                new_line();
+        } else if (c == '}' || c == ']') {
+            --level;
+            if (!v_inline.back())
+                new_line();
+            v_inline.pop_back();
+            out += c;
+        } else if (c == ',') {
+            out += ',';
+            if (v_inline.back())
+                out += ' ';
+            else
+                new_line();
+        } else if (c == ':')
+            out += ": ";
+        else
+            out += c;
+    }
+    return out + '\n';
+}
+
 template <class T>
-auto from_json(std::string_view text) -> T {
-    json_reader in{text};
+auto from_json(std::string_view text, bool wz_strict = false) -> T {
+    json_reader in{.text = text, .wz_strict = wz_strict};
     T           value{};
     detail::read_json(in, value);
     if (in.peek() != '\0' || in.offset != text.size())

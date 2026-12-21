@@ -67,7 +67,9 @@ It also handles numbers, enums, strings, glm vectors and quaternions, `std::arra
 A type customizes serialization with functions declared next to it and found by argument-dependent lookup:
 `serial_valid(const T&) -> bool` rejects a value on write and after read, and
 `constexpr serial_skip(const T*)` returns the names of members to leave out, such as runtime
-pointers. Serialized enums need a `count` enumerator; values at or above it are rejected.
+pointers.
+
+The reflection compiler lists the enumerators of an enum, so any enum can be serialized without a table. Binary stores the underlying integer. JSON writes the enumerator's name and reads either the name or the integer. When enumerators share a value, JSON writes the first one. A value that no enumerator declares, including a combination of bits, is rejected on write and read. An enumerator named `count` is a bound, not a value, and is rejected too.
 
 In VS Code, **Run Build Task** (`Ctrl+Shift+B`) uses `.vscode/tasks.json` to pass the
 reflection compiler paths to CMake. The `reflection` preset selects Ninja and the build directory.

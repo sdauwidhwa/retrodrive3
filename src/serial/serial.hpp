@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <clang_reflection.hpp>
@@ -20,7 +21,7 @@
 // member in declaration order. Types customize it with hooks found by ADL next to the type:
 //   auto serial_valid(const T&) -> bool                          checked on write and after read
 //   constexpr auto serial_skip(const T*) -> std::array<std::string_view, N>   members left out
-// Serialized enums need a `count` enumerator; values at or above it are rejected.
+// Enum values must be declared enumerators. One named `count` is a bound, not a value.
 namespace serial {
 struct error : std::runtime_error {
     using std::runtime_error::runtime_error;
@@ -37,12 +38,12 @@ template <class T>
 struct glm_traits : std::false_type {};
 template <glm::length_t L, class T, glm::qualifier Q>
 struct glm_traits<glm::vec<L, T, Q>> : std::true_type {
-    using element               = T;
+    using element                = T;
     static constexpr size_t size = L;
 };
 template <class T, glm::qualifier Q>
 struct glm_traits<glm::qua<T, Q>> : std::true_type {
-    using element               = T;
+    using element                = T;
     static constexpr size_t size = 4;
 };
 
@@ -102,15 +103,39 @@ template <class T>
 constexpr bool bulk_array = std::is_array_v<T> && bulk<std::remove_all_extents_t<T>>;
 
 template <class E>
-constexpr auto enum_count() -> uint64_t {
-    static_assert(requires { E::count; }, "serialized enums need a count enumerator");
-    return static_cast<uint64_t>(std::to_underlying(E::count));
-}
+struct enumerator {
+    E                value{};
+    std::string_view name;
+};
 template <class E>
-auto check_enum(E value) -> void {
-    if (static_cast<uint64_t>(std::to_underlying(value)) >= enum_count<E>())
+constexpr bool has_count = requires { E::count; };
+template <class E>
+constexpr auto enumerators = []<size_t... I>(std::index_sequence<I...>) {
+    constexpr std::array<enumerator<E>, sizeof...(I)> listed{
+        enumerator<E>{enum_reflection<E>::template enumerator_value<I>, enum_reflection<E>::template enumerator_name<I>}...};
+    std::array<enumerator<E>, sizeof...(I) - has_count<E>> values{};
+    std::ranges::copy_if(listed, values.begin(), [](const auto& item) { return item.name != "count"; });
+    return values;
+}(std::make_index_sequence<enum_reflection<E>::enumerator_count>{});
+template <class E>
+auto check_enum(E value) -> const enumerator<E>& {
+    const auto found = std::ranges::find(enumerators<E>, value, &enumerator<E>::value);
+    if (found == enumerators<E>.end())
         throw error("invalid " + std::string(type_name<E>()));
+    return *found;
 }
+
+// Variants whose alternatives all name a tag with
+//   constexpr auto serial_tag(const T*) -> std::string_view
+// are written in JSON as the alternative's object with a leading "type" member.
+template <class T>
+concept tagged = requires { { serial_tag(static_cast<const T*>(nullptr)) } -> std::convertible_to<std::string_view>; };
+template <class T>
+struct tagged_alternatives : std::false_type {};
+template <class... A>
+struct tagged_alternatives<std::variant<A...>> : std::bool_constant<(tagged<A> && ...)> {};
+template <class T>
+concept tagged_variant = variant<T> && tagged_alternatives<T>::value;
 
 template <class T>
 auto check(const T& value) -> void {

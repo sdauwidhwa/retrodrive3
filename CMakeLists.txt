@@ -12,11 +12,13 @@ include(CheckCXXSourceCompiles)
 check_cxx_source_compiles([[
 #include <clang_reflection.hpp>
 struct probe { int value; };
+enum class probe_enum { value };
 static_assert(reflection<probe>::variable_count == 1);
+static_assert(enum_reflection<probe_enum>::enumerator_count == 1);
 int main() {}
 ]] RETRODRIVE_REFLECTION_COMPILER)
 if(NOT RETRODRIVE_REFLECTION_COMPILER)
-  message(FATAL_ERROR "RetroDrive requires the reflection compiler: run scripts/build_reflection_toolchain.py, "
+  message(FATAL_ERROR "RetroDrive requires the current reflection compiler: run scripts/build_reflection_toolchain.py, "
     "then configure with -DCMAKE_CXX_COMPILER=<repo>/llvm-reflection/build/bin/clang++ (see docs/build.md).")
 endif()
 

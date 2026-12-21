@@ -88,7 +88,8 @@ def main() -> None:
     version = subprocess.check_output([compiler, "--version"], text=True)
     if revision not in version:
         raise SystemExit(f"Built compiler does not report the requested revision {revision}")
-    probe = "#include <clang_reflection.hpp>\nstruct probe { int value; };\nstatic_assert(reflection<probe>::variable_count == 1);\n"
+    probe = "#include <clang_reflection.hpp>\nstruct probe { int value; };\nenum class probe_enum { value };\n" \
+            "static_assert(reflection<probe>::variable_count == 1);\nstatic_assert(enum_reflection<probe_enum>::enumerator_count == 1);\n"
     subprocess.run([compiler, "-std=c++23", "-fsyntax-only", "-x", "c++", "-"], input=probe, text=True, check=True)
 
 
