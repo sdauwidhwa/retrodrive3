@@ -22,14 +22,14 @@ Names follow semantic big-endian order: the family comes first (`tick_game_glide
 
 | Name | Meaning | Length in `tick_game` |
 |---|---|---|
-| `tick_game` | The only unit and index of simulation time: 1/60 s, a `uint64` count from world start | 1 |
+| `tick_game` | The only unit and index of simulation time: one over the world's tick rate (60 per second by default, fixed when the world is created), a `uint64` count from world start | 1 |
 | `tick_game_physics` | One Jolt step of one `group_sim_physics`, with carry and walker control | always 1 |
 | `tick_game_glide` | Reckoning of a `group_sim_tick` while its Jolt world is off | variable, within a sprint |
 | `tick_game_circuit` | Implicit integration of one `group_sim_circuit` | variable, whole cadence periods |
 | `tick_game_logic` | Evaluation of the controllers in a `group_sim_circuit` | at cadence boundaries with a trigger pending |
-| `tick_game_grouping` | Recomputation of `group_sim_tick` membership | every K ticks |
+| `tick_game_grouping` | Recomputation of `group_sim_tick` membership | every K ticks, a world engine setting |
 
-Every advance starts and ends on a `tick_game` boundary. Seconds are derived (`tick / 60`) and
+Every advance starts and ends on a `tick_game` boundary. Seconds are derived (`tick` over the tick rate) and
 never stored as state; durations such as control expiry are stored as ticks.
 
 ### Groups
@@ -63,7 +63,7 @@ under the `interior_copies` [carry model](#carry-models).
 | summon | Advance a lagging `group_sim_tick` to a required tick before an interaction, command, edit or save |
 | reckoning / glide | Advancing actors without Jolt: free fall in the gravity field, constant angular velocity, no contacts |
 | quiescent | Nothing mechanical moves: no thrust, no arms, settled actuators, Jolt bodies asleep. Free fall and resting while landed or docked qualify. |
-| cadence | The fixed controller rate; divides 60 Hz (10 Hz = 6 ticks) |
+| cadence | The fixed controller rate, a whole number of ticks (10 Hz = 6 ticks at 60 per second) |
 | trigger | A sensor threshold crossing or a scheduled wake-up that makes a controller run |
 | sensor, actuator, conduit | Controller input, controller output, `group_sim_circuit` edge |
 | `warp_physics` | Running everything, Jolt included, at a few ticks per frame |
@@ -222,7 +222,7 @@ cycling thermostat costs a few triggers per cycle.
 The goal is an economy of heating and cooling that players optimize: an engine runs better with a cold intake and hot combustion, but its parts have temperature limits. The model is lumped, with tens of nodes per vessel, solved implicitly as above.
 
 - **Gas nodes:** a volume holding a mass of each species (acid agent, the inert rest of air, combustible vapour, exhaust) and an internal energy. Temperature follows from energy, pressure from the ideal gas law.
-- **Conduits:** pipes move mass, and the heat it carries, by pressure difference against a resistance set by length and diameter. See [pipes_and_cables.md](pipes_and_cables.md).
+- **Conduits:** pipes move mass, and the heat it carries, by pressure difference against a resistance set by length and diameter. They hold nothing; see [Fluids](#fluids-plan) and [pipes_and_cables.md](pipes_and_cables.md).
 - **Thermal masses:** part walls and coolant.
   - Heat flows by conductance between gas nodes and thermal masses.
   - It flows to the atmosphere by convection, which grows with air density and speed.
@@ -243,6 +243,99 @@ The goal is an economy of heating and cooling that players optimize: an engine r
   - a shaft is a circuit domain with spin speed and inertia.
 
   A turboprop or turbofan is a converter with both outputs.
+
+### Fluids (plan)
+
+Liquids for hydraulics and for producing liquid substances, alongside the gases above, with phase change, mixtures and separation.
+
+- **Components.** Every substance is a mixture of components, which are data records: density, heat capacity per phase, melting point and latent heat, boiling point and latent heat of vaporisation (which give its vapour pressure at any temperature), viscosity, and what they react with or corrode. "Wine" or "diesel" is a composition, not a record.
+- **Pipes hold nothing.** A pipe has friction from its length and diameter, but no volume: what enters one end leaves the other in the same step. So there is no transport delay, nothing is stranded in pipes, and a pipe network is solved like a power grid, with pressure for voltage and flow for current. Junctions and fittings hold nothing either. A pipe carries whatever enters it, gas and liquid alike; the node receiving it sorts out the phases.
+- **Nodes that hold substance** are tanks, machine reservoirs, hydraulic cylinders and accumulators; the gas nodes above are the same nodes. Each holds a mass of each component and one internal energy, from which follow its temperature and each component's solid, liquid and gas fractions. At a melting or boiling point, heat goes into the phase change before temperature moves, so thawing a frozen tank takes time and fuel, and keeping molten salt molten takes steady heat.
+- **Evaporation and condensation** follow Raoult's law: each component's vapour pressure over a mixture is its share of the liquid times its own vapour pressure. Each step moves the gas toward that balance at a rate rather than solving it exactly. Volatile components enrich the vapour, so distillation separates mixtures, and a heated sealed tank builds pressure toward its rating.
+- **Layers.** Under the vessel's apparent gravity a node settles into layers by density: solids sink, or float when lighter; liquids that don't mix layer up; gas sits on top. Layer heights treat the node as a column along gravity, its volume spread evenly over its height in that direction; this is approximate by design. A node's pressure is its gas's plus the head of the liquid above each socket.
+- **Sockets draw by height.** A socket takes from the layer at its height, so a socket below the surface gives liquid and one above it gas. Without apparent gravity there are no layers and a socket draws a mix of every fluid phase in proportion; bladders or settling thrust fix that.
+- **Solids never flow.** Frozen components stay in their node, settled by density, until melted. Solids enter and leave as items through machines such as melters, hoppers and scrapers.
+- **Flow.** Each step, given the pressures of the holding nodes and of pumps, one solve gives the pressure at every junction and the flow through every pipe. Friction grows with the square of flow, so the solve uses each pipe's resistance at the previous step's flow. The holding nodes then integrate their masses and energies.
+- **Mixing.** A pipe carries the mixture of the layer it draws from. A junction carries the flow-weighted mix of what flows into it. Mixing is never forbidden: hooking sewage to drinking water contaminates it.
+- **Reactions** run inside nodes at rates set by temperature and the components present: fermenting sugar to ethanol, with a little methanol by temperature and yeast; burning; corroding. Brewing, then distilling in a cascade to strip methanol and concentrate flavours, needs nothing more.
+- **Quality and waste.** Every consumer, such as a drinker, an engine, a market or a machine input, has an acceptance spec: ranges for some components and limits on contaminants. Inside its spec a mixture's quality is how close it comes to that consumer's ideal; outside every spec it is waste until settled, distilled or filtered into something useful. An engine fed water-laden diesel loses efficiency and, past its spec, takes damage.
+- **Materials.** Harsh components corrode pipes, tanks and machines not built for them, wearing them toward leaks; some consumers accept only what passed through food-grade parts.
+
+**Pipe walls and clogging**
+
+- **Wall temperature.** Each pipe has a wall temperature: a small heat store exchanging heat with its surroundings and with what flows through it. Fluid leaves a pipe at `T_out = T_wall + (T_in − T_wall) · e^(−UA / (ṁ c))`, so a fast flow keeps its heat and a trickle takes on the wall's temperature. The heat the fluid loses or gains goes into the wall. Insulation and heat tracing are the player's tools.
+- **Clogging.** When the fluid leaving a pipe is colder than the melting point of any component making up more than a small share of it (proposed 2%), the pipe clogs and passes nothing. The pipe still holds nothing, so a clog loses no material and clearing one returns none. A clogged pipe stays cold and clogged until its wall is heated above that melting point, or a character clears it by hand; cleared while the wall is still cold, it clogs again under a slow flow. Starting a slow flow of a meltable substance into a cold pipe clogs it at once, so lines are warmed before use.
+- **Thickening (proposal).** Within a few degrees above the clogging temperature, friction rises steeply, so players see pressure climb before a line blocks.
+- **Hydraulics.** A positive-displacement pump moves fluid in proportion to its shaft's speed, and a hydraulic motor or cylinder moves in proportion to the fluid it takes. With the liquid incompressible, a hydraulic line couples them rigidly, like a gear: pump and motor become rows of the [network solve](#network-solve-plan), and the line's pressure is the force between them, as torque is at a gear mesh. Friction adds loss.
+- **Accumulators** are the only give in a hydraulic circuit: a gas-charged volume that stores energy and smooths pressure.
+- **Limits.** Pipes, tanks, pumps and cylinders have pressure ratings, beyond which they leak and then burst. A positive-displacement pump pushing into a closed valve with no relief valve or accumulator raises pressure without bound within a step and bursts something: the hydraulic version of a jam. Relief valves cap pressure by opening.
+- **Actuation.** Hydraulic cylinders work clutches, brakes, valves and controls; their force is pressure times area, and they take fluid to move, so starving them makes actuation slow or weak.
+
+### Shafts and wheels (plan)
+
+- **Shafts are lumped state, not Jolt constraints.** Each rigid rotating member has a speed and an inertia; gears, shafts and locked clutches are linear rules between speeds, solved by the [network solve](#network-solve-plan). The vessel stays one rigid body. Members store energy in their spin, and their loads depend on their speed. Only speeds are tracked, never angles. Synchronous machines lock members to an AC grid; see [Power](#power-plan).
+- **Gears, planetaries and differentials.** A gear pair is one rule between two speeds. A planetary set is one rule between three: `Z_sun · ω_sun + Z_ring · ω_ring = (Z_sun + Z_ring) · ω_carrier`, with Z the tooth counts; a differential is the case with equal outputs. Planetaries let several sources drive one output, as in a power-split drive: engine on the carrier, motor-generator on the sun, wheels on the ring. The planetary fixes the torque ratio but not the speeds, so something, usually the motor-generator, must hold one member, or the engine just spins the free one.
+- **Clutches and brakes.** A locked clutch is a rule that two members turn together; a locked brake holds a member still. Shifting a gearbox switches these rules. A slipping clutch is no rule: it passes a friction torque up to a capacity set by its actuation, turns the slip power into heat, and locks once the speeds meet. Locking members turning at different speeds merges them like a [breaker](#power-plan): angular momentum is kept and the lost energy damages the parts, so bad timing costs in proportion to how bad it was.
+- **Actuators** draw hydraulic, electric or shaft power and take time to move. Underpowered, a clutch engages slowly or slips.
+- **Losses and ratings.** Shafts by length, universal joints by their angle and gearboxes per stage add drag torque growing with speed, so short, straight transmissions pay. Every shaft kind, joint, gearbox and clutch has a rated torque, checked against the torque the network solve finds through it. Above it the part wears, then breaks, splitting the circuit. Joints wear faster the steeper they bend.
+- **Loops and jams.** Circuits may contain loops ([pipes_and_cables.md](pipes_and_cables.md#shafts)). A loop whose ratios multiply to one is redundant, and each shaft's compliance by length splits torque among its paths. A loop whose ratios don't, such as two gears of one gearbox engaged together, can only be met with everything stopped: the solve stops it within one step with a torque spike far above any rating, and something breaks. Jams need no detection of their own.
+- **Electric motors** join both networks: their torque depends on the voltage at their terminals and on their speed. Each step solves the grid, applies motor torques to the shafts, then solves the shafts; motor draw feeds the next grid solve.
+- **Wheels** load a shaft: drive torque goes in, the wheels' resistance comes back. Wheel contact uses Jolt's `VehicleConstraint` on the vessel's single body (ray-cast wheels), not hinged wheel bodies, with a custom vehicle controller that takes wheel torques from the shaft network and returns wheel speeds. Each wheel is a member, so differentials and slipping wheels fall out of the network solve. A shaft geared to wheels steps every physics tick.
+- **Trains, trucks and mechas** are mostly prebuilt assemblies with limited customisation, not freely built like vessels and buildings. They may start on Jolt's built-in `WheeledVehicleController` drivetrain.
+
+### Power (plan)
+
+Players choose between cheap AC machines that need frequency kept in hand, steadier but dearer DC, and high-voltage DC lines between distant sites.
+
+| Grid | Why pick it | Price |
+|---|---|---|
+| Local AC | Cheap generators, induction motors and transformers | Frequency drift, governors, synchronising |
+| Local DC | Steady voltage, batteries, any shaft speed | Dearer machines and converters |
+| High-voltage DC | Spans kilometres between sites | Converter stations at both ends; no machines on it |
+
+- **Power standards** are data records: a voltage, AC or DC, and a phase count. Frequency is not part of a standard. Every power socket, cable and part module is built for one standard. A standard's reach limits the longest cable path within one grid, which bounds grouping. Only high-voltage DC standards reach kilometres, and no machine uses them.
+- **A grid** is the parts connected by cables of one standard, or of AC standards joined by transformers. Cables have no capacity limit; generators, motors, transformers and converters have rated powers. On an AC grid a shortfall shows as falling frequency; on a DC grid as falling voltage.
+- **Transmission loss.** Every cable kind has a resistance per metre. A machine draws as the fixed resistance that takes its rated power at its rated voltage; a source is a voltage behind an internal resistance (a generator's excitation times speed, a converter's or battery's store). A grid's node voltages then have exactly one solution, found by the [network solve](#network-solve-plan) per grid, redone when the layout or a machine's draw changes. Machines far down a thin cable see less voltage and get power as its square, so they slow and, outside their rated band, misbehave; the difference heats the cables. Thicker cables, a higher-voltage standard or a closer source fix it, and nothing burns from overload. AC is solved by voltage magnitude only, without reactance or phase angle, so frequency stays one lumped value. The solve runs in a fixed order so every machine gets the same result; the grid UI must show where voltage drops.
+- **Grouping.** Every local grid lies within one `group_sim_tick`: parts joined by a cable of a short-reach standard are linked in [Grouping](#grouping). High-voltage DC lines never join groups.
+
+**AC grids**
+
+- **State:** one electrical speed ω, the grid frequency. Each synchronous machine is locked to ω by its pole count, and the shaft circuits behind them merge into the grid while connected. The grid's inertia is the sum of the locked shafts' inertias, each scaled by its speed ratio squared, and its rotational energy changes by power in minus power out.
+- **Voltage.** Transformers' turn ratios equal the ratios of their standards' voltages, so voltages compare across the grid as per-unit values (actual over nominal), lowered toward machines by cable loss. A synchronous generator's voltage is its excitation, a setting or controller output, times its speed; an inverter's is its setpoint. Sources' voltages feed the loss solve each step rather than being integrated. Left alone, voltage tracks frequency and volts per hertz stays constant; raising excitation, or regulating voltage while frequency sags, raises volts per hertz.
+- **Nothing holds a frequency by itself.** Governors set prime movers' throttle from frequency error, by droop or by a controller.
+- **Inverters** act as virtual synchronous machines: a frequency setpoint, virtual inertia from their capacitor, and droop around the setpoint. A grid fed only by inverters settles near their setpoint while their capacitors hold charge.
+- **Motors** pull with torque growing as volts per hertz squared. Above their rated volts per hertz their cores saturate and heat; below it torque is weak, induction motors slip more and their rotors heat.
+- **Losing sync.** A synchronous machine stays locked while the torque that keeps it locked is below its pull-out torque, which grows with voltage. Beyond it the machine slips poles: it unlocks into its own shaft and takes damage, and a relay may open its breaker.
+- **Induction motors** run their own shaft circuit below ω by a slip, with torque about proportional to slip up to a breakdown torque. Past it they stall, draw heavy current and heat. The coupling is too stiff to integrate, so each step solves a motor's slip for its load in closed form. **Induction generators** are the same machines driven above ω; they produce only while something else sets ω.
+- **A grid with no inertia** has no frequency and delivers nothing.
+- **Transformers** join two AC standards into one grid: one ω, the voltage scaled by their turn ratio, power passed unchanged. They hold no store. Their nameplate is a rated power and a rated volts per hertz; above it the core saturates and heats, so too much voltage or too low a frequency burns them. A core's size goes about as 1/frequency, which is why 400 Hz machines are compact and why they burn on a 50 Hz grid.
+- **Rated bands.** Each machine is rated for a voltage and a frequency, each with a tolerance. Away from them efficiency falls; outside them damage accumulates, and overspeed damages prime movers. Motors and transformers care most about volts per hertz. Other machines, such as heaters, lights and rectifiers, have a narrow voltage band and a wider frequency band; a heater's output goes as voltage squared. Some machines come in compact 400 Hz versions.
+- **Breakers.** Closing one merges two rotating systems like an inelastic collision: angular momentum is kept, so `ω = (J₁ω₁ + J₂ω₂) / (J₁ + J₂)`, and the lost `½ · J₁J₂ / (J₁ + J₂) · Δω²` becomes heat and damage in the machines. Only speed is tracked, not phase angle. Protective relays open breakers outside a frequency band.
+
+**DC grids and converters**
+
+- **Converters** (rectifiers, inverters, DC-DC converters) separate two grids and hold a capacitor of their rated power × D (below), far more than a real one. That is too little to replace batteries.
+- **State:** the energy in a DC grid's capacitors and batteries. Its voltage, shown to players, follows from the capacitors' `½ · C · V²`, so a draining grid sags before it browns out.
+
+**High-voltage DC links between groups**
+
+- A link joins the converter stations on one high-voltage DC grid. Its flows at tick `t` are decided from each station's capacitor at tick `t − D`, the last circuit state at or before it: power runs from higher to lower voltage, capped by station ratings, less the line's resistive loss at that flow. Every station applies the same flows, so energy is conserved, and each reserves what it has committed to send.
+- `D` is the maximum lag. A `group_sim_tick` advances at most `D` ticks past the groups it is linked to, so none needs another's present state: distant sites sprint on their own threads, and lockstep and sprinted runs agree.
+
+### Network solve (plan)
+
+Power grids, shafts and fluids each find their flows as the one natural solution of their network, from which come both their losses and the loads checked against ratings. There are no capacity limits on connections other than these ratings.
+
+| Network | Unknowns | Loss | Limits |
+|---|---|---|---|
+| Power grid | Node voltages; current through each cable | Cable resistance by length, as heat | Machine ratings and voltage bands; cables have none |
+| Shafts | Member speeds; torque at each gear, shaft and clutch | Drag by shaft length, joint angle and gearbox stage | Torque ratings: wear, then break |
+| Fluids | Junction pressures; flow through each pipe | Pipe friction by length and diameter | Pressure ratings: leak, then burst |
+
+- **One small dense solver** serves all three: a few hundred unknowns at most per network, solved by plain elimination in a fixed order, so every machine gets the same result. No library is needed. It runs when a network's layout, rules or loads change, and every step for networks that move, such as shafts and hydraulics.
+- **Shafts and hydraulics** are one system, since positive-displacement machines couple them rigidly. Member speeds are integrated; each step solves for the torques and pressures that keep every rule, as constraint forces. Each shaft's compliance regularizes the solve, which gives loops their natural split and keeps the system solvable.
+- **Power grids** are solved apart and coupled through motors and generators once per step.
+- **Not Jolt.** Jolt's gear constraint couples angles between separate bodies, and its iterative solver handles light shafts on heavy vessels poorly. Jolt is kept for wheel contact.
 
 ## Gravity
 
@@ -293,7 +386,9 @@ Each actor is a bounding sphere: a vessel's structure radius plus the influence 
 | Merge | Every tick, before stepping | 4 m | 1 tick |
 | Split | Each `tick_game_grouping` (K = 20) | 32 m | K ticks |
 
-An actor is also linked to its carrier and to the vessel whose station it mans. The larger split margin keeps actors that drift slowly at the edge from merging and splitting repeatedly.
+K and both margins are world engine settings, defaulting to the values above; the split margin must exceed the merge margin.
+
+An actor is also linked to its carrier and to the vessel whose station it mans. Planned: parts joined by a cable of a short-reach power standard are linked too (see [Power](#power-plan)). The larger split margin keeps actors that drift slowly at the edge from merging and splitting repeatedly.
 
 - Merge: linked groups join the one with the most actors, ties going to the lowest ID.
 - Split: the connected components of a group become groups. The largest stays in the group; each other component gets a new group whose origin is its mean position and whose origin velocity is its mean velocity.
@@ -327,7 +422,7 @@ Bodies move between worlds with their absolute pose and motion converted through
 
 ## Open questions
 
-- Maximum lag (suggested 300) and maximum sprint (100). `tick_game_grouping` uses K = 20.
+- Maximum lag (suggested 300) and maximum sprint (100).
 - Controller cadence (suggested 10 Hz). Fixed once players tune controllers against it.
 - Exactly what makes a `group_sim_tick` attended: player vessels and focus, plus which radius.
 - Unattended actors whose envelopes meet: pass through (suggested) or become attended.
@@ -338,6 +433,8 @@ Bodies move between worlds with their absolute pose and motion converted through
   rest near terrain. Needed for landing (phase A).
 - Whether terrain edits update the field (at `tick_game_grouping`) or it stays as generated, when
   to evict environment chunks, and whether to generate them ahead of moving vessels on workers.
+- How heat tracing is built: a heated pipe kind with its own power socket, a heater part beside the pipe, or a cable laid along it.
+- The share of a component that clogs a pipe (proposed 2%), and how wide the thickening band is.
 
 ## Reserved words
 

@@ -25,10 +25,9 @@ points live under `src/target-runtime`.
 
 Use **Run Build Task** in VS Code or the terminal commands in the [build guide](build.md).
 
-Each CMake build writes binaries, symbols and runtime resources to its own
+Each CMake build writes binaries, symbols and shared libraries to its own
 `<binary directory>/artifacts/<configuration>` directory. With the reflection preset this is
-`build/reflection-game/artifacts/RelWithDebInfo`. The executable resolves bundled assets and
-shaders alongside itself. Explicit path options take precedence. Relative write paths use the caller's
+`build/reflection-game/artifacts/RelWithDebInfo`. The build copies no game content. By default the executable looks for shaders, assets and data patches beside itself, where only a release package puts them. Development runs pass the checkout's directories with `--path-shaders`, `--path-assets` and `--path-data`, so the game data editor saves into the checkout. Explicit path options take precedence. Relative write paths use the caller's
 working directory.
 
 The game build requires Python 3.10+, CMake 3.24+, a C++23 toolchain, Vulkan 1.4, and DXC.
@@ -59,12 +58,12 @@ drops a character into a hangar, jumps it in place for 5 s, and walks it off a s
 hangar and back on with the backpack, printing how fast the vessels move afterwards under each
 carry model. Equal tick
 counts must print equal hashes on every run and from both executables. Game executable examples below use
-`build/reflection-game/artifacts/RelWithDebInfo` as the shell working directory. Run CMake from the
+`build/reflection-game/artifacts/RelWithDebInfo` as the shell working directory and read game data from the checkout; headless modes need only `--path-data`. Run CMake from the
 repository root:
 
 ```sh
-./client.exe --headless-simulate 60
-./server.exe --headless-simulate 60
+./client.exe --headless-simulate 60 --path-data ../../../../data
+./server.exe --headless-simulate 60 --path-data ../../../../data
 ```
 
 ## Process arguments
@@ -80,15 +79,15 @@ Standalone `--load-game`/`--create-saved-game` remain placeholders.
 For example, either executable accepts the same host invocation:
 
 ```sh
-./client.exe --headless-server 7777 ../../saved_game/default --path-logs ../../logs/host
-./server.exe --headless-server 7777 ../../saved_game/default --path-logs ../../logs/host
+./client.exe --headless-server 7777 ../../saved_game/default --path-logs ../../logs/host --path-data ../../../../data
+./server.exe --headless-server 7777 ../../saved_game/default --path-logs ../../logs/host --path-data ../../../../data
 ```
 
 The runnable simulation smoke mode also accepts global paths before or after its mode argument:
 
 ```sh
-./server.exe --path-logs ../../logs/server --headless-simulate 60
-./client.exe --headless-simulate=60 --path-logs ./logs/client
+./server.exe --path-logs ../../logs/server --headless-simulate 60 --path-data ../../../../data
+./client.exe --headless-simulate=60 --path-logs ./logs/client --path-data=../../../../data
 ```
 
 Argument syntax, values, and mode conflicts are checked before dispatch; resources and connections
@@ -103,14 +102,18 @@ Each `--path-*` option may be repeated, with these current consumers:
 
 | Option | Current behavior |
 | --- | --- |
-| `--path-assets` | The client searches the supplied directories for its required font atlas. The default is the packaged `assets` directory beside the executable. |
-| `--path-shaders` | The client searches supplied directories for `simple_object.vert.hlsl`, then uses that source directory for its pipelines. The default is the packaged `shaders` directory beside the executable. |
+| `--path-assets` | The client searches the supplied directories for its required font atlas. The default is the packaged `assets` directory beside the executable; development runs pass the checkout's `assets`. |
+| `--path-data` | Directories holding data patches. A game loads each of its data patches from the first directory that has it, when the game is created, loaded or joined. The default is the packaged `data` directory beside the executable; development runs pass the checkout's `data`, where the game data editor then saves. See [game_data.md](game_data.md). |
+| `--path-shaders` | The client searches supplied directories for `simple_object.vert.hlsl`, then uses that source directory for its pipelines. The default is the packaged `shaders` directory beside the executable; development runs pass the checkout's `src/target-client/graphics/shaders`. |
 | `--path-logs` | Only the first supplied path is used for logs and production profiler reports. The default is `cwd/logs`. |
 | `--path-config` | The first directory holds the multiplayer client profile for each server address. Defaults to `cwd/config`. |
 | `--path-saved-game` | Root for local world slots. Defaults to `cwd/saved_game`. Host checkpoints use the separate explicit `--headless-server` path. |
+| `--path-cache` | The first directory keeps data patches downloaded when joining a game, by content hash. Defaults to `cwd/cache`. See [game_data.md](game_data.md#current-state). |
+
+`--data-patch <id>` (repeatable) loads the data patch after the root in a world created by `--create-saved-game` or `--headless-server`, in the order given. A saved world keeps its own data patches; the server warns when `--data-patch` asks for others.
 
 `--path-shaders` is active: the renderer reads HLSL sources and compiles them with DXC at startup.
-CMake copies those sources to `build/reflection-game/artifacts/RelWithDebInfo/shaders`.
+The release packager copies those sources to `shaders/`; the build does not.
 Headless modes accept the common resource flags but do not create a renderer or load those assets.
 
 ### Global
@@ -120,10 +123,13 @@ Headless modes accept the common resource flags but do not create a renderer or 
 --build-id
 --profile
 --path-assets     <path>
+--path-data       <path>
 --path-shaders    <path>
 --path-logs       <path>
 --path-config     <path>
 --path-saved-game <path>
+--path-cache      <path>
+--data-patch      <id>
 ```
 
 `--path-saved-game` reserves a root folder for save slots. The host uses the explicit path supplied
@@ -170,7 +176,7 @@ disconnects are reported without automatic reconnect or command replay.
 --headless-server <port> <save_game_path>
 ```
 
-Listens on all IPv4 interfaces at TCP port 1..65535; runs fixed 60 Hz authority ticks.
+Listens on all IPv4 interfaces at TCP port 1..65535; runs authority ticks at the world's tick rate (60 per second by default).
 Both executables use the same server code and worker snapshot generation. Ctrl+C stops and saves.
 Launch-mode options are mutually exclusive.
 
@@ -184,9 +190,14 @@ Launch-mode options are mutually exclusive.
 |---|---|---|
 | Terrain seed | Typed in hexadecimal, Default (`C0FFEE1234`) or Random | Read-only |
 | Carry model (see [Carry models](simulation.md#carry-models)) | One of three | Read-only |
+| Data patches | Load, Up and Down per data patch found in the data directories; the root always loads first. The chosen order is compiled on every change, and Create stays disabled while it fails | Read-only |
 | Spectating and building | Allowed or not | Can change before loading |
 | Piloting | Allowed or not | Can change before loading |
 | Name | Typed; may stay empty | Can change before loading |
+| Engine settings: tick rate | Typed; 30 to 240 per second, 60 by default | Read-only |
+| Engine settings: vessel, character and crate limits, parts and connections per vessel, grouping interval, merge and split margins | Typed; 64, 64, 64, 64, 256, 20 ticks, 4 m and 32 m by default | Can change before loading |
+
+Engine settings sit in their own section with a warning: they trade performance and simulation behaviour, not gameplay balance. Gameplay values such as character movement and reach, actor masses and work rates are game data instead ([game_data.md](game_data.md)).
 
 New World creates a slot named `world-<microseconds>` under the save root; the name is kept inside
 the checkpoint as UTF-8, never in a file name. Load World lists the `world-` slots there, newest
@@ -196,6 +207,10 @@ as one saved by another build, shows why and cannot be loaded. The allowed modes
 loading are saved with the world. Enter in a field creates or loads. Use `--load-game <directory>` to open any slot. The local authority
 autosaves every 15 seconds and on normal exit. **F11** saves immediately. Multiplayer uses
 `--multiplayer-join host:port`. The host owns the save.
+
+**Game Data Editor** opens the [game data editor](game_data.md#editor-built). It first asks which data patches to load, in which order, and which of them to edit. Its Test button starts an unsaved local world with the open data patches.
+
+In game, **Main menu** under the window buttons saves a saved world, closes the session and returns to the menu.
 
 ### In game
 The main thread pumps its session on every pass of its loop (see [Render thread](#render-thread)). A
@@ -219,7 +234,7 @@ and WASD. Below, one row per vessel
 and character has **Pilot** (or **Walk**), **Build** and **Observe** cells for the views available
 to you; piloting, building and walking require ownership. **Create vessel here** and **Create
 character here** work from any view: the camera returns to free spectator and the new asset
-appears at the camera position. A dimmed button means the session limit of 64 is reached. **Simulation groups** lists each
+appears at the camera position. A dimmed button means the world's limit is reached. **Simulation groups** lists each
 `group_sim_tick` with its lag and each `group_sim_physics` with its origin speed, member vessels and
 characters. `(in N)` after a member means vessel N carries it. The explorer supports mouse selection, Tab/Shift+Tab and Enter. Esc
 closes windows in the order given in [keys.md](keys.md#interface), as does **×** in a title. Drag the window by its title and resize it from the
@@ -302,8 +317,8 @@ for resources, logs, and saves. Stopping one compound debug session stops all th
 Run these in separate terminals with `build/reflection-game/artifacts/RelWithDebInfo` as cwd:
 
 ```sh
-./server.exe --headless-server 7777 ./saved_game/network-test --path-logs ./logs/server
-./client.exe --multiplayer-join 127.0.0.1:7777 --path-logs ./logs/client
+./server.exe --headless-server 7777 ./saved_game/network-test --path-logs ./logs/server --path-data ../../../../data
+./client.exe --multiplayer-join 127.0.0.1:7777 --path-logs ./logs/client --path-data ../../../../data --path-assets ../../../../assets --path-shaders ../../../../src/target-client/graphics/shaders
 ```
 
 1. Use the same build ID. Fly to terrain (right mouse look, WASD/Space/Ctrl, wheel for speed).
@@ -368,27 +383,18 @@ a starter frame at the camera's world position. The build camera
 orbits it from behind and above. Players can own any number of vessels, up to 64 per session. Construction is free and uses
 no inventory. Build and piloting keys are listed in [keys.md](keys.md#build).
 
-The **Parts** panel at the top right lists the catalogue by category. Click a row or press its slot
-key (**1**-**9**) to select it; below the list are its mass and a description.
-
-| Slot | Part | Notes |
-|---|---|---|
-| 1 | Frame | Solid block. |
-| 2 | Hull section | Hollow, 3 x 2.5 x 3 m inside, 8 cm walls. Open ends join other sections; 0.8 m ports in both side walls and the ceiling. |
-| 3 | Bulkhead | Closes a hull end, with a 1 x 2.1 m doorway. |
-| 4 | Port cover | Closes a port. |
-| 5 | Gas envelope | 20 m long. Buoyancy is not simulated yet. |
-| 6 | Burner | Goes in a port, usually the ceiling. Has a lever station inside. Heating is not simulated yet. |
-| 7 | Propeller engine | Goes in a side port: engine body and lever inside, pylon and propeller outside. Pushes only while a character is on its station, scaled by air density. |
-| 8 | Control surface | Goes in a port: lever inside, fin outside. Forces are not simulated yet. |
-| 9 | Rocket engine | Works anywhere with no operator. |
-| (click) | Core drill | Goes in a port. Fills a crate within 3 m with ore while the vessel rests near a buried core; see [resources.md](resources.md). |
+The **Parts** panel at the top right lists the part catalog (see [game_data.md](game_data.md)). Click a row or press its slot key to select it; below the list are its mass and description.
 
 Parts with mounts snap: aiming near a free hull end or port places the selected part on it,
 preferring the mount nearest the view ray and the orientation closest to the build rotation. Port
 parts can only be placed on a port ("Aim at a hull port."); a hull section snaps end to end or can be
 placed on any face like other parts. A quarter turn of a port part changes its direction: a
 propeller pushes along or across the hull, a control surface becomes a rudder or an elevator.
+
+Pipes, cables and shafts join sockets on parts, inside one vessel; nothing flows or turns through them yet. See
+[pipes_and_cables.md](pipes_and_cables.md) for the rules and [keys.md](keys.md#build) for laying them from the Parts panel.
+
+Furniture such as crates, chairs and tables will be fixed to vessels and buildings, or loose, carried by hand and packed; see [furniture.md](furniture.md) (planned). The order of all planned work is in [roadmap.md](roadmap.md).
 
 For straight flight in open space, aim at the starter frame's rear face, hold **LAlt**, and weld the
 unrotated rocket engine. Enter **Pilot** and hold **W** for main thrust. For spin, remove the engine
@@ -422,7 +428,7 @@ The part catalogue in `src/gameplay/structure.cpp` defines convex pieces, densit
 thrust. Picking, rendering and physics use the same geometry. Each vessel currently has one
 `structure_rigid_group`. Welds reference stable part IDs and allow arbitrary position and rotation.
 The server checks ownership, layout revision, surface contact, and penetration on the fixed tick.
-The session supports 64 vessels with up to 64 parts each, and 64 characters. The first vessel or
+A world allows as many vessels, characters and crates as its engine settings, 64 each by default, and vessels have as many parts as its parts-per-vessel setting, 64 by default. A limit only refuses creating more: a world loaded with a lower limit keeps what it has. Saves and the wire have no count limit of their own. The first vessel or
 character establishes the physics origin. Further spawns must lie within 32,768 metres of the
 current origin, which follows the group; this limit stays until there are several tick groups. Vessels collide with
 other vessels and with terrain. Vessels persist across owner disconnects and world saves.
@@ -820,10 +826,10 @@ states and `axis` values. Nothing outside `input/` reads raw keys. Players overr
 
 ## Graphics settings
 `graphics::graphics_settings` (`graphics/graphics_settings.hpp`) is stored as `graphics_settings.json` beside
-`keymap.json`: VSync (`graphics::vertical_sync_mode`: on by default, mailbox or off), whether the frame rate is limited (off by default) and the
+`keymap.json`: the display mode (`graphics::display_mode`: windowed by default, or windowed fullscreen), VSync (`graphics::vertical_sync_mode`: on by default, mailbox or off), whether the frame rate is limited (off by default) and the
 limit (60 fps by default, 30 to 360, kept while the limit is off). The Settings window's graphics
 panel (`ui/graphics_settings_panel.hpp`) edits them on one page, a row per setting with its
-explanation below: VSync with a button per mode the device offers (plus the chosen one), the frame
+explanation below: the display mode with a button for each, VSync with a button per mode the device offers (plus the chosen one), the frame
 rate limit with an on/off button, and the limit with a slider
 over 30 to 360 fps, without override, recommending 30, 60, 120, 144, 240 and 360. A setting whose
 draft differs from the applied one has an accented label.
@@ -835,6 +841,8 @@ the swapchain for rebuilding after the next present. Vulkan has no portable way 
 than the display, so the limit paces frame requests on the render thread, which busy-waits until each
 request is due because timed sleeps are too coarse on Windows. A frame late by less than one period
 keeps the schedule, so the average holds; a later one restarts it.
+
+The display mode is applied on the main thread, at start and when applied, by `rendered_window::set_display_mode`. Windowed fullscreen removes the border and covers the monitor the window overlaps most, at the monitor's current resolution, so no display mode changes; switching to another program leaves the game behind it. It uses only GLFW window calls, the same on every platform; on Linux, whether the desktop treats such a window as fullscreen (hiding its panels) is up to the window manager. Going back to windowed restores the earlier place and size, and maximizes the window again if it was. GLFW's own monitor-attached "windowed full screen" was not used because on Windows it keeps the window on top of others, so it must minimize when the player switches away.
 
 ## UI
 
@@ -887,12 +895,14 @@ by hand:
   DOM children. Every closable window uses it: the asset explorer, the inventory, Settings,
   Profiler, Logs, and the merged frame. Its frame declares the `window` scope, so Esc closes any
   of them through one binding (see docs/input.md).
+  - Stacking: the game's windows (asset explorer, inventory, Settings, New/Load World, Game Data Editor) are stacked per tree. The one opened or pressed last is in front, each window `k_stack_step` (64) of depth above the one behind, from `k_stack_base` (100). The step is more than any window's content nests, so no window's text or backgrounds show through the window in front of it. The diagnostics windows keep fixed layers, because their canvases draw at fixed depths. Nodes that must cover every window, like the inventory's dragged item, use `k_above_stack`.
+  - Maximizing: windows created with `wz_maximizable` (Settings, New/Load World, Game Data Editor) have a □ title button that fills the game's window and ▣ that restores the earlier size and place. While maximized the grip is hidden and the title does not drag.
 - `settings_window` (`ui/settings_window.hpp`): the Settings window (F1, the main menu or the HUD):
   a sidebar of sections, a footer with Reset all, Revert, Apply and their questions, and the
   selected settings panel, which lays out its own columns. The graphics panel is one page; the
   control panel (`ui/control_settings_panel.hpp`) has a command list and a detail column. Each panel
   keeps its own draft; see docs/input.md. `ui/settings_window_widgets.hpp` holds the rows, captions
-  and headings they share.
+  and headings they share. A list item's leading slot (`dom_leading_slot`), for a folder arrow or a mark, comes from `ui/dom_widgets.hpp`.
 - `dom_slider` (`ui/dom_slider.hpp`): a number dragged along a track, with a text field beside it
   and a row of buttons below, one for each of `recommended_values`; the button of the current value
   is selected. Dragging moves by `increment` within `range`. Typed values are clamped to `range`
@@ -906,7 +916,8 @@ by hand:
   height, or `flex_grow` in a column of known height. The explorer and Settings lists use it. All rows
   are built; creating only the visible rows and reusing them is future work.
 - `scroll_bar` (`ui/scroll_bar.hpp`): the scroll position, wheel steps, track dragging and thumb
-  geometry behind `dom_scroll_view`, the profiler lanes and the Logs pane.
+  geometry behind `dom_scroll_view`, `dom_table`, the profiler lanes and the Logs pane.
+- `dom_table` (`ui/dom_table.hpp`): a spreadsheet of fixed-width columns. The header row stays at the top while the rows scroll, and the leading frozen columns stay at the left while the others scroll sideways, with a horizontal scroll bar below; the wheel scrolls sideways over the header or that bar. After layout, every cell of a row is stretched to the row's height, and one-pixel lines separate cells and rows, two-pixel ones the header and the frozen columns. A cell lays its content out in a row. A free row has one box across the frozen columns and one across the others, for content wider than a cell. Like `dom_scroll_view` it needs a known height. The game data editor's columns view uses it.
 - `dom_text_field` (`ui/dom_text_field.hpp`): a single-line text box like an HTML `<input>`. A click
   places the caret and a drag selects. While focused it declares the `text` scope, whose actions
   move the caret by character or word, extend the selection with Shift, delete, copy, cut, paste
@@ -919,6 +930,8 @@ by hand:
   - In a column of known height, `flex_grow` children share the height that is left.
   - A row of known height stretches its auto-height children.
   - `on_wheel` bubbles from the hovered node like a click.
+  - `on_press_within` runs on every ancestor of the pressed node when a press starts, before the click; a stacked window raises itself with it.
+  - Hit testing (`ui/dom_hit_test.hpp`) returns the node drawn in front at the point: the largest `computed_depth`, as the depth test decides drawing, with the later-added of equal depths. A node is reached only through ancestors containing the point.
   - `on_layout` runs after each layout pass.
   - `key` names a node across rebuilds: when the focused node is destroyed, focus moves to the new
     node with the same key (`dom_key` hashes a name).

@@ -18,17 +18,17 @@ The first resources are **coal** and **white metal**. The full gameplay design i
 
 ## Deposits
 
-`gameplay/deposit.hpp` places deposits from the world seed and the generated (unedited) terrain field alone. A deposit therefore never moves, and only how much was taken from it is state.
+`gameplay/deposit.hpp` places deposits from the world seed and the generated (unedited) terrain field alone. A deposit therefore never moves, and only how much was taken from it is state. A deposit's content is an item stack: the item its resource names and a count. Extraction moves units of that item out.
 
-- **Finite deposits** sit half buried at the surface: one cell in 40 m holds at most one, and about one cell in five does. The body's centre is 0.3 radii below the surface. Placement is refused unless a ring of points under its base is all rock, so deposits never float in the air. A deposit holds 30 to 90 units of coal or 20 to 60 of white metal.
-- **Cores** are large bodies, 25 to 45 m in radius, buried 15 to 40 m under the surface: one cell in 3 km holds at most one. Placement is refused unless rock surrounds the whole body. A core never runs out.
+- **Finite deposits** sit half buried at the surface: one cell in 40 m holds at most one, and about one cell in five does. The body's centre is 0.3 radii below the surface. Placement is refused unless a ring of points under its base is all rock, so deposits never float in the air. Its count is drawn from the resource's `finite_count_minimum` and `finite_count_span`, growing with the deposit's size: 30 to 90 coal or 20 to 60 white metal.
+- **Cores** are large bodies, 25 to 45 m in radius, buried 15 to 40 m under the surface: one cell in 3 km holds at most one. Placement is refused unless rock surrounds the whole body. A core never runs out; its count is zero.
 
 A deposit's ID is its class and grid cell. The client finds deposits near the camera a few cells per frame; the debug overlay (F3) lists the nearest ones.
 
 ## Extraction
 
-- **By hand.** A character holding a hand extractor anywhere in its inventories, within 2.5 m of a finite deposit's surface, holds `walker.extract` (H) while aiming at it. One unit goes into the character's inventories every half second: its own inventories first, then container items inside them, depth first. A full inventory wastes the unit's work but takes nothing from the deposit. An emptied deposit disappears. A deposit shrinks as it empties.
-- **Core drill.** A vessel part fitted in a hull port. While the vessel moves slower than 1 m/s and the drill is within 60 m of a core's surface, it puts one unit a second into a cargo crate within 3 m of the drill, in the same simulation group. Without such a crate, the unit is lost.
+- **By hand.** A character holding an item with a `hand_extractor` module anywhere in its inventories (the hand extractor: 2.5 m reach, 30 ticks a unit), within its reach of a finite deposit's surface, holds `walker.extract` (H) while aiming at it. One unit goes into the character's inventories each time its pace elapses: its own inventories first, then container items inside them, depth first. A full inventory wastes the unit's work but takes nothing from the deposit. An emptied deposit disappears. A deposit shrinks as it empties.
+- **Core drill.** A vessel part with a `core_drill` module, fitted in a hull port. Its module sets the rest speed, reach and pace; the core drill's are 1 m/s, 60 m and one unit a second. While the vessel moves slower than its rest speed and the drill is within its reach of a core's surface, it puts a unit into a cargo crate within 3 m of the drill, in the same simulation group. Without such a crate, the unit is lost.
 
 Both run in the authority's tick, between commands and physics, in group and ID order.
 

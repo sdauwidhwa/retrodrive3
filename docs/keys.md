@@ -96,12 +96,14 @@ Start sprint (a toggle) has no default key.
 
 | Keys | Action |
 |---|---|
-| 1-9 | Select the part in that slot of the Parts panel (see [main.md](main.md#building-and-piloting-a-vessel)). The rocket engine is selected initially. Parts past the ninth slot, such as the core drill, are chosen by clicking. |
+| 1-9 | Select the part in that slot of the Parts panel (see [main.md](main.md#building-and-piloting-a-vessel)). Parts past the ninth slot are chosen by clicking. |
 | Move pointer / LMB | Preview a part on the aimed surface / weld it |
 | Hold LAlt | Center the placement on the aimed face |
 | Hold R / F, Z / X, Q / E | Rotate the part about the vessel's pitch, yaw and roll axes |
 | 0 | Restore the original rotation |
-| Del | Remove the aimed part after its welded children. Removing the last frame dismantles the vessel. |
+| Del | Remove the aimed part after its welded children, with its pipes, cables and shafts. Removing the last frame dismantles the vessel. |
+
+Pipes, cables and shafts are chosen in the Parts panel like parts, after them. With one chosen, its kind's free sockets show as small cubes in its colour. LMB on a socket starts a connection and LMB on a matching socket lays it; the preview is red, with the reason, when the building rules refuse it. LMB on the first socket again, or away from sockets, cancels. Del removes the aimed connection of that kind.
 
 ## Piloting
 

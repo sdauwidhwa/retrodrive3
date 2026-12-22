@@ -1,0 +1,58 @@
+# Furniture
+
+Status: design only. Today a crate is only ever a loose `cargo_crate` actor, and parts never hold inventories.
+
+Furniture is anything that can be fixed to a vessel or a building, and also moved around: crates, chairs, tables, lockers, lamps, a stove. A folding table can be fixed in a cabin, unfixed and carried out by hand, set on the ground for a picnic, then folded into a backpack.
+
+## One object, four forms
+
+A piece of furniture keeps one identity, its contents and its condition through every form:
+
+| Form | What it is | Simulated as |
+|---|---|---|
+| Fixed | Welded to a vessel or a building | A part in the structure's layout; part of that rigid body |
+| Loose | Resting on a deck, the ground or a table, pushed and carried by vessels | Its own physics body, like `cargo_crate` today |
+| Held | In a character's hands | Attached to the character; counts toward its mass; in no inventory |
+| Packed | Folded into an inventory, such as a backpack or a crate | An item stack, like a backpack item today |
+
+- **Transitions** are commands checked by the authority:
+  - fix: loose to fixed, by the weld rules: contact, clearance, part limit;
+  - unfix: fixed to loose, at the part's pose and with its structure's velocity;
+  - pick up and put down: loose to held and back;
+  - pack and unpack: held or loose to packed and back.
+- **Furniture kinds are part records** with an extra `furniture` block that says which forms they allow: whether they can be unfixed, how many hands carry them (one, two, or a lifter, see [jobs.md](jobs.md)), and the item kind of their packed form, if any. Shape, mass, look and modules come from the part record in every form.
+- **Modules work in every form where they make sense.** A crate's storage holds the same items fixed, loose or held. A chair's seat works fixed or loose. A stove may require being fixed. Each module says which forms it works in.
+- **Loose furniture replaces `cargo_crate`.** The loose actor becomes general: any furniture kind, carried and grouped as crates are today. Small dropped items become loose objects the same way ([inventory.md](inventory.md#requirements-not-built-yet)). Loose objects count toward the world's crate limit, which becomes a loose object limit.
+- **Buildings** are structures fixed to terrain ([pipes_and_cables.md](pipes_and_cables.md#scope)). Fixing furniture to a house is the same command as fixing it to a vessel. Furniture set on the ground for a picnic is loose, not fixed.
+
+## Storage
+
+- **Storage is a part module.** A `gameplay container` module lists inventories, as `actors.json` does for crates today. Fixed furniture and other parts, such as cargo bays and machine input and output buffers, use the same module.
+- **Contents stay through every form.** Fixing, unfixing, picking up and putting down never move items.
+- **No dismantling with contents.** Removing furniture from the world, as by Del in build mode, is refused while it holds anything: the contents may be larger than the furniture itself and have nowhere to go. Unfixing is always allowed, so players can push and carry a full crate around.
+- **Packing** follows the existing container item rules: a packed container is folded and can't hold anything, so only empty furniture packs.
+- **Mass.** Contents count toward the mass of whatever holds the furniture: the vessel or building when fixed, the loose body, or the character carrying it.
+
+## Damage (planned with the damage system)
+
+- **Containers leak before they fail.** Damage first opens breaches: a damaged container spills contents through them, as loose items near it, at a rate growing with the damage. Tanks leak fluid the same way ([simulation.md](simulation.md#fluids-plan)).
+- **Disintegration is slow.** Furniture with storage loses structural integrity at a capped rate, set per kind in data, however hard it is hit, so its contents have time to spread out before it breaks apart. When it does, what remains spills as loose items.
+- **Damage stays with the object** through every form, like its contents.
+
+## Order of work
+
+Stages refer to [roadmap.md](roadmap.md): steps 1 and 2 are R5, steps 3 to 5 are R14 (after characters at work, R13), step 6 is R6, step 7 is R15.
+
+1. **Part storage.** The gameplay container module on parts, container addressing by structure and part, saves and the wire, the inventory window on fixed parts, and contents counting toward vessel mass.
+2. **Fixed crates.** A crate part kind; fix and unfix commands converting between the loose crate actor and the part; dismantling refused while it holds anything.
+3. **Loose furniture.** The loose actor generalised to any furniture kind; chairs and tables.
+4. **Held form.** Carrying by hand, with the character action state machine ([inventory.md](inventory.md#requirements-not-built-yet)).
+5. **Packed form and loose items.** Folding furniture into inventories; dropped items as loose objects.
+6. **Damage.** Breaches, leaking and capped disintegration, with the damage system.
+7. **Buildings.** Fixing to structures anchored to terrain.
+
+## Open questions
+
+- Who may unfix or carry off furniture fixed to someone else's vessel or house.
+- Whether fixing needs a mount point, as port parts do, or welds anywhere with contact.
+- How carrying something heavy slows a character, and when it takes two.

@@ -20,14 +20,14 @@ circuit node, not an inventory.
 | Name | Meaning |
 |---|---|
 | item | A storable thing. Data while stored, a body only when dropped (not built yet). |
-| `item_kind` | Which item it is: ration pack, tool kit, flour sack, backpack, tactical vest, coal, white metal, hand extractor |
-| `item_definition` | Per-kind constants: name, category, mass, folded and full volume, the inventories it has |
+| `item_kind` | Which item it is: an index into the item catalog, `data/vanilla_000/items.json` (see [game_data.md](game_data.md)). Ration pack, tool kit, flour sack, backpack, tactical vest, coal, white metal, hand extractor. |
+| `item_definition` | Per-kind data: string ID, name, category, mass, folded and full volume, the inventories it has, its modules (`hand_extractor`) |
 | `item_category` | What an item counts as for admission: general, back, torso |
 | `item_traits` | Per-stack data such as expiry tick and quality. Stacks merge only when their traits are equal. Not simulated yet. |
 | `item_stack` | Identical items of one kind with a count. A container item is always a stack of one with an `item_id`. |
 | inventory | The property of holding items. A container may have several (a vest's pockets). |
 | container | Anything with at least one inventory: a character, a crate, a backpack, later a machine part |
-| `inventory_definition` | An inventory's props: name, volume capacity, item limit, allowed categories, worn |
+| `inventory_definition` | An inventory's props: name, volume capacity, item limit, allowed categories, worn. A character's and a crate's come from `data/vanilla_000/actors.json`, along with their masses and the character's movement and reach. |
 | `inventory_instance` | The data block of one inventory on one container. What other things reference: a machine's input and output, a crafting table's tool drawer and staging area. |
 | `inventory_content` | The stacks inside an `inventory_instance` (its `content` member) |
 | `container_ref` | A character, a crate or a container item, by ID |
@@ -39,7 +39,7 @@ merging, saving and the wire pick it up without new paths.
 ## Volume and capacity
 
 - A container item's total capacity never exceeds its own volume: `Σ capacity_volume ≤ volume_full`.
-  Definitions are checked at startup.
+  Definitions are checked when game data loads.
 - Flexible items, such as backpacks and vests, are either empty and folded (`volume_folded`) or
   holding something and fully inflated (`volume_full`). Rigid items have equal volumes.
 - An empty flexible item lying in a volume-limited inventory is packed: it cannot be filled until it
@@ -129,7 +129,8 @@ admission rules. Despawning a character or crate destroys its contents.
 - **An editor UI** for that state machine and for item definitions.
 - **A player-facing wiki UI** that explains items, containers and actions.
 - Loose items: a dropped item becomes an actor, carried like a crate; picking it up turns it back
-  into data. `cargo_crate` may then become the loose form of a crate item.
+  into data. Crates, chairs and tables become furniture that can be fixed, loose, held or packed;
+  see [furniture.md](furniture.md).
 
 ## Open questions
 

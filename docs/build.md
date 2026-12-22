@@ -149,15 +149,12 @@ the embedded manifest.
 
 Run `cmake --build --preset reflection --target retrodrive_package`. The ZIP in
 `build/reflection-game/releases/RelWithDebInfo/` contains the client, server, shader sources,
-font atlas, and DXC runtime. Windows packages also stage the installed Visual C++ runtime DLLs.
+font atlas, deposit models, data patches and DXC runtime. Windows packages also stage the installed Visual C++ runtime DLLs.
 Unpack into a writable directory and run the client or server.
 
-The `client_resources` target copies the Unifont atlas to `assets/Unifont_Full_Map.png` and the
-client's `*.hlsl` shader sources to `shaders/` in the configuration's artifact directory. The
-release packager uses this explicit staging list and preserves those paths in the ZIP. The other
+The `runtime_resources` target, a dependency of both client and server, copies only shared libraries (DXC and, on Windows, the Visual C++ runtime) into the configuration's artifact directory. The build copies no game content, so nothing edited at run time lands in a build directory. Development runs pass the checkout with `--path-data <checkout>/data`, `--path-assets <checkout>/assets` and `--path-shaders <checkout>/src/target-client/graphics/shaders`; the generated VS Code launches do this. The release packager assembles the content from the checkout: `src/target-client/graphics/shaders/*.hlsl` to `shaders/`, `assets/Unifont_Full_Map.png` to `assets/`, `assets/deposits/*.gltf` to `assets/deposits/` and `data/<patch>/*.json` to `data/<patch>/`. The other
 textures and models in the source `assets/` directory stay in the checkout. To ship another asset,
-add it to the staging list in `CMakeLists.txt`. At launch the client finds both directories next
-to its executable. `--path-assets` and `--path-shaders` can override those locations.
+add it to `CONTENT` in `scripts/package_release.py`. A packaged executable finds these directories next to itself.
 The client requires a compatible Vulkan driver. Set `RETRODRIVE_RELEASE_NAME` at configure time
 to use a candidate name such as `retrodrive-internal-0.1-rc1`. The default includes the game ID.
 The manifest records the Git commit and working-tree status, game ID, toolchain provenance, OS,
