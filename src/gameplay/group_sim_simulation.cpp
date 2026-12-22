@@ -148,7 +148,7 @@ auto game_state::group_sim_for(glm::dvec3 position, double radius, glm::dvec3 ve
     std::vector<group_sim_tick_id> v_near;
     for (const auto& tick_group : m_v_group_sim_tick)
         for (const auto& member : group_sim_members(tick_group.v_group_sim_physics.front()))
-            if (wz_linked(position, velocity, radius, member.position, member.velocity, member.radius, k_group_sim_merge_margin, k_tick_game_seconds)) {
+            if (wz_linked(position, velocity, radius, member.position, member.velocity, member.radius, engine.group_sim_merge_margin, engine.tick_seconds())) {
                 v_near.push_back(tick_group.id);
                 break;
             }
@@ -200,12 +200,12 @@ auto game_state::merge_groups_sim() -> void {
                     sets.unite(i, found->second);
         for (size_t j = i + 1; j < groups.size(); ++j) {
             const auto   gap   = glm::max(glm::dvec3{0}, glm::max(groups[i].lo - groups[j].hi, groups[j].lo - groups[i].hi));
-            const double reach = k_group_sim_merge_margin + 2 * (groups[i].speed + groups[j].speed) * k_tick_game_seconds;
+            const double reach = engine.group_sim_merge_margin + 2 * (groups[i].speed + groups[j].speed) * engine.tick_seconds();
             if (glm::length(gap) >= reach || sets.find(i) == sets.find(j))
                 continue;
             const bool wz_near = std::ranges::any_of(groups[i].v_members, [&](const group_sim_member& a) {
                 return std::ranges::any_of(groups[j].v_members, [&](const group_sim_member& b) {
-                    return wz_linked(a.position, a.velocity, a.radius, b.position, b.velocity, b.radius, k_group_sim_merge_margin, k_tick_game_seconds);
+                    return wz_linked(a.position, a.velocity, a.radius, b.position, b.velocity, b.radius, engine.group_sim_merge_margin, engine.tick_seconds());
                 });
             });
             if (wz_near)
@@ -251,7 +251,7 @@ auto game_state::split_groups_sim() -> void {
                 if (const auto found = index_of_key.find(bound); bound && found != index_of_key.end())
                     parts.unite(i, found->second);
             for (size_t j = i + 1; j < members.size(); ++j)
-                if (wz_linked(members[i].position, members[i].velocity, members[i].radius, members[j].position, members[j].velocity, members[j].radius, k_group_sim_split_margin, k_tick_game_grouping * k_tick_game_seconds))
+                if (wz_linked(members[i].position, members[i].velocity, members[i].radius, members[j].position, members[j].velocity, members[j].radius, engine.group_sim_split_margin, engine.tick_game_grouping * engine.tick_seconds()))
                     parts.unite(i, j);
         }
         std::map<size_t, std::vector<size_t>> by_root;

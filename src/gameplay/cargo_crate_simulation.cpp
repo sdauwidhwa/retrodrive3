@@ -25,7 +25,7 @@ auto game_state::apply_cargo_crate_command(const game_command& command, command_
         return;
     }
     const auto& create = std::get<spawn_cargo_crate_command>(command);
-    if (cargo_crate_count() >= k_max_cargo_crates) {
+    if (cargo_crate_count() >= engine.cargo_crates) {
         result.status = command_status::crate_limit;
         return;
     }
@@ -47,7 +47,7 @@ auto game_state::apply_cargo_crate_command(const game_command& command, command_
         erase_empty_groups_sim();
         return;
     }
-    const auto body = world.create_rigid_body_world(cargo_crate_shape(), k_cargo_crate_mass, create.position, rotation, glm::vec3{velocity});
+    const auto body = world.create_rigid_body_world(cargo_crate_shape(), actor_definition_of(container_kind::cargo_crate).mass, create.position, rotation, glm::vec3{velocity});
     if (!body)
         throw std::runtime_error("could not create crate body");
     result.crate = m_next_cargo_crate++;
@@ -59,7 +59,7 @@ auto game_state::sample_cargo_crates(double server_time, std::span<const vessel_
         throw std::invalid_argument("invalid crate presentation time");
     std::scoped_lock lock(m_command_mutex);
     for (size_t i = 1; i < m_vessel_history.size(); ++i)
-        if (server_time <= tick_game_to_seconds(m_vessel_history[i].tick))
-            return interpolate_cargo_crates(m_vessel_history[i - 1], m_vessel_history[i], server_time, vessels);
-    return interpolate_cargo_crates(m_vessel_snapshot, m_vessel_snapshot, server_time, vessels);
+        if (server_time <= engine.ticks_to_seconds(m_vessel_history[i].tick))
+            return interpolate_cargo_crates(m_vessel_history[i - 1], m_vessel_history[i], server_time, vessels, engine);
+    return interpolate_cargo_crates(m_vessel_snapshot, m_vessel_snapshot, server_time, vessels, engine);
 }

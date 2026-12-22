@@ -16,16 +16,20 @@ public:
     using path_t = std::filesystem::path;
 
     std::vector<path_t> assets;
+    std::vector<path_t> data;
     std::vector<path_t> shaders;
     std::vector<path_t> logs;
     std::vector<path_t> config;
     std::vector<path_t> saved_game;
+    std::vector<path_t> cache;
 
     void fill_default() {
         auto pwd = std::filesystem::current_path();
 
         if (assets.empty())
             assets.push_back(executable_directory() / "assets");
+        if (data.empty())
+            data.push_back(executable_directory() / "data");
         if (shaders.empty())
             shaders.push_back(executable_directory() / "shaders");
 
@@ -45,6 +49,10 @@ public:
             // install. This is the folder new saves are created *inside*, not a save itself.
             saved_game.push_back(pwd / "saved_game");
         }
+
+        // Data patches downloaded when joining a game, kept for the next join.
+        if (cache.empty())
+            cache.push_back(pwd / "cache");
     }
 };
 
@@ -58,6 +66,7 @@ struct launch_options {
     std::optional<std::string>           headless_server_port;    // validated decimal TCP port
     std::optional<std::filesystem::path> headless_server_save_path;
     std::optional<uint64_t>              headless_ticks;
+    std::vector<std::string>             data_patches; // After the root, for a world created here.
     bool                                 dev_wipe_incompatible_version_save{};
     bool                                 profile{};
     bool                                 print_build_id{};

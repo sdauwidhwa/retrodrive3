@@ -59,7 +59,7 @@ auto group_sim_lines(const vessel_snapshot& snapshot) -> std::vector<std::string
 }
 }
 
-auto gameplay_asset_explorer::prepare(dom_tree& tree, handle_dom_node parent, player_game_control_mode_allowed allowed_control_modes, uint64_t player, const vessel_snapshot& snapshot, gameplay_focus active, glm::vec2 extent, dom_interaction_state& interaction) -> void {
+auto gameplay_asset_explorer::prepare(dom_tree& tree, handle_dom_node parent, player_game_control_mode_allowed allowed_control_modes, const world_engine_settings& engine, uint64_t player, const vessel_snapshot& snapshot, gameplay_focus active, glm::vec2 extent, dom_interaction_state& interaction) -> void {
     m_p_tree = &tree;
     std::vector<gameplay_focus> views;
     if (allowed_control_modes.spectator)
@@ -83,8 +83,8 @@ auto gameplay_asset_explorer::prepare(dom_tree& tree, handle_dom_node parent, pl
     }
     std::optional<bool> can_create_vessel, can_create_character;
     if (allowed_control_modes.spectator) {
-        can_create_vessel    = snapshot.vessels.size() < k_max_vessels;
-        can_create_character = snapshot.character_walkers.size() < k_max_character_walkers;
+        can_create_vessel    = snapshot.vessels.size() < engine.vessels;
+        can_create_character = snapshot.character_walkers.size() < engine.character_walkers;
     }
 
     if (m_window.bounds.size == glm::vec2{}) {
@@ -97,6 +97,8 @@ auto gameplay_asset_explorer::prepare(dom_tree& tree, handle_dom_node parent, pl
     if (!interaction.wz_dragging())
         m_window.cancel_drag();
 
+    if (!tree.get(m_window.frame()))
+        m_window.raise();
     const bool wz_structure = !tree.get(m_panel) || views.size() != m_view_buttons.size() || can_create_vessel.has_value() != m_can_create_vessel.has_value();
     m_views                 = std::move(views);
     m_asset_rows            = std::move(asset_rows);
@@ -117,7 +119,7 @@ auto gameplay_asset_explorer::prepare(dom_tree& tree, handle_dom_node parent, pl
     if (m_can_create_vessel) {
         dom_button_set(tree, m_create_vessel, {.label = *m_can_create_vessel ? U"Create vessel here" : U"Vessel limit reached", .on_click = [this] { create_requested = true; }, .wz_enabled = *m_can_create_vessel});
         dom_button_set(tree, m_create_character, {.label = *m_can_create_character ? U"Create character here" : U"Character limit reached", .on_click = [this] { create_character_requested = true; }, .wz_enabled = *m_can_create_character});
-        dom_button_set(tree, m_create_crate, {.label = m_crates < k_max_cargo_crates ? U"Create crate ahead" : U"Crate limit reached", .on_click = [this] { create_crate_requested = true; }, .wz_enabled = m_crates < k_max_cargo_crates});
+        dom_button_set(tree, m_create_crate, {.label = m_crates < engine.cargo_crates ? U"Create crate ahead" : U"Crate limit reached", .on_click = [this] { create_crate_requested = true; }, .wz_enabled = m_crates < engine.cargo_crates});
         dom_button_set(tree, m_remove_crate, {.label = U"Remove newest crate", .on_click = [this] { remove_crate_requested = true; }, .wz_enabled = m_crates > 0});
         dom_button_set(tree, m_fill_crate, {.label = U"Fill newest crate with sample items", .on_click = [this] { fill_crate_requested = true; }, .wz_enabled = m_crates > 0});
     }
@@ -167,7 +169,7 @@ auto gameplay_asset_explorer::rebuild(handle_dom_node parent, glm::vec2 extent, 
     m_window.cancel_drag();
     m_view_buttons.clear();
     m_rows.clear();
-    m_window.create(tree, parent, U"Gameplay assets", 100, {.on_close = [this] { open = false; }});
+    m_window.create(tree, parent, U"Gameplay assets", std::nullopt, {.on_close = [this] { open = false; }});
     tree.get(m_window.content())->scope = static_cast<int>(input::scope_id::explorer);
     m_panel                             = dom_panel(tree, m_window.content(), {.flex_grow = 1});
     m_current                           = text(m_panel, tree, "");

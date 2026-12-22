@@ -179,6 +179,7 @@ auto select_gameplay_focus(client_state& client, const game_state& state, gamepl
     follow_focus(client);
     client.preview.reset();
     client.build_status.clear();
+    client.connection_start.reset();
     if (choice.mode == player_game_control_mode::build)
         client.build_rotation = {1, 0, 0, 0};
     return true;
@@ -201,6 +202,10 @@ auto extract_gameplay_world_frame(client_state& client, const game_state& state,
         .wz_camera_detached      = client.wz_camera_detached,
         .preview                 = client.preview,
         .wz_preview_valid        = client.preview_valid,
+        .shown_socket_kind       = client.focus.mode == player_game_control_mode::build && std::holds_alternative<connection_kind>(client.build_choice) ? std::optional{std::get<connection_kind>(client.build_choice)} : std::nullopt,
+        .connection_start        = client.connection_start,
+        .aimed_socket            = client.aimed_socket,
+        .preview_connection      = client.preview_connection,
         .p_terrain_world         = &state.terrain_world(),
         .wz_terrain_lod_coloring = client.wz_terrain_lod_coloring,
         .terrain_mesh_algorithm  = client.terrain_mesh_algorithm,
@@ -224,10 +229,10 @@ auto update_client_gameplay(client_state& client, const game_state& state, net::
     const auto latest  = state.vessels();
     // Run the presentation clock behind the server. Catch up after stalls, but never extrapolate.
     if (!client.vessel_clock_started) {
-        client.vessel_render_time   = tick_game_to_seconds(latest.tick) - 0.1;
+        client.vessel_render_time   = state.engine.ticks_to_seconds(latest.tick) - 0.1;
         client.vessel_clock_started = true;
     } else {
-        client.vessel_render_time = std::clamp(client.vessel_render_time + dt, tick_game_to_seconds(latest.tick) - 0.1, tick_game_to_seconds(latest.tick));
+        client.vessel_render_time = std::clamp(client.vessel_render_time + dt, state.engine.ticks_to_seconds(latest.tick) - 0.1, state.engine.ticks_to_seconds(latest.tick));
     }
     client.displayed_vessels           = state.sample_vessels(client.vessel_render_time);
     client.displayed_character_walkers = state.sample_character_walkers(client.vessel_render_time, client.displayed_vessels);
@@ -404,15 +409,16 @@ auto request_sample_items(client_state& client, net::client_session& session, co
         {container_kind::cargo_crate, latest.cargo_crates.back().id},
         0
     };
-    for (const auto& [kind, count] : {
-             std::pair{item_kind::backpack,       1u},
-             {item_kind::tactical_vest,  1u},
-             {item_kind::ration_pack,    6u},
-             {item_kind::tool_kit,       1u},
-             {item_kind::flour_sack,     1u},
-             {item_kind::hand_extractor, 1u}
+    for (const auto& [id, count] : {
+             std::pair{"vanilla_000:backpack",       1u},
+             {"vanilla_000:tactical_vest",  1u},
+             {"vanilla_000:ration_pack",    6u},
+             {"vanilla_000:tool_kit",       1u},
+             {"vanilla_000:flour_sack",     1u},
+             {"vanilla_000:hand_extractor", 1u}
     })
-        session.submit(spawn_item_command{.destination = hold, .kind = kind, .count = count});
+        if (const auto kind = find_record<item_definition>(id))
+            session.submit(spawn_item_command{.destination = hold, .kind = *kind, .count = count});
     client.build_status = "Filling the newest crate...";
 }
 
@@ -426,7 +432,7 @@ auto aimed_cargo_crate(const client_state& client, const vessel_snapshot& latest
     double         nearest = std::numeric_limits<double>::infinity();
     for (const auto& shown : client.displayed_cargo_crates) {
         const auto crate = std::ranges::find(latest.cargo_crates, shown.id, &cargo_crate_state::id);
-        if (crate == latest.cargo_crates.end() || glm::length(crate->position - walker->position) > k_inventory_reach)
+        if (crate == latest.cargo_crates.end() || glm::length(crate->position - walker->position) > character_walker_capabilities_of().inventory_reach)
             continue;
         const auto offset = shown.position - client.camera.position;
         const auto along  = glm::dot(offset, direction);
@@ -457,7 +463,7 @@ auto aimed_station(const client_state& client) -> std::optional<std::pair<vessel
             continue;
         const auto part   = std::ranges::find(v.group->parts, hit->part, &structure_part::id);
         const auto handle = part != v.group->parts.end() ? station_position(*part) : std::nullopt;
-        if (!handle || glm::distance(walker->position, v.position + glm::dvec3{v.rotation * *handle}) > k_character_walker_station_reach + 0.2f)
+        if (!handle || glm::distance(walker->position, v.position + glm::dvec3{v.rotation * *handle}) > character_walker_capabilities_of().station_reach + 0.2f)
             continue;
         nearest = hit->distance;
         aimed   = std::pair{v.id, hit->part};

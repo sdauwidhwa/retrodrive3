@@ -1,15 +1,54 @@
 #include "network/session.hpp"
 #include "core/thread_pool.hpp"
+#include "gameplay/game_content.hpp"
 #include "gameplay/world_checkpoint.hpp"
 #include "log/log.hpp"
 #include "perf/zone_marker.hpp"
 #include "utils/defer.hpp"
 #include "utils/platform_specific.hpp"
 #include <deque>
+#include <fmt/ranges.h>
 #include <fstream>
 
 namespace net {
 namespace {
+// Downloaded data patches are kept in <cache>/data_patches/<content hash>/<data patch>/.
+auto game_data_cache(const std::filesystem::path& cache, uint64_t hash) -> std::filesystem::path {
+    return cache / "data_patches" / fmt::format("{:016x}", hash);
+}
+// Activates the offered game data from what is active or cached, if either matches it.
+auto use_known_game_data(const game_data_offer& offer, const std::filesystem::path& cache) -> bool {
+    if (wz_game_content_active() && game_content().hash == offer.game_content)
+        return true;
+    if (cache.empty() || !std::filesystem::is_directory(game_data_cache(cache, offer.game_content)))
+        return false;
+    try {
+        std::vector<data_patch> patches;
+        for (const auto& id : offer.data_patches)
+            patches.push_back(read_data_patch_directory(game_data_cache(cache, offer.game_content) / id));
+        auto content = compile_data_patches(std::move(patches));
+        if (content->hash != offer.game_content)
+            return false;
+        activate_game_content(std::move(content));
+        log_info("Game data: data patches {} from the download cache", fmt::join(offer.data_patches, ", "));
+        return true;
+    } catch (const std::exception& error) {
+        log_warn("Game data cache unusable, downloading again: {}", error.what());
+        return false;
+    }
+}
+auto cache_game_data(const compiled_game_content& content, const std::filesystem::path& cache) -> void {
+    if (cache.empty())
+        return;
+    try {
+        for (auto patch : *content.sources) {
+            patch.directory = game_data_cache(cache, content.hash) / patch.id;
+            write_data_patch(patch);
+        }
+    } catch (const std::exception& error) {
+        log_warn("Game data not cached: {}", error.what());
+    }
+}
 struct local_pipe {
     std::deque<packet> inbox[2];
     size_t             bytes[2]{};
@@ -61,6 +100,7 @@ struct server_session::impl {
         player_id                               player{};
         uint64_t                                connection_id{};
         bool                                    rejected{};
+        std::optional<hello>                    greeting; // Accepted, awaiting game_data_request.
         size_t                                  region_cursor{};
         uint64_t                                deposit_revision{};
         std::optional<uint64_t>                 vessel_tick;
@@ -113,16 +153,22 @@ struct server_session::impl {
     // written again and files no checkpoint names can be removed.
     std::filesystem::path   volumes_directory;
     uint64_t                volumes_revision{}, volumes_file{};
-    impl(uint64_t seed, player_game_control_mode_allowed allowed_control_modes, carry_model carry)
-        : game(seed, false, allowed_control_modes, carry) { game.attach_client_jobs(jobs); }
+    impl(uint64_t seed, player_game_control_mode_allowed allowed_control_modes, carry_model carry, world_engine_settings engine)
+        : game(seed, false, allowed_control_modes, carry, engine) { game.attach_client_jobs(jobs); }
     ~impl() {
         perf_zone_cpu zone("server:shutdown");
         jobs.cancel_and_wait();
         game.close();
     }
 };
-server_session::server_session(uint64_t seed, player_game_control_mode_allowed allowed_control_modes, carry_model carry)
-    : m_impl(std::make_unique<impl>(seed, allowed_control_modes, carry)) {}
+server_session::server_session(uint64_t seed, player_game_control_mode_allowed allowed_control_modes, carry_model carry, std::shared_ptr<const compiled_game_content> content, world_engine_settings engine) {
+    if (!content)
+        content = load_game_content(k_vanilla_data_patches);
+    activate_game_content(content);
+    if (const auto problem = world_engine_settings_problem(engine); !problem.empty())
+        throw std::invalid_argument(std::string{problem});
+    m_impl = std::make_unique<impl>(seed, allowed_control_modes, carry, engine);
+}
 server_session::~server_session() = default;
 auto server_session::listen(uint16_t port) -> void { m_impl->listener = std::make_unique<tcp_listener>(port); }
 auto server_session::port() const -> uint16_t { return m_impl->listener ? m_impl->listener->port() : 0; }
@@ -152,7 +198,7 @@ auto server_session::save_world(const std::filesystem::path& directory) const ->
         volumes             = snapshot.chunks.empty() && snapshot.boxes.empty() ? 0 : write_terrain_volumes(directory, snapshot);
     }
     write_world_checkpoint(staged, {
-                                       .options         = {terrain.seed(), state().carry, state().allowed_control_modes, name},
+                                       .options         = {terrain.seed(), state().carry, state().allowed_control_modes, name, state().engine},
                                        .edits           = terrain.edits_snapshot(),
                                        .next_edit_id    = terrain.next_edit_id(),
                                        .terrain_volumes = volumes,
@@ -176,12 +222,12 @@ auto server_session::save_world(const std::filesystem::path& directory) const ->
     self.volumes_revision  = revision;
     self.volumes_file      = volumes;
 }
-auto server_session::create_world(const std::filesystem::path& directory, const world_options& options) -> std::unique_ptr<server_session> {
+auto server_session::create_world(const std::filesystem::path& directory, const world_options& options, std::shared_ptr<const compiled_game_content> content) -> std::unique_ptr<server_session> {
     if (!directory.parent_path().empty())
         std::filesystem::create_directories(directory.parent_path());
     if (!std::filesystem::create_directory(directory))
         throw std::runtime_error("save slot already exists: " + directory.string());
-    auto game  = std::make_unique<server_session>(options.seed, options.allowed_control_modes, options.carry);
+    auto game  = std::make_unique<server_session>(options.seed, options.allowed_control_modes, options.carry, std::move(content), options.engine);
     game->name = options.name;
     game->save_world(directory);
     return game;
@@ -192,12 +238,13 @@ auto server_session::inspect_world(const std::filesystem::path& directory) -> wo
         auto path = directory / "world.bin";
         if (!std::filesystem::exists(path))
             path = directory / "world.bin.bak";
-        const auto checkpoint = read_world_checkpoint(path);
-        out.options           = checkpoint.options;
-        out.tick              = checkpoint.simulation.tick;
-        out.vessels           = checkpoint.simulation.vessels.size();
-        out.character_walkers = checkpoint.simulation.character_walkers.size();
-        out.cargo_crates      = checkpoint.simulation.cargo_crates.size();
+        const auto header     = read_world_checkpoint_header(path);
+        out.options           = header.options;
+        out.data_patches      = header.data_patches;
+        out.tick              = header.tick;
+        out.vessels           = header.vessels;
+        out.character_walkers = header.character_walkers;
+        out.cargo_crates      = header.cargo_crates;
     } catch (const checkpoint_build_mismatch&) {
         out.problem = "Saved by a different game build.";
     } catch (const std::exception& error) {
@@ -205,7 +252,8 @@ auto server_session::inspect_world(const std::filesystem::path& directory) -> wo
     }
     return out;
 }
-auto server_session::load_world(const std::filesystem::path& directory, std::optional<uint64_t> new_world_seed, bool wipe_incompatible_build, const std::optional<world_options>& changes) -> std::unique_ptr<server_session> {
+auto server_session::load_world(const std::filesystem::path& directory, std::optional<uint64_t> new_world_seed, bool wipe_incompatible_build, const std::optional<world_options>& changes, std::span<const std::string> new_world_data_patches) -> std::unique_ptr<server_session> {
+    const auto    new_world = [&] { return std::make_unique<server_session>(*new_world_seed, player_game_control_mode_allowed{}, carry_model{}, load_game_content(new_world_data_patches)); };
     perf_zone_cpu zone("server:load_world");
     const auto    primary = directory / "world.bin";
     const auto    backup  = directory / "world.bin.bak";
@@ -214,12 +262,15 @@ auto server_session::load_world(const std::filesystem::path& directory, std::opt
         if (std::filesystem::exists(backup))
             path = backup;
         else if (new_world_seed)
-            return std::make_unique<server_session>(*new_world_seed);
+            return new_world();
         else
             throw std::runtime_error("no saved game in " + directory.string());
     }
-    world_checkpoint checkpoint;
+    world_checkpoint                             checkpoint;
+    std::shared_ptr<const compiled_game_content> content;
     try {
+        content = load_game_content(read_world_checkpoint_header(path).data_patches);
+        activate_game_content(content);
         checkpoint = read_world_checkpoint(path);
     } catch (const checkpoint_build_mismatch& error) {
         if (!wipe_incompatible_build || !new_world_seed)
@@ -229,7 +280,7 @@ auto server_session::load_world(const std::filesystem::path& directory, std::opt
             if (std::filesystem::exists(status) && !std::filesystem::is_regular_file(status))
                 throw std::runtime_error("save checkpoint is not a regular file: " + file.string());
         }
-        auto result = std::make_unique<server_session>(*new_world_seed);
+        auto result = new_world();
         log_warn("Wiping incompatible saved game in {}: {}", directory.string(), error.what());
         std::filesystem::remove(backup);
         std::filesystem::remove(primary);
@@ -238,10 +289,12 @@ auto server_session::load_world(const std::filesystem::path& directory, std::opt
                 std::filesystem::remove(entry.path());
         return result;
     }
-    const auto& options = changes.value_or(checkpoint.options);
-    auto        result  = std::make_unique<server_session>(checkpoint.options.seed, options.allowed_control_modes, checkpoint.options.carry);
-    result->name        = options.name;
-    auto& game          = result->m_impl->game;
+    const auto& options         = changes.value_or(checkpoint.options);
+    auto        engine          = options.engine;
+    engine.tick_game_per_second = checkpoint.options.engine.tick_game_per_second;
+    auto result                 = std::make_unique<server_session>(checkpoint.options.seed, options.allowed_control_modes, checkpoint.options.carry, std::move(content), engine);
+    result->name                = options.name;
+    auto& game                  = result->m_impl->game;
     game.restore_world(checkpoint.simulation, checkpoint.edits, checkpoint.terrain_volumes ? read_terrain_volumes(directory, checkpoint.terrain_volumes) : terrain_system::terrain_volumes{}, checkpoint.next_edit_id);
     result->m_impl->volumes_directory = directory;
     result->m_impl->volumes_revision  = game.terrain_world().volumes_revision();
@@ -274,7 +327,7 @@ auto server_session::pump(thread_pool& workers) -> void {
         try {
             for (const auto& bytes : peer.connection->pump()) {
                 auto value = decode(bytes);
-                if (!peer.player && !peer.rejected) {
+                if (!peer.player && !peer.rejected && !peer.greeting) {
                     const auto* greeting = std::get_if<hello>(&value);
                     if (!greeting)
                         throw std::runtime_error("expected build handshake");
@@ -285,11 +338,27 @@ auto server_session::pump(thread_pool& workers) -> void {
                     }
                     if (peer.connection->tcp && greeting->credential == local_owner_key)
                         throw std::invalid_argument("local player profile unavailable remotely");
+                    peer.greeting = *greeting;
+                    peer.connection->queue(game_data_offer{game_content().data_patches, game_content().hash});
+                } else if (!peer.player && !peer.rejected) {
+                    const auto* request = std::get_if<game_data_request>(&value);
+                    if (!request)
+                        throw std::runtime_error("expected game data request");
+                    if (request->wz_download) {
+                        if (!game_content().sources)
+                            throw std::runtime_error("this game's data patches cannot be sent");
+                        for (const auto& patch : *game_content().sources) {
+                            auto sent = patch;
+                            sent.directory.clear();
+                            peer.connection->queue(std::move(sent));
+                        }
+                    }
+                    const auto greeting = *std::exchange(peer.greeting, std::nullopt);
                     if (!self.next_connection_id)
                         throw std::overflow_error("connection identities exhausted");
                     peer.connection_id = self.next_connection_id++;
-                    peer.player        = self.game.register_player(greeting->build, greeting->credential);
-                    peer.connection->queue(welcome{peer.player, self.game.terrain_world().seed(), self.game.allowed_control_modes, self.game.carry});
+                    peer.player        = self.game.register_player(greeting.build, greeting.credential);
+                    peer.connection->queue(welcome{peer.player, self.game.terrain_world().seed(), self.game.allowed_control_modes, self.game.carry, self.game.engine});
                     const auto vessels = self.game.vessels();
                     peer.send_deposits(self.game);
                     peer.send_vessels(vessels);
@@ -384,6 +453,10 @@ struct client_session::impl {
     std::deque<terrain_system::chunk_id>          wanted;
     bool                                          handshake_started{};
     std::chrono::steady_clock::time_point         deadline{};
+    std::filesystem::path                         cache;
+    std::optional<game_data_offer>                offer;
+    std::vector<data_patch>                       v_received;
+    bool                                          wz_game_data{}; // The offered game data is active.
 };
 client_session::client_session(std::unique_ptr<impl> value)
     : m_impl(std::move(value)) {}
@@ -406,9 +479,10 @@ auto client_session::local(std::unique_ptr<server_session> authority) -> std::un
     value->connection->queue(hello{.build = std::string{build_identity::id}, .credential = local_owner_key});
     return std::unique_ptr<client_session>(new client_session(std::move(value)));
 }
-auto client_session::connect(std::string_view endpoint, owner_key credential) -> std::unique_ptr<client_session> {
+auto client_session::connect(std::string_view endpoint, owner_key credential, const std::filesystem::path& cache) -> std::unique_ptr<client_session> {
     log_info("connecting to {} (initial connection retries for up to 30 seconds)", endpoint);
     auto value             = std::make_unique<impl>();
+    value->cache           = cache;
     value->connection      = std::make_unique<channel>();
     value->connection->tcp = tcp_channel::connect(endpoint);
     value->connection->queue(hello{.build = std::string{build_identity::id}, .credential = credential});
@@ -466,11 +540,32 @@ auto client_session::pump(thread_pool& workers) -> void {
         auto value = decode(bytes);
         if (const auto* refusal = std::get_if<rejected>(&value))
             throw std::runtime_error(refusal->reason);
-        if (const auto* greeting = std::get_if<welcome>(&value)) {
+        if (auto* offered = std::get_if<game_data_offer>(&value)) {
+            if (self.offer)
+                throw std::runtime_error("duplicate game data offer");
+            self.offer        = std::move(*offered);
+            self.wz_game_data = use_known_game_data(*self.offer, self.cache);
+            self.connection->queue(game_data_request{.wz_download = !self.wz_game_data});
+        } else if (auto* patch = std::get_if<data_patch>(&value)) {
+            if (!self.offer || self.wz_game_data || patch->id != self.offer->data_patches[self.v_received.size()])
+                throw std::runtime_error("unexpected data patch");
+            self.v_received.push_back(std::move(*patch));
+            if (self.v_received.size() == self.offer->data_patches.size()) {
+                auto content = compile_data_patches(std::exchange(self.v_received, {}));
+                if (content->hash != self.offer->game_content)
+                    throw std::runtime_error(fmt::format("the server's data patches compile to content hash {:016x}, not its {:016x}", content->hash, self.offer->game_content));
+                cache_game_data(*content, self.cache);
+                activate_game_content(std::move(content));
+                log_info("Game data: data patches {} downloaded", fmt::join(self.offer->data_patches, ", "));
+                self.wz_game_data = true;
+            }
+        } else if (const auto* greeting = std::get_if<welcome>(&value)) {
             if (self.replica)
                 throw std::runtime_error("duplicate server welcome");
+            if (!self.wz_game_data)
+                throw std::runtime_error("server sent welcome before its game data");
             self.player  = greeting->player;
-            self.replica = std::make_unique<game_state>(greeting->seed, true, greeting->allowed_control_modes, greeting->carry);
+            self.replica = std::make_unique<game_state>(greeting->seed, true, greeting->allowed_control_modes, greeting->carry, greeting->engine);
         } else if (!self.replica)
             throw std::runtime_error("server sent data before welcome");
         else if (std::holds_alternative<net::ready>(value)) {
@@ -480,15 +575,11 @@ auto client_session::pump(thread_pool& workers) -> void {
         } else if (const auto* region = std::get_if<terrain_system::authoritative_region>(&value))
             self.replica->apply_server_region(*region);
         else if (auto* layout = std::get_if<vessel_layout>(&value)) {
-            if (!self.layouts.contains(layout->vessel) && self.layouts.size() >= 2 * k_max_vessels)
-                throw std::runtime_error("excessive vessel layouts");
             self.layouts[layout->vessel] = std::make_shared<structure_rigid_group>(std::move(layout->group));
         } else if (auto* contents = std::get_if<container_contents>(&value)) {
             std::vector<item_id> ids;
             if (!valid_inventories(contents->container.kind, contents->inventories, UINT64_MAX, ids))
                 throw std::runtime_error("invalid container contents");
-            if (!self.inventories.contains(contents->container) && self.inventories.size() >= 2 * (k_max_character_walkers + k_max_cargo_crates))
-                throw std::runtime_error("excessive container contents");
             self.inventories[contents->container] = {contents->revision, std::make_shared<const std::vector<inventory_instance>>(std::move(contents->inventories))};
         } else if (const auto* deposits = std::get_if<deposit_states>(&value)) {
             if (deposits->changed.size() > 65536)

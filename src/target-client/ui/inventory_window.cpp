@@ -34,19 +34,20 @@ auto category_color(item_category category) -> glm::vec4 {
     }
 }
 
-auto item_label(const item_stack& stack, uint64_t tick) -> std::string {
+auto item_label(const item_stack& stack, uint64_t tick, const world_engine_settings& engine) -> std::string {
     std::string label{item_definition_of(stack.kind).name};
     if (stack.traits.quality)
         label += fmt::format(" · {:.0f}%", *stack.traits.quality * 100);
     if (stack.traits.tick_expiry)
-        label += *stack.traits.tick_expiry > tick ? fmt::format(" · {:.0f} s left", tick_game_to_seconds(*stack.traits.tick_expiry - tick)) : " · expired";
+        label += *stack.traits.tick_expiry > tick ? fmt::format(" · {:.0f} s left", engine.ticks_to_seconds(*stack.traits.tick_expiry - tick)) : " · expired";
     return label;
 }
 }
 
-auto inventory_window::prepare(dom_tree& tree, handle_dom_node parent, const vessel_snapshot& snapshot, player_id player, std::string_view status, bool wz_split, glm::vec2 extent, glm::vec2 pointer, dom_interaction_state& interaction) -> void {
+auto inventory_window::prepare(dom_tree& tree, handle_dom_node parent, const vessel_snapshot& snapshot, const world_engine_settings& engine, player_id player, std::string_view status, bool wz_split, glm::vec2 extent, glm::vec2 pointer, dom_interaction_state& interaction) -> void {
     m_p_tree                                               = &tree;
     m_tick                                                 = snapshot.tick;
+    m_engine                                               = engine;
     m_wz_split                                             = wz_split;
     m_status                                               = status;
     const auto                                      walker = std::ranges::find(snapshot.character_walkers, player, &character_walker_state::owner);
@@ -54,13 +55,15 @@ auto inventory_window::prepare(dom_tree& tree, handle_dom_node parent, const ves
     if (walker != snapshot.character_walkers.end()) {
         signature.emplace_back(container_ref{container_kind::character_walker, walker->id}, walker->inventory_revision);
         for (const auto& crate : snapshot.cargo_crates)
-            if (glm::length(crate.position - walker->position) <= k_inventory_reach)
+            if (glm::length(crate.position - walker->position) <= character_walker_capabilities_of().inventory_reach)
                 signature.emplace_back(container_ref{container_kind::cargo_crate, crate.id}, crate.inventory_revision);
     }
     if (reveal) {
         m_selected = inventory_address{*std::exchange(reveal, std::nullopt), 0};
         m_wz_dirty = true;
     }
+    if (!tree.get(m_window.frame()))
+        m_window.raise();
     if (signature != m_signature || !tree.get(m_window.frame()))
         m_wz_dirty = true;
     if (m_window.bounds.size == glm::vec2{}) {
@@ -115,9 +118,9 @@ auto inventory_window::rebuild(handle_dom_node parent, glm::vec2 extent, dom_int
     m_window.cancel_drag();
     m_v_listed.clear();
     m_v_targets.clear();
-    m_window.create(tree, parent, U"Inventory", 110, {.on_close = [this] { open = false; }});
+    m_window.create(tree, parent, U"Inventory", std::nullopt, {.on_close = [this] { open = false; }});
     tree.get(m_window.content())->scope = static_cast<int>(input::scope_id::inventory);
-    m_ghost                             = tree.create_box({.position = glm::vec2{}, .padding_left = 6, .padding_right = 6, .padding_top = 2, .padding_bottom = 2, .depth_offset = 200}, parent);
+    m_ghost                             = tree.create_box({.position = glm::vec2{}, .padding_left = 6, .padding_right = 6, .padding_top = 2, .padding_bottom = 2, .depth_offset = floating_window::k_above_stack}, parent);
     tree.create_text(U"", {}, {}, m_ghost);
 
     const auto content  = dom_panel(tree, m_window.content(), {.flex_grow = 1});
@@ -157,7 +160,7 @@ auto inventory_window::rebuild(handle_dom_node parent, glm::vec2 extent, dom_int
         const auto  row        = dom_row(tree, m_content_view.content(), {.padding_left = 4, .padding_right = 4, .padding_top = 2, .padding_bottom = 2, .highlight_color = ui_theme::k_hover});
         const auto  icon_box   = tree.create_box({.width_mode = dom_size_mode::fixed, .width = k_icon_size, .padding_top = (ui_theme::k_glyph_height - k_icon_size) / 2, .flex_shrink = 0}, row);
         tree.create_box({.width_mode = dom_size_mode::fixed, .width = k_icon_size, .height_mode = dom_size_mode::fixed, .height = k_icon_size, .background_color = category_color(definition.category)}, icon_box);
-        const auto label = item_label(stack, m_tick);
+        const auto label = item_label(stack, m_tick, m_engine);
         text(tree, tree.create_box({.width_mode = dom_size_mode::fixed, .flex_grow = 1}, row), wz_container(stack.kind) ? label + " ›" : label);
         cell(tree, row, k_count_width, fmt::format("{}", stack.count));
         cell(tree, row, k_volume_width, litres(item_volume(stack)));
@@ -183,7 +186,7 @@ auto inventory_window::rebuild(handle_dom_node parent, glm::vec2 extent, dom_int
 
     const auto carried = inventories_mass(*walker->inventories);
     const auto footer  = dom_row(tree, content);
-    fitted(tree, footer, fmt::format("Character {} · carrying {}", kilograms(k_character_walker_mass + carried), kilograms(carried)), ui_theme::k_text_muted);
+    fitted(tree, footer, fmt::format("Character {} · carrying {}", kilograms(actor_definition_of(container_kind::character_walker).mass + carried), kilograms(carried)), ui_theme::k_text_muted);
     m_status_text = text(tree, tree.create_box({.width_mode = dom_size_mode::fixed, .flex_grow = 1}, footer), "", ui_theme::k_info);
     m_split_text  = fitted(tree, footer, "Hold Shift to drag half", ui_theme::k_text_muted);
     m_window.layout(tree, extent);

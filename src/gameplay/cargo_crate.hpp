@@ -7,10 +7,8 @@
 using cargo_crate_id = uint64_t;
 
 // A loose box nobody owns. Carried like a vessel, but never a carrier.
-inline constexpr size_t k_max_cargo_crates        = 64;
-inline constexpr float  k_cargo_crate_half_extent = 0.4f;
-inline constexpr float  k_cargo_crate_mass        = 60.0f;
-inline constexpr float  k_cargo_crate_spawn_reach = 2.5f; // Ahead of the camera.
+inline constexpr float k_cargo_crate_half_extent = 0.4f;
+inline constexpr float k_cargo_crate_spawn_reach = 2.5f; // Ahead of the camera.
 
 // Wire view. A carried crate's pose is relative to its carrier's structure frame, like a walker's.
 struct cargo_crate_state {

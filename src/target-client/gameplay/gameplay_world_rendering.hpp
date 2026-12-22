@@ -15,9 +15,9 @@ struct displayed_deposit {
 };
 // A finite deposit shrinks as it is emptied.
 inline auto deposit_display_radius(const displayed_deposit& shown) -> float {
-    if (shown.value.id.kind != deposit_class::finite || !shown.value.amount)
+    if (shown.value.id.kind != deposit_class::finite || !shown.value.content.count)
         return shown.value.radius;
-    return shown.value.radius * (0.45f + 0.55f * std::cbrt(static_cast<float>(shown.remaining) / static_cast<float>(shown.value.amount)));
+    return shown.value.radius * (0.45f + 0.55f * std::cbrt(static_cast<float>(shown.remaining) / static_cast<float>(shown.value.content.count)));
 }
 
 // What the render thread draws one session's world from, extracted by the main thread for each
@@ -36,6 +36,10 @@ struct gameplay_world_frame {
     bool                                                      wz_camera_detached{};
     std::optional<structure_part>                             preview;
     bool                                                      wz_preview_valid{};
+    // The pipes and cables tool shows the focused vessel's free sockets and the connection laid next.
+    std::optional<connection_kind>                            shown_socket_kind;
+    std::optional<structure_socket>                           connection_start, aimed_socket;
+    std::optional<structure_connection>                       preview_connection;
     // The world locks its own chunk storage. The cover is copied only when its revision changes;
     // without an interest it is empty and terrain is left as it is.
     const terrain_system::world*                              p_terrain_world{};
@@ -58,29 +62,37 @@ struct gameplay_world_rendering {
         glm::mat4                      part_to_vessel{1.0f};
     };
     struct vessel_visual {
-        std::vector<vessel_part_visual> parts;
-        uint32_t                        layout_revision{};
+        std::vector<vessel_part_visual>             parts;
+        std::vector<handle_rendered_object_primary> connections;
+        std::vector<handle_mesh_asset>              connection_meshes; // One per connection, built from its curve.
+        uint32_t                                    layout_revision{};
     };
-    std::unordered_map<character_walker_id, character_walker_visual>               character_walker_visuals;
-    handle_mesh_asset                                                              character_walker_mesh, character_walker_arm_mesh;
-    handle_primary_pbr_material                                                    character_walker_material;
-    std::unordered_map<cargo_crate_id, handle_rendered_object_primary>             cargo_crate_visuals;
-    handle_mesh_asset                                                              cargo_crate_mesh;
-    handle_primary_pbr_material                                                    cargo_crate_material;
-    std::unordered_map<vessel_id, vessel_visual>                                   vessel_visuals;
-    std::array<handle_mesh_asset, static_cast<size_t>(part_kind::count)>           part_meshes{};
-    std::array<handle_primary_pbr_material, static_cast<size_t>(part_kind::count)> part_materials{};
-    handle_primary_pbr_material                                                    valid_preview_material, invalid_preview_material;
+    std::unordered_map<character_walker_id, character_walker_visual>     character_walker_visuals;
+    handle_mesh_asset                                                    character_walker_mesh, character_walker_arm_mesh;
+    handle_primary_pbr_material                                          character_walker_material;
+    std::unordered_map<cargo_crate_id, handle_rendered_object_primary>   cargo_crate_visuals;
+    handle_mesh_asset                                                    cargo_crate_mesh;
+    handle_primary_pbr_material                                          cargo_crate_material;
+    std::unordered_map<vessel_id, vessel_visual>                         vessel_visuals;
+    std::vector<handle_mesh_asset>                                       part_meshes;          // By part kind.
+    std::vector<handle_primary_pbr_material>                             part_materials;       // By part kind.
+    handle_primary_pbr_material                                          valid_preview_material, invalid_preview_material;
+    std::vector<handle_primary_pbr_material>                             connection_materials; // By connection kind.
+    handle_mesh_asset                                                    socket_marker_mesh;
+    std::vector<handle_rendered_object_primary>                          socket_markers;
+    handle_rendered_object_primary                                       preview_connection_render;
+    handle_mesh_asset                                                    preview_connection_mesh;
+    std::optional<std::tuple<vessel_id, uint32_t, structure_connection>> preview_connection_shown;
     // Deposit models by resource and class, loaded from glTF on first use; empty if missing.
     struct deposit_model {
         std::vector<std::pair<handle_mesh_asset, handle_primary_pbr_material>> pieces;
         bool                                                                   wz_loaded{};
     };
-    std::filesystem::path                                                                                             deposit_asset_directory;
-    std::array<deposit_model, std::to_underlying(deposit_resource::count) * std::to_underlying(deposit_class::count)> deposit_models{};
-    std::map<deposit_id, std::vector<handle_rendered_object_primary>>                                                 deposit_visuals;
-    handle_rendered_object_primary                                                                                    preview_render;
-    graphics::terrain_render_manager                                                                                  terrain_renderer;
+    std::filesystem::path                                               deposit_asset_directory;
+    std::map<std::pair<deposit_resource, deposit_class>, deposit_model> deposit_models;
+    std::map<deposit_id, std::vector<handle_rendered_object_primary>>   deposit_visuals;
+    handle_rendered_object_primary                                      preview_render;
+    graphics::terrain_render_manager                                    terrain_renderer;
 };
 
 auto render_gameplay_world(gameplay_world_rendering& rendering, const gameplay_world_frame& frame, graphics::renderer& engine, graphics::render_scene& scene, thread_pool& workers) -> void;

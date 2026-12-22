@@ -3,11 +3,9 @@
 #include "gameplay/character_walker.hpp"
 #include "gameplay/group_sim.hpp"
 #include "gameplay/structure.hpp"
+#include "gameplay/world_engine_settings.hpp"
 
-using vessel_id                          = uint64_t;
-inline constexpr size_t k_max_vessels    = 64;
-// Every actor may stand alone in its own group.
-inline constexpr size_t k_max_groups_sim = k_max_vessels + k_max_character_walkers + k_max_cargo_crates;
+using vessel_id = uint64_t;
 
 // Wire/gameplay values, never Jolt IDs or client render handles.
 struct vessel_state {
@@ -33,8 +31,8 @@ struct vessel_snapshot {
 constexpr auto serial_skip(const vessel_state*) { return std::array<std::string_view, 1>{"group"}; }
 auto           valid_vessel_snapshot(const vessel_snapshot& value) noexcept -> bool;
 inline auto    serial_valid(const vessel_snapshot& value) noexcept -> bool { return valid_vessel_snapshot(value); }
-auto           interpolate_vessels(const vessel_snapshot& previous, const vessel_snapshot& next, double time) -> std::vector<vessel_state>;
+auto           interpolate_vessels(const vessel_snapshot& previous, const vessel_snapshot& next, double time, const world_engine_settings& engine) -> std::vector<vessel_state>;
 // Places carried walkers on their carriers as given in vessels, which callers interpolate first.
-auto           interpolate_character_walkers(const vessel_snapshot& previous, const vessel_snapshot& next, double time, std::span<const vessel_state> vessels)
+auto           interpolate_character_walkers(const vessel_snapshot& previous, const vessel_snapshot& next, double time, std::span<const vessel_state> vessels, const world_engine_settings& engine)
     -> std::vector<character_walker_state>;
-auto interpolate_cargo_crates(const vessel_snapshot& previous, const vessel_snapshot& next, double time, std::span<const vessel_state> vessels) -> std::vector<cargo_crate_state>;
+auto interpolate_cargo_crates(const vessel_snapshot& previous, const vessel_snapshot& next, double time, std::span<const vessel_state> vessels, const world_engine_settings& engine) -> std::vector<cargo_crate_state>;

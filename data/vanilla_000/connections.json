@@ -1,0 +1,141 @@
+[
+  {
+    "id": "vanilla_000:small_pipe",
+    "engine_hardcoded_referenced": "",
+    "name": "Small pipe",
+    "category": "Pipes",
+    "description": "Carries gas or liquid. 8 cm across.",
+    "form": "pipe",
+    "radius": 0.04,
+    "bend_radius_minimum": 0.25,
+    "length_maximum": 15,
+    "linear_density": 4,
+    "appearance": {
+      "color": [0.62, 0.64, 0.68, 1],
+      "metalness": 0.8,
+      "roughness": 0.35
+    }
+  },
+  {
+    "id": "vanilla_000:large_pipe",
+    "engine_hardcoded_referenced": "",
+    "name": "Large pipe",
+    "category": "Pipes",
+    "description": "Carries gas or liquid in bulk. 24 cm across.",
+    "form": "pipe",
+    "radius": 0.12,
+    "bend_radius_minimum": 0.6,
+    "length_maximum": 15,
+    "linear_density": 18,
+    "appearance": {
+      "color": [0.48, 0.5, 0.54, 1],
+      "metalness": 0.8,
+      "roughness": 0.4
+    }
+  },
+  {
+    "id": "vanilla_000:low_voltage_dc_cable",
+    "engine_hardcoded_referenced": "",
+    "name": "Low-voltage DC cable",
+    "category": "Cables",
+    "description": "48 V DC power within a vessel or building.",
+    "form": "cable",
+    "radius": 0.012,
+    "bend_radius_minimum": 0.06,
+    "length_maximum": 20,
+    "linear_density": 0.4,
+    "appearance": {
+      "color": [0.82, 0.18, 0.14, 1],
+      "metalness": 0.1,
+      "roughness": 0.6
+    },
+    "power": {
+      "current": "dc",
+      "voltage": 48,
+      "phases": 0,
+      "reach": 150
+    }
+  },
+  {
+    "id": "vanilla_000:ac_cable",
+    "engine_hardcoded_referenced": "",
+    "name": "AC cable",
+    "category": "Cables",
+    "description": "400 V three-phase AC power within a vessel or building.",
+    "form": "cable",
+    "radius": 0.018,
+    "bend_radius_minimum": 0.12,
+    "length_maximum": 20,
+    "linear_density": 1.2,
+    "appearance": {
+      "color": [0.14, 0.14, 0.16, 1],
+      "metalness": 0.1,
+      "roughness": 0.6
+    },
+    "power": {
+      "current": "ac",
+      "voltage": 400,
+      "phases": 3,
+      "reach": 1000
+    }
+  },
+  {
+    "id": "vanilla_000:high_voltage_dc_cable",
+    "engine_hardcoded_referenced": "",
+    "name": "High-voltage DC cable",
+    "category": "Cables",
+    "description": "100 kV DC power for long lines between converter stations. No machine runs on it.",
+    "form": "cable",
+    "radius": 0.03,
+    "bend_radius_minimum": 0.4,
+    "length_maximum": 20,
+    "linear_density": 3,
+    "appearance": {
+      "color": [0.95, 0.52, 0.1, 1],
+      "metalness": 0.1,
+      "roughness": 0.5
+    },
+    "power": {
+      "current": "dc",
+      "voltage": 100000,
+      "phases": 0,
+      "reach": 50000
+    }
+  },
+  {
+    "id": "vanilla_000:light_shaft",
+    "engine_hardcoded_referenced": "",
+    "name": "Light shaft",
+    "category": "Shafts",
+    "description": "Carries rotation between small machines. 5 cm across.",
+    "form": "shaft",
+    "radius": 0.025,
+    "bend_radius_minimum": 0,
+    "length_maximum": 6,
+    "linear_density": 6,
+    "appearance": {
+      "color": [0.56, 0.5, 0.38, 1],
+      "metalness": 0.85,
+      "roughness": 0.3
+    },
+    "joint_angle_maximum": 30
+  },
+  {
+    "id": "vanilla_000:heavy_shaft",
+    "engine_hardcoded_referenced": "",
+    "name": "Heavy shaft",
+    "category": "Shafts",
+    "description": "Carries rotation between large machines. 12 cm across.",
+    "form": "shaft",
+    "radius": 0.06,
+    "bend_radius_minimum": 0,
+    "length_maximum": 8,
+    "linear_density": 30,
+    "appearance": {
+      "color": [0.42, 0.38, 0.3, 1],
+      "metalness": 0.85,
+      "roughness": 0.35
+    },
+    "joint_angle_maximum": 20
+  }
+]

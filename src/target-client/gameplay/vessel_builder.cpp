@@ -47,6 +47,10 @@ auto vessel_status_text(command_status status) -> std::string_view {
         return "That part has no station.";
     case command_status::station_taken:
         return "Someone is already on that station.";
+    case command_status::invalid_connection:
+        return "That connection breaks the building rules.";
+    case command_status::unknown_connection:
+        return "That connection is gone.";
     case command_status::queue_full:
         return "The server is busy. Try again.";
     case command_status::invalid_payload:
@@ -56,14 +60,62 @@ auto vessel_status_text(command_status status) -> std::string_view {
     }
 }
 
+namespace {
+auto update_connection_builder(client_state& client, net::client_session& session, const input::controls& input, const vessel_state& vessel, connection_kind kind, glm::vec3 origin, glm::vec3 ray) -> void {
+    using input::act;
+    constexpr float reach = 100.f;
+    const auto&     group = *vessel.group;
+    if (client.connection_start) {
+        const auto pose = find_socket(group, *client.connection_start);
+        if (!pose || pose->kind != kind || socket_taken(group, *client.connection_start))
+            client.connection_start.reset();
+    }
+    client.aimed_socket                 = pick_socket(group, kind, origin, ray, reach);
+    const auto         aimed_connection = pick_connection(group, kind, origin, ray, reach);
+    connection_problem problem          = connection_problem::none;
+    if (client.connection_start && client.aimed_socket && *client.aimed_socket != *client.connection_start) {
+        client.preview_connection = structure_connection{
+            {*client.connection_start, *client.aimed_socket}
+        };
+        problem              = check_connection(group, *client.preview_connection, session.state().engine.connections_per_vessel);
+        client.preview_valid = problem == connection_problem::none;
+    }
+    client.build_hint = client.connection_start ? "Click a matching socket, or the first again to cancel." : "Click a free socket.";
+    if (problem != connection_problem::none)
+        client.build_hint += fmt::format("\n{}", connection_problem_text(problem));
+    if (input.fired(act::build_remove)) {
+        if (aimed_connection)
+            session.submit(disconnect_socket_command{vessel.id, vessel.layout_revision, group.connections[aimed_connection->first].ends[0]});
+        client.build_status.clear();
+    } else if (input.fired(act::build_weld)) {
+        client.build_status.clear();
+        if (!client.connection_start)
+            client.connection_start = client.aimed_socket;
+        else if (!client.aimed_socket || *client.aimed_socket == *client.connection_start)
+            client.connection_start.reset();
+        else if (client.preview_valid) {
+            session.submit(connect_sockets_command{vessel.id, vessel.layout_revision, *client.preview_connection});
+            client.connection_start.reset();
+        }
+    }
+}
+}
+
 auto update_vessel_builder(client_state& client, net::client_session& session, const input::controls& input, glm::vec2 viewport, float dt) -> void {
     using input::act;
     client.preview.reset();
+    client.preview_connection.reset();
+    client.aimed_socket.reset();
+    client.build_hint.clear();
     if (!input.scope_active(input::scope_id::mode_build) || client.focus.mode != player_game_control_mode::build || viewport.x <= 0 || viewport.y <= 0)
         return;
-    for (size_t slot = 0; slot < k_build_slot_keys; ++slot)
+    const auto& palette = build_palette_entries();
+    for (size_t slot = 0; slot < k_build_slot_keys && slot < palette.size(); ++slot)
         if (input.fired(static_cast<act>(std::to_underlying(act::build_slot_1) + slot)))
-            client.build_part = k_build_palette[slot];
+            client.build_choice = palette[slot];
+    const auto* p_laid_kind = std::get_if<connection_kind>(&client.build_choice);
+    if (!p_laid_kind)
+        client.connection_start.reset();
     const glm::vec3 spin{input.axis(act::build_spin_x).value, input.axis(act::build_spin_y).value, input.axis(act::build_spin_z).value};
     if (glm::dot(spin, spin) > 0)
         client.build_rotation = glm::normalize(glm::angleAxis(dt * 1.6f, glm::normalize(spin)) * client.build_rotation);
@@ -75,9 +127,18 @@ auto update_vessel_builder(client_state& client, net::client_session& session, c
     if (uv.x < 0 || uv.x >= 1 || uv.y < 0 || uv.y >= 1)
         return;
     // Unproject the near plane of the same reverse-Z lens, relative to the camera for precision.
-    const auto                   inverse    = glm::inverse(client.camera.render_to_clip(viewport.x / viewport.y, client.camera.position));
-    const auto                   near_point = inverse * glm::vec4{uv.x * 2 - 1, 1 - uv.y * 2, 1, 1};
-    const auto                   ray        = glm::normalize(glm::vec3{near_point} / near_point.w);
+    const auto inverse    = glm::inverse(client.camera.render_to_clip(viewport.x / viewport.y, client.camera.position));
+    const auto near_point = inverse * glm::vec4{uv.x * 2 - 1, 1 - uv.y * 2, 1, 1};
+    const auto ray        = glm::normalize(glm::vec3{near_point} / near_point.w);
+    if (p_laid_kind) {
+        const auto focused = std::ranges::find(client.displayed_vessels, client.focus.vessel, &vessel_state::id);
+        if (focused != client.displayed_vessels.end() && focused->group) {
+            const auto inverse = glm::conjugate(focused->rotation);
+            update_connection_builder(client, session, input, *focused, *p_laid_kind, inverse * glm::vec3{client.camera.position - focused->position}, inverse * ray);
+        }
+        return;
+    }
+    const auto                   build_part = std::get<part_kind>(client.build_choice);
     const vessel_state*          nearest    = nullptr;
     std::optional<structure_hit> hit;
     glm::vec3                    local_origin{}, local_ray{};
@@ -97,11 +158,9 @@ auto update_vessel_builder(client_state& client, net::client_session& session, c
     }
     if (!nearest || nearest->id != client.focus.vessel)
         return;
-    const auto snapped   = snap_to_mount(*nearest->group, local_origin, local_ray, reach, client.build_part, client.build_rotation);
-    client.preview       = snapped ? *snapped : place_on_surface(*hit, client.build_part, client.build_rotation, input.active(act::build_center));
-    client.preview_valid = (snapped || !wz_requires_mount(client.build_part)) && can_weld(*nearest->group, *client.preview) && std::ranges::none_of(client.displayed_vessels, [&](const auto& v) {
-                               return v.id != nearest->id && overlaps_structure(*client.preview, nearest->position, nearest->rotation, *v.group, v.position, v.rotation);
-                           });
+    const auto snapped   = snap_to_mount(*nearest->group, local_origin, local_ray, reach, build_part, client.build_rotation);
+    client.preview       = snapped ? *snapped : place_on_surface(*hit, build_part, client.build_rotation, input.active(act::build_center));
+    client.preview_valid = (snapped || !wz_requires_mount(build_part)) && nearest->group->parts.size() < session.state().engine.parts_per_vessel && can_weld(*nearest->group, *client.preview) && std::ranges::none_of(client.displayed_vessels, [&](const auto& v) { return v.id != nearest->id && overlaps_structure(*client.preview, nearest->position, nearest->rotation, *v.group, v.position, v.rotation); });
     if (input.fired(act::build_remove)) {
         session.submit(remove_part_command{nearest->id, nearest->layout_revision, hit->part});
         client.build_status.clear();
@@ -110,6 +169,6 @@ auto update_vessel_builder(client_state& client, net::client_session& session, c
             session.submit(weld_part_command{nearest->id, nearest->layout_revision, *client.preview});
             client.build_status.clear();
         } else
-            client.build_status = !snapped && wz_requires_mount(client.build_part) ? "Aim at a hull port." : vessel_status_text(command_status::invalid_weld);
+            client.build_status = !snapped && wz_requires_mount(build_part) ? "Aim at a hull port." : vessel_status_text(command_status::invalid_weld);
     }
 }

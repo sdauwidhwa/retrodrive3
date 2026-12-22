@@ -1,9 +1,6 @@
 #include "gameplay/vessel.hpp"
 
 auto valid_vessel_snapshot(const vessel_snapshot& value) noexcept -> bool {
-    if (value.vessels.size() > k_max_vessels || value.character_walkers.size() > k_max_character_walkers || value.cargo_crates.size() > k_max_cargo_crates || value.groups_sim_tick.size() > k_max_groups_sim ||
-        value.groups_sim_physics.size() > k_max_groups_sim)
-        return false;
     group_sim_tick_id last_tick{};
     for (const auto& group : value.groups_sim_tick) {
         if (group.id <= last_tick || group.tick > value.tick)
@@ -60,10 +57,10 @@ auto valid_vessel_snapshot(const vessel_snapshot& value) noexcept -> bool {
     return true;
 }
 
-auto interpolate_character_walkers(const vessel_snapshot& previous, const vessel_snapshot& next, double time, std::span<const vessel_state> vessels)
+auto interpolate_character_walkers(const vessel_snapshot& previous, const vessel_snapshot& next, double time, std::span<const vessel_state> vessels, const world_engine_settings& engine)
     -> std::vector<character_walker_state> {
     auto        result = next.character_walkers;
-    const auto  begin = tick_game_to_seconds(previous.tick), end = tick_game_to_seconds(next.tick);
+    const auto  begin = engine.ticks_to_seconds(previous.tick), end = engine.ticks_to_seconds(next.tick);
     const float alpha = end > begin ? static_cast<float>(std::clamp((time - begin) / (end - begin), 0.0, 1.0)) : 1.0f;
     for (auto& walker : result) {
         const auto old = std::ranges::lower_bound(previous.character_walkers, walker.id, {}, &character_walker_state::id);
@@ -86,9 +83,9 @@ auto interpolate_character_walkers(const vessel_snapshot& previous, const vessel
     return result;
 }
 
-auto interpolate_cargo_crates(const vessel_snapshot& previous, const vessel_snapshot& next, double time, std::span<const vessel_state> vessels) -> std::vector<cargo_crate_state> {
+auto interpolate_cargo_crates(const vessel_snapshot& previous, const vessel_snapshot& next, double time, std::span<const vessel_state> vessels, const world_engine_settings& engine) -> std::vector<cargo_crate_state> {
     auto        result = next.cargo_crates;
-    const auto  begin = tick_game_to_seconds(previous.tick), end = tick_game_to_seconds(next.tick);
+    const auto  begin = engine.ticks_to_seconds(previous.tick), end = engine.ticks_to_seconds(next.tick);
     const float alpha = end > begin ? static_cast<float>(std::clamp((time - begin) / (end - begin), 0.0, 1.0)) : 1.0f;
     for (auto& crate : result) {
         const auto old = std::ranges::lower_bound(previous.cargo_crates, crate.id, {}, &cargo_crate_state::id);
@@ -106,10 +103,10 @@ auto interpolate_cargo_crates(const vessel_snapshot& previous, const vessel_snap
     return result;
 }
 
-auto interpolate_vessels(const vessel_snapshot& previous, const vessel_snapshot& next, double time) -> std::vector<vessel_state> {
+auto interpolate_vessels(const vessel_snapshot& previous, const vessel_snapshot& next, double time, const world_engine_settings& engine) -> std::vector<vessel_state> {
     // Membership always comes from the latest server snapshot. No extrapolation or client physics.
     auto        result = next.vessels;
-    const auto  begin = tick_game_to_seconds(previous.tick), end = tick_game_to_seconds(next.tick);
+    const auto  begin = engine.ticks_to_seconds(previous.tick), end = engine.ticks_to_seconds(next.tick);
     const float alpha = end > begin ? static_cast<float>(std::clamp((time - begin) / (end - begin), 0.0, 1.0)) : 1.0f;
     size_t      i{};
     for (auto& vessel : result) {

@@ -1,5 +1,6 @@
 #include "runtime/headless.hpp"
 #include "core/thread_pool.hpp"
+#include "gameplay/data_patch.hpp"
 #include "gameplay/game_state.hpp"
 #include "gameplay/orientation.hpp"
 #include "log/log.hpp"
@@ -12,6 +13,7 @@
 #include <charconv>
 #include <csignal>
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <fmt/std.h>
 
 // Places every actor of a hand-built checkpoint in simulation group 1, framed at origin.
@@ -39,7 +41,7 @@ auto run_orientation_check() -> void {
     const auto          direction = glm::normalize(glm::vec3{0.3f, 0.35f, 1});
     auto                view      = glm::angleAxis(glm::radians(150.0f), direction) * view_toward(direction, up);
     for (int frame = 0; frame < 120; ++frame)
-        view = level_view(view, gravity, k_tick_game_seconds);
+        view = level_view(view, gravity, world_engine_settings{}.tick_seconds());
     const auto  across = up - direction * glm::dot(up, direction);
     const float roll   = degrees(view * up_axis, glm::normalize(across));
     const float moved  = degrees(view * forward_axis, direction);
@@ -116,6 +118,9 @@ auto run_group_sim_check(thread_pool& workers) -> void {
 }
 
 namespace {
+auto part_named(std::string_view id) -> part_kind { return require_record<structure_part_definition>(id); }
+auto item_named(std::string_view id) -> item_kind { return require_record<item_definition>(id); }
+
 volatile std::sig_atomic_t stop_requested{};
 void                       request_stop(int) { stop_requested = 1; }
 auto                       run_network_loop(const launch_options& options, const path_config& paths, bool host) -> int {
@@ -131,7 +136,9 @@ auto                       run_network_loop(const launch_options& options, const
     if (host) {
         const auto& save_path = *options.headless_server_save_path;
         try {
-            server = net::server_session::load_world(save_path, 0xC0FFEE1234ULL, options.dev_wipe_incompatible_version_save);
+            server = net::server_session::load_world(save_path, 0xC0FFEE1234ULL, options.dev_wipe_incompatible_version_save, {}, new_game_load_order(options.data_patches));
+            if (!options.data_patches.empty() && game_content().data_patches != new_game_load_order(options.data_patches))
+                log_warn("The saved world in {} keeps its data patches {}; --data-patch applies only to a new world", save_path, fmt::join(game_content().data_patches, ", "));
         } catch (const std::exception& error) {
             log_error("Server refused to start with save directory {}: {}", save_path, error.what());
             throw;
@@ -144,7 +151,7 @@ auto                       run_network_loop(const launch_options& options, const
         fmt::print("Server listening on IPv4 TCP port {}, build {}. Ctrl+C stops and saves the world.\n", server->port(), build_identity::id);
         std::fflush(stdout);
     } else
-        client = net::client_session::connect(*options.multiplayer_join_target, net::profile_for_server(paths.config.front(), *options.multiplayer_join_target));
+        client = net::client_session::connect(*options.multiplayer_join_target, net::profile_for_server(paths.config.front(), *options.multiplayer_join_target), paths.cache.front());
     auto     previous = std::chrono::steady_clock::now(), last_save = previous;
     double   accumulated    = 0;
     uint64_t saved_revision = server ? server->state().terrain_world().edit_revision() : 0;
@@ -190,7 +197,7 @@ auto                       run_network_loop(const launch_options& options, const
 auto run_carry_check(carry_model model, std::string_view label) -> void {
     structure_rigid_group hangar;
     const auto            weld = [&](structure_part_id on, glm::vec3 face, glm::vec3 normal) {
-        auto part = place_on_surface({.part = on, .point = face, .normal = normal, .face_center = face}, part_kind::frame, {1, 0, 0, 0}, true);
+        auto part = place_on_surface({.part = on, .point = face, .normal = normal, .face_center = face}, part_named("vanilla_000:frame"), {1, 0, 0, 0}, true);
         part.id   = hangar.revision + 1;
         if (!can_weld(hangar, part))
             throw std::logic_error("the hangar layout refuses a frame");
@@ -321,7 +328,7 @@ struct layout_welder {
                                          .normal      = {0, 0, 1},
                                          .face_center = {0, 0, 1}
         },
-                                     part_kind::hull_section,
+                                     part_named("vanilla_000:hull_section"),
                                      {1, 0, 0, 0},
                                      true));
     }
@@ -333,14 +340,14 @@ auto airship_layout() -> structure_rigid_group {
     const auto    snap  = [&](part_kind kind, structure_part_id target, size_t mount, int turns) { return layout.snap(kind, target, mount, turns); };
     auto&         group = layout.group;
     const auto    front = layout.hull_on_frame();
-    const auto    back  = snap(part_kind::hull_section, front, 0, 0);
-    snap(part_kind::hull_bulkhead, back, 0, 0);
-    snap(part_kind::propeller_engine, front, 2, 0);
-    snap(part_kind::propeller_engine, front, 3, 0);
-    snap(part_kind::control_surface, back, 2, 0);
-    snap(part_kind::control_surface, back, 3, 0);
-    const auto burner = snap(part_kind::burner, front, 4, 0);
-    snap(part_kind::port_cover, back, 4, 0);
+    const auto    back  = snap(part_named("vanilla_000:hull_section"), front, 0, 0);
+    snap(part_named("vanilla_000:hull_bulkhead"), back, 0, 0);
+    snap(part_named("vanilla_000:propeller_engine"), front, 2, 0);
+    snap(part_named("vanilla_000:propeller_engine"), front, 3, 0);
+    snap(part_named("vanilla_000:control_surface"), back, 2, 0);
+    snap(part_named("vanilla_000:control_surface"), back, 3, 0);
+    const auto burner = snap(part_named("vanilla_000:burner"), front, 4, 0);
+    snap(part_named("vanilla_000:port_cover"), back, 4, 0);
     const auto& lit = *std::ranges::find(group.parts, burner, &structure_part::id);
     const auto  top = lit.position + lit.rotation * glm::vec3{0, 0, 0.64f};
     weld(place_on_surface({
@@ -349,10 +356,162 @@ auto airship_layout() -> structure_rigid_group {
                               .normal      = {0, 1, 0},
                               .face_center = top
     },
-                          part_kind::gas_envelope,
+                          part_named("vanilla_000:gas_envelope"),
                           {1, 0, 0, 0},
                           true));
     return group;
+}
+
+// Pipes and cables inside a hull: the building rules, the commands, removal with a part, and a
+// save round trip.
+auto run_connection_check(uint64_t seed) -> void {
+    layout_welder layout;
+    const auto    hull     = layout.hull_on_frame();
+    const auto    through  = layout.snap(part_named("vanilla_000:utility_pass_through"), hull, 2, 0);
+    const auto    floor    = std::ranges::find(layout.group.parts, hull, &structure_part::id)->position + glm::vec3{0, -1.17f, 0};
+    const auto    on_floor = [&](std::string_view id, glm::vec3 offset) {
+        const auto point = floor + offset;
+        return layout.weld(place_on_surface({
+                                                .part        = hull,
+                                                .point       = point,
+                                                .normal      = {0, 1, 0},
+                                                .face_center = point
+        },
+                                            part_named(id),
+                                            {1, 0, 0, 0},
+                                            false));
+    };
+    const auto tank     = on_floor("vanilla_000:small_tank", {-0.6f, 0, 0});
+    const auto far_tank = on_floor("vanilla_000:small_tank", {-0.6f, 0, 1.0f});
+    const auto box_a    = on_floor("vanilla_000:cable_junction_box", {-0.5f, 0, -0.9f});
+    const auto box_b    = on_floor("vanilla_000:cable_junction_box", {0.3f, 0, -0.9f});
+    const auto junction = on_floor("vanilla_000:small_pipe_junction", {0.8f, 0, 1.0f});
+    on_floor("vanilla_000:cable_junction_box", {0.25f, 0, 1.0f});
+    const auto                 group = layout.group;
+    const structure_connection pipe{
+        {{{tank, 0}, {through, 2}}}},
+        mismatched{{{{far_tank, 0}, {through, 0}}}}, across{{{{far_tank, 0}, {junction, 1}}}}, outside{{{{far_tank, 0}, {through, 3}}}}, cable{{{{box_a, 4}, {box_b, 5}}}};
+    const auto rule = [&](const structure_rigid_group& g, const structure_connection& c) {
+        const auto problem = check_connection(g, c, world_engine_settings{}.connections_per_vessel);
+        return problem == connection_problem::none ? std::string{"allowed"} : std::string{connection_problem_text(problem)};
+    };
+    auto piped = group;
+    piped.connections.push_back(pipe);
+    const auto middle = connection_curve(piped, pipe)[8];
+    const auto under  = place_on_surface({
+                                             .part        = hull,
+                                             .point       = glm::vec3{middle.x, floor.y, middle.z},
+                                             .normal      = {0, 1, 0},
+                                             .face_center = {}
+    },
+                                         part_named("vanilla_000:small_tank"),
+                                         {1, 0, 0, 0},
+                                         false);
+    const auto weld   = [&](const structure_rigid_group& g) {
+        auto part = under;
+        part.id   = g.revision + 1;
+        return can_weld(g, part) ? "welds" : "is refused";
+    };
+    fmt::print("Connections: pipe {}, mismatched sockets: {}, pipe through the hull wall: {}, pipe across a box: {}, cable {}, pipe again: {}; a tank under the pipe {} ({} without it)\n",
+               rule(group, pipe),
+               rule(group, mismatched),
+               rule(group, outside),
+               rule(group, across),
+               rule(group, cable),
+               rule(piped, pipe),
+               weld(piped),
+               weld(group));
+
+    game_state        state(seed);
+    vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 1, .next_cargo_crate = 1, .next_item = 1};
+    scenario.vessels.push_back({
+        .id         = 1,
+        .owner      = 1,
+        .credential = {1, 1},
+        .group      = group
+    });
+    in_one_group_sim(scenario);
+    state.restore_world(scenario, {});
+    const auto                  player = state.register_player(build_identity::id, {1, 1});
+    std::vector<command_status> statuses;
+    uint64_t                    sequence{};
+    const auto                  submit = [&](auto command) {
+        command.revision = state.vessels().vessels.front().layout_revision;
+        state.submit_command(player, {++sequence, command});
+        gameplay_tick(state);
+        for (const auto& result : state.take_command_results(player))
+            statuses.push_back(result.status);
+    };
+    submit(connect_sockets_command{.vessel = 1, .connection = pipe});
+    submit(connect_sockets_command{.vessel = 1, .connection = cable});
+    submit(connect_sockets_command{.vessel = 1, .connection = pipe});
+    const auto connected = *state.vessels().vessels.front().group;
+    const auto saved     = state.save_vessels();
+    game_state restored(seed);
+    restored.restore_world(serial::from_tagged_binary<vessel_checkpoint>(serial::to_tagged_binary(saved)), {});
+    const bool wz_same = serial::to_binary(restored.vessels().vessels.front().group->connections) == serial::to_binary(connected.connections);
+    submit(remove_part_command{.vessel = 1, .part = tank});
+    submit(disconnect_socket_command{
+        .vessel = 1,
+        .socket = {box_b, 5}
+    });
+    submit(disconnect_socket_command{
+        .vessel = 1,
+        .socket = {box_b, 5}
+    });
+    std::string results;
+    for (const auto status : statuses)
+        results += fmt::format("{}{}", results.empty() ? "" : ", ", static_cast<int>(status));
+    fmt::print("Connections: command results {} (applied {}, invalid {}, unknown {}); {} connected, cables {:.2f} kg, save round trip {}; {} left after removing the tank and the cable\n",
+               results,
+               static_cast<int>(command_status::applied),
+               static_cast<int>(command_status::invalid_connection),
+               static_cast<int>(command_status::unknown_connection),
+               connected.connections.size(),
+               cable_mass(connected),
+               wz_same ? "equal" : "differs",
+               state.vessels().vessels.front().group->connections.size());
+
+    layout_welder shafted;
+    const auto    shaft_hull  = shafted.hull_on_frame();
+    const auto    shaft_floor = std::ranges::find(shafted.group.parts, shaft_hull, &structure_part::id)->position + glm::vec3{0, -1.17f, 0};
+    const auto    gearbox_at  = [&](glm::vec3 offset) {
+        const auto point = shaft_floor + offset;
+        return shafted.weld(place_on_surface({
+                                                 .part        = shaft_hull,
+                                                 .point       = point,
+                                                 .normal      = {0, 1, 0},
+                                                 .face_center = point
+        },
+                                             part_named("vanilla_000:transfer_gearbox"),
+                                             {1, 0, 0, 0},
+                                             false));
+    };
+    const auto                 driving = gearbox_at({-1.0f, 0, 0}), facing = gearbox_at({1.0f, 0, 0}), offset = gearbox_at({1.0f, 0, 0.6f}), aside = gearbox_at({0.2f, 0, 1.0f}), feeding = gearbox_at({-1.0f, 0, 0.9f});
+    const structure_connection straight{
+        {{{driving, 1}, {facing, 2}}}},
+        jointed{{{{driving, 1}, {offset, 2}}}}, steep{{{{driving, 1}, {aside, 2}}}};
+    const auto shaft_group = shafted.group;
+    auto       with_shaft  = shaft_group;
+    with_shaft.connections.push_back(straight);
+    with_shaft.connections.push_back({{{{feeding, 1}, {offset, 2}}}});
+    game_state        shaft_state(seed);
+    vessel_checkpoint shaft_scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 1, .next_cargo_crate = 1, .next_item = 1};
+    shaft_scenario.vessels.push_back({
+        .id         = 1,
+        .owner      = 1,
+        .credential = {1, 1},
+        .group      = with_shaft
+    });
+    in_one_group_sim(shaft_scenario);
+    shaft_state.restore_world(shaft_scenario, {});
+    fmt::print("Shafts: straight {} ({} points), through joints {}, too steep: {}, gearbox ends facing the same way: {}; a vessel with 2 shafts restores with {} connections\n",
+               rule(shaft_group, straight),
+               connection_curve(shaft_group, straight).size(),
+               rule(shaft_group, jointed),
+               rule(shaft_group, steep),
+               rule(with_shaft, structure_connection{{{{driving, 0}, {aside, 0}}}}),
+               shaft_state.vessels().vessels.front().group->connections.size());
 }
 
 // A character on the starboard propeller's lever, 300 m above a link surface. Without the
@@ -372,7 +531,7 @@ auto run_airship_check(uint64_t seed) -> void {
     const auto      location = axis + out * (radius + 300);
     const glm::vec3 up{-glm::normalize(terrain_system::environment_at(seed, location).gravity)};
     const auto      layout    = airship_layout();
-    const auto      propeller = std::ranges::find(layout.parts, part_kind::propeller_engine, &structure_part::kind)->id;
+    const auto      propeller = std::ranges::find(layout.parts, part_named("vanilla_000:propeller_engine"), &structure_part::kind)->id;
     float           mass{};
     for (const auto& part : layout.parts)
         mass += part_mass(part.kind);
@@ -503,7 +662,7 @@ auto run_deposit_check(uint64_t seed) -> void {
         nearest.rotation * glm::vec3{0, 1, 0}
     };
     auto tools = *empty_inventories(container_kind::character_walker);
-    if (!inventory_deliver(container_kind::character_walker, tools, new_item_stack(item_kind::hand_extractor, 1)))
+    if (!inventory_deliver(container_kind::character_walker, tools, new_item_stack(item_named("vanilla_000:hand_extractor"), 1)))
         throw std::logic_error("a character cannot hold a hand extractor");
 
     // The rig stands on the ground above the core, upright in its gravity, with the crate beside the drill.
@@ -514,7 +673,7 @@ auto run_deposit_check(uint64_t seed) -> void {
         depth += 0.25;
     layout_welder   rig;
     const auto      hull     = rig.hull_on_frame();
-    const auto      drill_id = rig.snap(part_kind::core_drill, hull, 2, 0);
+    const auto      drill_id = rig.snap(part_named("vanilla_000:core_drill"), hull, 2, 0);
     const auto&     drill    = *std::ranges::find(rig.group.parts, drill_id, &structure_part::id);
     const glm::vec3 rig_up{ground_up};
     const auto      rig_turn = view_toward(glm::cross(rig_up, std::abs(rig_up.x) < 0.9f ? glm::vec3{1, 0, 0} : glm::vec3{0, 0, 1}), rig_up);
@@ -555,14 +714,14 @@ auto run_deposit_check(uint64_t seed) -> void {
         gameplay_tick(state);
     }
     const auto after    = state.vessels();
-    const auto ore      = deposit_item(nearest.resource);
-    const auto core_ore = deposit_item(core.resource);
+    const auto ore      = nearest.content.kind;
+    const auto core_ore = core.content.kind;
     const auto saved    = state.save_vessels();
     game_state restored(seed);
     restored.restore_world(saved, {});
     fmt::print("Deposits: by hand, {} of {} {} taken, {} carried; core drill put {} {} in the crate; after a save round trip {} taken, deposits, characters and crates saved again {}\n",
                state.deposit_taken(nearest.id),
-               nearest.amount,
+               nearest.content.count,
                item_definition_of(ore).name,
                count_kind(*after.character_walkers.front().inventories, ore),
                count_kind(*after.cargo_crates.front().inventories, core_ore),
@@ -785,6 +944,73 @@ auto run_terrain_bake_check(uint64_t seed, thread_pool& workers) -> void {
                identical);
 }
 
+// Saving an unedited data patch leaves its files as they were, and an override changes only the
+// members it names.
+auto run_game_data_rewrite_check(const std::vector<std::filesystem::path>& data_directories) -> void {
+    const std::string patch{k_root_data_patch};
+    const auto        source = std::ranges::find_if(data_directories, [&](const auto& directory) { return std::filesystem::is_directory(directory / patch); });
+    if (source == data_directories.end())
+        throw std::runtime_error("no data directory holds " + patch);
+    const auto copy = std::filesystem::temp_directory_path() / fmt::format("retrodrive-game-data-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+    std::filesystem::create_directories(copy / patch);
+    defer remove_copy([&] {
+        set_game_data_directories(data_directories);
+        std::error_code ignored;
+        std::filesystem::remove_all(copy, ignored);
+    });
+    std::filesystem::copy(*source / patch, copy / patch, std::filesystem::copy_options::recursive);
+    set_game_data_directories({copy});
+    auto root = read_data_patch(patch);
+    write_data_patch(root);
+    const auto read = [](const std::filesystem::path& path) {
+        std::ifstream file(path, std::ios::binary);
+        return std::string{std::istreambuf_iterator<char>{file}, {}};
+    };
+    size_t files{}, unchanged{};
+    for (const auto& entry : std::filesystem::directory_iterator(*source / patch)) {
+        ++files;
+        unchanged += read(entry.path()) == read(copy / patch / entry.path().filename());
+    }
+    fmt::print("Game data rewrite: {} of {} files unchanged\n", unchanged, files);
+
+    const std::string frame_id{"vanilla_000:frame"};
+    const auto        override_frame_content = [&](std::string json) {
+        data_patch check{
+            .id       = "override_check",
+            .manifest = {.dependencies = {patch}}};
+        check.catalogs[std::to_underlying(game_data_catalog::parts)].push_back({frame_id, std::move(json)});
+        const std::array load_order{root, check};
+        return merge_data_patches(load_order);
+    };
+    const auto override_frame = [&](std::string json) {
+        const auto merged = override_frame_content(std::move(json));
+        return *std::ranges::find(merged.parts, frame_id, &structure_part_definition::id);
+    };
+    const auto base               = override_frame(R"({"id":"vanilla_000:frame"})");
+    const auto entry              = R"({"id":"vanilla_000:frame","density":250,"appearance":{"roughness":0.25}})";
+    auto       expected           = base;
+    expected.density              = 250;
+    expected.appearance.roughness = 0.25f;
+    const auto changed            = override_frame(entry);
+    bool       wz_rejected{};
+    try {
+        override_frame(R"({"id":"vanilla_000:frame","shape":{"pieces":[]}})");
+    } catch (const std::runtime_error&) {
+        wz_rejected = true;
+    }
+    const bool wz_merged = serial::to_json(changed) == serial::to_json(expected) && data_patch_entry_of(std::optional{base}, changed).json == entry;
+    fmt::print("Data patch override: {}, list length change {}\n", wz_merged ? "merged" : "MISMATCH", wz_rejected ? "rejected" : "ACCEPTED");
+    const auto fault = [&](std::string json) -> std::string {
+        try {
+            compile_game_content(override_frame_content(std::move(json)));
+        } catch (const game_data_error& error) {
+            return fmt::format("{} at {}", error.record, error.path);
+        }
+        return "accepted";
+    };
+    fmt::print("Game data errors: {}; {}; {}\n", fault(R"({"id":"vanilla_000:frame","shape":{"pieces":[]}})"), fault(R"({"id":"vanilla_000:frame","engine_hardcoded_referenced":"Changed."})"), fault(R"({"id":"vanilla_000:frame","density":-1})"));
+}
+
 auto print_environment_profile(uint64_t seed) -> void {
     const auto junctions = terrain_system::generate_junctions_near(seed, glm::dvec3{-200000}, glm::dvec3{200000});
     const auto links     = terrain_system::generate_links(seed, junctions);
@@ -822,6 +1048,7 @@ auto run_shared_launch(launch_configuration& configuration) -> std::optional<int
     case launch_mode::menu:
         return std::nullopt;
     case launch_mode::headless_simulate: {
+        activate_game_content(load_game_content(k_vanilla_data_patches));
         // Everything shares a 3 km/s drift so the physics origin must follow. Vessel 1 thrusts and
         // spins with a walker and a crate on its deck; vessels 2 and 3 collide.
         // The first model prints the reference hash; the others print the same checks under a label.
@@ -835,7 +1062,7 @@ auto run_shared_launch(launch_configuration& configuration) -> std::optional<int
             thruster.parts.push_back({
                 .id        = 2,
                 .welded_to = 1,
-                .kind      = part_kind::main_engine,
+                .kind      = part_named("vanilla_000:main_engine"),
                 .position  = {0, 0, 1.55f}
             });
             vessel_checkpoint scenario{.next_vessel = 4, .next_player = 5, .next_character_walker = 2, .next_cargo_crate = 2, .next_item = 2};
@@ -872,9 +1099,9 @@ auto run_shared_launch(launch_configuration& configuration) -> std::optional<int
                                              .position         = glm::dvec3{crate_deck},
                                              .linear_velocity  = drift + glm::cross(spin, crate_deck),
                                              .angular_velocity = spin});
-            auto backpack = new_item_stack(item_kind::backpack, 1, 1);
-            backpack.inventories[0].content.push_back(new_item_stack(item_kind::ration_pack, 1));
-            scenario.cargo_crates.back().inventories = {{.content = {std::move(backpack), new_item_stack(item_kind::flour_sack, 1), new_item_stack(item_kind::ration_pack, 6)}}};
+            auto backpack = new_item_stack(item_named("vanilla_000:backpack"), 1, 1);
+            backpack.inventories[0].content.push_back(new_item_stack(item_named("vanilla_000:ration_pack"), 1));
+            scenario.cargo_crates.back().inventories = {{.content = {std::move(backpack), new_item_stack(item_named("vanilla_000:flour_sack"), 1), new_item_stack(item_named("vanilla_000:ration_pack"), 6)}}};
             in_one_group_sim(scenario);
             state.restore_world(scenario, {});
             const auto pilot         = state.register_player(build_identity::id, {1, 1});
@@ -894,9 +1121,9 @@ auto run_shared_launch(launch_configuration& configuration) -> std::optional<int
             },
                 back{{container_kind::character_walker, 1}, 0}, backpack_main{{container_kind::item, 1}, 0};
             const std::array<move_item_command, 3> moves{
-                move_item_command{.character = 1, .source = hold, .stack = 0, .kind = item_kind::backpack,    .count = 1, .destination = back         },
-                move_item_command{.character = 1, .source = hold, .stack = 1, .kind = item_kind::ration_pack, .count = 4, .destination = backpack_main},
-                move_item_command{.character = 1, .source = hold, .stack = 0, .kind = item_kind::flour_sack,  .count = 1, .destination = backpack_main},
+                move_item_command{.character = 1, .source = hold, .stack = 0, .kind = item_named("vanilla_000:backpack"),    .count = 1, .destination = back         },
+                move_item_command{.character = 1, .source = hold, .stack = 1, .kind = item_named("vanilla_000:ration_pack"), .count = 4, .destination = backpack_main},
+                move_item_command{.character = 1, .source = hold, .stack = 0, .kind = item_named("vanilla_000:flour_sack"),  .count = 1, .destination = backpack_main},
             };
             std::vector<command_status> move_results;
             uint64_t                    walker_sequence{};
@@ -940,7 +1167,7 @@ auto run_shared_launch(launch_configuration& configuration) -> std::optional<int
             std::string results;
             for (const auto status : move_results)
                 results += fmt::format("{}{}", results.empty() ? "" : ", ", static_cast<int>(status));
-            fmt::print("{}Inventory: walker {:.1f} kg, crate {:.1f} kg, move results {} (applied {}, full {})\n", label, mass_of(k_character_walker_mass, snapshot.character_walkers.front()), mass_of(k_cargo_crate_mass, snapshot.cargo_crates.front()), results, static_cast<int>(command_status::applied), static_cast<int>(command_status::container_full));
+            fmt::print("{}Inventory: walker {:.1f} kg, crate {:.1f} kg, move results {} (applied {}, full {})\n", label, mass_of(actor_definition_of(container_kind::character_walker).mass, snapshot.character_walkers.front()), mass_of(actor_definition_of(container_kind::cargo_crate).mass, snapshot.cargo_crates.front()), results, static_cast<int>(command_status::applied), static_cast<int>(command_status::container_full));
             game_state restored(0xC0FFEE1234ULL, false, {}, model);
             restored.restore_world(serial::from_tagged_binary<vessel_checkpoint>(serial::to_tagged_binary(state.save_vessels())), {});
             const auto before = state.vessels().character_walkers.front();
@@ -958,7 +1185,9 @@ auto run_shared_launch(launch_configuration& configuration) -> std::optional<int
         print_environment_profile(0xC0FFEE1234ULL);
         run_orientation_check();
         run_airship_check(0xC0FFEE1234ULL);
+        run_connection_check(0xC0FFEE1234ULL);
         run_deposit_check(0xC0FFEE1234ULL);
+        run_game_data_rewrite_check(configuration.paths.data);
         run_carry_check(carry_model::deferred_reaction, "deferred reaction");
         run_carry_check(carry_model::resting_reaction, "resting reaction");
         run_carry_check(carry_model::interior_copies, "interior copies");
@@ -969,7 +1198,7 @@ auto run_shared_launch(launch_configuration& configuration) -> std::optional<int
         return 0;
     }
     case launch_mode::create_saved_game:
-        net::server_session::create_world(*options.create_saved_game_path, {});
+        net::server_session::create_world(*options.create_saved_game_path, {}, load_game_content(new_game_load_order(options.data_patches)));
         notice("Saved game created.");
         return 0;
     case launch_mode::load_game:

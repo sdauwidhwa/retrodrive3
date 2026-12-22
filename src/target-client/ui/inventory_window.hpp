@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gameplay/game_commands.hpp"
+#include "gameplay/world_engine_settings.hpp"
 #include "ui/dom_interaction.hpp"
 #include "ui/dom_scroll_view.hpp"
 #include "ui/floating_window.hpp"
@@ -14,7 +15,7 @@ public:
     std::optional<container_ref> reveal;   // Selected on the next prepare.
     std::vector<game_command>    requests; // Taken by the host.
 
-    auto prepare(dom_tree& tree, handle_dom_node parent, const vessel_snapshot& snapshot, player_id player, std::string_view status, bool wz_split, glm::vec2 extent, glm::vec2 pointer, dom_interaction_state& interaction) -> void;
+    auto prepare(dom_tree& tree, handle_dom_node parent, const vessel_snapshot& snapshot, const world_engine_settings& engine, player_id player, std::string_view status, bool wz_split, glm::vec2 extent, glm::vec2 pointer, dom_interaction_state& interaction) -> void;
     // Removes the window from the tree while closed.
     auto hide(dom_tree& tree, dom_interaction_state& interaction) -> void;
     auto window() const -> const floating_window& { return m_window; }
@@ -62,6 +63,7 @@ private:
     std::optional<dragged_stack>                    m_drag;
     std::string                                     m_status;
     uint64_t                                        m_tick{};
+    world_engine_settings                           m_engine;
     bool                                            m_wz_split{};
     bool                                            m_wz_dirty{true};
 };

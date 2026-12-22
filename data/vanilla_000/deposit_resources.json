@@ -1,0 +1,30 @@
+[
+  {
+    "id": "vanilla_000:coal",
+    "engine_hardcoded_referenced": "",
+    "finite_name": "Coal deposit",
+    "core_name": "Coal core",
+    "item": {
+      "id": "vanilla_000:coal"
+    },
+    "weight": 0.6,
+    "finite_count_minimum": 30,
+    "finite_count_span": 60,
+    "finite_model": "coal_deposit.gltf",
+    "core_model": "coal_core.gltf"
+  },
+  {
+    "id": "vanilla_000:white_metal",
+    "engine_hardcoded_referenced": "",
+    "finite_name": "White metal deposit",
+    "core_name": "White metal core",
+    "item": {
+      "id": "vanilla_000:white_metal"
+    },
+    "weight": 0.4,
+    "finite_count_minimum": 20,
+    "finite_count_span": 40,
+    "finite_model": "white_metal_deposit.gltf",
+    "core_model": "white_metal_core.gltf"
+  }
+]

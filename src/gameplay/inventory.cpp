@@ -1,36 +1,29 @@
 #include "gameplay/inventory.hpp"
+#include "gameplay/game_content.hpp"
+#include "gameplay/game_data_error.hpp"
+
+auto compile_item_definition(const item_definition& definition) -> void {
+    double capacity{};
+    for (size_t i = 0; i < definition.inventories.size(); ++i) {
+        if (definition.inventories[i].wz_worn)
+            throw game_data_field_error(fmt::format("inventories/{}/wz_worn", i), "is a container item with a worn inventory");
+        capacity += definition.inventories[i].capacity_volume;
+    }
+    if (!(definition.mass > 0))
+        throw game_data_field_error("mass", "needs a positive mass");
+    if (!(definition.volume_folded > 0))
+        throw game_data_field_error("volume_folded", "needs a positive folded volume");
+    if (!(definition.volume_folded <= definition.volume_full))
+        throw game_data_field_error("volume_full", "needs a full volume of at least the folded volume");
+    if (!(capacity <= definition.volume_full))
+        throw game_data_field_error("volume_full", "needs a full volume of at least the capacity of its inventories");
+    for (size_t i = 0; i < definition.modules.size(); ++i)
+        if (const auto* p_extractor = std::get_if<hand_extractor_module>(&definition.modules[i]); p_extractor && !(p_extractor->seconds_per_unit > 0 && std::isfinite(p_extractor->seconds_per_unit)))
+            throw game_data_field_error(fmt::format("modules/{}/seconds_per_unit", i), "has a hand extractor without a positive time per unit");
+}
 
 namespace {
 constexpr double k_volume_tolerance = 1e-9;
-
-auto definitions() -> const std::array<item_definition, static_cast<size_t>(item_kind::count)>& {
-    static const auto table = [] {
-        using enum item_category;
-        const auto                                                         pocket = [](std::string_view name) { return inventory_definition{.name = name, .capacity_volume = 0.001, .categories = item_category_bit(general)}; };
-        std::array<item_definition, static_cast<size_t>(item_kind::count)> out{
-            item_definition{.name = "Ration pack", .category = general, .mass = 0.5f, .volume_folded = 0.0008, .volume_full = 0.0008},
-            item_definition{.name = "Tool kit", .category = general, .mass = 4.0f, .volume_folded = 0.006, .volume_full = 0.006},
-            item_definition{.name = "Flour sack", .category = general, .mass = 25.0f, .volume_folded = 0.04, .volume_full = 0.04},
-            item_definition{.name = "Backpack", .category = back, .mass = 1.2f, .volume_folded = 0.004, .volume_full = 0.04, .inventories = {{.name = "Main", .capacity_volume = 0.035}}},
-            item_definition{.name = "Tactical vest", .category = torso, .mass = 1.5f, .volume_folded = 0.004, .volume_full = 0.008, .inventories = {pocket("Pocket 1"), pocket("Pocket 2"), pocket("Pocket 3"), pocket("Pocket 4")}},
-            item_definition{.name = "Coal", .category = general, .mass = 0.5f, .volume_folded = 0.0004, .volume_full = 0.0004},
-            item_definition{.name = "White metal", .category = general, .mass = 0.5f, .volume_folded = 0.0001, .volume_full = 0.0001},
-            item_definition{.name = "Hand extractor", .category = general, .mass = 2.0f, .volume_folded = 0.0015, .volume_full = 0.0015},
-        };
-        for (const auto& definition : out) {
-            double capacity{};
-            for (const auto& inventory : definition.inventories) {
-                if (inventory.wz_worn)
-                    throw std::logic_error("container items have no worn inventories");
-                capacity += inventory.capacity_volume;
-            }
-            if (capacity > definition.volume_full || definition.volume_folded > definition.volume_full || definition.volume_folded <= 0 || definition.mass <= 0)
-                throw std::logic_error(fmt::format("invalid item definition {}", definition.name));
-        }
-        return out;
-    }();
-    return table;
-}
 
 struct found_item {
     item_stack* p_stack{};
@@ -58,7 +51,7 @@ auto valid_content(std::span<const inventory_definition> owners, const std::vect
         const auto& owner = owners[i];
         uint64_t    items{};
         for (const auto& stack : inventories[i].content) {
-            if (++stacks > k_inventory_stacks_limit || std::to_underlying(stack.kind) >= std::to_underlying(item_kind::count) || !stack.count || stack.count > k_item_stack_limit ||
+            if (++stacks > k_inventory_stacks_limit || !serial_valid(stack.kind) || !stack.count || stack.count > k_item_stack_limit ||
                 (stack.traits.quality && !std::isfinite(*stack.traits.quality)))
                 return false;
             const auto& definition = item_definition_of(stack.kind);
@@ -81,30 +74,26 @@ auto valid_content(std::span<const inventory_definition> owners, const std::vect
 }
 }
 
-auto item_definition_of(item_kind kind) -> const item_definition& {
-    if (std::to_underlying(kind) >= std::to_underlying(item_kind::count))
-        throw std::out_of_range("item kind");
-    return definitions()[std::to_underlying(kind)];
-}
+auto item_definition_of(item_kind kind) -> const item_definition& { return game_content().items.at(kind.value); }
 
-auto inventory_definitions_of(container_kind kind) -> std::span<const inventory_definition> {
-    using enum item_category;
-    static const std::array<inventory_definition, 3> character{
-        inventory_definition{.name = "Back", .item_limit = 1, .categories = item_category_bit(back), .wz_worn = true},
-        inventory_definition{.name = "Torso", .item_limit = 1, .categories = item_category_bit(torso), .wz_worn = true},
-        inventory_definition{.name = "Pockets", .capacity_volume = 0.003, .categories = item_category_bit(general)},
-    };
-    static const std::array<inventory_definition, 1> crate{
-        inventory_definition{.name = "Hold", .capacity_volume = 0.45},
-    };
+auto actor_definition_of(container_kind kind) -> const actor_definition& {
+    const auto& content = game_content();
     switch (kind) {
     case container_kind::character_walker:
-        return character;
+        return content.actors.at(content.character_walker.value);
     case container_kind::cargo_crate:
-        return crate;
+        return content.actors.at(content.cargo_crate.value);
     default:
-        return {};
+        throw std::logic_error("not an actor container");
     }
+}
+
+auto character_walker_capabilities_of() -> const character_walker_capabilities& { return *actor_definition_of(container_kind::character_walker).walker; }
+
+auto inventory_definitions_of(container_kind kind) -> std::span<const inventory_definition> {
+    if (kind != container_kind::character_walker && kind != container_kind::cargo_crate)
+        return {};
+    return actor_definition_of(kind).inventories;
 }
 
 auto wz_container(item_kind kind) -> bool { return !item_definition_of(kind).inventories.empty(); }
@@ -205,14 +194,6 @@ auto wz_holds_item(const std::vector<inventory_instance>& inventories, item_id i
     for (const auto& inventory : inventories)
         for (const auto& stack : inventory.content)
             if (stack.id && (stack.id == id || wz_holds_item(stack.inventories, id)))
-                return true;
-    return false;
-}
-
-auto wz_holds_kind(const std::vector<inventory_instance>& inventories, item_kind kind) -> bool {
-    for (const auto& inventory : inventories)
-        for (const auto& stack : inventory.content)
-            if (stack.kind == kind || wz_holds_kind(stack.inventories, kind))
                 return true;
     return false;
 }

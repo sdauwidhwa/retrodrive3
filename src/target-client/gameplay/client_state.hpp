@@ -2,11 +2,13 @@
 
 #include "core/large_world.hpp"
 #include "gameplay/game_commands.hpp"
+#include "gameplay/game_content.hpp"
 #include "gameplay/gameplay_focus.hpp"
 #include "gameplay/gameplay_world_rendering.hpp"
 #include "graphics/camera_info.hpp"
 
 #include <glm/ext/vector_float2.hpp>
+#include <variant>
 
 struct game_state;
 namespace input {
@@ -15,6 +17,9 @@ class controls;
 namespace net {
 class client_session;
 }
+
+// A part is placed; a connection kind is laid between two of its free sockets.
+using build_palette_entry = std::variant<part_kind, connection_kind>;
 
 // Each client chooses its own focus from the control modes allowed by the server.
 struct client_state {
@@ -73,9 +78,13 @@ struct client_state {
     std::vector<displayed_deposit>               displayed_deposits;
     std::optional<structure_part>                preview;
     bool                                         preview_valid{};
-    part_kind                                    build_part{part_kind::main_engine};
+    build_palette_entry                          build_choice{find_record<structure_part_definition>("vanilla_000:main_engine").value_or(part_kind{})};
     glm::quat                                    build_rotation{1, 0, 0, 0};
     std::string                                  build_status;
+    // A connection starts at a clicked socket and is laid when a second one is clicked.
+    std::optional<structure_socket>              connection_start, aimed_socket;
+    std::optional<structure_connection>          preview_connection;
+    std::string                                  build_hint;
 };
 
 // Places the camera at a neutral default viewpoint and initializes its navigation basis.

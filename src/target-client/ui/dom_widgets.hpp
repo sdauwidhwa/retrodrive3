@@ -20,5 +20,15 @@ auto dom_panel(dom_tree& tree, handle_dom_node parent, dom_style style = {}) -> 
 // A row with the standard gap.
 auto dom_row(dom_tree& tree, handle_dom_node parent, dom_style style = {}) -> handle_dom_node;
 
+// Sizes a box to its content without shrinking it.
+auto dom_fit() -> dom_style;
+// Text lined up with the label of a button beside it. Zero width fills the row.
+auto dom_caption(dom_tree& tree, handle_dom_node parent, std::string_view value, glm::vec4 color, float width = 0) -> handle_dom_node;
+// A row that selects something: a label, and muted detail at its right.
+auto dom_list_item(dom_tree& tree, handle_dom_node parent, std::string_view label, std::string_view detail, bool wz_selected, std::string_view key, std::function<void()> on_click, glm::vec4 detail_color = ui_theme::k_text_muted, float indent = 0) -> handle_dom_node;
+// A fixed slot before the label of a list item, so items with and without a mark line up.
+auto dom_leading_slot(dom_tree& tree, handle_dom_node item, float width) -> handle_dom_node;
+auto dom_clear_children(dom_tree& tree, handle_dom_node node) -> void;
+
 // Clears the tree and starts it with a root that declares the tree's input scope.
 auto dom_root(dom_tree& tree, int scope, dom_style style = {}) -> handle_dom_node;

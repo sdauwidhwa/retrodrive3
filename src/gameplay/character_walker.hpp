@@ -6,16 +6,9 @@
 
 using character_walker_id = uint64_t;
 
-inline constexpr size_t k_max_character_walkers              = 64;
-inline constexpr float  k_character_walker_radius            = 0.35f;
-inline constexpr float  k_character_walker_cylinder_half     = 0.55f; // Total height 1.8 m.
-inline constexpr float  k_character_walker_eye_height        = 0.65f; // Above the capsule centre.
-inline constexpr float  k_character_walker_mass              = 80.0f;
-inline constexpr float  k_character_walker_walk_speed        = 4.0f;
-inline constexpr float  k_character_walker_walk_acceleration = 30.0f;
-inline constexpr float  k_character_walker_jump_speed        = 4.5f;
-inline constexpr float  k_character_walker_thrust_force      = 400.0f; // EVA backpack, newtons.
-inline constexpr float  k_character_walker_station_reach     = 1.6f;   // Capsule centre to station handle.
+inline constexpr float k_character_walker_radius        = 0.35f;
+inline constexpr float k_character_walker_cylinder_half = 0.55f; // Total height 1.8 m.
+inline constexpr float k_character_walker_eye_height    = 0.65f; // Above the capsule centre.
 
 // Wire view. A carried walker's pose is relative to its carrier's structure frame, so clients
 // compose it with the carrier's interpolated pose instead of interpolating two fast objects.

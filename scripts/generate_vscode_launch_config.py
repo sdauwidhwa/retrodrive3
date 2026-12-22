@@ -12,6 +12,12 @@ WORKSPACE = "${workspaceFolder}"
 ARTIFACTS = f"{WORKSPACE}/build/reflection-game/artifacts/RelWithDebInfo"
 ADAPTER = f"{WORKSPACE}/${{config:retrodrive.llvmBin}}/lldb-dap"
 SAVES = f"{WORKSPACE}/saved_game"
+# The build stages no game content, so every launch reads it from the checkout.
+CONTENT = {
+    "--path-data": f"{WORKSPACE}/data",
+    "--path-assets": f"{WORKSPACE}/assets",
+    "--path-shaders": f"{WORKSPACE}/src/target-client/graphics/shaders",
+}
 PORT = "7777"
 BUILD_TASK = "build"
 
@@ -24,7 +30,8 @@ def launch(name: str, binary: str, log: str, args: list[str], *, build: bool = F
         "debugAdapterExecutable": ADAPTER,
         "request": "launch",
         "program": program,
-        "args": [*args, "--path-logs", f"{WORKSPACE}/logs/{log}", "--path-saved-game", SAVES],
+        "args": [*args, *(item for option in CONTENT.items() for item in option),
+                 "--path-logs", f"{WORKSPACE}/logs/{log}", "--path-saved-game", SAVES],
         "cwd": ARTIFACTS,
         "windows": {"debugAdapterExecutable": f"{ADAPTER}.exe", "program": f"{program}.exe"},
     }
@@ -38,7 +45,7 @@ def main() -> None:
     parser.add_argument("--check", action="store_true", help="report whether launch.json needs regeneration")
     args = parser.parse_args()
     server = launch("multiplayer-server", "server", "vscode-server",
-                    ["--headless-server", PORT, f"{SAVES}/vscode-multiplayer"])
+                    ["--headless-server", PORT, f"{SAVES}/vscode-multiplayer", "--dev-wipe-incompatible-version-save"])
     clients = [
         launch(f"multiplayer-client-{index}", "client", f"vscode-client-{index}",
                ["--multiplayer-join", f"127.0.0.1:{PORT}",

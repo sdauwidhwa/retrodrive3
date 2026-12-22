@@ -4,6 +4,7 @@
 #include "gameplay/game_commands.hpp"
 #include "gameplay/player_game_control_mode.hpp"
 #include "gameplay/vessel_checkpoint.hpp"
+#include "gameplay/world_engine_settings.hpp"
 #include "physics/physics_world.hpp"
 #include "runtime/build_compatibility.hpp"
 #include <array>
@@ -14,9 +15,10 @@
 // Server simulation, or a world replica with command execution and identity allocation disabled.
 // Presentation reads the replica; only the connection may import authoritative region/chunk data.
 struct game_state {
-    explicit game_state(uint64_t seed = 0, bool replica = false, player_game_control_mode_allowed allowed = {}, carry_model carry = {})
+    explicit game_state(uint64_t seed = 0, bool replica = false, player_game_control_mode_allowed allowed = {}, carry_model carry = {}, world_engine_settings engine = {})
         : allowed_control_modes(allowed)
         , carry(carry)
+        , engine(engine)
         , m_terrain_world(seed, replica)
         , m_replica(replica) {
         terrain_loading.attach_jobs(m_session_jobs);
@@ -24,6 +26,7 @@ struct game_state {
     ~game_state() { close(); }
     const player_game_control_mode_allowed allowed_control_modes;
     const carry_model                      carry;
+    const world_engine_settings            engine;
     auto                                   attach_client_jobs(task_group& jobs) -> void { jobs.attach_to(m_session_jobs); }
 
     auto               register_player(std::string_view build = build_identity::id, owner_key key = {}) -> player_id;
@@ -287,10 +290,9 @@ inline constexpr size_t k_terrain_bake_chunks = 2;
 // Terrain colliders cover each actor's bounding sphere grown by a margin and by what its speed covers
 // in two ticks, up to the lookahead, and stay a second after they are last needed. Unused shapes
 // are evicted once the cache passes its size.
-inline constexpr double   k_terrain_collider_margin    = 1.0;
-inline constexpr double   k_terrain_collider_lookahead = 16.0;
-inline constexpr uint64_t k_terrain_collider_linger    = k_tick_game_per_second;
-inline constexpr size_t   k_terrain_shape_cache        = 1024;
+inline constexpr double k_terrain_collider_margin    = 1.0;
+inline constexpr double k_terrain_collider_lookahead = 16.0;
+inline constexpr size_t k_terrain_shape_cache        = 1024;
 
 // Advances the head by one tick_game and brings every group_sim_tick to it. With workers, groups
 // step in parallel; the result is the same either way.

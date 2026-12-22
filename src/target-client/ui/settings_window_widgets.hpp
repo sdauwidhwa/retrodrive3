@@ -53,12 +53,4 @@ inline auto list_item(dom_tree& tree, handle_dom_node parent, std::string_view l
         tree.create_text(to_u32string(detail), {.color = ui_theme::k_text_muted, .warn_fractional_glyphs = true}, {.width_mode = dom_size_mode::fit}, item);
     return item;
 }
-
-// A fixed slot before the label, so rows with and without a mark line up.
-inline auto leading_slot(dom_tree& tree, handle_dom_node item, float width) -> handle_dom_node {
-    const auto slot     = tree.create_box({.width_mode = dom_size_mode::fixed, .width = width, .flex_shrink = 0}, item);
-    auto&      children = tree.get(item)->v_children;
-    std::rotate(children.begin(), children.end() - 1, children.end());
-    return slot;
-}
 }

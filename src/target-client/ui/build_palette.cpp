@@ -1,39 +1,58 @@
 #include "ui/build_palette.hpp"
+#include "gameplay/game_content.hpp"
 #include "ui/canvas.hpp"
 #include "ui/dom_widgets.hpp"
 
 namespace {
 constexpr float k_palette_width = 300;
+
+auto definition_of(part_kind kind) -> const structure_part_definition& {
+    return part_definition(kind);
+}
+auto definition_of(connection_kind kind) -> const connection_kind_definition& {
+    return connection_kind_definition_of(kind);
 }
 
-auto part_description(part_kind kind) -> std::string_view {
-    switch (kind) {
-    case part_kind::frame:
-        return "Solid block. Every vessel starts from one.";
-    case part_kind::hull_section:
-        return "Hollow, 3 x 2.5 x 3 m, room to walk inside. Open ends join other sections. Ports in both sides and the ceiling take covers, engines, surfaces and burners.";
-    case part_kind::hull_bulkhead:
-        return "Closes a hull end with a doorway. Another section can join its far face.";
-    case part_kind::port_cover:
-        return "Closes a hull port.";
-    case part_kind::gas_envelope:
-        return "Holds lifting gas. Buoyancy is not simulated yet.";
-    case part_kind::burner:
-        return "Fits a hull port, usually the ceiling. Heats envelope gas (not simulated yet). Operated from inside.";
-    case part_kind::propeller_engine:
-        return "Fits a hull port. Pushes along the hull while a character mans its lever and there is air. A quarter turn changes the direction.";
-    case part_kind::control_surface:
-        return "Fits a hull port. A quarter turn makes a rudder or an elevator. Forces are not simulated yet.";
-    case part_kind::main_engine:
-        return "Rocket. Works anywhere and needs no operator.";
-    case part_kind::core_drill:
-        return "Fits a hull port. While the vessel rests within 60 m of a buried core, it fills a cargo crate beside it with ore.";
-    default:
-        return {};
+template <class Kind, class Definition>
+auto append_by_category(std::vector<build_palette_entry>& entries, const std::vector<Definition>& catalog) -> void {
+    std::vector<std::string_view> categories;
+    for (const auto& definition : catalog)
+        if (std::ranges::find(categories, definition.category) == categories.end())
+            categories.push_back(definition.category);
+    for (const auto category : categories)
+        for (size_t i = 0; i < catalog.size(); ++i)
+            if (catalog[i].category == category)
+                entries.push_back(Kind{static_cast<uint16_t>(i)});
+}
+
+auto entry_details(build_palette_entry entry) -> std::string {
+    if (const auto* p_part = std::get_if<part_kind>(&entry))
+        return fmt::format("{}, {:.0f} kg", part_definition(*p_part).name, part_mass(*p_part));
+    const auto& definition = connection_kind_definition_of(std::get<connection_kind>(entry));
+    auto        details    = fmt::format("{}, {:g} kg/m, up to {:g} m", definition.name, definition.linear_density, definition.length_maximum);
+    if (const auto& power = definition.power)
+        details += power->current == power_current::ac ? fmt::format("\n{:g} V AC, {} phases, grid reach {:g} m", power->voltage, power->phases, power->reach)
+                                                       : fmt::format("\n{:g} V DC, grid reach {:g} m", power->voltage, power->reach);
+    return details;
+}
+}
+
+auto build_palette_entries() -> const std::vector<build_palette_entry>& {
+    static std::map<const compiled_game_content*, std::vector<build_palette_entry>> v_by_content;
+    const auto&                                                                     content = game_content();
+    auto [found, wz_new]                                                                    = v_by_content.try_emplace(&content);
+    if (wz_new) {
+        append_by_category<part_kind>(found->second, content.parts);
+        append_by_category<connection_kind>(found->second, content.connection_kinds);
     }
+    return found->second;
 }
 
-auto build_palette::prepare(dom_tree& tree, handle_dom_node parent, part_kind selected, std::span<const std::string> slot_keys, glm::vec2 position) -> void {
+auto build_palette_entry_name(build_palette_entry entry) -> std::string_view {
+    return std::visit([](auto kind) -> std::string_view { return definition_of(kind).name; }, entry);
+}
+
+auto build_palette::prepare(dom_tree& tree, handle_dom_node parent, build_palette_entry selected, std::span<const std::string> slot_keys, glm::vec2 position) -> void {
     if (auto* p_panel = tree.get(m_panel); p_panel && m_shown == selected && std::ranges::equal(m_keys, slot_keys)) {
         p_panel->style.position = position;
         return;
@@ -44,19 +63,19 @@ auto build_palette::prepare(dom_tree& tree, handle_dom_node parent, part_kind se
     m_panel = dom_panel(tree, parent, {.position = position, .width_mode = dom_size_mode::fixed, .width = k_palette_width, .background_color = ui_theme::k_panel});
     tree.create_text(U"Parts", {}, {}, m_panel);
     std::string_view category;
-    for (size_t slot = 0; slot < k_build_palette.size(); ++slot) {
-        const auto  kind       = k_build_palette[slot];
-        const auto& definition = part_definition(kind);
-        if (definition.category != category) {
-            category = definition.category;
+    const auto&      palette = build_palette_entries();
+    for (size_t slot = 0; slot < palette.size(); ++slot) {
+        const auto entry          = palette[slot];
+        const auto entry_category = std::visit([](auto kind) -> std::string_view { return definition_of(kind).category; }, entry);
+        if (entry_category != category) {
+            category = entry_category;
             tree.create_text(to_u32string(category), {.color = ui_theme::k_text_muted}, {}, m_panel);
         }
         const auto key = slot < m_keys.size() && !m_keys[slot].empty() ? m_keys[slot] : std::string{"-"};
-        dom_button(tree, m_panel, {.label = to_u32string(fmt::format("{}  {}", key, definition.name)), .on_click = [this, kind] { chosen = kind; }, .wz_selected = kind == selected});
+        dom_button(tree, m_panel, {.label = to_u32string(fmt::format("{}  {}", key, build_palette_entry_name(entry))), .on_click = [this, entry] { chosen = entry; }, .wz_selected = entry == selected});
     }
-    const auto& definition = part_definition(selected);
-    tree.create_text(to_u32string(fmt::format("{}, {:.0f} kg", definition.name, part_mass(selected))), {}, {}, m_panel);
-    tree.create_text(to_u32string(part_description(selected)), {.color = ui_theme::k_text_muted}, {}, m_panel);
+    tree.create_text(to_u32string(entry_details(selected)), {}, {}, m_panel);
+    tree.create_text(to_u32string(std::visit([](auto kind) -> std::string_view { return definition_of(kind).description; }, selected)), {.color = ui_theme::k_text_muted}, {}, m_panel);
 }
 
 auto build_palette::hide(dom_tree& tree, dom_interaction_state& interaction) -> void {
@@ -64,5 +83,5 @@ auto build_palette::hide(dom_tree& tree, dom_interaction_state& interaction) -> 
         return;
     interaction.reset(tree);
     tree.destroy(m_panel);
-    m_shown = part_kind::count;
+    m_shown.reset();
 }

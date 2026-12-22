@@ -18,6 +18,9 @@ auto vertical_sync_mode_label(graphics::vertical_sync_mode mode) -> std::u32stri
     }
 }
 
+auto display_mode_label(graphics::display_mode mode) -> std::u32string { return mode == graphics::display_mode::windowed_fullscreen ? U"Windowed fullscreen" : U"Windowed"; }
+auto display_mode_key(graphics::display_mode mode) -> std::string { return mode == graphics::display_mode::windowed_fullscreen ? "graphics/display/windowed_fullscreen" : "graphics/display/windowed"; }
+
 auto vertical_sync_mode_key(graphics::vertical_sync_mode mode) -> std::string {
     switch (mode) {
     case graphics::vertical_sync_mode::mailbox:
@@ -55,8 +58,15 @@ auto graphics_settings_panel::build(dom_tree& tree, handle_dom_node area, const 
     style.padding_right = ui_theme::k_gap;
     const auto label    = [&](handle_dom_node row) { return tree.get(row)->v_children.front(); };
 
+    heading(tree, page, "Display");
+    auto row        = add_setting(page, "Mode", "Windowed fullscreen covers the whole monitor the window is mostly on, without a border, at the desktop's resolution. Switching to another program leaves the game where it is, behind that program. Windowed goes back to the window's earlier place and size.");
+    m_display_label = label(row);
+    m_v_display_buttons.clear();
+    for (const auto mode : graphics::k_display_modes)
+        m_v_display_buttons.emplace_back(mode, keyed(tree, dom_button(tree, row, {}, fit()), display_mode_key(mode)));
+
     heading(tree, page, "Frame rate");
-    auto row              = add_setting(page, "VSync", "On shows each frame at the display's next refresh: no tearing, and no more frames than the refresh rate. Mailbox draws as many frames as it can and shows the newest at each refresh: no tearing and less delay, but the graphics card works harder. Off shows each frame as soon as it is ready: the least delay, with possible tearing. Modes the graphics card lacks are not offered.");
+    row                   = add_setting(page, "VSync", "On shows each frame at the display's next refresh: no tearing, and no more frames than the refresh rate. Mailbox draws as many frames as it can and shows the newest at each refresh: no tearing and less delay, but the graphics card works harder. Off shows each frame as soon as it is ready: the least delay, with possible tearing. Modes the graphics card lacks are not offered.");
     m_vertical_sync_label = label(row);
     m_v_vertical_sync_buttons.clear();
     // A mode the device lacks stays while chosen, so the choice stays visible.
@@ -97,6 +107,12 @@ auto graphics_settings_panel::prepare() -> void {
                                       .wz_selected = m_draft.*field});
     };
     toggle(m_frame_rate_limited_button, &graphics::graphics_settings::wz_frame_rate_limited);
+    for (const auto& [mode, button] : m_v_display_buttons)
+        dom_button_set(tree, button, {.label = display_mode_label(mode), .on_click = [this, mode] {
+                                          m_draft.display = mode;
+                                          changed();
+                                      },
+                                      .wz_selected = m_draft.display == mode});
     for (const auto& [mode, button] : m_v_vertical_sync_buttons)
         dom_button_set(tree, button, {.label = vertical_sync_mode_label(mode), .on_click = [this, mode] {
                                           m_draft.vertical_sync = mode;
@@ -107,6 +123,7 @@ auto graphics_settings_panel::prepare() -> void {
     label_changed(m_frame_rate_limited_label, m_draft.wz_frame_rate_limited != m_applied.wz_frame_rate_limited);
     label_changed(m_frame_rate_limit_label, m_draft.frame_rate_limit != m_applied.frame_rate_limit);
     label_changed(m_vertical_sync_label, m_draft.vertical_sync != m_applied.vertical_sync);
+    label_changed(m_display_label, m_draft.display != m_applied.display);
 }
 
 auto graphics_settings_panel::apply() -> void {

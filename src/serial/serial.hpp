@@ -112,7 +112,9 @@ constexpr bool has_count = requires { E::count; };
 template <class E>
 constexpr auto enumerators = []<size_t... I>(std::index_sequence<I...>) {
     constexpr std::array<enumerator<E>, sizeof...(I)> listed{
-        enumerator<E>{enum_reflection<E>::template enumerator_value<I>, enum_reflection<E>::template enumerator_name<I>}...};
+        enumerator<E>{enum_reflection<E>::template enumerator_value<I>, enum_reflection<E>::template enumerator_name<I>}
+        ...
+    };
     std::array<enumerator<E>, sizeof...(I) - has_count<E>> values{};
     std::ranges::copy_if(listed, values.begin(), [](const auto& item) { return item.name != "count"; });
     return values;
@@ -180,6 +182,21 @@ constexpr auto for_each_member(T& value, F&& f) -> void {
         const auto visit = [&]<size_t N>() {
             if constexpr (included<V, N>)
                 f(std::string_view{reflection<V>::template variable_name<N>}, reflection<V>::template ref<N>(value));
+        };
+        (visit.template operator()<I>(), ...);
+    }(std::make_index_sequence<reflection<V>::variable_count>{});
+}
+
+// Calls f(name, a_member, b_member) for every serialized member of two values of one aggregate type.
+template <class A, class B, class F>
+constexpr auto for_each_member_pair(A& a, B& b, F&& f) -> void {
+    using V = std::remove_const_t<A>;
+    static_assert(std::is_same_v<V, std::remove_const_t<B>>);
+    static_assert(object<V>, "only aggregates are serialized member by member");
+    [&]<size_t... I>(std::index_sequence<I...>) {
+        const auto visit = [&]<size_t N>() {
+            if constexpr (included<V, N>)
+                f(std::string_view{reflection<V>::template variable_name<N>}, reflection<V>::template ref<N>(a), reflection<V>::template ref<N>(b));
         };
         (visit.template operator()<I>(), ...);
     }(std::make_index_sequence<reflection<V>::variable_count>{});

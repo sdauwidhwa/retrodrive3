@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gameplay/gameplay_focus.hpp"
+#include "gameplay/world_engine_settings.hpp"
 #include "ui/dom_interaction.hpp"
 #include "ui/dom_scroll_view.hpp"
 #include "ui/floating_window.hpp"
@@ -13,7 +14,7 @@ public:
     bool                          open{}, create_requested{}, create_character_requested{}, create_crate_requested{}, remove_crate_requested{}, fill_crate_requested{};
     std::optional<gameplay_focus> selection;
 
-    auto prepare(dom_tree& tree, handle_dom_node parent, player_game_control_mode_allowed allowed_control_modes, uint64_t player, const vessel_snapshot& snapshot, gameplay_focus active, glm::vec2 extent, dom_interaction_state& interaction) -> void;
+    auto prepare(dom_tree& tree, handle_dom_node parent, player_game_control_mode_allowed allowed_control_modes, const world_engine_settings& engine, uint64_t player, const vessel_snapshot& snapshot, gameplay_focus active, glm::vec2 extent, dom_interaction_state& interaction) -> void;
     // Removes the window from the tree while closed.
     auto hide(dom_tree& tree, dom_interaction_state& interaction) -> void;
     auto window() const -> const floating_window& { return m_window; }

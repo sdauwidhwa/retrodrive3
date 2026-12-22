@@ -34,6 +34,7 @@ private:
     dom_slider                                                            m_frame_rate_limit_slider;
     graphics::graphics_settings                                           m_draft, m_applied;
     std::optional<graphics::graphics_settings>                            m_apply;
-    handle_dom_node                                                       m_frame_rate_limited_label, m_frame_rate_limited_button, m_frame_rate_limit_label, m_vertical_sync_label;
+    handle_dom_node                                                       m_display_label, m_frame_rate_limited_label, m_frame_rate_limited_button, m_frame_rate_limit_label, m_vertical_sync_label;
+    std::vector<std::pair<graphics::display_mode, handle_dom_node>>       m_v_display_buttons;
     std::vector<std::pair<graphics::vertical_sync_mode, handle_dom_node>> m_v_vertical_sync_buttons;
 };

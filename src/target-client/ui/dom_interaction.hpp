@@ -173,6 +173,9 @@ private:
     auto update_press_and_click(dom_tree& tree, handle_dom_node hit, input::controls& input) -> void {
         const auto clickable = [](const dom_node& node) { return static_cast<bool>(node.on_click) || node.action >= 0; };
         if (input.started(input::act::ui_press) && hit.wz_valid()) {
+            for (auto node = hit; const dom_node* p_node = tree.get(node); node = p_node->parent)
+                if (p_node->on_press_within)
+                    p_node->on_press_within();
             m_pressed = find_ancestor_with(tree, hit, clickable);
             set_focus(tree, find_ancestor_with(tree, hit, [](const dom_node& node) { return node.style.wz_focusable; }));
         }

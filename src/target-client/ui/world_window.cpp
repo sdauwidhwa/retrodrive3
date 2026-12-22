@@ -3,6 +3,7 @@
 #include <charconv>
 #include <chrono>
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <format>
 #include <random>
 
@@ -22,45 +23,13 @@ auto text(dom_tree& tree, handle_dom_node parent, std::string_view value, glm::v
     return tree.create_text(to_u32string(value), {.color = color, .warn_fractional_glyphs = true}, {}, parent);
 }
 
-// Text lined up with the label of a button beside it. Zero width fills the row.
-auto caption(dom_tree& tree, handle_dom_node parent, std::string_view value, glm::vec4 color, float width = 0) -> handle_dom_node {
-    const auto box = tree.create_box({.width_mode = width > 0 ? dom_size_mode::fixed : dom_size_mode::auto_size, .width = width, .padding_top = ui_theme::k_button_padding_y, .flex_grow = width > 0 ? 0.0f : 1.0f, .flex_shrink = width > 0 ? 0.0f : 1.0f}, parent);
-    return text(tree, box, value, color);
-}
-
 auto heading(dom_tree& tree, handle_dom_node parent, std::string_view value) -> void {
     text(tree, tree.create_box({.padding_top = ui_theme::k_gap}, parent), value, ui_theme::k_accent);
 }
 
-auto fit() -> dom_style { return {.width_mode = dom_size_mode::fit, .flex_shrink = 0}; }
-
 auto button(dom_tree& tree, handle_dom_node parent, std::string_view label, bool wz_selected, std::string_view key, std::function<void()> on_click) -> void {
-    const auto node     = dom_button(tree, parent, {.label = to_u32string(label), .on_click = std::move(on_click), .wz_selected = wz_selected}, fit());
+    const auto node     = dom_button(tree, parent, {.label = to_u32string(label), .on_click = std::move(on_click), .wz_selected = wz_selected}, dom_fit());
     tree.get(node)->key = dom_key(key);
-}
-
-auto clear(dom_tree& tree, handle_dom_node node) -> void {
-    if (auto* p_node = tree.get(node))
-        while (!p_node->v_children.empty())
-            tree.destroy(p_node->v_children.back());
-}
-
-// A row that selects something: a label, and muted detail at its right.
-auto list_item(dom_tree& tree, handle_dom_node parent, std::string_view label, std::string_view detail, bool wz_selected, std::string_view key, std::function<void()> on_click) -> void {
-    const auto item          = tree.create_box({.padding_left     = ui_theme::k_button_padding_x,
-                                                .padding_right    = ui_theme::k_button_padding_x,
-                                                .padding_top      = ui_theme::k_button_padding_y,
-                                                .padding_bottom   = ui_theme::k_button_padding_y,
-                                                .stack_direction  = dom_stack_direction::row,
-                                                .gap              = ui_theme::k_gap,
-                                                .background_color = wz_selected ? ui_theme::k_selected : glm::vec4{},
-                                                .highlight_color  = ui_theme::k_hover,
-                                                .wz_focusable     = true},
-                                               parent);
-    tree.get(item)->on_click = std::move(on_click);
-    tree.get(item)->key      = dom_key(key);
-    tree.create_text(to_u32string(label), {.warn_fractional_glyphs = true}, {.flex_grow = 1}, item);
-    tree.create_text(to_u32string(detail), {.color = ui_theme::k_text_muted, .warn_fractional_glyphs = true}, {.width_mode = dom_size_mode::fit}, item);
 }
 
 // Menu-created slots are named after their creation time in microseconds.
@@ -78,8 +47,8 @@ auto world_label(const std::filesystem::path& directory) -> std::string {
     }
 }
 
-auto played(uint64_t tick) -> std::string {
-    const auto seconds = tick / k_tick_game_per_second;
+auto played(uint64_t tick, const world_engine_settings& engine) -> std::string {
+    const auto seconds = static_cast<uint64_t>(engine.ticks_to_seconds(tick));
     if (seconds >= 3600)
         return fmt::format("{} h {:02} min", seconds / 3600, seconds / 60 % 60);
     if (seconds >= 60)
@@ -102,6 +71,37 @@ auto hex_digit(char32_t codepoint) -> char32_t {
     if (codepoint >= U'a' && codepoint <= U'f')
         codepoint -= U'a' - U'A';
     return (codepoint >= U'0' && codepoint <= U'9') || (codepoint >= U'A' && codepoint <= U'F') ? codepoint : 0;
+}
+
+auto decimal_digit(char32_t codepoint) -> char32_t {
+    if (codepoint >= U'\uFF10' && codepoint <= U'\uFF19')
+        codepoint = codepoint - U'\uFF10' + U'0';
+    return codepoint >= U'0' && codepoint <= U'9' ? codepoint : 0;
+}
+
+// The tick rate comes first: it is the one engine setting fixed when the world is created.
+struct engine_field {
+    std::string_view label, detail;
+    uint32_t world_engine_settings::* whole{};
+    double world_engine_settings::* decimal{};
+};
+constexpr std::array k_engine_fields{
+    engine_field{"Tick rate", "Simulation steps per second, 30 to 240.", &world_engine_settings::tick_game_per_second},
+    engine_field{"Vessel limit", "Creating more stops at a limit; lowering one keeps what exists.", &world_engine_settings::vessels},
+    engine_field{"Character limit", "", &world_engine_settings::character_walkers},
+    engine_field{"Crate limit", "", &world_engine_settings::cargo_crates},
+    engine_field{"Parts per vessel", "", &world_engine_settings::parts_per_vessel},
+    engine_field{"Connections per vessel", "Pipes, cables and shafts on one vessel.", &world_engine_settings::connections_per_vessel},
+    engine_field{"Grouping interval", "Ticks between checks for splitting simulation groups.", &world_engine_settings::tick_game_grouping},
+    engine_field{"Merge margin", "Metres between actors that join one simulation group.", nullptr, &world_engine_settings::group_sim_merge_margin},
+    engine_field{"Split margin", "Metres apart before a group splits; larger than the merge margin.", nullptr, &world_engine_settings::group_sim_split_margin},
+};
+static_assert(k_engine_fields.size() == world_window::k_engine_field_count);
+
+auto decimal_or_point(char32_t codepoint) -> char32_t {
+    if (codepoint == U'.' || codepoint == U'\uFF0E')
+        return U'.';
+    return decimal_digit(codepoint);
 }
 
 auto trimmed(std::u32string_view text) -> std::u32string_view {
@@ -132,6 +132,20 @@ auto world_window::show(page value, const std::filesystem::path& saves) -> void 
         m_problem.clear();
     };
     m_seed.on_submit = [this] { confirm(); };
+    for (size_t i = 0; i < k_engine_fields.size(); ++i) {
+        auto& field      = m_engine_fields[i];
+        field.max_length = 9;
+        field.filter     = k_engine_fields[i].whole ? decimal_digit : decimal_or_point;
+        field.on_change  = [this, i] {
+            const auto  digits        = to_utf8(m_engine_fields[i].text());
+            const auto  end           = digits.data() + digits.size();
+            const auto& shown         = k_engine_fields[i];
+            const auto  parsed        = shown.whole ? std::from_chars(digits.data(), end, m_options.engine.*shown.whole) : std::from_chars(digits.data(), end, m_options.engine.*shown.decimal);
+            m_engine_field_invalid[i] = digits.empty() || parsed.ec != std::errc{} || parsed.ptr != end;
+            m_problem.clear();
+        };
+        field.on_submit = [this] { confirm(); };
+    }
     m_v_saved.clear();
     if (value == page::load) {
         std::error_code ignored;
@@ -141,7 +155,21 @@ auto world_window::show(page value, const std::filesystem::path& saves) -> void 
         std::ranges::sort(m_v_saved, std::ranges::greater{}, [](const saved_world& item) { return item.directory.filename(); });
     }
     m_options = {};
+    if (value == page::create)
+        check_data_patches();
     select(0);
+}
+
+auto world_window::check_data_patches() -> void {
+    m_p_content.reset();
+    m_data_problem = refresh_data_patch_choices(m_v_data_patch_choices);
+    if (!m_data_problem.empty())
+        return;
+    try {
+        m_p_content = load_game_content(chosen_load_order(m_v_data_patch_choices));
+    } catch (const std::exception& error) {
+        m_data_problem = fmt::format("Data patches: {}", error.what());
+    }
 }
 
 auto world_window::select(size_t index) -> void {
@@ -150,6 +178,11 @@ auto world_window::select(size_t index) -> void {
         m_options = m_v_saved[m_selected].summary.options.value_or(world_options{});
     m_name.set_text(to_u32string(m_options.name));
     m_seed.set_text(hex(m_options.seed));
+    for (size_t i = 0; i < k_engine_fields.size(); ++i) {
+        const auto& shown = k_engine_fields[i];
+        m_engine_fields[i].set_text(to_u32string(shown.whole ? fmt::format("{}", m_options.engine.*shown.whole) : fmt::format("{}", m_options.engine.*shown.decimal)));
+        m_engine_field_invalid[i] = false;
+    }
     m_problem.clear();
     m_wz_stale = true;
 }
@@ -158,10 +191,20 @@ auto world_window::seed_problem() const -> std::string_view {
     return m_page == page::create && m_seed.text().empty() ? "Enter a terrain seed of 1 to 16 hexadecimal digits." : "";
 }
 
+auto world_window::engine_problem() const -> std::string_view {
+    if (std::ranges::contains(m_engine_field_invalid, true))
+        return "Enter every engine setting as a number.";
+    return world_engine_settings_problem(m_options.engine);
+}
+
 auto world_window::confirm() -> void {
     m_options.name = to_utf8(trimmed(m_name.text()));
-    if (m_page == page::create && seed_problem().empty())
-        m_request = request{{}, m_options};
+    if (!engine_problem().empty())
+        return;
+    if (m_page == page::create)
+        check_data_patches();
+    if (m_page == page::create && seed_problem().empty() && m_p_content)
+        m_request = request{{}, m_options, m_p_content};
     else if (m_page == page::load && m_selected < m_v_saved.size() && m_v_saved[m_selected].summary.options)
         m_request = request{m_v_saved[m_selected].directory, m_options};
 }
@@ -180,16 +223,21 @@ auto world_window::prepare(dom_tree& tree, handle_dom_node parent, glm::vec2 ext
     }
     if (!interaction.wz_dragging())
         m_window.cancel_drag();
+    if (!tree.get(m_window.frame()))
+        m_window.raise();
     if (!tree.get(m_window.frame()) || m_built != m_page)
         rebuild(parent, extent, interaction);
     if (std::exchange(m_wz_stale, false))
         fill();
     if (auto* p_status = tree.get(m_status))
-        p_status->text = to_u32string(m_problem.empty() ? seed_problem() : m_problem);
+        p_status->text = to_u32string(!m_problem.empty()                                  ? std::string_view{m_problem}
+                                      : !seed_problem().empty()                           ? seed_problem()
+                                      : m_page == page::create && !m_data_problem.empty() ? std::string_view{m_data_problem}
+                                                                                          : engine_problem());
     if (m_page == page::create)
-        dom_button_set(tree, m_confirm, {.label = U"Create", .on_click = [this] { confirm(); }, .wz_enabled = seed_problem().empty()});
+        dom_button_set(tree, m_confirm, {.label = U"Create", .on_click = [this] { confirm(); }, .wz_enabled = seed_problem().empty() && m_p_content && engine_problem().empty()});
     else {
-        const bool wz_loadable = m_selected < m_v_saved.size() && m_v_saved[m_selected].summary.options;
+        const bool wz_loadable = m_selected < m_v_saved.size() && m_v_saved[m_selected].summary.options && engine_problem().empty();
         dom_button_set(tree, m_confirm, {.label = U"Load", .on_click = [this] { confirm(); }, .wz_enabled = wz_loadable});
     }
     m_window.layout(tree, extent);
@@ -208,7 +256,7 @@ auto world_window::rebuild(handle_dom_node parent, glm::vec2 extent, dom_interac
     interaction.reset(tree);
     tree.destroy(m_window.frame());
     m_window.cancel_drag();
-    m_window.create(tree, parent, m_page == page::create ? U"New World" : U"Load World", 150, {.on_close = [this] { open = false; }});
+    m_window.create(tree, parent, m_page == page::create ? U"New World" : U"Load World", std::nullopt, {.on_close = [this] { open = false; }, .wz_maximizable = true});
     const auto panel = dom_panel(tree, m_window.content(), {.flex_grow = 1});
     const auto body  = dom_row(tree, panel, {.flex_grow = 1});
     if (m_page == page::load)
@@ -218,8 +266,8 @@ auto world_window::rebuild(handle_dom_node parent, glm::vec2 extent, dom_interac
     tree.get(m_detail)->style.gap          = ui_theme::k_gap;
     tree.get(m_detail)->style.padding_left = ui_theme::k_gap;
     const auto footer                      = dom_row(tree, panel);
-    m_status                               = caption(tree, footer, "", ui_theme::k_error);
-    m_confirm                              = dom_button(tree, footer, {}, fit());
+    m_status                               = dom_caption(tree, footer, "", ui_theme::k_error);
+    m_confirm                              = dom_button(tree, footer, {}, dom_fit());
     m_built                                = m_page;
     m_wz_stale                             = true;
     m_window.layout(tree, extent);
@@ -227,19 +275,19 @@ auto world_window::rebuild(handle_dom_node parent, glm::vec2 extent, dom_interac
 
 auto world_window::fill() -> void {
     auto& tree = *m_p_tree;
-    clear(tree, m_detail);
+    dom_clear_children(tree, m_detail);
     if (m_page == page::create) {
         add_options(m_detail, true);
         return;
     }
-    clear(tree, m_list.content());
+    dom_clear_children(tree, m_list.content());
     if (m_v_saved.empty()) {
         text(tree, m_detail, "No saved worlds yet.", ui_theme::k_text_muted);
         return;
     }
     for (size_t i = 0; i < m_v_saved.size(); ++i) {
         const auto& item = m_v_saved[i];
-        list_item(tree, m_list.content(), item.label(), item.summary.options ? played(item.summary.tick) : "can't load", i == m_selected, path_utf8(item.directory.filename()), [this, i] { select(i); });
+        dom_list_item(tree, m_list.content(), item.label(), item.summary.options ? played(item.summary.tick, item.summary.options->engine) : "can't load", i == m_selected, path_utf8(item.directory.filename()), [this, i] { select(i); });
     }
     const auto& shown  = m_v_saved[m_selected];
     const auto  folder = path_utf8(shown.directory.filename());
@@ -250,7 +298,7 @@ auto world_window::fill() -> void {
         return;
     }
     const auto& summary = shown.summary;
-    text(tree, m_detail, fmt::format("Played {}: {}, {}, {}.", played(summary.tick), counted(summary.vessels, "vessel", "vessels"), counted(summary.character_walkers, "character", "characters"), counted(summary.cargo_crates, "crate", "crates")), ui_theme::k_text_muted);
+    text(tree, m_detail, fmt::format("Played {}: {}, {}, {}.", played(summary.tick, summary.options->engine), counted(summary.vessels, "vessel", "vessels"), counted(summary.character_walkers, "character", "characters"), counted(summary.cargo_crates, "crate", "crates")), ui_theme::k_text_muted);
     add_options(m_detail, false);
 }
 
@@ -258,7 +306,7 @@ auto world_window::add_options(handle_dom_node parent, bool wz_fixed_editable) -
     auto& tree = *m_p_tree;
     heading(tree, parent, "Fixed when the world is created");
     const auto seed = dom_row(tree, parent);
-    caption(tree, seed, "Terrain seed", ui_theme::k_text, k_label_width);
+    dom_caption(tree, seed, "Terrain seed", ui_theme::k_text, k_label_width);
     if (wz_fixed_editable) {
         const auto field     = m_seed.create(tree, seed, *m_p_atlas, {.width_mode = dom_size_mode::fixed, .width = 160, .flex_shrink = 0});
         tree.get(field)->key = dom_key("seed");
@@ -273,9 +321,9 @@ auto world_window::add_options(handle_dom_node parent, bool wz_fixed_editable) -
             use(uint64_t{random()} << 32 | random());
         });
     } else
-        caption(tree, seed, fmt::format("{:X}", m_options.seed), ui_theme::k_text);
+        dom_caption(tree, seed, fmt::format("{:X}", m_options.seed), ui_theme::k_text);
     const auto carry = dom_row(tree, parent);
-    caption(tree, carry, "Carry model", ui_theme::k_text, k_label_width);
+    dom_caption(tree, carry, "Carry model", ui_theme::k_text, k_label_width);
     const auto chosen = std::to_underlying(m_options.carry);
     if (wz_fixed_editable)
         for (size_t i = 0; i < k_carry_names.size(); ++i)
@@ -284,22 +332,45 @@ auto world_window::add_options(handle_dom_node parent, bool wz_fixed_editable) -
                 m_wz_stale      = true;
             });
     else
-        caption(tree, carry, k_carry_names[chosen], ui_theme::k_text);
+        dom_caption(tree, carry, k_carry_names[chosen], ui_theme::k_text);
     text(tree, parent, k_carry_descriptions[chosen], ui_theme::k_text_muted);
+    const auto patches = dom_row(tree, parent);
+    dom_caption(tree, patches, "Data patches", ui_theme::k_text, k_label_width);
+    if (wz_fixed_editable) {
+        dom_caption(tree, patches, "Load from top to bottom; later ones override earlier ones, and each loads after those it depends on.", ui_theme::k_text_muted);
+        add_data_patch_choice_rows(tree, parent, m_v_data_patch_choices, false, [this] {
+            check_data_patches();
+            m_problem.clear();
+            m_wz_stale = true;
+        });
+    } else
+        dom_caption(tree, patches, fmt::format("{}", fmt::join(m_v_saved[m_selected].summary.data_patches, ", ")), ui_theme::k_text);
 
     heading(tree, parent, wz_fixed_editable ? "Can change later" : "Can change before loading");
     const auto name = dom_row(tree, parent);
-    caption(tree, name, "Name", ui_theme::k_text, k_label_width);
+    dom_caption(tree, name, "Name", ui_theme::k_text, k_label_width);
     tree.get(m_name.create(tree, name, *m_p_atlas, {.flex_grow = 1}))->key = dom_key("name");
     const auto toggle                                                      = [&](std::string_view label, std::string_view detail, bool& value) {
         const auto row = dom_row(tree, parent);
-        caption(tree, row, label, ui_theme::k_text, k_label_width);
+        dom_caption(tree, row, label, ui_theme::k_text, k_label_width);
         button(tree, row, value ? "Allowed" : "Not allowed", value, fmt::format("allow/{}", label), [this, p_value = &value] {
             *p_value   = !*p_value;
             m_wz_stale = true;
         });
-        caption(tree, row, detail, ui_theme::k_text_muted);
+        dom_caption(tree, row, detail, ui_theme::k_text_muted);
     };
     toggle("Spectating and building", "Free camera, building, and creating vessels, characters, crates and items.", m_options.allowed_control_modes.spectator);
     toggle("Piloting", "Players fly their vessels, walk their characters and move their items.", m_options.allowed_control_modes.piloting);
+
+    heading(tree, parent, "Engine settings");
+    text(tree, parent, "These change how the engine runs, not how the game plays. Higher limits and wider margins cost performance, and unsuitable values can make the simulation misbehave. Change them only for a reason.", ui_theme::k_error);
+    for (size_t i = 0; i < k_engine_fields.size(); ++i) {
+        const auto row = dom_row(tree, parent);
+        dom_caption(tree, row, k_engine_fields[i].label, ui_theme::k_text, k_label_width);
+        if (i == 0 && !wz_fixed_editable)
+            dom_caption(tree, row, fmt::format("{}", m_options.engine.tick_game_per_second), ui_theme::k_text, 100);
+        else
+            tree.get(m_engine_fields[i].create(tree, row, *m_p_atlas, {.width_mode = dom_size_mode::fixed, .width = 100, .flex_shrink = 0}))->key = dom_key(fmt::format("engine/{}", i));
+        dom_caption(tree, row, i == 0 ? fmt::format("{}{}", k_engine_fields[i].detail, wz_fixed_editable ? " Fixed once the world is created." : " Fixed when the world was created.") : std::string{k_engine_fields[i].detail}, ui_theme::k_text_muted);
+    }
 }

@@ -213,7 +213,7 @@ auto control_settings_panel::add_nav(handle_dom_node parent, int section, std::s
             select(-1);
     });
     tree.get(item)->style.padding_left += static_cast<float>(depth) * k_indent;
-    const auto arrow                    = leading_slot(tree, item, k_arrow_width);
+    const auto arrow                    = dom_leading_slot(tree, item, k_arrow_width);
     if (!wz_folder)
         return;
     text(tree, arrow, std::ranges::contains(m_v_collapsed, section) ? "▸" : "▾", ui_theme::k_text_muted);
@@ -257,7 +257,7 @@ auto control_settings_panel::fill_list() -> void {
                                 : binding_of(action) != binding_of(m_applied, action) ? ui_theme::k_accent
                                                                                       : ui_theme::k_text;
             const auto  item  = list_item(tree, content, m_compiled.actions[action].label, summary(action), color, m_action == action, "action/" + id, [this, action] { select(action); });
-            text(tree, leading_slot(tree, item, k_mark_width), kind_mark(m_compiled.actions[action].kind), ui_theme::k_text_muted);
+            text(tree, dom_leading_slot(tree, item, k_mark_width), kind_mark(m_compiled.actions[action].kind), ui_theme::k_text_muted);
         }
     }
 }
@@ -418,7 +418,7 @@ auto control_settings_panel::add_picker(handle_dom_node parent, target where) ->
                 m_picker.reset();
                 add_entry(where, {id, where.role, gesture::press});
             });
-            text(tree, leading_slot(tree, item, k_mark_width), kind_mark(candidate.kind), ui_theme::k_text_muted);
+            text(tree, dom_leading_slot(tree, item, k_mark_width), kind_mark(candidate.kind), ui_theme::k_text_muted);
         }
 }
 

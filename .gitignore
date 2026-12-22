@@ -4,5 +4,6 @@ __pycache__/
 compile_commands.json
 logs
 saved_game
+/cache/
 prompt_staging.txt
 prompt_staging.md

@@ -1,4 +1,5 @@
 #include "gameplay/client_state.hpp"
+#include "gameplay/game_content.hpp"
 #include "gameplay/game_state.hpp"
 #include "perf/zone_marker.hpp"
 #include <chrono>
@@ -39,9 +40,9 @@ auto update_client_deposits(client_state& client, const game_state& state) -> vo
         if (!found || glm::distance(found->center, here) > shown_distance(id.kind) + found->radius)
             continue;
         const auto taken = id.kind == deposit_class::finite ? state.deposit_taken(id) : 0;
-        if (id.kind == deposit_class::finite && taken >= found->amount)
+        if (id.kind == deposit_class::finite && taken >= found->content.count)
             continue;
-        client.displayed_deposits.push_back({*found, found->amount - std::min(taken, found->amount)});
+        client.displayed_deposits.push_back({*found, found->content.count - std::min(taken, found->content.count)});
     }
 }
 
@@ -50,11 +51,17 @@ auto aimed_deposit(const client_state& client) -> const displayed_deposit* {
     const auto ahead  = client.camera.target - client.camera.position;
     if (client.focus.mode != player_game_control_mode::walker || walker == client.displayed_character_walkers.end() || glm::length(ahead) <= 0)
         return nullptr;
+    const auto* p_held = walker->inventories ? held_module<hand_extractor_module>(*walker->inventories) : nullptr;
+    double      reach  = p_held ? p_held->reach : 0;
+    if (!p_held)
+        for (const auto& definition : game_content().items)
+            if (const auto* p_extractor = find_module<hand_extractor_module>(definition))
+                reach = std::max(reach, p_extractor->reach);
     const auto               direction = glm::normalize(ahead);
     const displayed_deposit* p_aimed   = nullptr;
     double                   nearest   = std::numeric_limits<double>::infinity();
     for (const auto& shown : client.displayed_deposits) {
-        if (shown.value.id.kind != deposit_class::finite || glm::distance(walker->position, shown.value.center) - shown.value.radius > k_deposit_hand_reach)
+        if (shown.value.id.kind != deposit_class::finite || glm::distance(walker->position, shown.value.center) - shown.value.radius > reach)
             continue;
         const double radius = deposit_display_radius(shown);
         const auto   offset = shown.value.center - client.camera.position;
@@ -80,9 +87,9 @@ auto describe_nearby_deposits(const client_state& client) -> std::string {
     std::string text = fmt::format("Deposits: {} shown, {} cells to scan", client.displayed_deposits.size(), client.deposit_scan.size());
     for (size_t i = 0; i < std::min<size_t>(sorted.size(), 4); ++i) {
         const auto& shown  = *sorted[i];
-        text              += fmt::format("\n  {} at {:.0f} m", deposit_name(shown.value.resource, shown.value.id.kind), glm::distance(shown.value.center, here) - shown.value.radius);
+        text              += fmt::format("\n  {} at {:.0f} m", deposit_name(shown.value), glm::distance(shown.value.center, here) - shown.value.radius);
         if (shown.value.id.kind == deposit_class::finite)
-            text += fmt::format(", {} of {} left", shown.remaining, shown.value.amount);
+            text += fmt::format(", {} {} of {} left", shown.remaining, item_definition_of(shown.value.content.kind).name, shown.value.content.count);
     }
     return text;
 }

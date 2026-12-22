@@ -1,0 +1,173 @@
+#include "gameplay/game_content.hpp"
+#include "gameplay/data_patch.hpp"
+#include "gameplay/game_data_error.hpp"
+#include "log/log.hpp"
+#include "serial/binary.hpp"
+#include <atomic>
+#include <fmt/ranges.h>
+#include <mutex>
+
+namespace {
+std::atomic<const compiled_game_content*>                 p_active_content;
+std::mutex                                                retained_mutex;
+std::vector<std::shared_ptr<const compiled_game_content>> v_retained_content;
+
+auto valid_name(std::string_view name, bool wz_dot) -> bool {
+    return !name.empty() && std::ranges::all_of(name, [&](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || (wz_dot && c == '.'); });
+}
+// A record ID is the data patch that defines it, a colon, and a name.
+auto valid_id(std::string_view id, std::span<const std::string> data_patches) -> bool {
+    const auto colon = id.find(':');
+    return colon != std::string_view::npos && std::ranges::find(data_patches, id.substr(0, colon)) != data_patches.end() && valid_name(id.substr(colon + 1), true);
+}
+
+template <class Record, class Compile>
+auto compile_catalog(std::vector<Record>& catalog, std::span<const std::string> data_patches, std::string_view what, Compile&& compile) -> void {
+    if (catalog.size() > std::numeric_limits<uint16_t>::max())
+        throw std::runtime_error(fmt::format("{} has more than {} records", what, std::numeric_limits<uint16_t>::max()));
+    for (size_t i = 0; i < catalog.size(); ++i) {
+        auto& record = catalog[i];
+        if (!valid_id(record.id, data_patches)) {
+            const auto problem = fmt::format("has an invalid ID \"{}\": want <data patch>:<name>, the name of a-z, 0-9, _ and .", record.id);
+            throw game_data_error(record.id, "id", problem, fmt::format("{} record {} {}", what, i, problem));
+        }
+        for (size_t j = 0; j < i; ++j)
+            if (catalog[j].id == record.id)
+                throw game_data_error(record.id, "id", "is defined twice", fmt::format("{} {} is defined twice", what, record.id));
+        try {
+            compile(record);
+        } catch (const game_data_field_error& error) {
+            throw game_data_error(record.id, error.path, error.what(), fmt::format("{} {} {}", what, record.id, error.what()));
+        } catch (const std::exception& error) {
+            throw game_data_error(record.id, {}, error.what(), fmt::format("{} {} {}", what, record.id, error.what()));
+        }
+    }
+}
+
+template <class Record>
+auto resolve(const compiled_game_content& content, catalog_reference<Record>& reference, std::string path) -> void {
+    const auto& catalog = catalog_of<Record>(content);
+    for (size_t i = 0; i < catalog.size(); ++i)
+        if (catalog[i].id == reference.id) {
+            reference.index = {static_cast<uint16_t>(i)};
+            return;
+        }
+    throw game_data_field_error(std::move(path), "refers to " + reference.id + ", which does not exist");
+}
+
+template <class Record>
+auto required(const compiled_game_content& content, std::string_view id) -> catalog_index<Record> {
+    const auto& catalog = catalog_of<Record>(content);
+    for (size_t i = 0; i < catalog.size(); ++i)
+        if (catalog[i].id == id) {
+            if (catalog[i].engine_hardcoded_referenced.empty())
+                throw game_data_error(std::string{id}, "engine_hardcoded_referenced", "is required by the engine, so engine_hardcoded_referenced must say how", fmt::format("{} is required by the engine, so engine_hardcoded_referenced must say how", id));
+            return {static_cast<uint16_t>(i)};
+        }
+    throw game_data_error(std::string{id}, {}, "is required by the engine", fmt::format("game data needs {}", id));
+}
+}
+
+auto compile_game_content(compiled_game_content content) -> compiled_game_content {
+    for (const auto& patch : content.data_patches)
+        if (!valid_name(patch, false) || std::ranges::count(content.data_patches, patch) > 1)
+            throw std::runtime_error(fmt::format("invalid or repeated data patch \"{}\": want a-z, 0-9 and _", patch));
+    const auto& patches = content.data_patches;
+    compile_catalog(content.connection_kinds, patches, "connection kind", [](const auto& record) { compile_connection_kind_definition(record); });
+    compile_catalog(content.parts, patches, "part", [&](auto& record) {
+        compile_part_definition(record);
+        for (size_t s = 0; s < record.sockets.size(); ++s)
+            resolve(content, record.sockets[s].kind, fmt::format("sockets/{}/kind", s));
+    });
+    compile_catalog(content.items, patches, "item", [](const auto& record) { compile_item_definition(record); });
+    compile_catalog(content.actors, patches, "actor", [](const auto& record) {
+        const auto positive = [](float value) { return value > 0 && std::isfinite(value); };
+        if (!positive(record.mass))
+            throw game_data_field_error("mass", "needs a positive mass");
+        if (const auto& walker = record.walker)
+            for (const auto& [name, value] : {
+                     std::pair{"walk_speed",        walker->walk_speed       },
+                     {"walk_acceleration", walker->walk_acceleration},
+                     {"jump_speed",        walker->jump_speed       },
+                     {"thrust_force",      walker->thrust_force     },
+                     {"station_reach",     walker->station_reach    },
+                     {"inventory_reach",   walker->inventory_reach  }
+            })
+                if (!positive(value))
+                    throw game_data_field_error(fmt::format("walker/{}", name), "needs positive movement and reach");
+    });
+    compile_catalog(content.deposit_resources, patches, "deposit resource", [&](auto& record) {
+        resolve(content, record.item, "item");
+        if (!(record.weight > 0) || !std::isfinite(record.weight))
+            throw game_data_field_error("weight", "needs a positive weight");
+    });
+    if (content.deposit_resources.empty())
+        throw std::runtime_error("game data needs a deposit resource");
+    content.root_part        = required<structure_part_definition>(content, "vanilla_000:frame");
+    content.character_walker = required<actor_definition>(content, "vanilla_000:character_walker");
+    content.cargo_crate      = required<actor_definition>(content, "vanilla_000:cargo_crate");
+    if (!content.actors[content.character_walker.value].walker)
+        throw game_data_error("vanilla_000:character_walker", "walker", "needs walker capabilities", "vanilla_000:character_walker needs walker capabilities");
+
+    uint64_t   hash = 14695981039346656037ull;
+    const auto mix  = [&](const auto& catalog) {
+        for (const auto byte : serial::to_binary(catalog))
+            hash = (hash ^ byte) * 1099511628211ull;
+    };
+    mix(content.data_patches);
+    mix(content.connection_kinds);
+    mix(content.parts);
+    mix(content.items);
+    mix(content.actors);
+    mix(content.deposit_resources);
+    content.hash = hash;
+    return content;
+}
+
+auto load_game_content(std::span<const std::string> data_patches) -> std::shared_ptr<const compiled_game_content> {
+    std::vector<data_patch> patches;
+    for (const auto& id : data_patches)
+        patches.push_back(read_data_patch(id));
+    return compile_data_patches(std::move(patches));
+}
+
+auto compile_data_patches(std::vector<data_patch> load_order) -> std::shared_ptr<const compiled_game_content> {
+    auto compiled    = compile_game_content(merge_data_patches(load_order));
+    compiled.sources = std::make_shared<const std::vector<data_patch>>(std::move(load_order));
+    auto content     = std::make_shared<const compiled_game_content>(std::move(compiled));
+    log_info("Game data loaded: data patches {}, content hash {:016x}", fmt::join(content->data_patches, ", "), content->hash);
+    return content;
+}
+
+auto activate_game_content(std::shared_ptr<const compiled_game_content> content) -> void {
+    std::scoped_lock lock(retained_mutex);
+    p_active_content.store(content.get(), std::memory_order_release);
+    v_retained_content.push_back(std::move(content));
+}
+
+auto wz_game_content_active() -> bool { return p_active_content.load(std::memory_order_acquire) != nullptr; }
+
+auto game_content() -> const compiled_game_content& {
+    const auto* p_content = p_active_content.load(std::memory_order_acquire);
+    if (!p_content)
+        throw std::logic_error("no game data is active: a game loads it when it is created, loaded or joined");
+    return *p_content;
+}
+
+namespace {
+template <class Record>
+auto active_catalog_size() noexcept -> size_t {
+    const auto* p_content = p_active_content.load(std::memory_order_acquire);
+    return p_content ? catalog_of<Record>(*p_content).size() : 0;
+}
+}
+template <>
+auto catalog_size<connection_kind_definition>() noexcept -> size_t { return active_catalog_size<connection_kind_definition>(); }
+template <>
+auto catalog_size<structure_part_definition>() noexcept -> size_t { return active_catalog_size<structure_part_definition>(); }
+template <>
+auto catalog_size<item_definition>() noexcept -> size_t { return active_catalog_size<item_definition>(); }
+template <>
+auto catalog_size<actor_definition>() noexcept -> size_t { return active_catalog_size<actor_definition>(); }
+template <>
+auto catalog_size<deposit_resource_definition>() noexcept -> size_t { return active_catalog_size<deposit_resource_definition>(); }

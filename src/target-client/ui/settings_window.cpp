@@ -34,8 +34,10 @@ auto settings_window::prepare(dom_tree& tree, handle_dom_node parent, const inpu
     }
     if (!interaction.wz_dragging())
         m_window.cancel_drag();
-    if (!tree.get(m_window.frame()))
+    if (!tree.get(m_window.frame())) {
+        m_window.raise();
         rebuild(parent, extent, interaction);
+    }
     if (std::exchange(m_wz_stale_nav, false) | m_control_settings_panel.take_stale_nav())
         fill_nav();
     if (std::exchange(m_wz_stale_panel_area, false))
@@ -115,7 +117,7 @@ auto settings_window::hide(dom_interaction_state& interaction) -> void {
 auto settings_window::rebuild(handle_dom_node parent, glm::vec2 extent, dom_interaction_state& interaction) -> void {
     auto& tree = *m_p_tree;
     interaction.reset(tree);
-    m_window.create(tree, parent, U"Settings", 200, {.on_close = [this] { open = false; }});
+    m_window.create(tree, parent, U"Settings", std::nullopt, {.on_close = [this] { open = false; }, .wz_maximizable = true});
     tree.get(m_window.content())->scope = static_cast<int>(input::scope_id::settings);
     const auto panel                    = dom_panel(tree, m_window.content(), {.flex_grow = 1});
     const auto columns                  = dom_row(tree, panel, {.flex_grow = 1});
@@ -136,7 +138,7 @@ auto settings_window::fill_nav() -> void {
     const auto content = m_nav.content();
     clear(tree, content);
     const auto graphics = list_item(tree, content, "Graphics", "", ui_theme::k_text, m_selected_panel == settings_panel_kind::graphics, "nav/graphics", [this] { select_panel(settings_panel_kind::graphics); });
-    leading_slot(tree, graphics, k_arrow_width);
+    dom_leading_slot(tree, graphics, k_arrow_width);
     m_control_settings_panel.fill_nav(content, m_selected_panel == settings_panel_kind::control, [this] { select_panel(settings_panel_kind::control); });
 }
 

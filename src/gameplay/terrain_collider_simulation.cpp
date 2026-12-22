@@ -34,7 +34,7 @@ auto game_state::terrain_collider_shape(terrain_system::chunk_id id, uint64_t ti
 auto game_state::evict_terrain_shapes(uint64_t tick) -> void {
     std::scoped_lock lock(m_terrain_shape_mutex);
     if (m_terrain_shapes.size() > k_terrain_shape_cache)
-        std::erase_if(m_terrain_shapes, [&](const auto& item) { return item.second.used + k_terrain_collider_linger < tick; });
+        std::erase_if(m_terrain_shapes, [&](const auto& item) { return item.second.used + engine.tick_game_per_second < tick; });
 }
 
 // Chunks are installed and removed in ID order, so the world comes out the same however groups are
@@ -45,7 +45,7 @@ auto game_state::update_terrain_colliders(group_sim_physics& physics, uint64_t t
     const double                                    span  = terrain_system::chunk_span_in_meters(0);
     std::set<terrain_system::chunk_id, chunk_order> needed;
     for (const auto& member : group_sim_members(physics)) {
-        const double reach = member.radius + k_terrain_collider_margin + std::min(glm::length(member.velocity) * 2 * k_tick_game_seconds, k_terrain_collider_lookahead);
+        const double reach = member.radius + k_terrain_collider_margin + std::min(glm::length(member.velocity) * 2 * engine.tick_seconds(), k_terrain_collider_lookahead);
         if (!m_terrain_world.surface_may_be_near(member.position, reach))
             continue;
         const auto low = glm::floor((member.position - reach) / span), high = glm::floor((member.position + reach) / span);
@@ -60,7 +60,7 @@ auto game_state::update_terrain_colliders(group_sim_physics& physics, uint64_t t
     if (!needed.empty() && physics.terrain_colliders.empty())
         world.set_origin_velocity({});
     for (const auto& id : needed)
-        physics.terrain_colliders[id].needed_until = tick + k_terrain_collider_linger;
+        physics.terrain_colliders[id].needed_until = tick + engine.tick_game_per_second;
     const std::pair revisions{m_terrain_world.edit_revision(), m_terrain_world.volumes_revision()};
     const bool      wz_changed = std::exchange(physics.terrain_revisions, revisions) != revisions;
     for (auto it = physics.terrain_colliders.begin(); it != physics.terrain_colliders.end();) {

@@ -43,7 +43,7 @@ auto game_state::apply_character_walker_command(player_id player, const game_com
             result.status = command_status::building_disabled;
             return;
         }
-        if (character_walker_count() >= k_max_character_walkers) {
+        if (character_walker_count() >= engine.character_walkers) {
             result.status = command_status::character_limit;
             return;
         }
@@ -51,7 +51,7 @@ auto game_state::apply_character_walker_command(player_id player, const game_com
             throw std::overflow_error("character identities exhausted");
         auto&      physics = group_sim_for(create->position, k_character_walker_bounding_radius, {});
         auto&      world   = *physics.world;
-        const auto body    = world.create_rigid_body_world(character_walker_shape(), k_character_walker_mass, create->position, {1, 0, 0, 0}, world.origin_velocity(), true, 0.0f);
+        const auto body    = world.create_rigid_body_world(character_walker_shape(), actor_definition_of(container_kind::character_walker).mass, create->position, {1, 0, 0, 0}, world.origin_velocity(), true, 0.0f);
         if (!body)
             throw std::runtime_error("could not create character body");
         result.character = m_next_character_walker++;
@@ -98,7 +98,7 @@ auto game_state::apply_character_walker_command(player_id player, const game_com
                 result.status = command_status::station_taken;
                 return;
             }
-        if (glm::distance(physics.world->motion(walker.body).center_of_mass, *handle) > k_character_walker_station_reach) {
+        if (glm::distance(physics.world->motion(walker.body).center_of_mass, *handle) > character_walker_capabilities_of().station_reach) {
             result.status = command_status::out_of_reach;
             return;
         }
@@ -110,7 +110,7 @@ auto game_state::apply_character_walker_command(player_id player, const game_com
             return;
         }
         walker.move          = glm::clamp(control->move, -1.0f, 1.0f);
-        walker.control_until = m_tick_game_head + k_tick_game_per_second / 4;
+        walker.control_until = m_tick_game_head + engine.tick_game_per_second / 4;
         if (walker.extract != control->extract)
             walker.extract_progress = 0;
         walker.extract = control->extract;
@@ -136,7 +136,7 @@ auto game_state::control_character_walkers(group_sim_physics& physics, uint64_t 
         // A character on a station stays there; leaving its reach or losing the part gets it off.
         if (walker.station_vessel) {
             const auto handle = station_world_position(physics, walker.station_vessel, walker.station_part);
-            if (!handle || glm::distance(world.motion(walker.body).center_of_mass, *handle) > k_character_walker_station_reach + 0.5) {
+            if (!handle || glm::distance(world.motion(walker.body).center_of_mass, *handle) > character_walker_capabilities_of().station_reach + 0.5) {
                 walker.station_vessel = 0;
                 walker.station_part   = 0;
             }
@@ -176,17 +176,17 @@ auto game_state::control_character_walkers(group_sim_physics& physics, uint64_t 
             desired                  -= up * glm::dot(desired, up);
             if (glm::length(desired) > 1)
                 desired = glm::normalize(desired);
-            auto       change = desired * k_character_walker_walk_speed - (relative - up * glm::dot(relative, up));
-            const auto limit  = k_character_walker_walk_acceleration * k_tick_game_seconds;
+            auto       change = desired * character_walker_capabilities_of().walk_speed - (relative - up * glm::dot(relative, up));
+            const auto limit  = character_walker_capabilities_of().walk_acceleration * engine.tick_seconds();
             if (glm::length(change) > limit)
                 change *= limit / glm::length(change);
             if (move.y > 0.5f && glm::dot(relative, up) < 0.5f)
-                change += up * k_character_walker_jump_speed;
+                change += up * character_walker_capabilities_of().jump_speed;
             for (const auto& other : bodies)
                 other.p_world->add_velocity(other.body, glm::conjugate(other.rotation) * (item.rotation * change), {});
             // Walking and jumping push the ground back.
             if (support && support->inverse_mass > 0) {
-                const auto push = -change / (motion.inverse_mass * k_tick_game_seconds);
+                const auto push = -change / (motion.inverse_mass * engine.tick_seconds());
                 at.add_force_and_torque(hit->body, push, glm::cross(glm::vec3{motion.center_of_mass - support->center_of_mass}, push));
             }
             break;
@@ -195,9 +195,9 @@ auto game_state::control_character_walkers(group_sim_physics& physics, uint64_t 
             auto thrust = look * glm::vec3{-move.x, move.y, move.z};
             if (glm::length(thrust) > 1)
                 thrust = glm::normalize(thrust);
-            walker.thrust = thrust * k_character_walker_thrust_force;
+            walker.thrust = thrust * character_walker_capabilities_of().thrust_force;
             for (const auto& item : bodies)
-                item.p_world->add_velocity(item.body, glm::conjugate(item.rotation) * walker.thrust * (world.motion(walker.body).inverse_mass * k_tick_game_seconds), {});
+                item.p_world->add_velocity(item.body, glm::conjugate(item.rotation) * walker.thrust * (world.motion(walker.body).inverse_mass * engine.tick_seconds()), {});
         }
     }
 }
@@ -207,7 +207,7 @@ auto game_state::sample_character_walkers(double server_time, std::span<const ve
         throw std::invalid_argument("invalid character presentation time");
     std::scoped_lock lock(m_command_mutex);
     for (size_t i = 1; i < m_vessel_history.size(); ++i)
-        if (server_time <= tick_game_to_seconds(m_vessel_history[i].tick))
-            return interpolate_character_walkers(m_vessel_history[i - 1], m_vessel_history[i], server_time, vessels);
-    return interpolate_character_walkers(m_vessel_snapshot, m_vessel_snapshot, server_time, vessels);
+        if (server_time <= engine.ticks_to_seconds(m_vessel_history[i].tick))
+            return interpolate_character_walkers(m_vessel_history[i - 1], m_vessel_history[i], server_time, vessels, engine);
+    return interpolate_character_walkers(m_vessel_snapshot, m_vessel_snapshot, server_time, vessels, engine);
 }

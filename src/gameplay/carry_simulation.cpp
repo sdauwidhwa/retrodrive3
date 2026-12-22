@@ -89,16 +89,16 @@ auto game_state::tick_game_physics(group_sim_tick& tick_group, group_sim_physics
         if (tick < vessel.control_until && vessel.throttle > 0) {
             std::optional<double> air;
             for (const auto& part : vessel.group->parts) {
-                const auto& def = part_definition(part.kind);
-                if (def.thrust == glm::vec3{} || (def.wz_operated && !wz_manned(physics, id, part.id)))
+                const auto* p_thruster = find_module<thruster_module>(part_definition(part.kind));
+                if (!p_thruster || p_thruster->force == glm::vec3{} || (p_thruster->wz_operated && !wz_manned(physics, id, part.id)))
                     continue;
                 float scale = vessel.throttle;
-                if (def.wz_air_breathing) {
+                if (p_thruster->wz_air_breathing) {
                     if (!air)
                         air = terrain_system::environment_at(m_terrain_world.seed(), physics.world->get_world_transform(vessel.body).position).air_density;
                     scale *= static_cast<float>(*air / terrain_system::k_sea_level_air_density);
                 }
-                const auto [force, torque]  = physics.world->local_force_and_torque(vessel.body, part.rotation * def.thrust * scale, part.position + part.rotation * def.application_point);
+                const auto [force, torque]  = physics.world->local_force_and_torque(vessel.body, part.rotation * p_thruster->force * scale, part.position + part.rotation * p_thruster->application_point);
                 vessel.known_force         += force;
                 vessel.known_torque        += torque;
             }
@@ -112,7 +112,7 @@ auto game_state::tick_game_physics(group_sim_tick& tick_group, group_sim_physics
     control_character_walkers(physics, tick);
     if (carry != carry_model::interior_copies)
         apply_carry(physics);
-    physics.world->step(k_tick_game_seconds);
+    physics.world->step(engine.tick_seconds());
     if (carry == carry_model::interior_copies)
         settle_interiors(physics);
 }
@@ -199,7 +199,7 @@ auto game_state::update_carriers(group_sim_physics& physics) -> void {
             return;
         if (debt > 0 && physics.vessels.contains(old)) {
             const auto vessel = physics.vessels.at(old).body;
-            const auto force  = world.get_world_transform(vessel).rotation * glm::vec3{0, debt / k_tick_game_seconds, 0};
+            const auto force  = world.get_world_transform(vessel).rotation * glm::vec3{0, debt / engine.tick_seconds(), 0};
             world.add_force_and_torque(vessel, force, glm::cross(glm::vec3{world.motion(body).center_of_mass - world.motion(vessel).center_of_mass}, force));
         }
         debt = 0;
@@ -246,7 +246,7 @@ auto game_state::apply_terrain_gravity(group_sim_physics& physics) -> void {
         if (!world.wz_active(body))
             return {};
         const glm::vec3 gravity{terrain_system::environment_at(m_terrain_world.seed(), world.motion(body).center_of_mass).gravity};
-        world.add_velocity(body, gravity * k_tick_game_seconds, {});
+        world.add_velocity(body, gravity * engine.tick_seconds(), {});
         return gravity;
     };
     for (auto& [id, vessel] : physics.vessels) {
@@ -363,9 +363,9 @@ auto game_state::apply_carry(group_sim_physics& physics) -> void {
             return;
         }
         float& debt = *item.p_debt;
-        debt        = std::max(0.0f, debt + (k_local_gravity / actor.inverse_mass - glm::dot(thrust, up)) * k_tick_game_seconds);
+        debt        = std::max(0.0f, debt + (k_local_gravity / actor.inverse_mass - glm::dot(thrust, up)) * engine.tick_seconds());
         if (item.support) {
-            const auto force = up * (debt / k_tick_game_seconds);
+            const auto force = up * (debt / engine.tick_seconds());
             debt             = 0;
             world.add_force_and_torque(item.support, force, glm::cross(glm::vec3{actor.center_of_mass - world.motion(item.support).center_of_mass}, force));
             return;
@@ -380,7 +380,7 @@ auto game_state::apply_carry(group_sim_physics& physics) -> void {
             continue;
         const auto& motion           = motions.at(id);
         const auto [linear, angular] = accelerate(vessel.carrier, motion.center_of_mass, motion.linear_velocity, true);
-        world.add_velocity(vessel.body, linear * k_tick_game_seconds, angular * k_tick_game_seconds);
+        world.add_velocity(vessel.body, linear * engine.tick_seconds(), angular * engine.tick_seconds());
         react(vessel.carrier, motion, vessel.body, vessel.known_force);
     }
     for (auto& [id, crate] : physics.cargo_crates) {
@@ -388,14 +388,14 @@ auto game_state::apply_carry(group_sim_physics& physics) -> void {
             continue;
         const auto motion            = world.motion(crate.body);
         const auto [linear, angular] = accelerate(crate.carrier, motion.center_of_mass, motion.linear_velocity, true);
-        world.add_velocity(crate.body, linear * k_tick_game_seconds, angular * k_tick_game_seconds);
+        world.add_velocity(crate.body, linear * engine.tick_seconds(), angular * engine.tick_seconds());
         react(crate.carrier, motion, crate.body, {});
     }
     for (auto& [id, walker] : physics.character_walkers) {
         if (!walker.carrier)
             continue;
         const auto motion = world.motion(walker.body);
-        world.add_velocity(walker.body, accelerate(walker.carrier, motion.center_of_mass, motion.linear_velocity, true).first * k_tick_game_seconds, {});
+        world.add_velocity(walker.body, accelerate(walker.carrier, motion.center_of_mass, motion.linear_velocity, true).first * engine.tick_seconds(), {});
         react(walker.carrier, motion, walker.body, walker.thrust);
     }
 }
@@ -530,7 +530,7 @@ auto game_state::update_interiors(group_sim_physics& physics) -> void {
         if (!actor.carrier)
             continue;
         const auto rotation = world.get_world_transform(physics.vessels.at(actor.carrier).body).rotation;
-        world.add_velocity(actor.body, rotation * glm::vec3{0, -k_local_gravity * k_tick_game_seconds, 0}, {});
+        world.add_velocity(actor.body, rotation * glm::vec3{0, -k_local_gravity * engine.tick_seconds(), 0}, {});
         if (const auto vessel = physics.vessels.find(actor.key); vessel != physics.vessels.end())
             for (const auto& item : actor_bodies(physics, actor.key, actor.body))
                 if (item.p_world != &world)
@@ -543,7 +543,7 @@ auto game_state::update_interiors(group_sim_physics& physics) -> void {
 auto game_state::settle_interiors(group_sim_physics& physics) -> void {
     auto& world = *physics.world;
     for (auto& [id, interior] : physics.interiors)
-        interior.world->step(k_tick_game_seconds);
+        interior.world->step(engine.tick_seconds());
     std::vector<std::pair<size_t, interior_actor>> ordered;
     for (const auto& [id, vessel] : physics.vessels)
         if (vessel.carrier)

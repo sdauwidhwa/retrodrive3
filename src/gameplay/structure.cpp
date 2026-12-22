@@ -1,53 +1,9 @@
 #include "gameplay/structure.hpp"
+#include "gameplay/game_content.hpp"
+#include "gameplay/game_data_error.hpp"
+#include <set>
 
 namespace {
-// Two corresponding, counterclockwise rings describe one convex piece along local Z.
-auto loft(const std::vector<glm::vec2>& ring, float bottom, float top, float base_scale, float tip_scale) -> convex_piece {
-    convex_piece piece;
-    const auto   n = static_cast<unsigned>(ring.size());
-    for (auto p : ring)
-        piece.vertices.emplace_back(p * base_scale, bottom);
-    for (auto p : ring)
-        piece.vertices.emplace_back(p * tip_scale, top);
-    piece.faces.resize(2);
-    for (unsigned i = 0; i < n; ++i) {
-        const unsigned j = (i + 1) % n;
-        piece.faces[0].push_back(n - 1 - i);
-        piece.faces[1].push_back(n + i);
-        piece.faces.push_back({i, j, n + j, n + i});
-    }
-    return piece;
-}
-
-auto box(glm::vec3 center, glm::vec3 half, glm::quat rotation = {1, 0, 0, 0}) -> convex_piece {
-    convex_piece piece;
-    for (unsigned i = 0; i < 8; ++i)
-        piece.vertices.push_back(center + rotation * (half * glm::vec3{i & 1 ? 1 : -1, i & 2 ? 1 : -1, i & 4 ? 1 : -1}));
-    piece.faces = {
-        {0, 4, 6, 2},
-        {1, 3, 7, 5},
-        {0, 1, 5, 4},
-        {2, 6, 7, 3},
-        {0, 2, 3, 1},
-        {4, 5, 7, 6}
-    };
-    return piece;
-}
-// A regular polygon, counterclockwise, starting at the given angle.
-auto polygon(int sides, float radius, float phase = 0) -> std::vector<glm::vec2> {
-    std::vector<glm::vec2> ring;
-    for (int i = 0; i < sides; ++i) {
-        const float angle = phase + glm::two_pi<float>() * static_cast<float>(i) / static_cast<float>(sides);
-        ring.emplace_back(radius * std::cos(angle), radius * std::sin(angle));
-    }
-    return ring;
-}
-auto oriented(convex_piece piece, glm::quat rotation, glm::vec3 offset) -> convex_piece {
-    for (auto& vertex : piece.vertices)
-        vertex = offset + rotation * vertex;
-    return piece;
-}
-
 struct world_piece {
     std::vector<glm::vec3> vertices, normals, edges;
     glm::vec3              low{INFINITY}, high{-INFINITY};
@@ -71,7 +27,9 @@ auto transformed(const convex_piece& piece, const structure_part& part) -> world
     }
     return result;
 }
-constexpr float weld_tolerance = 0.003f;
+constexpr float weld_tolerance      = 0.003f;
+// Clearance every pipe and cable keeps from parts and other connections.
+constexpr float k_connection_margin = 0.01f;
 // Separating axis test. The largest signed interval gap distinguishes a weld from penetration.
 auto            separation(const world_piece& a, const world_piece& b) -> float {
     auto       bounds_gap = glm::max(a.low - b.high, b.low - a.high);
@@ -107,165 +65,125 @@ auto            separation(const world_piece& a, const world_piece& b) -> float 
             test(glm::cross(e, f));
     return gap;
 }
-auto part_radius(part_kind kind) -> float {
-    static const auto radii = [] {
-        std::array<float, static_cast<size_t>(part_kind::count)> result{};
-        for (size_t i = 0; i < result.size(); ++i)
-            for (const auto& piece : part_definition(static_cast<part_kind>(i)).pieces)
-                for (auto vertex : piece.vertices)
-                    result[i] = std::max(result[i], glm::length(vertex));
-        return result;
-    }();
-    return radii.at(static_cast<size_t>(kind));
+// A box around a stretch of tube, grown by its radius at both ends so bends leave no gaps.
+auto segment_box(glm::vec3 p, glm::vec3 q, float radius) -> world_piece {
+    const float length = glm::distance(p, q);
+    const auto  u      = length > 1e-6f ? (q - p) / length : glm::vec3{1, 0, 0};
+    const auto  v      = glm::normalize(glm::cross(u, std::abs(u.x) < 0.9f ? glm::vec3{1, 0, 0} : glm::vec3{0, 1, 0}));
+    const auto  w      = glm::cross(u, v);
+    const auto  center = (p + q) * 0.5f;
+    world_piece box{
+        .normals = {u, v, w},
+        .edges   = {u, v, w}
+    };
+    for (unsigned i = 0; i < 8; ++i) {
+        const auto vertex = center + u * ((i & 1 ? 1.f : -1.f) * (length * 0.5f + radius)) + v * ((i & 2 ? 1.f : -1.f) * radius) + w * ((i & 4 ? 1.f : -1.f) * radius);
+        box.vertices.push_back(vertex);
+        box.low  = glm::min(box.low, vertex);
+        box.high = glm::max(box.high, vertex);
+    }
+    return box;
 }
+auto part_radius(part_kind kind) -> float { return part_definition(kind).radius; }
 auto part_gap(const structure_part& a, const structure_part& b) -> float {
     const float bound = glm::distance(a.position, b.position) - part_radius(a.kind) - part_radius(b.kind);
     if (bound > weld_tolerance)
         return bound;
     float gap = INFINITY;
-    for (const auto& p : part_definition(a.kind).pieces) {
+    for (const auto& p : part_definition(a.kind).shape.pieces) {
         const auto ap = transformed(p, a);
-        for (const auto& q : part_definition(b.kind).pieces)
+        for (const auto& q : part_definition(b.kind).shape.pieces)
             gap = std::min(gap, separation(ap, transformed(q, b)));
     }
     return gap;
 }
 }
 
-auto part_definition(part_kind kind) -> const structure_part_definition& {
-    static const auto definitions = [] {
-        const std::vector<glm::vec2> frame{
-            {-1.5f, -0.85f},
-            {1.5f,  -0.85f},
-            {1.5f,  0.85f },
-            {-1.5f, 0.85f }
-        };
-        const std::vector<glm::vec2> engine{
-            {-.32f, -.48f},
-            {.32f,  -.48f},
-            {.48f,  -.32f},
-            {.48f,  .32f },
-            {.32f,  .48f },
-            {-.32f, .48f },
-            {-.48f, .32f },
-            {-.48f, -.32f}
-        };
-        using enum part_mount_kind;
-        // Hull: 3 m wide, 2.5 m tall and 3 m long outside, 8 cm walls, 0.8 m square ports in both
-        // sides and the ceiling, open ends. Ports face out with their up along the hull's length.
-        constexpr float           t = 0.08f, h = t / 2, hw = 1.5f, hh = 1.25f, hl = 1.5f, hole = 0.4f, ih = hh - t, collar = hole - 0.001f;
-        std::vector<convex_piece> section{
-            box({0, -hh + h, 0}, {hw, h, hl}),
-            box({0, hh - h, (hole + hl) / 2}, {hw, h, (hl - hole) / 2}),
-            box({0, hh - h, -(hole + hl) / 2}, {hw, h, (hl - hole) / 2}),
-            box({(hole + hw) / 2, hh - h, 0}, {(hw - hole) / 2, h, hole}),
-            box({-(hole + hw) / 2, hh - h, 0}, {(hw - hole) / 2, h, hole}),
-        };
-        for (const float side : {1.f, -1.f}) {
-            const float x = side * (hw - h);
-            section.push_back(box({x, 0, (hole + hl) / 2}, {h, ih, (hl - hole) / 2}));
-            section.push_back(box({x, 0, -(hole + hl) / 2}, {h, ih, (hl - hole) / 2}));
-            section.push_back(box({x, (hole + ih) / 2, 0}, {h, (ih - hole) / 2, hole}));
-            section.push_back(box({x, -(hole + ih) / 2, 0}, {h, (ih - hole) / 2, hole}));
+auto compile_connection_kind_definition(const connection_kind_definition& definition) -> void {
+    const auto positive     = [](float value) { return value > 0 && std::isfinite(value); };
+    const auto not_negative = [](float value) { return value >= 0 && std::isfinite(value); };
+    if (!positive(definition.radius))
+        throw game_data_field_error("radius", "needs a positive radius");
+    if (!positive(definition.length_maximum))
+        throw game_data_field_error("length_maximum", "needs a positive maximum length");
+    if (!not_negative(definition.bend_radius_minimum))
+        throw game_data_field_error("bend_radius_minimum", "needs a finite bend radius of at least 0");
+    if (!not_negative(definition.linear_density))
+        throw game_data_field_error("linear_density", "needs a finite linear density of at least 0");
+    if ((definition.form == connection_form::shaft) != definition.joint_angle_maximum.has_value())
+        throw game_data_field_error("joint_angle_maximum", "needs a joint angle limit if and only if it is a shaft");
+    if (definition.joint_angle_maximum && !(*definition.joint_angle_maximum > 0 && *definition.joint_angle_maximum < 90))
+        throw game_data_field_error("joint_angle_maximum", "needs a joint angle limit between 0 and 90 degrees");
+    if (definition.form == connection_form::shaft && definition.bend_radius_minimum != 0)
+        throw game_data_field_error("bend_radius_minimum", "is a shaft, which has no bend radius");
+    if (const auto& power = definition.power) {
+        if (definition.form != connection_form::cable)
+            throw game_data_field_error("power", "carries power but is not a cable");
+        if (!positive(power->voltage))
+            throw game_data_field_error("power/voltage", "needs a positive voltage");
+        if (!positive(power->reach))
+            throw game_data_field_error("power/reach", "needs a positive reach");
+        if ((power->current == power_current::ac) != (power->phases > 0))
+            throw game_data_field_error("power/phases", "needs phases if and only if it is AC");
+    }
+}
+
+auto compile_part_definition(structure_part_definition& definition) -> void {
+    if (definition.shape.pieces.empty())
+        throw game_data_field_error("shape/pieces", "has no pieces");
+    definition.radius = 0;
+    for (size_t p = 0; p < definition.shape.pieces.size(); ++p) {
+        const auto& piece = definition.shape.pieces[p];
+        if (piece.vertices.size() < 4)
+            throw game_data_field_error(fmt::format("shape/pieces/{}/vertices", p), "has a piece with fewer than 4 vertices");
+        if (piece.faces.size() < 4)
+            throw game_data_field_error(fmt::format("shape/pieces/{}/faces", p), "has a piece with fewer than 4 faces");
+        for (size_t f = 0; f < piece.faces.size(); ++f)
+            if (piece.faces[f].size() < 3 || std::ranges::any_of(piece.faces[f], [&](unsigned i) { return i >= piece.vertices.size(); }))
+                throw game_data_field_error(fmt::format("shape/pieces/{}/faces/{}", p, f), "has a face with fewer than 3 vertices or a vertex out of range");
+        for (size_t v = 0; v < piece.vertices.size(); ++v) {
+            const auto vertex = piece.vertices[v];
+            if (!std::isfinite(vertex.x) || !std::isfinite(vertex.y) || !std::isfinite(vertex.z))
+                throw game_data_field_error(fmt::format("shape/pieces/{}/vertices/{}", p, v), "has a vertex that is not finite");
+            definition.radius = std::max(definition.radius, glm::length(vertex));
         }
-        constexpr float               door = 0.5f, lintel = -hh + 2.1f;
-        const std::vector<part_mount> plug_mount{
-            {.kind = plug, .normal = {0, 0, 1}, .up = {0, 1, 0}}
-        };
-        const auto                collar_box = box({}, {collar, collar, h});
-        const auto                along_y    = glm::angleAxis(-glm::half_pi<float>(), glm::vec3{1, 0, 0});
-        std::vector<convex_piece> propeller{
-            collar_box,
-            box({0, 0, -h - 0.3f}, {0.45f, 0.45f, 0.3f}),
-            box({0, 0.2f, -h - 0.75f}, {0.025f, 0.025f, 0.15f}),
-            box({0, 0.2f, -h - 0.93f}, {0.05f, 0.05f, 0.03f}),
-            box({0, 0, h + 0.5f}, {0.12f, 0.12f, 0.5f}),
-            oriented(loft(polygon(8, 0.3f), -0.8f, 0.6f, 1, 1), along_y, {0, 0, 1.3f}),
-            oriented(loft(polygon(8, 0.3f), 0.6f, 0.85f, 1, 0.3f), along_y, {0, 0, 1.3f}),
-        };
-        for (int blade = 0; blade < 3; ++blade) {
-            const auto turn = glm::angleAxis(blade * glm::two_pi<float>() / 3, glm::vec3{0, 1, 0});
-            propeller.push_back(box(glm::vec3{0, 0.72f, 1.3f} + turn * glm::vec3{0, 0, 0.7f}, {0.07f, 0.012f, 0.55f}, turn));
+    }
+    if (!(definition.density > 0) || !std::isfinite(definition.density))
+        throw game_data_field_error("density", "needs a positive density");
+    for (size_t s = 0; s < definition.sockets.size(); ++s) {
+        auto& socket = definition.sockets[s];
+        if (!std::isfinite(socket.position.x + socket.position.y + socket.position.z))
+            throw game_data_field_error(fmt::format("sockets/{}/position", s), "has a socket with a non-finite position");
+        const float length = glm::length(socket.direction);
+        if (!(length > 0.5f) || !std::isfinite(length))
+            throw game_data_field_error(fmt::format("sockets/{}/direction", s), "has a socket without a direction");
+        socket.direction /= length;
+    }
+    for (size_t m = 0; m < definition.modules.size(); ++m) {
+        if (const auto* p_drill = std::get_if<core_drill_module>(&definition.modules[m])) {
+            if (!(p_drill->seconds_per_unit > 0 && std::isfinite(p_drill->seconds_per_unit)))
+                throw game_data_field_error(fmt::format("modules/{}/seconds_per_unit", m), "has a core drill without a positive time per unit");
+            if (!(p_drill->crate_reach > 0))
+                throw game_data_field_error(fmt::format("modules/{}/crate_reach", m), "has a core drill without a positive crate reach");
         }
-        const auto envelope_ring = polygon(12, 1, -glm::radians(75.f));
-        return std::array{
-            structure_part_definition{.name = "Frame", .category = "Structure", .pieces = {loft(frame, -1, 1, 1, 1)}, .density = 120},
-            structure_part_definition{.name              = "Rocket engine",
-                                      .category          = "Propulsion",
-                                      .pieces            = {loft(engine, -0.55f, 0, 1, .65f), loft(engine, 0, .75f, .65f, 1.25f)},
-                                      .density           = 250,
-                                      .thrust            = {0, 0, -6000},
-                                      .application_point = {0, 0, .75f}},
-            structure_part_definition{.name     = "Hull section",
-                                      .category = "Structure",
-                                      .pieces   = std::move(section),
-                                      .density  = 180,
-                                      .mounts   = {{hull_end, {0, 0, hl}, {0, 0, 1}, {0, 1, 0}},
-                                                   {hull_end, {0, 0, -hl}, {0, 0, -1}, {0, 1, 0}},
-                                                   {port, {hw - h, 0, 0}, {1, 0, 0}, {0, 0, 1}},
-                                                   {port, {-(hw - h), 0, 0}, {-1, 0, 0}, {0, 0, 1}},
-                                                   {port, {0, hh - h, 0}, {0, 1, 0}, {0, 0, 1}}}},
-            structure_part_definition{.name     = "Bulkhead",
-                                      .category = "Structure",
-                                      .pieces   = {box({-(door + hw) / 2, 0, 0}, {(hw - door) / 2, hh, h}), box({(door + hw) / 2, 0, 0}, {(hw - door) / 2, hh, h}), box({0, (lintel + hh) / 2, 0}, {door, (hh - lintel) / 2, h})},
-                                      .density  = 180,
-                                      .mounts   = {{hull_end, {0, 0, -h}, {0, 0, -1}, {0, 1, 0}}, {hull_end, {0, 0, h}, {0, 0, 1}, {0, 1, 0}}}},
-            structure_part_definition{.name = "Port cover", .category = "Structure", .pieces = {collar_box}, .density = 180, .mounts = plug_mount},
-            structure_part_definition{.name              = "Propeller engine",
-                                      .category          = "Propulsion",
-                                      .pieces            = std::move(propeller),
-                                      .density           = 300,
-                                      .thrust            = {0, 2500, 0},
-                                      .application_point = {0, 0.72f, 1.3f},
-                                      .mounts            = plug_mount,
-                                      .station           = glm::vec3{0, 0.2f, -h - 0.93f},
-                                      .wz_operated       = true,
-                                      .wz_air_breathing  = true},
-            structure_part_definition{.name        = "Control surface",
-                                      .category    = "Steering",
-                                      .pieces      = {collar_box,
-                                                      box({0, 0, -h - 0.2f}, {0.25f, 0.25f, 0.2f}),
-                                                      box({0, 0.15f, -h - 0.56f}, {0.02f, 0.02f, 0.16f}),
-                                                      box({0, 0.15f, -h - 0.75f}, {0.04f, 0.04f, 0.03f}),
-                                                      box({0, 0, h + 0.26f}, {0.06f, 0.06f, 0.26f}),
-                                                      box({0, 0, h + 0.52f + 0.75f}, {0.025f, 0.6f, 0.75f})},
-                                      .density     = 250,
-                                      .mounts      = plug_mount,
-                                      .station     = glm::vec3{0, 0.15f, -h - 0.75f},
-                                      .wz_operated = true},
-            structure_part_definition{.name        = "Burner",
-                                      .category    = "Lift",
-                                      .pieces      = {collar_box,
-                                                      loft(polygon(8, 0.3f), -h - 0.5f, -h, 1, 1),
-                                                      box({0.15f, 0, -h - 0.66f}, {0.02f, 0.02f, 0.16f}),
-                                                      box({0.15f, 0, -h - 0.85f}, {0.04f, 0.04f, 0.03f}),
-                                                      loft(polygon(8, 0.25f), h, 0.6f, 1, 1),
-                                                      box({0, 0, 0.62f}, {0.35f, 0.35f, 0.02f})},
-                                      .density     = 400,
-                                      .mounts      = plug_mount,
-                                      .station     = glm::vec3{0.15f, 0, -h - 0.85f},
-                                      .wz_operated = true},
-            structure_part_definition{.name     = "Gas envelope",
-                                      .category = "Lift",
-                                      .pieces   = {loft(envelope_ring, -10, -6, 0.8f, 2.9f), loft(envelope_ring, -6, 0, 2.9f, 3.5f), loft(envelope_ring, 0, 6, 3.5f, 2.9f), loft(envelope_ring, 6, 10, 2.9f, 0.8f)},
-                                      .density  = 0.25f},
-            structure_part_definition{.name     = "Core drill",
-                                      .category = "Industry",
-                                      .pieces   = {collar_box,
-                                                   loft(polygon(8, 0.35f), h, h + 0.4f, 1, 1),
-                                                   loft(polygon(8, 0.18f), h + 0.4f, h + 1.6f, 1, 0.15f)},
-                                      .density  = 600,
-                                      .mounts   = plug_mount},
-        };
-    }();
-    static_assert(static_cast<size_t>(part_kind::count) == 10);
-    return definitions.at(static_cast<size_t>(kind));
+        if (const auto* p_gearbox = std::get_if<gearbox_module>(&definition.modules[m])) {
+            if (p_gearbox->ports.size() < 2)
+                throw game_data_field_error(fmt::format("modules/{}/ports", m), "has a gearbox with fewer than two ports");
+            for (size_t i = 0; i < p_gearbox->ports.size(); ++i) {
+                const auto& port = p_gearbox->ports[i];
+                if (!(port.speed != 0) || !std::isfinite(port.speed))
+                    throw game_data_field_error(fmt::format("modules/{}/ports/{}/speed", m, i), "has a gearbox port without a nonzero speed");
+                if (port.port.empty() || std::ranges::count(definition.sockets, port.port, &part_socket::port) != 1 || std::ranges::count(p_gearbox->ports, port.port, &gearbox_port::port) != 1)
+                    throw game_data_field_error(fmt::format("modules/{}/ports/{}/port", m, i), "has a gearbox port without exactly one socket");
+            }
+        }
+    }
 }
 
 auto part_mass(part_kind kind) -> float {
     const auto& definition = part_definition(kind);
     float       volume{};
-    for (const auto& piece : definition.pieces)
+    for (const auto& piece : definition.shape.pieces)
         for (const auto& face : piece.faces)
             for (size_t i = 2; i < face.size(); ++i)
                 volume += glm::dot(piece.vertices[face[0]], glm::cross(piece.vertices[face[i - 1]], piece.vertices[face[i]])) / 6;
@@ -273,14 +191,14 @@ auto part_mass(part_kind kind) -> float {
 }
 
 auto valid_part_pose(const structure_part& p) -> bool {
-    return p.kind < part_kind::count && std::abs(glm::dot(p.rotation, p.rotation) - 1.f) < 0.0001f &&
+    return serial_valid(p.kind) && std::abs(glm::dot(p.rotation, p.rotation) - 1.f) < 0.0001f &&
            glm::dot(p.position, p.position) <= 256.f * 256.f;
 }
 auto valid_structure(const structure_rigid_group& group) -> bool {
-    if (!group.revision || group.parts.empty() || group.parts.size() > max_structure_parts)
+    if (!group.revision || group.parts.empty())
         return false;
     const auto& root = group.parts.front();
-    if (root.id != 1 || root.welded_to || root.kind != part_kind::frame || root.position != glm::vec3{} || root.rotation != glm::quat{1, 0, 0, 0})
+    if (root.id != 1 || root.welded_to || root.kind != game_content().root_part || root.position != glm::vec3{} || root.rotation != glm::quat{1, 0, 0, 0})
         return false;
     structure_part_id last{};
     for (const auto& p : group.parts) {
@@ -290,23 +208,43 @@ auto valid_structure(const structure_rigid_group& group) -> bool {
             return false;
         last = p.id;
     }
-    return true;
+    std::vector<structure_socket> used;
+    for (const auto& connection : group.connections) {
+        const auto a = find_socket(group, connection.ends[0]), b = find_socket(group, connection.ends[1]);
+        if (!a || !b || connection.ends[0].part == connection.ends[1].part || a->kind != b->kind)
+            return false;
+        used.insert(used.end(), connection.ends.begin(), connection.ends.end());
+    }
+    std::ranges::sort(used);
+    return std::ranges::adjacent_find(used) == used.end();
 }
 auto structure_radius(const structure_rigid_group& group) -> float {
     float radius{};
     for (const auto& p : group.parts)
         radius = std::max(radius, glm::length(p.position) + part_radius(p.kind));
+    for (const auto& connection : group.connections) {
+        const float thickness = connection_kind_definition_of(connection_kind_of(group, connection)).radius;
+        for (const auto point : connection_curve(group, connection))
+            radius = std::max(radius, glm::length(point) + thickness);
+    }
     return radius;
 }
 auto structure_bounds(const structure_rigid_group& group) -> std::pair<glm::vec3, glm::vec3> {
     glm::vec3 lo{std::numeric_limits<float>::max()}, hi{std::numeric_limits<float>::lowest()};
     for (const auto& part : group.parts)
-        for (const auto& piece : part_definition(part.kind).pieces)
+        for (const auto& piece : part_definition(part.kind).shape.pieces)
             for (const auto& vertex : piece.vertices) {
                 const auto point = part.position + part.rotation * vertex;
                 lo               = glm::min(lo, point);
                 hi               = glm::max(hi, point);
             }
+    for (const auto& connection : group.connections) {
+        const glm::vec3 thickness{connection_kind_definition_of(connection_kind_of(group, connection)).radius};
+        for (const auto point : connection_curve(group, connection)) {
+            lo = glm::min(lo, point - thickness);
+            hi = glm::max(hi, point + thickness);
+        }
+    }
     return {lo, hi};
 }
 auto overlaps_structure(const structure_part& part, glm::dvec3 origin, glm::quat rotation, const structure_rigid_group& other, glm::dvec3 other_origin, glm::quat other_rotation) -> bool {
@@ -320,7 +258,7 @@ auto overlaps_structure(const structure_part& part, glm::dvec3 origin, glm::quat
     return std::ranges::any_of(other.parts, [&](const auto& p) { return part_gap(p, local) < -weld_tolerance; });
 }
 auto can_weld(const structure_rigid_group& group, const structure_part& candidate) -> bool {
-    if (!valid_part_pose(candidate) || group.parts.size() >= max_structure_parts)
+    if (!valid_part_pose(candidate))
         return false;
     bool attached = false;
     for (const auto& part : group.parts) {
@@ -330,7 +268,24 @@ auto can_weld(const structure_rigid_group& group, const structure_part& candidat
         if (part.id == candidate.welded_to && gap <= weld_tolerance)
             attached = true;
     }
-    return attached;
+    if (!attached || group.connections.empty())
+        return attached;
+    std::vector<world_piece> pieces;
+    for (const auto& piece : part_definition(candidate.kind).shape.pieces)
+        pieces.push_back(transformed(piece, candidate));
+    for (const auto& connection : group.connections) {
+        const auto  points = connection_curve(group, connection);
+        const float radius = connection_kind_definition_of(connection_kind_of(group, connection)).radius + k_connection_margin;
+        for (size_t i = 1; i < points.size(); ++i) {
+            const float reach = glm::distance(points[i - 1], points[i]) * 0.5f + radius;
+            if (glm::distance((points[i - 1] + points[i]) * 0.5f, candidate.position) > reach + part_radius(candidate.kind))
+                continue;
+            const auto box = segment_box(points[i - 1], points[i], radius);
+            if (std::ranges::any_of(pieces, [&](const auto& piece) { return separation(box, piece) < 0; }))
+                return false;
+        }
+    }
+    return true;
 }
 
 auto pick_structure(const structure_rigid_group& group, glm::vec3 origin, glm::vec3 direction, float reach) -> std::optional<structure_hit> {
@@ -338,7 +293,7 @@ auto pick_structure(const structure_rigid_group& group, glm::vec3 origin, glm::v
     for (const auto& part : group.parts) {
         const auto inverse = glm::conjugate(part.rotation);
         const auto o = inverse * (origin - part.position), d = inverse * direction;
-        for (const auto& piece : part_definition(part.kind).pieces) {
+        for (const auto& piece : part_definition(part.kind).shape.pieces) {
             float                        entry = 0, exit = reach;
             const std::vector<unsigned>* surface = nullptr;
             glm::vec3                    normal{};
@@ -375,11 +330,13 @@ auto pick_structure(const structure_rigid_group& group, glm::vec3 origin, glm::v
 }
 auto place_on_surface(const structure_hit& hit, part_kind kind, glm::quat rotation, bool center) -> structure_part {
     float support = INFINITY;
-    for (const auto& piece : part_definition(kind).pieces)
+    for (const auto& piece : part_definition(kind).shape.pieces)
         for (auto p : piece.vertices)
             support = std::min(support, glm::dot(rotation * p, hit.normal));
     return {.welded_to = hit.part, .kind = kind, .position = (center ? hit.face_center : hit.point) - hit.normal * support, .rotation = rotation};
 }
+
+auto part_definition(part_kind kind) -> const structure_part_definition& { return game_content().parts.at(kind.value); }
 
 auto wz_requires_mount(part_kind kind) -> bool {
     return std::ranges::any_of(part_definition(kind).mounts, [](const auto& mount) { return mount.kind == part_mount_kind::plug; });
@@ -429,10 +386,383 @@ auto snap_to_mount(const structure_rigid_group& group, glm::vec3 origin, glm::ve
 }
 
 auto station_position(const structure_part& part) -> std::optional<glm::vec3> {
-    if (part.kind >= part_kind::count)
+    if (!serial_valid(part.kind))
         return std::nullopt;
-    const auto& station = part_definition(part.kind).station;
-    if (!station)
+    const auto* p_station = find_module<station_module>(part_definition(part.kind));
+    if (!p_station)
         return std::nullopt;
-    return part.position + part.rotation * *station;
+    return part.position + part.rotation * p_station->handle;
+}
+
+auto connection_kind_definition_of(connection_kind kind) -> const connection_kind_definition& { return game_content().connection_kinds.at(kind.value); }
+
+auto find_socket(const structure_rigid_group& group, structure_socket socket) -> std::optional<structure_socket_pose> {
+    const auto part = std::ranges::find(group.parts, socket.part, &structure_part::id);
+    if (part == group.parts.end() || !serial_valid(part->kind))
+        return std::nullopt;
+    const auto& sockets = part_definition(part->kind).sockets;
+    if (socket.socket >= sockets.size())
+        return std::nullopt;
+    const auto& found = sockets[socket.socket];
+    return structure_socket_pose{part->position + part->rotation * found.position, part->rotation * found.direction, found.kind.index, !found.port.empty()};
+}
+
+auto socket_taken(const structure_rigid_group& group, structure_socket socket) -> bool {
+    return std::ranges::any_of(group.connections, [&](const auto& connection) { return std::ranges::contains(connection.ends, socket); });
+}
+
+namespace {
+constexpr int k_connection_segments = 16;
+
+// A cubic Bézier whose handles run along both socket directions, each half the distance apart.
+struct connection_bezier {
+    std::array<glm::vec3, 4> p;
+    auto                     at(float t) const -> glm::vec3 {
+        const float s = 1 - t;
+        return s * s * s * p[0] + 3 * s * s * t * p[1] + 3 * s * t * t * p[2] + t * t * t * p[3];
+    }
+    auto bend_radius(float t) const -> float {
+        const float s      = 1 - t;
+        const auto  first  = 3 * s * s * (p[1] - p[0]) + 6 * s * t * (p[2] - p[1]) + 3 * t * t * (p[3] - p[2]);
+        const auto  second = 6 * s * (p[2] - 2.f * p[1] + p[0]) + 6 * t * (p[3] - 2.f * p[2] + p[1]);
+        const float speed  = glm::length(first);
+        const float turn   = glm::length(glm::cross(first, second));
+        return speed < 1e-6f ? 0 : turn < 1e-9f ? INFINITY
+                                                : speed * speed * speed / turn;
+    }
+};
+auto bezier_between(const structure_socket_pose& a, const structure_socket_pose& b) -> connection_bezier {
+    const float handle = 0.5f * glm::distance(a.position, b.position);
+    return {
+        {a.position, a.position + a.direction * handle, b.position + b.direction * handle, b.position}
+    };
+}
+auto sample(const connection_bezier& curve) -> std::vector<glm::vec3> {
+    std::vector<glm::vec3> points;
+    for (int i = 0; i <= k_connection_segments; ++i)
+        points.push_back(curve.at(static_cast<float>(i) / k_connection_segments));
+    return points;
+}
+
+// A shaft between sockets facing each other on one line, within about half a degree, runs straight. Otherwise a universal
+// joint sits out from each socket along its direction, and the shaft runs straight between the joints.
+constexpr float k_shaft_aligned_cosine     = 0.99996f;
+constexpr float k_shaft_joint_offset_radii = 4;
+
+auto shaft_joints(const structure_socket_pose& a, const structure_socket_pose& b, float radius) -> std::optional<std::array<glm::vec3, 2>> {
+    const auto  across   = b.position - a.position;
+    const float distance = glm::length(across);
+    if (distance > 1e-6f && glm::dot(a.direction, across) > k_shaft_aligned_cosine * distance && glm::dot(-b.direction, across) > k_shaft_aligned_cosine * distance)
+        return std::nullopt;
+    const float offset = k_shaft_joint_offset_radii * radius;
+    return std::array{a.position + a.direction * offset, b.position + b.direction * offset};
+}
+auto degrees_between(glm::vec3 u, glm::vec3 v) -> float {
+    return glm::degrees(std::atan2(glm::length(glm::cross(u, v)), glm::dot(u, v)));
+}
+// The steeper of the two joints' angles; zero for a straight shaft.
+auto shaft_joint_angle(const structure_socket_pose& a, const structure_socket_pose& b, float radius) -> float {
+    const auto joints = shaft_joints(a, b, radius);
+    if (!joints)
+        return 0;
+    const auto middle = (*joints)[1] - (*joints)[0];
+    if (glm::length(middle) < 1e-6f)
+        return degrees_between(a.direction, -b.direction);
+    return std::max(degrees_between(a.direction, middle), degrees_between(middle, -b.direction));
+}
+// Straight runs are split so that clearance exemptions near the ends stay short.
+auto shaft_points(const structure_socket_pose& a, const structure_socket_pose& b, float radius) -> std::vector<glm::vec3> {
+    std::vector<glm::vec3> points;
+    const auto             run = [&](glm::vec3 from, glm::vec3 to) {
+        for (int i = 0; i <= k_connection_segments; ++i)
+            points.push_back(glm::mix(from, to, static_cast<float>(i) / k_connection_segments));
+    };
+    if (const auto joints = shaft_joints(a, b, radius)) {
+        points.push_back(a.position);
+        if (glm::distance((*joints)[0], (*joints)[1]) < 1e-4f)
+            points.push_back((*joints)[0]);
+        else
+            run((*joints)[0], (*joints)[1]);
+        points.push_back(b.position);
+    } else
+        run(a.position, b.position);
+    return points;
+}
+auto path_between(const structure_socket_pose& a, const structure_socket_pose& b) -> std::vector<glm::vec3> {
+    const auto& kind = connection_kind_definition_of(a.kind);
+    return kind.form == connection_form::shaft ? shaft_points(a, b, kind.radius) : sample(bezier_between(a, b));
+}
+
+struct connection_tube {
+    std::vector<glm::vec3>           points;
+    std::vector<float>               arc; // Length along the tube at each point.
+    float                            radius{};
+    std::array<structure_part_id, 2> parts{};
+    auto                             length() const -> float { return arc.back(); }
+    // Near its ends a tube sits in its own sockets' parts and beside other tubes at those parts.
+    auto                             exempt(size_t segment, size_t end) const -> bool {
+        const float stretch = 2 * (radius + k_connection_margin) + 0.05f;
+        return end == 0 ? arc[segment] < stretch : length() - arc[segment + 1] < stretch;
+    }
+};
+auto make_tube(std::vector<glm::vec3> points, float radius, std::array<structure_part_id, 2> parts) -> connection_tube {
+    connection_tube tube{.points = std::move(points), .radius = radius, .parts = parts};
+    tube.arc.push_back(0);
+    for (size_t i = 1; i < tube.points.size(); ++i)
+        tube.arc.push_back(tube.arc.back() + glm::distance(tube.points[i - 1], tube.points[i]));
+    return tube;
+}
+auto tube_of(const structure_rigid_group& group, const structure_connection& connection) -> connection_tube {
+    return make_tube(connection_curve(group, connection), connection_kind_definition_of(connection_kind_of(group, connection)).radius, {connection.ends[0].part, connection.ends[1].part});
+}
+
+// Parameters along both segments of their closest points.
+auto closest_parameters(glm::vec3 p1, glm::vec3 q1, glm::vec3 p2, glm::vec3 q2) -> std::pair<float, float> {
+    const auto  d1 = q1 - p1, d2 = q2 - p2, r = p1 - p2;
+    const float a = glm::dot(d1, d1), e = glm::dot(d2, d2), f = glm::dot(d2, r);
+    if (a < 1e-12f && e < 1e-12f)
+        return {0, 0};
+    if (a < 1e-12f)
+        return {0, std::clamp(f / e, 0.f, 1.f)};
+    const float c = glm::dot(d1, r);
+    if (e < 1e-12f)
+        return {std::clamp(-c / a, 0.f, 1.f), 0};
+    const float b     = glm::dot(d1, d2);
+    const float denom = a * e - b * b;
+    float       s     = denom > 1e-12f ? std::clamp((b * f - c * e) / denom, 0.f, 1.f) : 0;
+    float       t     = (b * s + f) / e;
+    if (t < 0) {
+        t = 0;
+        s = std::clamp(-c / a, 0.f, 1.f);
+    } else if (t > 1) {
+        t = 1;
+        s = std::clamp((b - c) / a, 0.f, 1.f);
+    }
+    return {s, t};
+}
+auto segment_distance(glm::vec3 p1, glm::vec3 q1, glm::vec3 p2, glm::vec3 q2) -> float {
+    const auto [s, t] = closest_parameters(p1, q1, p2, q2);
+    return glm::distance(p1 + (q1 - p1) * s, p2 + (q2 - p2) * t);
+}
+
+auto tube_hits_parts(const structure_rigid_group& group, const connection_tube& tube) -> bool {
+    const float grown = tube.radius + k_connection_margin;
+    for (size_t i = 0; i + 1 < tube.points.size(); ++i) {
+        const auto                 center = (tube.points[i] + tube.points[i + 1]) * 0.5f;
+        const float                reach  = glm::distance(tube.points[i], tube.points[i + 1]) * 0.5f + grown;
+        std::optional<world_piece> box;
+        for (const auto& part : group.parts) {
+            if (glm::distance(center, part.position) > reach + part_radius(part.kind) || (part.id == tube.parts[0] && tube.exempt(i, 0)) || (part.id == tube.parts[1] && tube.exempt(i, 1)))
+                continue;
+            if (!box)
+                box = segment_box(tube.points[i], tube.points[i + 1], grown);
+            for (const auto& piece : part_definition(part.kind).shape.pieces)
+                if (separation(*box, transformed(piece, part)) < 0)
+                    return true;
+        }
+    }
+    return false;
+}
+auto tubes_clash(const connection_tube& a, const connection_tube& b) -> bool {
+    const float limit = a.radius + b.radius + k_connection_margin;
+    for (size_t i = 0; i + 1 < a.points.size(); ++i)
+        for (size_t j = 0; j + 1 < b.points.size(); ++j) {
+            const float reach = (a.arc[i + 1] - a.arc[i] + b.arc[j + 1] - b.arc[j]) * 0.5f + limit;
+            if (glm::distance(a.points[i] + a.points[i + 1], b.points[j] + b.points[j + 1]) * 0.5f > reach ||
+                segment_distance(a.points[i], a.points[i + 1], b.points[j], b.points[j + 1]) >= limit)
+                continue;
+            bool wz_shared = false;
+            for (size_t ea = 0; ea < 2; ++ea)
+                for (size_t eb = 0; eb < 2; ++eb)
+                    wz_shared = wz_shared || (a.parts[ea] == b.parts[eb] && a.exempt(i, ea) && b.exempt(j, eb));
+            if (!wz_shared)
+                return true;
+        }
+    return false;
+}
+
+// How far apart the farthest two sockets of the candidate's grid are along cables. Sockets of one
+// kind without a port are joined inside their part.
+auto grid_extent(const structure_rigid_group& group, const structure_connection& candidate, connection_kind kind) -> float {
+    std::vector<structure_socket>                      nodes;
+    std::vector<glm::vec3>                             positions;
+    std::vector<std::vector<std::pair<size_t, float>>> edges;
+    for (const auto& part : group.parts) {
+        const auto& sockets = part_definition(part.kind).sockets;
+        const auto  first   = nodes.size();
+        for (uint16_t i = 0; i < sockets.size(); ++i)
+            if (sockets[i].kind.index == kind) {
+                nodes.push_back({part.id, i});
+                positions.push_back(part.position + part.rotation * sockets[i].position);
+                edges.emplace_back();
+            }
+        for (size_t a = first; a < nodes.size(); ++a)
+            for (size_t b = a + 1; b < nodes.size(); ++b)
+                if (sockets[nodes[a].socket].port.empty() && sockets[nodes[b].socket].port.empty()) {
+                    const float distance = glm::distance(positions[a], positions[b]);
+                    edges[a].emplace_back(b, distance);
+                    edges[b].emplace_back(a, distance);
+                }
+    }
+    const auto index = [&](structure_socket socket) { return static_cast<size_t>(std::ranges::find(nodes, socket) - nodes.begin()); };
+    const auto link  = [&](const structure_connection& connection, float length) {
+        const auto a = index(connection.ends[0]), b = index(connection.ends[1]);
+        edges[a].emplace_back(b, length);
+        edges[b].emplace_back(a, length);
+    };
+    for (const auto& connection : group.connections)
+        if (connection_kind_of(group, connection) == kind)
+            link(connection, tube_of(group, connection).length());
+    link(candidate, make_tube(connection_curve(group, candidate), 0, {}).length());
+    const auto distances_from = [&](size_t source) {
+        std::vector<float>                 distance(nodes.size(), INFINITY);
+        std::set<std::pair<float, size_t>> queue{
+            {0.f, source}
+        };
+        distance[source] = 0;
+        while (!queue.empty()) {
+            const auto [d, node] = *queue.begin();
+            queue.erase(queue.begin());
+            for (const auto [next, length] : edges[node])
+                if (d + length < distance[next]) {
+                    queue.erase({distance[next], next});
+                    distance[next] = d + length;
+                    queue.insert({distance[next], next});
+                }
+        }
+        return distance;
+    };
+    const auto reached = distances_from(index(candidate.ends[0]));
+    float      extent{};
+    for (size_t source = 0; source < nodes.size(); ++source)
+        if (std::isfinite(reached[source]))
+            for (const float d : distances_from(source))
+                if (std::isfinite(d))
+                    extent = std::max(extent, d);
+    return extent;
+}
+}
+
+auto connection_curve(const structure_rigid_group& group, const structure_connection& connection) -> std::vector<glm::vec3> {
+    const auto a = find_socket(group, connection.ends[0]), b = find_socket(group, connection.ends[1]);
+    if (!a || !b)
+        return {};
+    return path_between(*a, *b);
+}
+
+auto connection_kind_of(const structure_rigid_group& group, const structure_connection& connection) -> connection_kind {
+    const auto socket = find_socket(group, connection.ends[0]);
+    return socket ? socket->kind : connection_kind{};
+}
+
+auto cable_mass(const structure_rigid_group& group) -> float {
+    float mass{};
+    for (const auto& connection : group.connections) {
+        const auto& kind = connection_kind_definition_of(connection_kind_of(group, connection));
+        if (kind.form == connection_form::cable)
+            mass += tube_of(group, connection).length() * kind.linear_density;
+    }
+    return mass;
+}
+
+auto check_connection(const structure_rigid_group& group, const structure_connection& candidate, size_t connection_limit) -> connection_problem {
+    const auto a = find_socket(group, candidate.ends[0]), b = find_socket(group, candidate.ends[1]);
+    if (!a || !b)
+        return connection_problem::unknown_socket;
+    if (candidate.ends[0].part == candidate.ends[1].part)
+        return connection_problem::same_part;
+    if (socket_taken(group, candidate.ends[0]) || socket_taken(group, candidate.ends[1]))
+        return connection_problem::socket_taken;
+    if (a->kind != b->kind)
+        return connection_problem::different_kinds;
+    if (group.connections.size() >= connection_limit)
+        return connection_problem::too_many;
+    const auto& kind = connection_kind_definition_of(a->kind);
+    const auto  tube = make_tube(path_between(*a, *b), kind.radius, {candidate.ends[0].part, candidate.ends[1].part});
+    if (tube.length() > kind.length_maximum)
+        return connection_problem::too_long;
+    if (kind.joint_angle_maximum) {
+        if (shaft_joint_angle(*a, *b, kind.radius) > *kind.joint_angle_maximum)
+            return connection_problem::too_steep;
+    } else {
+        const auto curve = bezier_between(*a, *b);
+        for (int i = 0; i <= k_connection_segments; ++i)
+            if (curve.bend_radius(static_cast<float>(i) / k_connection_segments) < kind.bend_radius_minimum)
+                return connection_problem::too_tight;
+    }
+    if (tube_hits_parts(group, tube) || std::ranges::any_of(group.connections, [&](const auto& other) { return tubes_clash(tube, tube_of(group, other)); }))
+        return connection_problem::blocked;
+    if (kind.power && grid_extent(group, candidate, a->kind) > kind.power->reach)
+        return connection_problem::beyond_reach;
+    return connection_problem::none;
+}
+
+auto connection_problem_text(connection_problem problem) -> std::string_view {
+    switch (problem) {
+    case connection_problem::unknown_socket:
+        return "That socket is gone.";
+    case connection_problem::socket_taken:
+        return "That socket already has a connection.";
+    case connection_problem::same_part:
+        return "Connect two different parts.";
+    case connection_problem::different_kinds:
+        return "Those sockets take different pipes, cables or shafts.";
+    case connection_problem::too_many:
+        return "The vessel has too many connections.";
+    case connection_problem::too_long:
+        return "Too long for this connection.";
+    case connection_problem::too_tight:
+        return "Bends too tightly. Add a junction.";
+    case connection_problem::too_steep:
+        return "A joint bends too steeply. Add a gearbox.";
+    case connection_problem::blocked:
+        return "Something is in the way.";
+    case connection_problem::beyond_reach:
+        return "The power grid would reach farther than its standard allows.";
+    default:
+        return {};
+    }
+}
+
+auto pick_socket(const structure_rigid_group& group, connection_kind kind, glm::vec3 origin, glm::vec3 direction, float reach) -> std::optional<structure_socket> {
+    const auto                      hit   = pick_structure(group, origin, direction, reach);
+    const float                     limit = hit ? hit->distance + 0.3f : reach;
+    std::optional<structure_socket> best;
+    float                           best_score = INFINITY;
+    for (const auto& part : group.parts) {
+        const auto& sockets = part_definition(part.kind).sockets;
+        for (uint16_t i = 0; i < sockets.size(); ++i) {
+            if (sockets[i].kind.index != kind)
+                continue;
+            const structure_socket socket{part.id, i};
+            const auto             position = part.position + part.rotation * sockets[i].position;
+            const float            t        = glm::dot(position - origin, direction);
+            const float            distance = glm::length(origin + direction * t - position);
+            const float            snap     = std::max(0.12f, 2 * connection_kind_definition_of(kind).radius);
+            if (t < 0 || t > limit || distance >= snap || socket_taken(group, socket))
+                continue;
+            if (const float score = distance + 0.01f * t; score < best_score) {
+                best       = socket;
+                best_score = score;
+            }
+        }
+    }
+    return best;
+}
+
+auto pick_connection(const structure_rigid_group& group, connection_kind kind, glm::vec3 origin, glm::vec3 direction, float reach) -> std::optional<std::pair<size_t, float>> {
+    std::optional<std::pair<size_t, float>> best;
+    const auto                              end = origin + direction * reach;
+    for (size_t index = 0; index < group.connections.size(); ++index) {
+        if (connection_kind_of(group, group.connections[index]) != kind)
+            continue;
+        const auto tube = tube_of(group, group.connections[index]);
+        for (size_t i = 0; i + 1 < tube.points.size(); ++i) {
+            const auto [s, t] = closest_parameters(origin, end, tube.points[i], tube.points[i + 1]);
+            const float along = s * reach;
+            if (glm::distance(origin + direction * along, tube.points[i] + (tube.points[i + 1] - tube.points[i]) * t) < tube.radius + 0.05f && (!best || along < best->second))
+                best = std::pair{index, along};
+        }
+    }
+    return best;
 }

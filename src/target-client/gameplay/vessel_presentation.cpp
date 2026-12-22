@@ -1,3 +1,4 @@
+#include "gameplay/game_content.hpp"
 #include "gameplay/gameplay_world_rendering.hpp"
 #include "graphics/asset_manager.hpp"
 #include "graphics/cpu/gltf.hpp"
@@ -36,6 +37,43 @@ auto pieces_mesh(std::span<const convex_piece> pieces) -> graphics::cpu_mesh {
                 mesh.indices().push_triangle(first, i - 1, i);
         }
     }
+    return mesh;
+}
+
+// Rings carried along the curve by parallel transport, so the tube does not twist.
+auto tube_mesh(std::span<const glm::vec3> points, float radius) -> graphics::cpu_mesh {
+    constexpr uint32_t sides = 8;
+    graphics::cpu_mesh mesh;
+    mesh.vertices().resize(points.size() * (sides + 1));
+    auto       positions = mesh.vertices().enable_positions();
+    auto       normals   = mesh.vertices().enable_normals();
+    auto       tangents  = mesh.vertices().enable_tangents();
+    auto       uv        = mesh.vertices().enable_texcoords0();
+    const auto heading   = [&](size_t i) { return glm::normalize(points[std::min(i + 1, points.size() - 1)] - points[i ? i - 1 : 0]); };
+    auto       side      = glm::normalize(glm::cross(heading(0), std::abs(heading(0).y) < 0.9f ? glm::vec3{0, 1, 0} : glm::vec3{1, 0, 0}));
+    float      along{};
+    for (size_t i = 0; i < points.size(); ++i) {
+        const auto forward = heading(i);
+        side               = glm::normalize(side - forward * glm::dot(side, forward));
+        const auto up      = glm::cross(forward, side);
+        if (i)
+            along += glm::distance(points[i - 1], points[i]);
+        for (uint32_t j = 0; j <= sides; ++j) {
+            const float angle = glm::two_pi<float>() * static_cast<float>(j) / sides;
+            const auto  out   = side * std::cos(angle) + up * std::sin(angle);
+            const auto  index = i * (sides + 1) + j;
+            positions[index]  = points[i] + out * radius;
+            normals[index]    = out;
+            tangents[index]   = {forward, 1};
+            uv[index]         = {static_cast<float>(j) / sides, along};
+        }
+    }
+    for (uint32_t i = 0; i + 1 < points.size(); ++i)
+        for (uint32_t j = 0; j < sides; ++j) {
+            const uint32_t a = i * (sides + 1) + j, b = a + 1, c = a + sides + 1, d = c + 1;
+            mesh.indices().push_triangle(a, b, c);
+            mesh.indices().push_triangle(b, d, c);
+        }
     return mesh;
 }
 
@@ -119,10 +157,56 @@ auto pose_matrix(glm::vec3 translation, glm::quat rotation) -> glm::mat4 {
     return result;
 }
 
-auto destroy_vessel_visual(graphics::render_scene& scene, gameplay_world_rendering::vessel_visual& visual) -> void {
+auto destroy_vessel_visual(graphics::renderer& engine, graphics::render_scene& scene, gameplay_world_rendering::vessel_visual& visual) -> void {
     for (auto& part : visual.parts)
         destroy_rendered(scene, part.render);
     visual.parts.clear();
+    for (auto& render : visual.connections)
+        destroy_rendered(scene, render);
+    visual.connections.clear();
+    for (const auto mesh : visual.connection_meshes)
+        engine.destroy_primary_mesh(mesh);
+    visual.connection_meshes.clear();
+}
+
+auto destroy_preview_connection(graphics::renderer& engine, graphics::render_scene& scene, gameplay_world_rendering& rendering) -> void {
+    destroy_rendered(scene, rendering.preview_connection_render);
+    if (rendering.preview_connection_mesh)
+        engine.destroy_primary_mesh(rendering.preview_connection_mesh);
+    rendering.preview_connection_mesh = {};
+    rendering.preview_connection_shown.reset();
+}
+
+// Free sockets of the shown kind on the focused vessel; the aimed and the started one stand out.
+auto sync_socket_markers(gameplay_world_rendering& rendering, const gameplay_world_frame& frame, graphics::render_scene& scene) -> void {
+    size_t     used{};
+    const auto focused = std::ranges::find(frame.vessels, frame.focus.vessel, &vessel_state::id);
+    if (frame.shown_socket_kind && focused != frame.vessels.end() && focused->group) {
+        const auto& group = *focused->group;
+        for (const auto& part : group.parts) {
+            const auto& sockets = part_definition(part.kind).sockets;
+            for (uint16_t i = 0; i < sockets.size(); ++i) {
+                const auto kind = sockets[i].kind.index;
+                if (kind != *frame.shown_socket_kind)
+                    continue;
+                const structure_socket socket{part.id, i};
+                const bool             wz_marked = socket == frame.aimed_socket || socket == frame.connection_start;
+                if (socket_taken(group, socket) && !wz_marked)
+                    continue;
+                const auto look = wz_marked ? rendering.valid_preview_material : rendering.connection_materials[kind.value];
+                if (used == rendering.socket_markers.size())
+                    rendering.socket_markers.push_back(create_rendered(scene, rendering.socket_marker_mesh, look));
+                if (auto* p_object = scene.get(rendering.socket_markers[used]))
+                    p_object->simple_pbr.material.handle = look;
+                const float size = std::max(0.04f, 1.6f * connection_kind_definition_of(kind).radius) * (wz_marked ? 1.5f : 1.f);
+                place_rendered(scene, rendering.socket_markers[used++], focused->position, glm::scale(pose_matrix(focused->rotation * (part.position + part.rotation * sockets[i].position), focused->rotation * part.rotation), glm::vec3{size}));
+            }
+        }
+    }
+    while (rendering.socket_markers.size() > used) {
+        destroy_rendered(scene, rendering.socket_markers.back());
+        rendering.socket_markers.pop_back();
+    }
 }
 
 auto destroy_character_walker_visual(graphics::render_scene& scene, gameplay_world_rendering::character_walker_visual& visual) -> void {
@@ -152,11 +236,12 @@ auto sync_cargo_crate_visuals(gameplay_world_rendering& rendering, const gamepla
 }
 
 auto deposit_model_file(deposit_resource resource, deposit_class kind) -> std::string {
-    return fmt::format("{}_{}.gltf", resource == deposit_resource::coal ? "coal" : "white_metal", kind == deposit_class::core ? "core" : "deposit");
+    const auto& definition = deposit_resource_of(resource);
+    return kind == deposit_class::core ? definition.core_model : definition.finite_model;
 }
 
 auto deposit_model_of(gameplay_world_rendering& rendering, const deposit& value, graphics::renderer& engine) -> const gameplay_world_rendering::deposit_model& {
-    auto& model = rendering.deposit_models[std::to_underlying(value.resource) * std::to_underlying(deposit_class::count) + std::to_underlying(value.id.kind)];
+    auto& model = rendering.deposit_models[{value.resource, value.id.kind}];
     if (model.wz_loaded)
         return model;
     model.wz_loaded = true;
@@ -244,45 +329,37 @@ auto sync_character_walker_visuals(gameplay_world_rendering& rendering, const ga
 }
 
 auto sync_vessel_visuals(gameplay_world_rendering& rendering, const gameplay_world_frame& frame, graphics::renderer& engine, graphics::render_scene& scene) -> void {
-    if (!frame.vessels.empty() && !rendering.part_meshes.front()) {
+    if (!frame.vessels.empty() && rendering.part_meshes.empty()) {
         graphics::asset_manager assets(engine);
-        for (size_t i = 0; i < rendering.part_meshes.size(); ++i)
-            rendering.part_meshes[i] = assets.upload_mesh(pieces_mesh(part_definition(static_cast<part_kind>(i)).pieces));
-        // Colour, metalness and roughness per part kind, in enumeration order.
-        constexpr std::array<std::tuple<glm::vec4, float, float>, static_cast<size_t>(part_kind::count)> looks{
-            {
-             {{0.22f, .45f, .69f, 1}, .45f, .48f},
-             {{.96f, .38f, .08f, 1}, .55f, .38f},
-             {{.70f, .68f, .62f, 1}, .10f, .70f},
-             {{.58f, .58f, .56f, 1}, .20f, .60f},
-             {{.46f, .48f, .52f, 1}, .70f, .40f},
-             {{.30f, .36f, .32f, 1}, .60f, .45f},
-             {{.85f, .80f, .66f, 1}, .05f, .65f},
-             {{.62f, .34f, .20f, 1}, .80f, .35f},
-             {{.88f, .86f, .80f, 1}, 0, .85f},
-             {{.93f, .72f, .16f, 1}, .65f, .40f},
-             }
-        };
-        for (size_t i = 0; i < looks.size(); ++i) {
-            const auto& [color, metalness, roughness] = looks[i];
-            rendering.part_materials[i]               = assets.upload_solid_material(color, metalness, roughness);
+        for (const auto& definition : game_content().parts) {
+            rendering.part_meshes.push_back(assets.upload_mesh(pieces_mesh(definition.shape.pieces)));
+            rendering.part_materials.push_back(assets.upload_solid_material(definition.appearance.color, definition.appearance.metalness, definition.appearance.roughness));
         }
+        for (const auto& definition : game_content().connection_kinds)
+            rendering.connection_materials.push_back(assets.upload_solid_material(definition.appearance.color, definition.appearance.metalness, definition.appearance.roughness));
+        rendering.socket_marker_mesh       = assets.upload_mesh(pieces_mesh(std::array{box_piece({}, glm::vec3{1})}));
         rendering.valid_preview_material   = assets.upload_solid_material({.18f, .92f, .54f, 1}, 0, .65f);
         rendering.invalid_preview_material = assets.upload_solid_material({.94f, .12f, .18f, 1}, 0, .65f);
     }
     std::erase_if(rendering.vessel_visuals, [&](auto& item) {
         if (std::ranges::find(frame.vessels, item.first, &vessel_state::id) != frame.vessels.end())
             return false;
-        destroy_vessel_visual(scene, item.second);
+        destroy_vessel_visual(engine, scene, item.second);
         return true;
     });
     bool wz_show_preview = false;
     for (const auto& vessel : frame.vessels) {
         auto& visual = rendering.vessel_visuals[vessel.id];
         if (visual.layout_revision != vessel.layout_revision) {
-            destroy_vessel_visual(scene, visual);
+            destroy_vessel_visual(engine, scene, visual);
+            graphics::asset_manager assets(engine);
+            for (const auto& connection : vessel.group->connections) {
+                const auto kind = connection_kind_of(*vessel.group, connection);
+                visual.connection_meshes.push_back(assets.upload_mesh(tube_mesh(connection_curve(*vessel.group, connection), connection_kind_definition_of(kind).radius)));
+                visual.connections.push_back(create_rendered(scene, visual.connection_meshes.back(), rendering.connection_materials[kind.value]));
+            }
             for (const auto& part : vessel.group->parts) {
-                const auto kind = static_cast<size_t>(part.kind);
+                const auto kind = part.kind.value;
                 visual.parts.push_back({
                     .render         = create_rendered(scene, rendering.part_meshes[kind], rendering.part_materials[kind]),
                     .part_to_vessel = pose_matrix(part.position, part.rotation),
@@ -293,10 +370,29 @@ auto sync_vessel_visuals(gameplay_world_rendering& rendering, const gameplay_wor
         const glm::mat4 vessel_to_anchor = glm::mat4_cast(vessel.rotation);
         for (const auto& part : visual.parts)
             place_rendered(scene, part.render, vessel.position, vessel_to_anchor * part.part_to_vessel);
+        for (const auto render : visual.connections)
+            place_rendered(scene, render, vessel.position, vessel_to_anchor);
+        if (frame.focus.vessel == vessel.id && frame.preview_connection) {
+            const auto key = std::tuple{vessel.id, vessel.layout_revision, *frame.preview_connection};
+            if (rendering.preview_connection_shown != key) {
+                destroy_preview_connection(engine, scene, rendering);
+                const auto& group  = *vessel.group;
+                const auto  points = connection_curve(group, *frame.preview_connection);
+                if (points.size() > 1) {
+                    graphics::asset_manager assets(engine);
+                    rendering.preview_connection_mesh   = assets.upload_mesh(tube_mesh(points, connection_kind_definition_of(connection_kind_of(group, *frame.preview_connection)).radius * 1.05f));
+                    rendering.preview_connection_render = create_rendered(scene, rendering.preview_connection_mesh, rendering.valid_preview_material);
+                }
+                rendering.preview_connection_shown = key;
+            }
+            if (auto* p_object = scene.get(rendering.preview_connection_render))
+                p_object->simple_pbr.material.handle = frame.wz_preview_valid ? rendering.valid_preview_material : rendering.invalid_preview_material;
+            place_rendered(scene, rendering.preview_connection_render, vessel.position, vessel_to_anchor);
+        }
         if (frame.focus.vessel == vessel.id && frame.preview) {
             wz_show_preview  = true;
             const auto& part = *frame.preview;
-            const auto  kind = static_cast<size_t>(part.kind);
+            const auto  kind = part.kind.value;
             const auto  look = frame.wz_preview_valid ? rendering.valid_preview_material : rendering.invalid_preview_material;
             if (!rendering.preview_render)
                 rendering.preview_render = create_rendered(scene, rendering.part_meshes[kind], look);
@@ -309,6 +405,9 @@ auto sync_vessel_visuals(gameplay_world_rendering& rendering, const gameplay_wor
     }
     if (!wz_show_preview)
         destroy_rendered(scene, rendering.preview_render);
+    if (!frame.preview_connection && rendering.preview_connection_shown)
+        destroy_preview_connection(engine, scene, rendering);
+    sync_socket_markers(rendering, frame, scene);
 }
 }
 
@@ -330,8 +429,16 @@ auto render_gameplay_world(gameplay_world_rendering& rendering, const gameplay_w
 auto close_gameplay_world_rendering(gameplay_world_rendering& rendering, graphics::renderer& engine, graphics::render_scene& scene) -> void {
     rendering.terrain_renderer.close(engine, scene);
     destroy_rendered(scene, rendering.preview_render);
+    destroy_preview_connection(engine, scene, rendering);
+    for (auto& render : rendering.socket_markers)
+        destroy_rendered(scene, render);
+    rendering.socket_markers.clear();
+    if (rendering.socket_marker_mesh)
+        engine.destroy_primary_mesh(rendering.socket_marker_mesh);
+    rendering.socket_marker_mesh = {};
+    rendering.connection_materials.clear();
     for (auto& [id, visual] : rendering.vessel_visuals)
-        destroy_vessel_visual(scene, visual);
+        destroy_vessel_visual(engine, scene, visual);
     rendering.vessel_visuals.clear();
     for (auto& [id, visual] : rendering.character_walker_visuals)
         destroy_character_walker_visual(scene, visual);
@@ -351,16 +458,15 @@ auto close_gameplay_world_rendering(gameplay_world_rendering& rendering, graphic
         for (auto& render : renders)
             destroy_rendered(scene, render);
     rendering.deposit_visuals.clear();
-    for (auto& model : rendering.deposit_models) {
+    for (const auto& [key, model] : rendering.deposit_models)
         for (const auto& [mesh, material] : model.pieces)
             engine.destroy_primary_mesh(mesh);
-        model = {};
-    }
-    for (auto& mesh : rendering.part_meshes) {
+    rendering.deposit_models.clear();
+    for (auto& mesh : rendering.part_meshes)
         if (mesh)
             engine.destroy_primary_mesh(mesh);
-        mesh = {};
-    }
+    rendering.part_meshes.clear();
+    rendering.part_materials.clear();
 }
 
 auto displayed_station(std::span<const vessel_state> vessels, const character_walker_state& walker) -> std::optional<std::pair<const vessel_state*, const structure_part*>> {

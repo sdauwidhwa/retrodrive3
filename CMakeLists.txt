@@ -34,9 +34,8 @@ include(cmake/targets.cmake)
 
 retrodrive_add_executable(server)
 retrodrive_add_executable(client)
-set(shader_dir "${PROJECT_SOURCE_DIR}/src/target-client/graphics/shaders")
-file(GLOB shader_files CONFIGURE_DEPENDS "${shader_dir}/*.hlsl")
-set(font "${PROJECT_SOURCE_DIR}/assets/Unifont_Full_Map.png")
+# Only shared libraries are staged beside the executables. Development runs read shaders, assets
+# and data patches from the checkout through --path-*; scripts/package_release.py assembles them.
 set(runtime_outputs)
 function(stage_runtime_file source directory)
   get_filename_component(name "${source}" NAME)
@@ -50,14 +49,6 @@ function(stage_runtime_file source directory)
     DEPENDS "${source}" VERBATIM)
   set(runtime_outputs ${runtime_outputs} "${destination}/${name}" PARENT_SCOPE)
 endfunction()
-foreach(shader IN LISTS shader_files)
-  stage_runtime_file("${shader}" shaders)
-endforeach()
-stage_runtime_file("${font}" assets)
-file(GLOB deposit_models CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/assets/deposits/*.gltf")
-foreach(model IN LISTS deposit_models)
-  stage_runtime_file("${model}" assets/deposits)
-endforeach()
 foreach(runtime IN LISTS CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS)
   stage_runtime_file("${runtime}" ".")
 endforeach()
@@ -76,8 +67,9 @@ foreach(runtime IN ITEMS "${DXC_RUNTIME_SHARED}" "${DXIL_RUNTIME_SHARED}")
     endif()
   endif()
 endforeach()
-add_custom_target(client_resources DEPENDS ${runtime_outputs})
-add_dependencies(client client_resources)
+add_custom_target(runtime_resources DEPENDS ${runtime_outputs})
+add_dependencies(client runtime_resources)
+add_dependencies(server runtime_resources)
 
 set(RETRODRIVE_RELEASE_NAME "" CACHE STRING "Optional archive label, e.g. retrodrive-internal-0.1-rc1")
 add_custom_target(retrodrive_package
@@ -86,7 +78,7 @@ add_custom_target(retrodrive_package
     --compiler "${CMAKE_CXX_COMPILER}" --system "${CMAKE_SYSTEM_NAME}" --arch "${CMAKE_SYSTEM_PROCESSOR}"
     --config "$<CONFIG>" --output "${CMAKE_BINARY_DIR}/releases/$<CONFIG>" --name "${RETRODRIVE_RELEASE_NAME}"
     --resources ${runtime_outputs}
-  DEPENDS client server client_resources VERBATIM)
+  DEPENDS client server runtime_resources VERBATIM)
 
 enable_testing()
 add_subdirectory(tests)

@@ -1,18 +1,19 @@
 #pragma once
+#include "gameplay/catalog_index.hpp"
+#include "gameplay/game_data_note.hpp"
 #include "pch.hpp"
+#include <variant>
 
 // See docs/inventory.md. Volumes are cubic metres, masses kilograms.
 using item_id = uint64_t;
 
-enum class item_kind : uint16_t { ration_pack,
-                                  tool_kit,
-                                  flour_sack,
-                                  backpack,
-                                  tactical_vest,
-                                  coal,
-                                  white_metal,
-                                  hand_extractor,
-                                  count };
+struct item_definition;
+using item_kind = catalog_index<item_definition>;
+template <>
+auto catalog_size<item_definition>() noexcept -> size_t;
+struct actor_definition;
+template <>
+auto catalog_size<actor_definition>() noexcept -> size_t;
 enum class item_category : uint8_t { general,
                                      back,
                                      torso,
@@ -21,27 +22,97 @@ using item_category_set = uint8_t;
 constexpr auto                     item_category_bit(item_category category) -> item_category_set { return static_cast<item_category_set>(1u << std::to_underlying(category)); }
 inline constexpr item_category_set k_item_categories_all = (1u << std::to_underlying(item_category::count)) - 1;
 
-inline constexpr float    k_inventory_reach        = 3.0f; // Between the character's and the container's centres.
 inline constexpr uint32_t k_item_stack_limit       = 1'000'000;
 inline constexpr size_t   k_inventory_depth_limit  = 8;
 inline constexpr size_t   k_inventory_stacks_limit = 4096; // Per actor, nested stacks included.
 
 struct inventory_definition {
-    std::string_view  name;
+    std::string       name;
     double            capacity_volume{};
-    uint32_t          item_limit{}; // Zero means unlimited.
+    uint32_t          item_limit{};
     item_category_set categories{k_item_categories_all};
-    bool              wz_worn{};    // Hangs outside its container: no volume limit.
+    bool              wz_worn{};
 };
+constexpr auto game_data_notes(const inventory_definition*) {
+    return std::array{
+        game_data_note{"capacity_volume", "m³", ""                                                                   },
+        game_data_note{"item_limit",      "",   "Zero means unlimited."                                              },
+        game_data_note{"categories",      "",   "The item categories it admits, as bits: 1 general, 2 back, 4 torso."},
+        game_data_note{"wz_worn",         "",   "Hangs outside its container: no volume limit."                      },
+    };
+}
+struct hand_extractor_module {
+    double reach{};
+    float  seconds_per_unit{};
+};
+constexpr auto game_data_notes(const hand_extractor_module*) {
+    return std::array{
+        game_data_note{"reach",            "m", "From the character's centre to a deposit's surface."},
+        game_data_note{"seconds_per_unit", "s", ""                                                   }
+    };
+}
+constexpr auto serial_tag(const hand_extractor_module*) -> std::string_view { return "hand_extractor"; }
+using item_module = std::variant<hand_extractor_module>;
+
 // A flexible container (volume_folded < volume_full) is folded while empty and full otherwise.
 struct item_definition {
-    std::string_view                  name;
+    std::string                       id;
+    std::string                       engine_hardcoded_referenced; // Empty unless engine code names the record by ID; then says where and why (docs/game_data.md#engine-references).
+    std::string                       name;
     item_category                     category{};
     float                             mass{};
     double                            volume_folded{}, volume_full{};
     std::vector<inventory_definition> inventories;
+    std::vector<item_module>          modules;
 };
+constexpr auto game_data_notes(const item_definition*) {
+    return std::array{
+        game_data_note{"mass",          "kg", ""},
+        game_data_note{"volume_folded", "m³", ""},
+        game_data_note{"volume_full",   "m³", ""}
+    };
+}
+template <class Module>
+auto find_module(const item_definition& definition) -> const Module* {
+    for (const auto& module : definition.modules)
+        if (const auto* p_module = std::get_if<Module>(&module))
+            return p_module;
+    return nullptr;
+}
+auto compile_item_definition(const item_definition& definition) -> void;
 auto item_definition_of(item_kind kind) -> const item_definition&;
+
+// How a character moves and how far it reaches.
+struct character_walker_capabilities {
+    float walk_speed{}, walk_acceleration{}, jump_speed{};
+    float thrust_force{};
+    float station_reach{};
+    float inventory_reach{};
+};
+constexpr auto game_data_notes(const character_walker_capabilities*) {
+    return std::array{
+        game_data_note{"walk_speed",        "m/s",  ""                                                 },
+        game_data_note{"walk_acceleration", "m/s²", ""                                                 },
+        game_data_note{"jump_speed",        "m/s",  ""                                                 },
+        game_data_note{"thrust_force",      "N",    "EVA backpack."                                    },
+        game_data_note{"station_reach",     "m",    "Capsule centre to station handle."                },
+        game_data_note{"inventory_reach",   "m",    "Between the character's centre and a container's."},
+    };
+}
+// An actor type that is a container, such as a character.
+struct actor_definition {
+    std::string                                  id;
+    std::string                                  engine_hardcoded_referenced; // Empty unless engine code names the record by ID; then says where and why (docs/game_data.md#engine-references).
+    float                                        mass{};
+    std::vector<inventory_definition>            inventories;
+    std::optional<character_walker_capabilities> walker;
+};
+constexpr auto game_data_notes(const actor_definition*) {
+    return std::array{
+        game_data_note{"mass",   "kg", "Without what it carries."},
+        game_data_note{"walker", "",   "Characters only."        }
+    };
+}
 
 // Stacks merge only when their traits are equal. Not simulated yet.
 struct item_traits {
@@ -66,6 +137,8 @@ enum class container_kind : uint8_t { character_walker,
                                       cargo_crate,
                                       item,
                                       count };
+auto actor_definition_of(container_kind kind) -> const actor_definition&;
+auto character_walker_capabilities_of() -> const character_walker_capabilities&;
 struct container_ref {
     container_kind kind{};
     uint64_t       id{};
@@ -101,7 +174,18 @@ auto inventory_insert(inventory_instance& inventory, item_stack stack) -> void;
 // Puts a plain stack into the first inventory that admits it: the actor's own in order, then those
 // of the container items inside, depth first. Packed containers are skipped.
 auto inventory_deliver(container_kind kind, std::vector<inventory_instance>& inventories, const item_stack& stack) -> bool;
-auto wz_holds_kind(const std::vector<inventory_instance>& inventories, item_kind kind) -> bool;
+// The first module of the given type on any item in the inventories, depth first.
+template <class Module>
+auto held_module(const std::vector<inventory_instance>& inventories) -> const Module* {
+    for (const auto& inventory : inventories)
+        for (const auto& stack : inventory.content) {
+            if (const auto* p_module = find_module<Module>(item_definition_of(stack.kind)))
+                return p_module;
+            if (const auto* p_module = held_module<Module>(stack.inventories))
+                return p_module;
+        }
+    return nullptr;
+}
 
 struct inventory_location {
     inventory_instance*         p_inventory{};

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "network/session.hpp"
+#include "ui/data_patch_choices.hpp"
 #include "ui/dom_interaction.hpp"
 #include "ui/dom_scroll_view.hpp"
 #include "ui/dom_text_field.hpp"
@@ -10,11 +11,13 @@
 // be chosen for a new world and are read-only for a saved one; the rest can change before loading.
 class world_window {
 public:
+    static constexpr size_t k_engine_field_count = 9;
     enum class page : uint8_t { create,
                                 load };
     struct request {
-        std::filesystem::path directory; // Empty for a new world.
-        world_options         options;
+        std::filesystem::path                        directory; // Empty for a new world.
+        world_options                                options;
+        std::shared_ptr<const compiled_game_content> content;   // A new world's compiled data patches.
     };
     bool open{};
 
@@ -42,19 +45,27 @@ private:
     auto select(size_t index) -> void;
     auto confirm() -> void;
     auto seed_problem() const -> std::string_view;
+    auto engine_problem() const -> std::string_view;
+    // Compiles the chosen data patches for a new world.
+    auto check_data_patches() -> void;
 
-    dom_tree*                      m_p_tree{};
-    const graphics::unifont_atlas* m_p_atlas{};
-    dom_text_field                 m_name, m_seed;
-    floating_window                m_window;
-    dom_scroll_view                m_list, m_detail_view;
-    page                           m_page{};
-    page                           m_built{};
-    world_options                  m_options;
-    std::vector<saved_world>       m_v_saved;
-    size_t                         m_selected{};
-    std::optional<request>         m_request;
-    std::string                    m_problem;
-    bool                           m_wz_stale{};
-    handle_dom_node                m_detail, m_status, m_confirm;
+    dom_tree*                                        m_p_tree{};
+    const graphics::unifont_atlas*                   m_p_atlas{};
+    dom_text_field                                   m_name, m_seed;
+    std::array<dom_text_field, k_engine_field_count> m_engine_fields;
+    std::array<bool, k_engine_field_count>           m_engine_field_invalid{};
+    floating_window                                  m_window;
+    dom_scroll_view                                  m_list, m_detail_view;
+    page                                             m_page{};
+    page                                             m_built{};
+    world_options                                    m_options;
+    std::vector<saved_world>                         m_v_saved;
+    size_t                                           m_selected{};
+    std::optional<request>                           m_request;
+    std::string                                      m_problem;
+    std::vector<data_patch_choice>                   m_v_data_patch_choices; // Kept between visits.
+    std::shared_ptr<const compiled_game_content>     m_p_content;
+    std::string                                      m_data_problem;
+    bool                                             m_wz_stale{};
+    handle_dom_node                                  m_detail, m_status, m_confirm;
 };

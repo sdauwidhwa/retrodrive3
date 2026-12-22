@@ -215,7 +215,8 @@ public:
 
         if (m_p_window)
             glfwDestroyWindow(m_p_window);
-        m_p_window = nullptr;
+        m_p_window      = nullptr;
+        m_wz_fullscreen = false;
 
         if (m_wz_glfw_initialized) {
             if (s_glfw_window_count > 0)
@@ -283,6 +284,50 @@ public:
         glfwSetWindowShouldClose(m_p_window, GLFW_TRUE);
     }
 
+    // Main thread only. Leaving windowed fullscreen restores the window's earlier place and size.
+    auto set_display_mode(display_mode mode) -> void {
+        const bool wz_fullscreen = mode == display_mode::windowed_fullscreen;
+        if (!m_p_window || wz_fullscreen == m_wz_fullscreen)
+            return;
+        if (!wz_fullscreen) {
+            glfwSetWindowAttrib(m_p_window, GLFW_DECORATED, GLFW_TRUE);
+            glfwSetWindowMonitor(m_p_window, nullptr, m_windowed.x, m_windowed.y, m_windowed.width, m_windowed.height, GLFW_DONT_CARE);
+            if (m_windowed.wz_maximized)
+                glfwMaximizeWindow(m_p_window);
+            m_wz_fullscreen = false;
+            return;
+        }
+        m_windowed.wz_maximized = glfwGetWindowAttrib(m_p_window, GLFW_MAXIMIZED) == GLFW_TRUE;
+        if (m_windowed.wz_maximized)
+            glfwRestoreWindow(m_p_window);
+        glfwGetWindowPos(m_p_window, &m_windowed.x, &m_windowed.y);
+        glfwGetWindowSize(m_p_window, &m_windowed.width, &m_windowed.height);
+        GLFWmonitor*  p_monitor = glfwGetPrimaryMonitor();
+        int           most{-1};
+        int           count{};
+        GLFWmonitor** pp_monitors = glfwGetMonitors(&count);
+        for (int i = 0; i < count; ++i) {
+            int x{}, y{};
+            glfwGetMonitorPos(pp_monitors[i], &x, &y);
+            const GLFWvidmode* p_mode = glfwGetVideoMode(pp_monitors[i]);
+            if (!p_mode)
+                continue;
+            const int overlap = std::max(0, std::min(x + p_mode->width, m_windowed.x + m_windowed.width) - std::max(x, m_windowed.x)) * std::max(0, std::min(y + p_mode->height, m_windowed.y + m_windowed.height) - std::max(y, m_windowed.y));
+            if (overlap > most) {
+                most      = overlap;
+                p_monitor = pp_monitors[i];
+            }
+        }
+        const GLFWvidmode* p_mode = p_monitor ? glfwGetVideoMode(p_monitor) : nullptr;
+        if (!p_mode)
+            return;
+        int x{}, y{};
+        glfwGetMonitorPos(p_monitor, &x, &y);
+        glfwSetWindowAttrib(m_p_window, GLFW_DECORATED, GLFW_FALSE);
+        glfwSetWindowMonitor(m_p_window, nullptr, x, y, p_mode->width, p_mode->height, GLFW_DONT_CARE);
+        m_wz_fullscreen = true;
+    }
+
     // Takes effect when the swapchain is next built, which an existing one is marked for.
     auto set_vertical_sync_mode(vertical_sync_mode mode) noexcept -> void {
         if (std::exchange(m_vertical_sync_mode, mode) != mode && m_swapchain.get())
@@ -338,11 +383,17 @@ private:
     struct framebuffer_extent {
         int width{}, height{};
     };
+    struct window_placement {
+        int  x{}, y{}, width{}, height{};
+        bool wz_maximized{};
+    };
 
     inline static uint32_t s_glfw_window_count{0};
 
     GLFWwindow*                     m_p_window{nullptr};
     bool                            m_wz_glfw_initialized{false};
+    bool                            m_wz_fullscreen{false};
+    window_placement                m_windowed; // Before windowed fullscreen.
     vertical_sync_mode              m_vertical_sync_mode{vertical_sync_mode::on};
     std::atomic<std::uint32_t>      m_supported_vertical_sync_modes{};
     std::atomic<bool>               m_wz_framebuffer_resized{false};

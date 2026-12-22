@@ -72,34 +72,36 @@ auto game_state::extract_deposits() -> void {
                     walker.extract_progress = 0;
                     continue;
                 }
-                const auto& found = cached_deposit(*target);
-                const auto  here  = world.motion(walker.body).center_of_mass;
-                if (!found || deposit_taken(*target) >= found->amount || glm::distance(here, found->center) - found->radius > k_deposit_hand_reach ||
-                    !wz_holds_kind(*walker.inventories, item_kind::hand_extractor)) {
+                const auto& found       = cached_deposit(*target);
+                const auto  here        = world.motion(walker.body).center_of_mass;
+                const auto* p_extractor = held_module<hand_extractor_module>(*walker.inventories);
+                if (!found || !p_extractor || deposit_taken(*target) >= found->content.count || glm::distance(here, found->center) - found->radius > p_extractor->reach) {
                     walker.extract_progress = 0;
                     continue;
                 }
-                if (++walker.extract_progress < k_deposit_hand_ticks_per_unit)
+                if (++walker.extract_progress < engine.seconds_to_ticks(p_extractor->seconds_per_unit))
                     continue;
                 walker.extract_progress = 0;
-                if (deliver_unit(world, walker, container_kind::character_walker, k_character_walker_mass, deposit_item(found->resource)))
+                if (deliver_unit(world, walker, container_kind::character_walker, actor_definition_of(container_kind::character_walker).mass, found->content.kind))
                     take_from_deposit(*target);
             }
             for (auto& [id, vessel] : physics.vessels) {
-                const auto pose   = world.get_world_transform(vessel.body);
-                const auto moving = glm::length(world.motion(vessel.body).linear_velocity) >= k_core_drill_rest_speed;
+                const auto pose  = world.get_world_transform(vessel.body);
+                const auto speed = glm::length(world.motion(vessel.body).linear_velocity);
                 for (const auto& part : vessel.group->parts) {
-                    if (part.kind != part_kind::core_drill)
+                    const auto* p_drill = find_module<core_drill_module>(part_definition(part.kind));
+                    if (!p_drill)
                         continue;
-                    auto& progress = vessel.drill_progress[part.id];
+                    const bool moving   = speed >= p_drill->rest_speed;
+                    auto&      progress = vessel.drill_progress[part.id];
                     if (moving) {
                         progress = 0;
                         continue;
                     }
                     const auto             at = pose.position + glm::dvec3{pose.rotation * part.position};
                     std::optional<deposit> core;
-                    for (const auto cell : deposit_cells_near(at, k_core_drill_reach + 50, deposit_class::core))
-                        if (const auto& candidate = cached_deposit(cell); candidate && glm::distance(at, candidate->center) - candidate->radius <= k_core_drill_reach) {
+                    for (const auto cell : deposit_cells_near(at, p_drill->reach + 50, deposit_class::core))
+                        if (const auto& candidate = cached_deposit(cell); candidate && glm::distance(at, candidate->center) - candidate->radius <= p_drill->reach) {
                             core = candidate;
                             break;
                         }
@@ -107,12 +109,12 @@ auto game_state::extract_deposits() -> void {
                         progress = 0;
                         continue;
                     }
-                    if (++progress < k_core_drill_ticks_per_unit)
+                    if (++progress < engine.seconds_to_ticks(p_drill->seconds_per_unit))
                         continue;
                     progress = 0;
                     for (auto& [crate_id, crate] : physics.cargo_crates)
-                        if (glm::distance(world.get_world_transform(crate.body).position, at) <= k_inventory_reach &&
-                            deliver_unit(world, crate, container_kind::cargo_crate, k_cargo_crate_mass, deposit_item(core->resource)))
+                        if (glm::distance(world.get_world_transform(crate.body).position, at) <= p_drill->crate_reach &&
+                            deliver_unit(world, crate, container_kind::cargo_crate, actor_definition_of(container_kind::cargo_crate).mass, core->content.kind))
                             break;
                 }
                 std::erase_if(vessel.drill_progress, [&](const auto& item) { return std::ranges::none_of(vessel.group->parts, [&](const auto& part) { return part.id == item.first; }); });

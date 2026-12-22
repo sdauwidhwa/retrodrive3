@@ -1,4 +1,4 @@
-"""Package the two tested executables and their declared runtime resources."""
+"""Package the two tested executables, their staged libraries and the game content of the checkout."""
 import argparse
 import hashlib
 import json
@@ -8,6 +8,14 @@ import re
 import subprocess
 import uuid
 import zipfile
+
+# (checkout directory, pattern, package directory); the build stages none of these.
+CONTENT = [
+    ("src/target-client/graphics/shaders", "*.hlsl", "shaders"),
+    ("assets", "Unifont_Full_Map.png", "assets"),
+    ("assets/deposits", "*.gltf", "assets/deposits"),
+    ("data", "*/*.json", "data"),
+]
 
 
 def output(*cmd):
@@ -28,7 +36,7 @@ def main():
         parser.add_argument("--" + arg, type=Path, required=True)
     for arg in ("config", "system", "arch", "name"):
         parser.add_argument("--" + arg, required=True)
-    parser.add_argument("--resources", type=Path, nargs="+", required=True)
+    parser.add_argument("--resources", type=Path, nargs="*", required=True)
     args = parser.parse_args()
     build_id = output(args.client, "--build-id")
     if not re.fullmatch("[0-9a-f]{64}", build_id) or output(args.server, "--build-id") != build_id:
@@ -65,6 +73,11 @@ def main():
                 parser.error("compiler implementation differs from pin; bootstrap the pinned compiler")
     files = {file.relative_to(args.client.parent).as_posix(): file
              for file in (args.client, args.server, *args.resources)}
+    for source, pattern, destination in CONTENT:
+        matches = sorted((root / source).glob(pattern))
+        if not matches:
+            parser.error(f"no {pattern} in {source}")
+        files.update({f"{destination}/{file.relative_to(root / source).as_posix()}": file for file in matches})
     manifest["sha256"] = {key: digest(file) for key, file in sorted(files.items())}
     args.output.mkdir(parents=True, exist_ok=True)
     archive = args.output / (name + ".zip")

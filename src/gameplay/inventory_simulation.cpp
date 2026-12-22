@@ -5,7 +5,7 @@ auto empty_inventories(container_kind kind) -> std::shared_ptr<const std::vector
 }
 
 namespace {
-auto base_mass(container_kind kind) -> float { return kind == container_kind::character_walker ? k_character_walker_mass : k_cargo_crate_mass; }
+auto base_mass(container_kind kind) -> float { return kind == container_kind::character_walker ? actor_definition_of(container_kind::character_walker).mass : actor_definition_of(container_kind::cargo_crate).mass; }
 
 // An empty flexible container lying in a volume-limited inventory is folded and must be taken out to fill.
 auto wz_packed(const inventory_location& location) -> bool {
@@ -122,7 +122,7 @@ auto game_state::apply_inventory_command(player_id player, const game_command& c
     const auto reachable = [&](const holder& actor) {
         if (actor.ref.kind == container_kind::character_walker)
             return actor.ref.id == move.character;
-        return actor.p_physics == walker.p_physics && glm::length(world.get_world_transform(actor.body).position - here) <= k_inventory_reach;
+        return actor.p_physics == walker.p_physics && glm::length(world.get_world_transform(actor.body).position - here) <= character_walker_capabilities_of().inventory_reach;
     };
     if (!reachable(*source) || !reachable(*destination)) {
         result.status = command_status::out_of_reach;

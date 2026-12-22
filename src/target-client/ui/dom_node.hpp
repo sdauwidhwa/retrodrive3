@@ -160,6 +160,9 @@ struct dom_node {
     std::function<void()>                       on_layout;
     // Runs on every interaction update while the node holds focus: keys and typed text.
     std::function<void(input::controls& input)> on_focused_input;
+    // Runs when a press starts on the node or any descendant, on every such ancestor, before the
+    // click is resolved: a window brings itself to the front.
+    std::function<void()>                       on_press_within;
 };
 
 // Pooled (object_pool<dom_node, handle_dom_node>) rather than owned by value in a plain tree

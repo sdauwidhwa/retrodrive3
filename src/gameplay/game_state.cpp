@@ -6,7 +6,7 @@ namespace {
 auto valid_address(const inventory_address& address) -> bool {
     return address.container.id && std::to_underlying(address.container.kind) < std::to_underlying(container_kind::count);
 }
-auto valid_item_kind(item_kind kind) -> bool { return std::to_underlying(kind) < std::to_underlying(item_kind::count); }
+auto valid_item_kind(item_kind kind) -> bool { return serial_valid(kind); }
 
 auto valid_command(const game_command& command) -> bool {
     return std::visit([](const auto& value) {
@@ -22,6 +22,10 @@ auto valid_command(const game_command& command) -> bool {
             return value.vessel && value.revision && !value.part.id && value.part.welded_to && valid_part_pose(value.part);
         } else if constexpr (std::is_same_v<T, remove_part_command>) {
             return value.vessel && value.revision && value.part;
+        } else if constexpr (std::is_same_v<T, connect_sockets_command>) {
+            return value.vessel && value.revision && value.connection.ends[0].part && value.connection.ends[1].part;
+        } else if constexpr (std::is_same_v<T, disconnect_socket_command>) {
+            return value.vessel && value.revision && value.socket.part;
         } else if constexpr (std::is_same_v<T, despawn_vessel_command>) {
             return value.vessel != 0;
         } else if constexpr (std::is_same_v<T, spawn_character_walker_command>) {
@@ -230,7 +234,7 @@ auto gameplay_tick(game_state& state, thread_pool* p_workers) -> void {
     state.bake_terrain(head, p_workers);
     state.extract_deposits();
     state.merge_groups_sim();
-    if (head % k_tick_game_grouping == 0)
+    if (head % state.engine.tick_game_grouping == 0)
         state.split_groups_sim();
     state.step_groups_sim(p_workers);
     state.evict_terrain_shapes(head);

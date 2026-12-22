@@ -1,5 +1,6 @@
 #include "runtime/launch.hpp"
 #include "exception.hpp"
+#include "gameplay/data_patch.hpp"
 #include <array>
 #include <charconv>
 
@@ -37,34 +38,41 @@ auto parse_launch_arguments(int argc, const char* const* argv) -> launch_configu
     };
 
     static constexpr std::array option_specs{
-        option_spec{"--dev-wipe-incompatible-version-save", false, false, [](launch_configuration& app, std::string_view, std::string_view) {
+        option_spec{"--dev-wipe-incompatible-version-save", false, false, [](launch_configuration& app, std::string_view,       std::string_view) {
                         app.options.dev_wipe_incompatible_version_save = true;
-                    }},
-        option_spec{"--help",              false, false, [](launch_configuration& app, std::string_view,       std::string_view) { app.options.show_help = true; }          },
-        option_spec{"--build-id",          false, false, [](launch_configuration& app, std::string_view,       std::string_view) { app.options.print_build_id = true; }     },
-        option_spec{"--profile",           false, false, [](launch_configuration& app, std::string_view,       std::string_view) { app.options.profile = true; }            },
-        option_spec{"--headless-simulate", true,  false, [](launch_configuration& app, std::string_view value, std::string_view) {
+                    }                                               },
+        option_spec{"--help",                               false, false, [](launch_configuration& app, std::string_view,       std::string_view) { app.options.show_help = true; }          },
+        option_spec{"--build-id",                           false, false, [](launch_configuration& app, std::string_view,       std::string_view) { app.options.print_build_id = true; }     },
+        option_spec{"--profile",                            false, false, [](launch_configuration& app, std::string_view,       std::string_view) { app.options.profile = true; }            },
+        option_spec{"--headless-simulate",                  true,  false, [](launch_configuration& app, std::string_view value, std::string_view) {
                         uint64_t   ticks{};
                         const auto parsed = std::from_chars(value.data(), value.data() + value.size(), ticks);
                         if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size())
                             throw engine_exception(engine_error_code::application_option_value_invalid, "--headless-simulate: expected an unsigned tick count");
                         app.options.headless_ticks = ticks;
                     }                                         },
-        option_spec{"--path-assets",       true,  false, [](launch_configuration& app, std::string_view v,     std::string_view) { app.paths.assets.emplace_back(v); }      },
-        option_spec{"--path-shaders",      true,  false, [](launch_configuration& app, std::string_view v,     std::string_view) { app.paths.shaders.emplace_back(v); }     },
-        option_spec{"--path-logs",         true,  false, [](launch_configuration& app, std::string_view v,     std::string_view) { app.paths.logs.emplace_back(v); }        },
-        option_spec{"--path-config",       true,  false, [](launch_configuration& app, std::string_view v,     std::string_view) { app.paths.config.emplace_back(v); }      },
-        option_spec{"--path-saved-game",   true,  false, [](launch_configuration& app, std::string_view v,     std::string_view) { app.paths.saved_game.emplace_back(v); }  },
-        option_spec{"--load-game",         true,  false, [](launch_configuration& app, std::string_view v,     std::string_view) { app.options.load_game_path = v; }        },
-        option_spec{"--create-saved-game", true,  false, [](launch_configuration& app, std::string_view v,     std::string_view) { app.options.create_saved_game_path = v; }},
-        option_spec{"--multiplayer-join",  true,  false, [](launch_configuration& app, std::string_view v,     std::string_view) {
+        option_spec{"--path-assets",                        true,  false, [](launch_configuration& app, std::string_view v,     std::string_view) { app.paths.assets.emplace_back(v); }      },
+        option_spec{"--path-data",                          true,  false, [](launch_configuration& app, std::string_view v,     std::string_view) { app.paths.data.emplace_back(v); }        },
+        option_spec{"--path-shaders",                       true,  false, [](launch_configuration& app, std::string_view v,     std::string_view) { app.paths.shaders.emplace_back(v); }     },
+        option_spec{"--path-logs",                          true,  false, [](launch_configuration& app, std::string_view v,     std::string_view) { app.paths.logs.emplace_back(v); }        },
+        option_spec{"--path-config",                        true,  false, [](launch_configuration& app, std::string_view v,     std::string_view) { app.paths.config.emplace_back(v); }      },
+        option_spec{"--path-saved-game",                    true,  false, [](launch_configuration& app, std::string_view v,     std::string_view) { app.paths.saved_game.emplace_back(v); }  },
+        option_spec{"--path-cache",                         true,  false, [](launch_configuration& app, std::string_view v,     std::string_view) { app.paths.cache.emplace_back(v); }       },
+        option_spec{"--data-patch",                         true,  false, [](launch_configuration& app, std::string_view v,     std::string_view) {
+                        if (!valid_data_patch_id(v))
+                            throw engine_exception(engine_error_code::application_option_value_invalid, "--data-patch: expected a data patch ID of a-z, 0-9 and _");
+                        app.options.data_patches.emplace_back(v);
+                    }                                             },
+        option_spec{"--load-game",                          true,  false, [](launch_configuration& app, std::string_view v,     std::string_view) { app.options.load_game_path = v; }        },
+        option_spec{"--create-saved-game",                  true,  false, [](launch_configuration& app, std::string_view v,     std::string_view) { app.options.create_saved_game_path = v; }},
+        option_spec{"--multiplayer-join",                   true,  false, [](launch_configuration& app, std::string_view v,     std::string_view) {
                         const auto separator = v.rfind(':');
                         if (separator == std::string_view::npos || !separator)
                             throw engine_exception(engine_error_code::application_option_value_invalid, "--multiplayer-join: expected host:port (IPv4 or DNS)");
                         validate_port(v.substr(separator + 1));
                         app.options.multiplayer_join_target = std::string(v);
                     }                                             },
-        option_spec{"--headless-server",   true,  true,  [](launch_configuration& app, std::string_view v,     std::string_view v2) {
+        option_spec{"--headless-server",                    true,  true,  [](launch_configuration& app, std::string_view v,     std::string_view v2) {
                         validate_port(v);
                         app.options.headless_server_port      = std::string(v);
                         app.options.headless_server_save_path = v2;
@@ -115,6 +123,8 @@ auto parse_launch_arguments(int argc, const char* const* argv) -> launch_configu
     configuration.mode = resolve_launch_mode(configuration.options);
     if (configuration.options.dev_wipe_incompatible_version_save && configuration.mode != launch_mode::headless_server && configuration.mode != launch_mode::help)
         throw engine_exception(engine_error_code::application_option_value_invalid, "--dev-wipe-incompatible-version-save requires --headless-server <port> <save_path>");
+    if (!configuration.options.data_patches.empty() && configuration.mode != launch_mode::create_saved_game && configuration.mode != launch_mode::headless_server && configuration.mode != launch_mode::help)
+        throw engine_exception(engine_error_code::application_option_value_invalid, "--data-patch requires --create-saved-game <path> or --headless-server <port> <save_path>");
     return configuration;
 }
 
@@ -124,15 +134,19 @@ auto launch_help() noexcept -> std::string_view {
   --build-id                              Print the compatibility build ID
   --profile                               Capture profiling data from startup through shutdown
   --path-assets <path>                     Asset search path (repeatable)
+  --path-data <path>                       Game data search path (repeatable)
   --path-shaders <path>                    Shader search path (repeatable)
   --path-logs <path>                       Logs/profiler output directory
   --path-config <path>                     Configuration search path
   --path-saved-game <path>                 Root for save slots
+  --path-cache <path>                      Directory for data patches downloaded when joining
   --load-game <path>                       Open a saved world (headless: validate and exit)
   --create-saved-game <path>               Create a world in a new save directory
   --multiplayer-join <host:port>           Join over IPv4 TCP (headless: observer)
   --headless-server <port> <save_path>     Host, autosave terrain; Ctrl+C stops
   --dev-wipe-incompatible-version-save    With --headless-server, delete a different-build save and start fresh
+  --data-patch <id>                        Load the data patch after the root in a world created by
+                                           --create-saved-game or --headless-server (repeatable, in order)
   --headless-simulate <ticks>              Run finite simulation without graphics
 With no mode, open the menu (requires client presentation support).
 Modes are mutually exclusive. Values support --option=value; the second

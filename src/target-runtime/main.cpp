@@ -2,6 +2,7 @@
 #include "app.hpp"
 #endif
 #include "exception.hpp"
+#include "gameplay/game_content.hpp"
 #include "log/log.hpp"
 #include "log/log_sink.hpp"
 #include "perf/zone_marker.hpp"
@@ -61,11 +62,11 @@ auto main(int argc, const char** argv) -> int {
 
     int exit_code = 0;
     CPPTRACE_TRY {
-        auto configuration = parse_launch_arguments(argc, argv);
+        auto  configuration = parse_launch_arguments(argc, argv);
         defer finish_capture([] { stop_and_log_perf_capture(); });
         if (configuration.mode != launch_mode::help && configuration.mode != launch_mode::build_id) {
             configuration.paths.fill_default();
-            const auto& logs = configuration.paths.logs.front();
+            const auto&     logs = configuration.paths.logs.front();
             std::error_code ignored;
             std::filesystem::create_directories(logs, ignored);
             set_log_directory(logs);
@@ -74,6 +75,7 @@ auto main(int argc, const char** argv) -> int {
             if (configuration.options.profile && !start_perf_capture())
                 log_info("profiling start failed");
             log_info("RetroDrive starting up (logs/perf directory: {})", logs.string());
+            set_game_data_directories(configuration.paths.data);
         }
         perf_zone_cpu runtime_zone("runtime");
         if (const auto result = run_shared_launch(configuration)) {

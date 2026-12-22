@@ -1,6 +1,7 @@
 #include "app.hpp"
 #include "exception.hpp"
 #include "gameplay/client_state.hpp"
+#include "gameplay/game_content.hpp"
 #include "gameplay/game_state.hpp"
 #include "gameplay/orientation.hpp"
 #include "graphics/graphics_settings.hpp"
@@ -19,6 +20,7 @@
 #include "ui/dom_node.hpp"
 #include "ui/dom_render.hpp"
 #include "ui/dom_widgets.hpp"
+#include "ui/game_data_editor.hpp"
 #include "ui/gameplay_asset_explorer.hpp"
 #include "ui/inventory_window.hpp"
 #include "ui/settings_window.hpp"
@@ -41,7 +43,7 @@ constexpr std::uint32_t smoke_window_height{720};
 // smoke_max_frame_time clamps how much *real* time one main loop pass is allowed to feed into the
 // accumulator, so a stall (e.g. a debugger pause) can't force a long burst of catch-up ticks that
 // takes even longer, digging the delay deeper (the classic "spiral of death").
-constexpr float smoke_fixed_dt{k_tick_game_seconds};
+constexpr float smoke_fixed_dt{1.0f / 60};
 constexpr float smoke_max_frame_time{0.25f};
 
 enum class app_mode : std::uint8_t { main_menu,
@@ -243,6 +245,7 @@ void application::run() {
             throw std::runtime_error("failed to find shader directory");
     }
     window.set_vertical_sync_mode(graphics_settings.vertical_sync);
+    window.set_display_mode(graphics_settings.display);
     engine.initialize(window, shader_dir);
 
     graphics::render_scene scene;
@@ -276,12 +279,14 @@ void application::run() {
     bool                    inventory_last{}; // Opened after the explorer.
     settings_window         settings;
     settings.wz_vertical_sync_mode_supported = [&window](graphics::vertical_sync_mode mode) { return window.wz_vertical_sync_mode_supported(mode); };
-    world_window    worlds;
-    dom_tree        ui_tree;
+    world_window     worlds;
+    game_data_editor data_editor;
+    bool             wz_leave_requested{};
+    dom_tree         ui_tree;
     // Screen pixel coordinates, origin top-left, +X right, +Y down, matching pipeline_simple's screen_to_clip.
     // General information sits top left, key bindings bottom left, window buttons top right, and
     // windows such as the asset explorer float above them.
-    constexpr float k_hud_margin = 20;
+    constexpr float  k_hud_margin = 20;
     dom_root(ui_tree, static_cast<int>(input::scope_id::hud), {.height_mode = dom_size_mode::fixed});
     const auto      hud_info              = ui_tree.create_box({.padding_left = k_hud_margin, .padding_top = k_hud_margin, .gap = ui_theme::k_gap}, ui_tree.root());
     // Toggled by clearing its text and background rather than removing it, so interaction handles stay valid.
@@ -302,6 +307,7 @@ void application::run() {
         window_button{dom_button(ui_tree, window_buttons, {}), "Profiler",        act::perf_timeline},
         window_button{dom_button(ui_tree, window_buttons, {}), "Settings",        act::app_settings },
     };
+    dom_button(ui_tree, window_buttons, {.label = U"Main menu", .on_click = [&wz_leave_requested] { wz_leave_requested = true; }});
     bool wz_debug_overlay_visible = false;
 
     // Main menu content: New Game / Load Game / Multiplayer / Quit. New Game/Load Game both act
@@ -321,6 +327,7 @@ void application::run() {
         };
         make_button(U"New World", [&] { worlds.show(world_window::page::create, paths.saved_game.front()); });
         make_button(U"Load World", [&] { worlds.show(world_window::page::load, paths.saved_game.front()); });
+        make_button(U"Game Data Editor", [&] { data_editor.show(); });
         make_button(U"Multiplayer", [&pending_menu_action] { pending_menu_action = menu_action::multiplayer; });
         menu_settings = dom_button(menu_tree, panel, {});
         // Quit ends the loop the same way an OS-level close request already does.
@@ -377,7 +384,7 @@ void application::run() {
         session = net::client_session::local(std::move(loaded));
         enter_session();
     } else if (options.multiplayer_join_target) {
-        session = net::client_session::connect(*options.multiplayer_join_target, net::profile_for_server(paths.config.front(), *options.multiplayer_join_target));
+        session = net::client_session::connect(*options.multiplayer_join_target, net::profile_for_server(paths.config.front(), *options.multiplayer_join_target), paths.cache.front());
         enter_session();
     }
 
@@ -433,6 +440,8 @@ void application::run() {
                 scope_requests.push_back({static_cast<int>(input::scope_id::window), settings.window().instance(), false});
             if (!in_game && worlds.open && worlds.window().instance())
                 scope_requests.push_back({static_cast<int>(input::scope_id::window), worlds.window().instance(), false});
+            if (!in_game && data_editor.open && data_editor.window().instance())
+                scope_requests.push_back({static_cast<int>(input::scope_id::window), data_editor.window().instance(), false});
             if (timeline.wz_visible() && (diagnostics.wz_pointer_over(mouse) || diagnostics.wz_consumed_input())) {
                 const auto& tree = diagnostics.tree();
                 const auto  hit  = hit_test(tree, tree.root(), mouse);
@@ -467,6 +476,8 @@ void application::run() {
             settings.open = false;
         else if (worlds.open && worlds.window().wz_close_fired(player_input))
             worlds.open = false;
+        else if (data_editor.open && data_editor.window().wz_close_fired(player_input))
+            data_editor.open = false;
         if (player_input.fired(act::perf_record))
             begin_perf_capture(timeline, player_input);
         if (player_input.fired(act::perf_stop) && stop_and_log_perf_capture())
@@ -481,6 +492,22 @@ void application::run() {
         const float frame_time = std::min(std::chrono::duration<float>(now - last_frame).count(), smoke_max_frame_time);
         last_frame             = now;
 
+        if (mode_state == app_mode::in_game && std::exchange(wz_leave_requested, false)) {
+            if (slot && session->ready())
+                try {
+                    session->save_local(*slot);
+                } catch (const std::exception& error) {
+                    log_error("save failed: {}", error.what());
+                }
+            explorer.open = inventory.open = false;
+            explorer.hide(ui_tree, ui_interaction);
+            inventory.hide(ui_tree, ui_interaction);
+            palette.hide(ui_tree, ui_interaction);
+            close_session();
+            slot.reset();
+            mode_state = app_mode::main_menu;
+        }
+
         // UI reacts every render frame (not throttled to the fixed gameplay tick rate below) —
         // layout first (so hit-testing below sees this frame's computed_position/computed_size),
         // then interaction. Whichever tree is active for this mode is the only one touched.
@@ -493,7 +520,7 @@ void application::run() {
             if (explorer.open && !explorer.window().instance())
                 inventory_last = false;
             if (explorer.open)
-                explorer.prepare(ui_tree, ui_tree.root(), state->allowed_control_modes, client->player, state->vessels(), client->focus, {window_extent.width, window_extent.height}, ui_interaction);
+                explorer.prepare(ui_tree, ui_tree.root(), state->allowed_control_modes, state->engine, client->player, state->vessels(), client->focus, {window_extent.width, window_extent.height}, ui_interaction);
             if (player_input.fired(act::walker_inventory))
                 inventory.open = !inventory.open;
             else if (inventory.window().wz_close_fired(player_input))
@@ -514,7 +541,7 @@ void application::run() {
             if (inventory.open && !inventory.window().instance())
                 inventory_last = true;
             if (inventory.open)
-                inventory.prepare(ui_tree, ui_tree.root(), state->vessels(), client->player, client->build_status, player_input.active(act::inventory_split), {window_extent.width, window_extent.height}, player_input.mouse_position(), ui_interaction);
+                inventory.prepare(ui_tree, ui_tree.root(), state->vessels(), state->engine, client->player, client->build_status, player_input.active(act::inventory_split), {window_extent.width, window_extent.height}, player_input.mouse_position(), ui_interaction);
         }
         if (!explorer.open)
             explorer.hide(ui_tree, ui_interaction);
@@ -529,6 +556,10 @@ void application::run() {
             worlds.prepare(menu_tree, menu_tree.root(), {window_extent.width, window_extent.height}, ui_renderer.atlas(), ui_interaction);
         else
             worlds.hide(ui_interaction);
+        if (mode_state == app_mode::main_menu && data_editor.open)
+            data_editor.prepare(menu_tree, menu_tree.root(), {window_extent.width, window_extent.height}, ui_renderer.atlas(), ui_interaction);
+        else
+            data_editor.hide(ui_interaction);
         if (mode_state == app_mode::main_menu) {
             menu_tree.get(menu_tree.root())->style.height = static_cast<float>(window_extent.height);
             dom_button_set(menu_tree, menu_settings, {.label = to_u32string(fmt::format("Settings ({})", player_input.keys_text(act::app_settings))), .action = static_cast<int>(act::app_settings), .wz_selected = settings.open});
@@ -550,7 +581,7 @@ void application::run() {
             if (client->focus.mode == player_game_control_mode::pilot) {
                 const auto shown = std::ranges::find(client->displayed_vessels, client->focus.vessel, &vessel_state::id);
                 if (shown != client->displayed_vessels.end()) {
-                    const auto engines = std::ranges::count_if(shown->group->parts, [](const auto& part) { return part_definition(part.kind).thrust != glm::vec3{}; });
+                    const auto engines = std::ranges::count_if(shown->group->parts, [](const auto& part) { return find_module<thruster_module>(part_definition(part.kind)) != nullptr; });
                     const auto motion  = unit_motion(*client, *state, shown->position, shown->linear_velocity, shown->carrier);
                     status             = fmt::format("{}{} | {:.1f} deg/s spin",
                                                      engines ? "" : fmt::format("No engine installed. Open {} and select Build. ", player_input.keys_text(act::game_explorer)),
@@ -558,7 +589,7 @@ void application::run() {
                                                      glm::degrees(glm::length(shown->angular_velocity)));
                 }
             } else if (client->focus.mode == player_game_control_mode::build)
-                status = fmt::format("{} selected", part_definition(client->build_part).name);
+                status = fmt::format("{} selected", build_palette_entry_name(client->build_choice));
             else if (client->focus.mode == player_game_control_mode::walker) {
                 const auto shown = std::ranges::find(client->displayed_character_walkers, client->focus.character, &character_walker_state::id);
                 if (shown != client->displayed_character_walkers.end()) {
@@ -569,7 +600,7 @@ void application::run() {
                     if (const auto station = displayed_station(*client, *shown))
                         status += fmt::format(" | On the {} station, {} gets off", part_definition(station->second->kind).name, player_input.keys_text(act::walker_interact));
                     else if (const auto* p_deposit = aimed_deposit(*client))
-                        status += fmt::format(" | {}, {} of {} left, {}", deposit_name(p_deposit->value.resource, p_deposit->value.id.kind), p_deposit->remaining, p_deposit->value.amount, shown->inventories && wz_holds_kind(*shown->inventories, item_kind::hand_extractor) ? fmt::format("hold {} to extract", player_input.keys_text(act::walker_extract)) : std::string{"needs a hand extractor"});
+                        status += fmt::format(" | {}, {} {} of {} left, {}", deposit_name(p_deposit->value), p_deposit->remaining, item_definition_of(p_deposit->value.content.kind).name, p_deposit->value.content.count, shown->inventories && held_module<hand_extractor_module>(*shown->inventories) ? fmt::format("hold {} to extract", player_input.keys_text(act::walker_extract)) : std::string{"needs a hand extractor"});
                 }
             }
             // Hide what the view ignores: zoom only orbits, only an asset can be followed, and full
@@ -589,19 +620,19 @@ void application::run() {
             if (wz_camera_detached(*client))
                 status = fmt::format("Free camera, {} follows again{}{}", player_input.keys_text(act::camera_detach), status.empty() ? "" : " | ", status);
             const auto hints              = player_input.hints(hidden);
-            ui_tree.get(focus_help)->text = to_u32string(fmt::format("{}{}{}{}{}", focus_label(client->focus), status.empty() ? "" : "\n", status, client->build_status.empty() ? "" : "\n", client->build_status));
+            ui_tree.get(focus_help)->text = to_u32string(fmt::format("{}{}{}{}{}{}{}", focus_label(client->focus), status.empty() ? "" : "\n", status, client->build_hint.empty() ? "" : "\n", client->build_hint, client->build_status.empty() ? "" : "\n", client->build_status));
             ui_tree.get(key_hints)->text  = to_u32string(hints);
             const glm::vec2 extent{window_extent.width, window_extent.height};
             ui_tree.get(ui_tree.root())->style.height   = extent.y;
             ui_tree.get(window_buttons)->style.position = glm::vec2{extent.x - k_hud_margin - k_window_button_width, k_hud_margin};
             if (client->focus.mode == player_game_control_mode::build && !wz_camera_detached(*client)) {
-                std::array<std::string, k_build_palette.size()> slot_keys;
-                for (size_t slot = 0; slot < k_build_slot_keys; ++slot)
+                std::vector<std::string> slot_keys(build_palette_entries().size());
+                for (size_t slot = 0; slot < k_build_slot_keys && slot < slot_keys.size(); ++slot)
                     slot_keys[slot] = player_input.keys_text(static_cast<act>(std::to_underlying(act::build_slot_1) + slot));
                 const auto& buttons = *ui_tree.get(window_buttons);
-                palette.prepare(ui_tree, ui_tree.root(), client->build_part, slot_keys, {extent.x - k_hud_margin - 300, k_hud_margin + buttons.computed_size.y + 2 * ui_theme::k_gap});
+                palette.prepare(ui_tree, ui_tree.root(), client->build_choice, slot_keys, {extent.x - k_hud_margin - 300, k_hud_margin + buttons.computed_size.y + 2 * ui_theme::k_gap});
                 if (palette.chosen)
-                    client->build_part = *std::exchange(palette.chosen, std::nullopt);
+                    client->build_choice = *std::exchange(palette.chosen, std::nullopt);
             } else
                 palette.hide(ui_tree, ui_interaction);
             auto& keys_box          = *ui_tree.get(hud_keys);
@@ -648,6 +679,7 @@ void application::run() {
         }
         if (const auto applied = settings.take_applied_graphics_settings()) {
             graphics_settings = *applied;
+            window.set_display_mode(graphics_settings.display);
             try {
                 graphics::graphics_settings_save(graphics_settings_file, graphics_settings);
             } catch (const std::exception& error) {
@@ -684,7 +716,7 @@ void application::run() {
                     if (request->directory.empty()) {
                         const auto stamp   = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
                         request->directory = paths.saved_game.front() / fmt::format("world-{:020}", stamp);
-                        authority          = net::server_session::create_world(request->directory, request->options);
+                        authority          = net::server_session::create_world(request->directory, request->options, request->content);
                     } else
                         authority = net::server_session::load_world(request->directory, {}, false, request->options);
                     session = net::client_session::local(std::move(authority));
@@ -696,6 +728,20 @@ void application::run() {
                     accumulator = 0.0f;
                 } catch (const std::exception& error) {
                     worlds.set_problem(error.what());
+                }
+            }
+            if (auto content = data_editor.take_test()) {
+                try {
+                    const world_options defaults;
+                    session = net::client_session::local(std::make_unique<net::server_session>(defaults.seed, defaults.allowed_control_modes, defaults.carry, std::move(content), defaults.engine));
+                    enter_session();
+                    slot.reset();
+                    last_time   = smoke_clock::now();
+                    last_frame  = last_time;
+                    accumulator = 0.0f;
+                } catch (const std::exception& error) {
+                    session.reset();
+                    data_editor.set_problem(error.what());
                 }
             }
             if (pending_menu_action == menu_action::multiplayer) {

@@ -1,4 +1,5 @@
 #include "gameplay/deposit.hpp"
+#include "gameplay/game_content.hpp"
 #include "gameplay/terrain.hpp"
 
 namespace {
@@ -83,11 +84,28 @@ auto deposit_at(uint64_t seed, deposit_id id) -> std::optional<deposit> {
         return std::nullopt;
     const auto normal = glm::normalize(gradient(seed, *surface, wz_core ? 2.0 : 0.1));
 
-    deposit      result{.id = id, .resource = random.next() < 0.6 ? deposit_resource::coal : deposit_resource::white_metal};
-    const double size = random.next();
-    const float  yaw  = static_cast<float>(random.next() * glm::two_pi<double>());
-    result.rotation   = align_up(normal) * glm::angleAxis(yaw, glm::vec3{0, 1, 0});
-    const auto [u, v] = tangent_basis(normal);
+    deposit result{.id = id};
+    {
+        const auto& resources = game_content().deposit_resources;
+        double      total{};
+        for (const auto& resource : resources)
+            total += resource.weight;
+        const double draw = random.next();
+        double       below{};
+        result.resource = {static_cast<uint16_t>(resources.size() - 1)};
+        for (size_t i = 0; i + 1 < resources.size(); ++i) {
+            below += resources[i].weight;
+            if (draw < below / total) {
+                result.resource = {static_cast<uint16_t>(i)};
+                break;
+            }
+        }
+    }
+    const double size   = random.next();
+    const float  yaw    = static_cast<float>(random.next() * glm::two_pi<double>());
+    result.rotation     = align_up(normal) * glm::angleAxis(yaw, glm::vec3{0, 1, 0});
+    const auto [u, v]   = tangent_basis(normal);
+    result.content.kind = deposit_resource_of(result.resource).item.index;
     if (wz_core) {
         result.radius = static_cast<float>(25.0 + 20.0 * size);
         result.center = *surface - normal * (result.radius + 15.0 + 25.0 * random.next());
@@ -105,9 +123,10 @@ auto deposit_at(uint64_t seed, deposit_id id) -> std::optional<deposit> {
         }
         return result;
     }
-    result.amount = result.resource == deposit_resource::coal ? 30 + static_cast<uint32_t>(60 * size) : 20 + static_cast<uint32_t>(40 * size);
-    result.radius = static_cast<float>(1.1 + 0.9 * size);
-    result.center = *surface - normal * (0.3 * result.radius);
+    const auto& resource = deposit_resource_of(result.resource);
+    result.content       = new_item_stack(resource.item.index, resource.finite_count_minimum + static_cast<uint32_t>(resource.finite_count_span * size));
+    result.radius        = static_cast<float>(1.1 + 0.9 * size);
+    result.center        = *surface - normal * (0.3 * result.radius);
     // Never in the air: the ring around its buried base is rock.
     for (int i = 0; i < 8; ++i) {
         const double angle = glm::two_pi<double>() * i / 8;
@@ -143,12 +162,9 @@ auto deposit_cells_near(glm::dvec3 position, double radius, deposit_class kind) 
     return result;
 }
 
-auto deposit_item(deposit_resource resource) noexcept -> item_kind {
-    return resource == deposit_resource::coal ? item_kind::coal : item_kind::white_metal;
-}
+auto deposit_resource_of(deposit_resource resource) -> const deposit_resource_definition& { return game_content().deposit_resources.at(resource.value); }
 
-auto deposit_name(deposit_resource resource, deposit_class kind) noexcept -> std::string_view {
-    if (kind == deposit_class::core)
-        return resource == deposit_resource::coal ? "Coal core" : "White metal core";
-    return resource == deposit_resource::coal ? "Coal deposit" : "White metal deposit";
+auto deposit_name(const deposit& value) -> std::string_view {
+    const auto& resource = deposit_resource_of(value.resource);
+    return value.id.kind == deposit_class::core ? resource.core_name : resource.finite_name;
 }

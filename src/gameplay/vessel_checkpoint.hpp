@@ -52,7 +52,3 @@ struct vessel_checkpoint {
     std::vector<saved_cargo_crate>      cargo_crates;
     std::vector<deposit_state>          deposits; // Finite deposits something was taken from.
 };
-inline auto serial_valid(const vessel_checkpoint& value) noexcept -> bool {
-    return value.vessels.size() <= k_max_vessels && value.character_walkers.size() <= k_max_character_walkers && value.cargo_crates.size() <= k_max_cargo_crates &&
-           value.groups_sim.size() <= k_max_groups_sim;
-}

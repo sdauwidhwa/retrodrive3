@@ -5,7 +5,7 @@
 #include <limits>
 
 // JSON. Objects are keyed by member name; unknown keys are skipped (an error when strict),
-// missing members keep their defaults, and empty optionals are omitted. Enums are written by name
+// missing members keep their current values, and empty optionals are omitted. Enums are written by name
 // and read by name or number. Variants are [index, value], or objects with a "type" member when
 // tagged (serial.hpp). Non-finite floats are written as null and read back as NaN.
 namespace serial {
@@ -195,10 +195,21 @@ inline auto write_string(std::string& out, std::string_view value) -> void {
     }
     out += '"';
 }
+// Floating point numbers are written in the shortest form that reads back exactly, without an
+// exponent unless that is much shorter.
 template <class T>
 auto write_number(std::string& out, T value) -> void {
-    char buffer[64];
-    out.append(buffer, std::to_chars(buffer, buffer + sizeof buffer, value).ptr);
+    char       buffer[400];
+    const auto shortest = std::to_chars(buffer, buffer + sizeof buffer, value).ptr;
+    if constexpr (std::is_floating_point_v<T>) {
+        char       fixed[400];
+        const auto end = std::to_chars(fixed, fixed + sizeof fixed, value, std::chars_format::fixed);
+        if (end.ec == std::errc{} && end.ptr - fixed <= shortest - buffer + 3) {
+            out.append(fixed, end.ptr);
+            return;
+        }
+    }
+    out.append(buffer, shortest);
 }
 template <class T>
 constexpr auto omitted(const T& value) -> bool {
@@ -342,11 +353,12 @@ auto read_json(json_reader& in, T& value) -> void {
         value.clear();
         in.list('[', ']', [&] { detail::read_json(in, value.emplace_back()); });
     } else if constexpr (optional<T> || shared<T>) {
-        value.reset();
-        if (in.literal("null"))
+        if (in.literal("null")) {
+            value.reset();
             return;
+        }
         if constexpr (optional<T>)
-            detail::read_json(in, value.emplace());
+            detail::read_json(in, value ? *value : value.emplace());
         else {
             auto item = std::make_shared<std::remove_const_t<typename T::element_type>>();
             detail::read_json(in, *item);
@@ -372,10 +384,14 @@ auto read_json(json_reader& in, T& value) -> void {
         }(std::make_index_sequence<std::variant_size_v<T>>{});
         if (index == std::variant_size_v<T>)
             in.fail("unknown type " + *tag);
-        serial::emplace_alternative(value, index, [&](auto& alternative) {
+        const auto read = [&](auto& alternative) {
             detail::read_members(in, alternative, "type");
             serial::check(alternative);
-        });
+        };
+        if (index == value.index())
+            std::visit(read, value);
+        else
+            serial::emplace_alternative(value, index, read);
     } else if constexpr (variant<T>) {
         in.expect('[');
         in.enter();
@@ -473,13 +489,35 @@ inline auto readable_json(std::string_view compact) -> std::string {
     return out + '\n';
 }
 
+// Reads JSON onto an existing value. Members it names replace those of the value, recursively
+// through objects, optionals that hold a value and tagged variants of the same alternative; lists
+// and everything else are replaced whole.
 template <class T>
-auto from_json(std::string_view text, bool wz_strict = false) -> T {
+auto merge_json(std::string_view text, T& value, bool wz_strict = false) -> void {
     json_reader in{.text = text, .wz_strict = wz_strict};
-    T           value{};
     detail::read_json(in, value);
     if (in.peek() != '\0' || in.offset != text.size())
         in.fail("trailing data");
+}
+template <class T>
+auto from_json(std::string_view text, bool wz_strict = false) -> T {
+    T value{};
+    serial::merge_json(text, value, wz_strict);
     return value;
+}
+// Removes the whitespace outside strings.
+inline auto compact_json(std::string_view text) -> std::string {
+    std::string out;
+    for (size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (c == '"') {
+            const auto start = i;
+            for (++i; i < text.size() && text[i] != '"'; ++i)
+                i += text[i] == '\\';
+            out.append(text.substr(start, i - start + 1));
+        } else if (c != ' ' && c != '\t' && c != '\n' && c != '\r')
+            out += c;
+    }
+    return out;
 }
 }

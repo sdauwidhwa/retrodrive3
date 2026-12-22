@@ -160,8 +160,8 @@ auto build() -> schema {
     action(act::build_spin_z, "build.spin_z", "mode.build", axis, "Roll part", pair(held("Q"), held("E")), 10);
     action(act::build_reset, "build.reset", "mode.build", once, "Reset rotation", keys({"0"}), 9);
     action(act::build_center, "build.center", "mode.build", continuous, "Center on face", keys({"LAlt"}), 8);
-    action(act::build_remove, "build.remove", "mode.build", once, "Remove aimed part", keys({"Del"}), 7);
-    action(act::build_weld, "build.weld", "mode.build", once, "Weld", keys({"LMB"}), 15);
+    action(act::build_remove, "build.remove", "mode.build", once, "Remove aimed part or connection", keys({"Del"}), 7);
+    action(act::build_weld, "build.weld", "mode.build", once, "Weld or connect", keys({"LMB"}), 15);
 
     action(act::pilot_throttle, "pilot.throttle", "mode.pilot", axis, "Main thrust", {.terms = {{1, {ref("general.up")}}}}, 19);
 
