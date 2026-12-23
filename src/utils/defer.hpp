@@ -3,15 +3,20 @@
 #include <functional>
 #include <utility>
 
+template <typename F>
+class [[nodiscard]] defer {
+    F m_proc;
 
-class defer {
 public:
-    std::function<void()> m_proc = [] {};
+    explicit defer(F proc)
+        : m_proc(std::move(proc)) {}
 
-    template <typename T>
-    defer(T&& proc)
-        : m_proc(std::forward<T>(proc)) {}
-    ~defer() {
+    defer(const defer&) = delete;
+    defer& operator=(const defer&) = delete;
+    defer(defer&&) = delete;
+    defer& operator=(defer&&) = delete;
+
+    ~defer() noexcept {
         m_proc();
     }
 };
