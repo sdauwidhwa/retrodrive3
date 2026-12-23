@@ -35,6 +35,14 @@ Planned but not yet staged: crafting and the first material chains ([crafting.md
 
 Simulation phase 4 (lag and warp, [simulation.md](simulation.md#phases)) is needed once distant sites run unattended, at the latest with R15.
 
+## Open investigations
+
+- **Windows runs much slower than Linux, outside graphics** (reported 2026-12-23). The goal is Windows performance as good as Linux. The cause is not known. Suspects to rule out first:
+  - **Memory allocation.** Nothing replaces the C runtime's `malloc`: Windows uses the process heap with its low-fragmentation buckets, Linux glibc with per-thread caches, and the two behave differently. Jolt's per-step temporary allocator and VMA cover only physics temporaries and GPU memory. If allocation shows up, fix the hot spots first (reuse, `reserve`, per-tick scratch areas), then consider mimalloc, which is the same on both platforms.
+  - **Sleep and timer granularity.** The headless loops sleep 1 ms per pass, and the Windows default timer resolution makes short sleeps last up to about 15.6 ms.
+  - **Build settings.** Optimization flags and standard library debug checks of the Windows build against the Linux build.
+  - **Method:** capture the same scenario on both platforms with `--perf-capture` and compare the profiler zones.
+
 ## Object inspector
 
 A formal standard for inspecting any object in the game, in the manner of Oxygen Not Included.
