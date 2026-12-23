@@ -88,6 +88,7 @@ auto build() -> schema {
     action(act::ui_focus_next, "ui.focus_next", "ui", once, "Next", keys({"Tab"}));
     action(act::ui_focus_previous, "ui.focus_previous", "ui", once, "Previous", keys({"Shift+Tab"}));
     action(act::ui_confirm, "ui.confirm", "ui", once, "Confirm", keys({"Enter", "NumEnter"}));
+    action(act::ui_pin_tooltip, "ui.pin_tooltip", "ui", once, "Pin tooltip", keys({"RMB"}));
 
     action(act::text_extend, "text.extend", "text", continuous, "Extend selection", keys({"Shift"}));
     action(act::text_left, "text.left", "text", once, "Caret left", repeated({"Left"}));

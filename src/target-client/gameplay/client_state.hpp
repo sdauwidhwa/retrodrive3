@@ -62,9 +62,11 @@ struct client_state {
     std::optional<character_walker_id>           walk_on_spawn;
     vessel_id                                    last_controlled_vessel{};
     character_walker_id                          last_controlled_character{};
-    // Look relative to the walker's reference frame; resynced when the server changes the frame.
+    // Look relative to the displayed walker's reference frame, which trails the newest snapshot. When
+    // the displayed frame changes, the look is re-expressed in it, keeping the view where it was.
     glm::quat                                    walker_look{1, 0, 0, 0};
-    uint32_t                                     walker_reference_epoch{};
+    glm::quat                                    walker_reference{1, 0, 0, 0}; // The displayed frame of the last update.
+    uint32_t                                     walker_reference_epoch{};     // Of the displayed walker.
     character_walker_id                          walker_look_character{};
     bool                                         vessel_clock_started{};
     double                                       vessel_render_time{};
@@ -114,4 +116,19 @@ auto describe_nearby_deposits(const client_state& client) -> std::string;
 // The displayed vessel and part of a character's station, if both are shown.
 auto displayed_station(const client_state& client, const character_walker_state& walker) -> std::optional<std::pair<const vessel_state*, const structure_part*>>;
 auto update_vessel_builder(client_state& client, net::client_session& session, const input::controls& input, glm::vec2 viewport, float dt) -> void;
+// The unit view ray through a viewport point, in world axes from the camera; none outside the viewport.
+auto cursor_ray(const client_state& client, glm::vec2 viewport, glm::vec2 point) -> std::optional<glm::vec3>;
+struct hovered_vessel_part {
+    vessel_id         vessel{};
+    structure_part_id part{};
+};
+struct hovered_cargo_crate {
+    cargo_crate_id crate{};
+};
+struct hovered_character_walker {
+    character_walker_id character{};
+};
+using hovered_world_object = std::variant<hovered_vessel_part, hovered_cargo_crate, hovered_character_walker>;
+// The nearest displayed part, crate or character on the view ray through a viewport point.
+auto hovered_world_object_at(const client_state& client, glm::vec2 viewport, glm::vec2 point) -> std::optional<hovered_world_object>;
 auto vessel_status_text(command_status status) -> std::string_view;

@@ -272,14 +272,14 @@ movement) and typed text bypass it.
    no visible UI), then the gameplay mode, the shown tree's root scope and the focus chain.
 2. **Matching** follows the rules above.
 3. **Delivery.** UI code reads `ui.press` (started, active, ended) for click and drag on the hit
-   node, `ui.scroll` for scrolling, and `ui.focus_next`, `ui.focus_previous` and `ui.confirm` for
-   focus. A press also moves focus to the nearest focusable ancestor. Game code reads its actions
+   node, `ui.scroll` for scrolling, `ui.focus_next`, `ui.focus_previous` and `ui.confirm` for
+   focus, and `ui.pin_tooltip` to pin the hovered element's tooltip. A press also moves focus to the nearest focusable ancestor. Game code reads its actions
    directly. A change carries the instance of its scope, naming the element or entity it applies to.
 4. **Buttons.** A node may declare a `scope` and name an `action`. It looks pressed while a binding
    of the action is held; a click triggers the action, reported as fired by the next update. Labels
    take their key text from the bindings (`Gameplay assets (F2)`).
 
-Not yet decided: how a click outside a popup closes it without also clicking what lies below.
+A click outside pinned tooltips closes them (docs/main.md#tooltips; temporary, like the rest of the tooltip behaviour). Over the 3D view a backdrop takes the click, so it does nothing else; over another element the click also acts there.
 
 ## Key hints
 

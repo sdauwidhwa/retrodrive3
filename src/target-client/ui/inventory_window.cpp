@@ -1,5 +1,6 @@
 #include "ui/inventory_window.hpp"
 #include "ui/dom_widgets.hpp"
+#include "ui/gameplay_tooltips.hpp"
 
 namespace {
 constexpr float k_tree_width   = 210;
@@ -158,7 +159,9 @@ auto inventory_window::rebuild(handle_dom_node parent, glm::vec2 extent, dom_int
         const auto& stack      = shown.p_inventory->content[i];
         const auto& definition = item_definition_of(stack.kind);
         const auto  row        = dom_row(tree, m_content_view.content(), {.padding_left = 4, .padding_right = 4, .padding_top = 2, .padding_bottom = 2, .highlight_color = ui_theme::k_hover});
-        const auto  icon_box   = tree.create_box({.width_mode = dom_size_mode::fixed, .width = k_icon_size, .padding_top = (ui_theme::k_glyph_height - k_icon_size) / 2, .flex_shrink = 0}, row);
+        tree.get(row)->key     = dom_key(fmt::format("inventory/stack/{}/{}/{}/{}", std::to_underlying(shown.address.container.kind), shown.address.container.id, shown.address.index, i));
+        tree.get(row)->tooltip = item_stack_tooltip(std::shared_ptr<const item_stack>(snapshot, &stack));
+        const auto icon_box    = tree.create_box({.width_mode = dom_size_mode::fixed, .width = k_icon_size, .padding_top = (ui_theme::k_glyph_height - k_icon_size) / 2, .flex_shrink = 0}, row);
         tree.create_box({.width_mode = dom_size_mode::fixed, .width = k_icon_size, .height_mode = dom_size_mode::fixed, .height = k_icon_size, .background_color = category_color(definition.category)}, icon_box);
         const auto label = item_label(stack, m_tick, m_engine);
         text(tree, tree.create_box({.width_mode = dom_size_mode::fixed, .flex_grow = 1}, row), wz_container(stack.kind) ? label + " ›" : label);

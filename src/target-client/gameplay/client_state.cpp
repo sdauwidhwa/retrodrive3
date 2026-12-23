@@ -5,6 +5,7 @@
 #include "log/log.hpp"
 #include "network/session.hpp"
 #include "perf/zone_marker.hpp"
+#include <numbers>
 
 namespace {
 
@@ -297,10 +298,16 @@ auto update_client_gameplay(client_state& client, const game_state& state, net::
     const auto      walker       = std::ranges::find(latest.character_walkers, client.focus.character, &character_walker_state::id);
     const auto      walker_shown = std::ranges::find(client.displayed_character_walkers, client.focus.character, &character_walker_state::id);
     const bool      wz_walker    = client.focus.mode == player_game_control_mode::walker && walker != latest.character_walkers.end() && walker_shown != client.displayed_character_walkers.end();
-    if (wz_walker && (client.walker_look_character != walker->id || client.walker_reference_epoch != walker->reference_epoch)) {
+    if (!wz_walker)
+        client.walker_look_character = 0;
+    else if (client.walker_look_character != walker->id) {
         client.walker_look_character  = walker->id;
-        client.walker_reference_epoch = walker->reference_epoch;
-        client.walker_look            = walker->look;
+        client.walker_reference_epoch = walker_shown->reference_epoch;
+        client.walker_reference       = walker_shown->reference;
+        client.walker_look            = walker_shown->look;
+    } else if (client.walker_reference_epoch != walker_shown->reference_epoch) {
+        client.walker_look            = glm::normalize(glm::conjugate(walker_shown->reference) * client.walker_reference * client.walker_look);
+        client.walker_reference_epoch = walker_shown->reference_epoch;
     }
     std::optional<glm::dvec3> followed;
     float                     radius = 1;
@@ -326,14 +333,17 @@ auto update_client_gameplay(client_state& client, const game_state& state, net::
         update_spectator_camera(client, input, mouse_delta, terrain_gravity(client.camera.position), dt);
         follow_asset(client, *followed, radius);
     } else if (wz_walker) {
-        const auto reference = walker_shown->reference;
-        const auto gravity   = walker_shown->carrier ? reference * glm::vec3{0, -k_local_gravity, 0} : terrain_gravity(walker_shown->position);
-        const auto view      = level_view(turn_view(reference * client.walker_look, gravity, look_turn(mouse_delta, input.axis(act::walker_roll).value * k_roll_speed * dt)), gravity, dt);
-        client.walker_look   = glm::normalize(glm::conjugate(reference) * view);
+        const auto reference    = walker_shown->reference;
+        const auto gravity      = walker_shown->carrier ? reference * glm::vec3{0, -k_local_gravity, 0} : terrain_gravity(walker_shown->position);
+        const auto view         = level_view(turn_view(reference * client.walker_look, gravity, look_turn(mouse_delta, input.axis(act::walker_roll).value * k_roll_speed * dt)), gravity, dt);
+        client.walker_look      = glm::normalize(glm::conjugate(reference) * view);
+        client.walker_reference = reference;
         const glm::vec3 move{input.axis(act::walker_move_x).value, input.axis(act::walker_move_y).value, input.axis(act::walker_move_z).value};
         if (walking) {
+            // The server takes the look in its newest frame, which the displayed one trails.
+            const auto  look    = walker->reference_epoch == client.walker_reference_epoch ? client.walker_look : glm::normalize(glm::conjugate(walker->reference) * view);
             const auto* p_aimed = input.active(act::walker_extract) ? aimed_deposit(client) : nullptr;
-            session.set_control(control_character_walker_command{.character = walking, .move = move, .look = client.walker_look, .reference_epoch = client.walker_reference_epoch, .extract = p_aimed ? std::optional{p_aimed->value.id} : std::nullopt});
+            session.set_control(control_character_walker_command{.character = walking, .move = move, .look = look, .reference_epoch = walker->reference_epoch, .extract = p_aimed ? std::optional{p_aimed->value.id} : std::nullopt});
         }
         const auto eye         = walker_shown->position + glm::dvec3{
                                                               stance_from_look(view, gravity) * glm::vec3{0, k_character_walker_eye_height, 0}
@@ -407,6 +417,56 @@ auto aimed_cargo_crate(const client_state& client, const vessel_snapshot& latest
         }
     }
     return aimed;
+}
+
+auto cursor_ray(const client_state& client, glm::vec2 viewport, glm::vec2 point) -> std::optional<glm::vec3> {
+    if (viewport.x <= 0 || viewport.y <= 0)
+        return std::nullopt;
+    const auto uv = point / viewport;
+    if (uv.x < 0 || uv.x >= 1 || uv.y < 0 || uv.y >= 1)
+        return std::nullopt;
+    // Unproject the near plane of the same reverse-Z lens, relative to the camera for precision.
+    const auto inverse    = glm::inverse(client.camera.render_to_clip(viewport.x / viewport.y, client.camera.position));
+    const auto near_point = inverse * glm::vec4{uv.x * 2 - 1, 1 - uv.y * 2, 1, 1};
+    return glm::normalize(glm::vec3{near_point} / near_point.w);
+}
+
+auto hovered_world_object_at(const client_state& client, glm::vec2 viewport, glm::vec2 point) -> std::optional<hovered_world_object> {
+    const auto ray = cursor_ray(client, viewport, point);
+    if (!ray)
+        return std::nullopt;
+    constexpr float                     k_reach = 500.0f;
+    float                               nearest = k_reach;
+    std::optional<hovered_world_object> hovered;
+    for (const auto& v : client.displayed_vessels) {
+        const auto delta = glm::vec3{client.camera.position - v.position};
+        if (!v.group || glm::length(delta) > nearest + structure_radius(*v.group))
+            continue;
+        const auto inverse = glm::conjugate(v.rotation);
+        if (const auto hit = pick_structure(*v.group, inverse * delta, inverse * *ray, nearest)) {
+            nearest = hit->distance;
+            hovered = hovered_vessel_part{v.id, hit->part};
+        }
+    }
+    // Crates and characters by bounding spheres; the camera sits inside the focused character.
+    const auto sphere_distance = [&](glm::dvec3 center, float radius) -> std::optional<float> {
+        const auto offset = glm::vec3{center - client.camera.position};
+        const auto along  = glm::dot(offset, *ray);
+        if (along <= 0 || glm::length(offset - *ray * along) > radius)
+            return std::nullopt;
+        return along;
+    };
+    for (const auto& crate : client.displayed_cargo_crates)
+        if (const auto distance = sphere_distance(crate.position, k_cargo_crate_half_extent * std::numbers::sqrt3_v<float>); distance && *distance < nearest) {
+            nearest = *distance;
+            hovered = hovered_cargo_crate{crate.id};
+        }
+    for (const auto& walker : client.displayed_character_walkers)
+        if (const auto distance = walker.id == client.focus.character ? std::nullopt : sphere_distance(walker.position, k_character_walker_cylinder_half + k_character_walker_radius); distance && *distance < nearest) {
+            nearest = *distance;
+            hovered = hovered_character_walker{walker.id};
+        }
+    return hovered;
 }
 
 auto aimed_station(const client_state& client) -> std::optional<std::pair<vessel_id, structure_part_id>> {

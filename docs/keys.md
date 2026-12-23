@@ -19,6 +19,7 @@ them.
 | F7 | Application | Stop the capture, write reports, open the timeline |
 | Ctrl+F8 | Application | Show or hide Profiler and Logs |
 | LMB | Interface | Press buttons, drag windows and rows |
+| RMB | Interface | Pin the hovered element's tooltip |
 | Wheel | Interface | Scroll |
 | Tab / Shift+Tab | Interface | Next / previous focusable element |
 | Enter | Interface | Confirm |

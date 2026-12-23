@@ -16,13 +16,11 @@ inline auto wz_contains(const dom_node& node, glm::vec2 point) -> bool {
 // Walks the laid-out tree for the node containing `point` that is drawn in front: the largest
 // computed_depth, as the depth test decides drawing, so a window stacked in front takes the point
 // wherever it sits in the tree. Of equal depths the later-added wins. A node is reached only through
-// ancestors containing the point. Returns an invalid handle if nothing (not even the root) contains
-// the point. Every node is hit-testable in this v1 — a
-// decorative-but-unclickable opt-out (pointer-events: none, in CSS terms) is a natural small
-// follow-up once something actually needs it, not built now.
+// ancestors containing the point, and never through a pointer-transparent one. Returns an invalid
+// handle if nothing (not even the root) contains the point.
 inline auto hit_test(const dom_tree& tree, handle_dom_node root, glm::vec2 point) -> handle_dom_node {
     const dom_node* p_node = tree.get(root);
-    if (!p_node || !dom_hit_test_detail::wz_contains(*p_node, point))
+    if (!p_node || p_node->style.wz_pointer_transparent || !dom_hit_test_detail::wz_contains(*p_node, point))
         return {};
 
     handle_dom_node best = root;

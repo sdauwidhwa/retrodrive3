@@ -38,8 +38,9 @@ struct dom_style {
     // Absolute placement inside the parent's content area, outside its row or column flow.
     std::optional<glm::vec2> position;
 
-    dom_size_mode width_mode{dom_size_mode::auto_size};
-    float         width{0.0f}; // used only when width_mode == fixed
+    dom_size_mode        width_mode{dom_size_mode::auto_size};
+    float                width{0.0f}; // used only when width_mode == fixed
+    std::optional<float> max_width;   // Caps a fit width.
 
     dom_size_mode height_mode{dom_size_mode::auto_size};
     float         height{0.0f}; // used only when height_mode == fixed
@@ -67,6 +68,7 @@ struct dom_style {
 
     bool wz_focusable{false};                           // participates in Tab/Shift+Tab navigation (see dom_interaction.hpp)
     bool wz_clip{false};                                // Like a Unity RectMask2D: descendants draw only inside this box.
+    bool wz_pointer_transparent{false};                 // Hit testing passes through the node and its descendants.
 
     // Fine-grained nudge on top of this node's tree-depth-derived stacking order (see
     // dom_node::computed_depth) — positive pulls a node in front of where its tree position alone
@@ -86,6 +88,8 @@ struct dom_text_style {
     glm::vec4 color{ui_theme::k_text};
     bool      warn_fractional_glyphs{};
 };
+
+class dom_tree;
 
 struct dom_node {
     dom_node_kind  kind{dom_node_kind::box};
@@ -155,14 +159,16 @@ struct dom_node {
     std::function<void(glm::vec2 position)>                  on_drag_end;
 
     // The wheel bubbles like a click, to the nearest ancestor of the hovered node with a handler.
-    std::function<void(float notches)>          on_wheel;
+    std::function<void(float notches)>                       on_wheel;
     // Runs after each layout pass, parents before children, to place what depends on final sizes.
-    std::function<void()>                       on_layout;
+    std::function<void()>                                    on_layout;
     // Runs on every interaction update while the node holds focus: keys and typed text.
-    std::function<void(input::controls& input)> on_focused_input;
+    std::function<void(input::controls& input)>              on_focused_input;
     // Runs when a press starts on the node or any descendant, on every such ancestor, before the
     // click is resolved: a window brings itself to the front.
-    std::function<void()>                       on_press_within;
+    std::function<void()>                                    on_press_within;
+    // Builds the content of the node's tooltip inside the given box (see dom_tooltip_host.hpp).
+    std::function<void(dom_tree& tree, handle_dom_node box)> tooltip;
 };
 
 // Pooled (object_pool<dom_node, handle_dom_node>) rather than owned by value in a plain tree
@@ -210,12 +216,14 @@ public:
         m_root = root;
     }
 
+    // Handles from before a clear may name new nodes; the new serial tells them apart.
     auto clear() noexcept -> void {
         m_nodes.clear();
-        m_root = {};
+        m_root   = {};
+        m_serial = next_serial();
     }
 
-    // Tells trees apart in node instances.
+    // Tells trees, and a tree before and after a clear, apart in node instances.
     auto serial() const noexcept -> std::uint32_t { return m_serial; }
 
     // Removes the node and its descendants; other handles stay valid.

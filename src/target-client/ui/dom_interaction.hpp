@@ -9,7 +9,7 @@
 // Otherwise the pointer passes through to whatever lies behind the tree, such as the game view.
 inline auto dom_wz_opaque(const dom_tree& tree, handle_dom_node handle) -> bool {
     for (const dom_node* p_node = tree.get(handle); p_node; p_node = tree.get(p_node->parent))
-        if (p_node->style.background_color.w > 0 || p_node->on_click || p_node->on_drag_start || p_node->on_hover_enter || p_node->on_wheel || p_node->action >= 0 ||
+        if (p_node->style.background_color.w > 0 || p_node->on_click || p_node->on_drag_start || p_node->on_hover_enter || p_node->on_wheel || p_node->tooltip || p_node->action >= 0 ||
             p_node->style.wz_focusable || (p_node->scope >= 0 && p_node->parent.wz_valid()))
             return true;
     return false;
@@ -57,6 +57,7 @@ public:
     }
 
     auto focused(const dom_tree& tree) const -> handle_dom_node { return m_p_last_tree == &tree ? m_focused : handle_dom_node{}; }
+    auto hovered(const dom_tree& tree) const -> handle_dom_node { return m_p_last_tree == &tree ? m_hovered : handle_dom_node{}; }
 
     auto set_focus(dom_tree& tree, handle_dom_node handle) -> void {
         if (dom_node* p_old = tree.get(m_focused))

@@ -19,9 +19,11 @@
 #include "ui/dom_layout.hpp"
 #include "ui/dom_node.hpp"
 #include "ui/dom_render.hpp"
+#include "ui/dom_tooltip_host.hpp"
 #include "ui/dom_widgets.hpp"
 #include "ui/game_data_editor.hpp"
 #include "ui/gameplay_asset_explorer.hpp"
+#include "ui/gameplay_tooltips.hpp"
 #include "ui/inventory_window.hpp"
 #include "ui/settings_window.hpp"
 #include "ui/world_window.hpp"
@@ -338,6 +340,7 @@ void application::run() {
     // Shared across both trees: its update() already detects the active dom_tree* changing and
     // clears hover/press/focus safely (see its own class comment), so no second instance is needed.
     dom_interaction_state ui_interaction;
+    dom_tooltip_host      tooltips;
     perf_timeline         timeline;
     diagnostic_windows    diagnostics;
 
@@ -666,6 +669,16 @@ void application::run() {
         else {
             ui_interaction.reset(active_tree);
             player_input.set_text_input(std::nullopt);
+        }
+        {
+            const glm::vec2                   viewport{window_extent.width, window_extent.height};
+            std::optional<dom_tooltip_source> offered;
+            if (mode_state == app_mode::in_game && !timeline_consumed_input && !player_input.active(act::view_look) && !dom_wz_opaque(active_tree, ui_interaction.hovered(active_tree)))
+                if (const auto object = hovered_world_object_at(*client, viewport, player_input.mouse_position()))
+                    if (auto source = world_object_tooltip(*client, *object); source.build)
+                        offered = std::move(source);
+            if (tooltips.update(active_tree, viewport, frame_time, player_input, ui_interaction, offered ? &*offered : nullptr))
+                layout_tree(active_tree, active_tree.root(), viewport, ui_renderer.atlas());
         }
         if (const auto applied = settings.take_applied_keymap()) {
             keymap_settings = *applied;

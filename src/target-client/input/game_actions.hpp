@@ -38,6 +38,7 @@ enum class act : int {
     ui_focus_next,
     ui_focus_previous,
     ui_confirm,
+    ui_pin_tooltip,
 
     text_extend,
     text_left,

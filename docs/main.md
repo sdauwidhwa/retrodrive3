@@ -872,6 +872,18 @@ Hit-tests the pointer once per update for hover/click/drag. Like CSS `:hover`, t
 ancestors are hovered. The `ui.*` actions press, scroll, move focus (Tab/Shift+Tab) and confirm on
 the focused node. A press moves focus to the nearest focusable ancestor of the hit node, or clears
 it when there is none. Each update ends by calling the focused node's `on_focused_input`.
+A `wz_pointer_transparent` node and its descendants are skipped by hit testing.
+
+### Tooltips
+`dom_tooltip_host` (`ui/dom_tooltip_host.hpp`) shows tooltips for the active tree. A node's `tooltip` builds the content inside a box the host places by the pointer, kept inside the game's window. Any DOM content works. The world view offers a `dom_tooltip_source` for the vessel part, cargo crate or character under the pointer (`hovered_world_object_at`); the item and world contents are in `ui/gameplay_tooltips.cpp`.
+
+The behaviour below is temporary: it is still being tried out in play and may change.
+
+- Resting the pointer on the element for 0.45 s shows its tooltip, which the pointer passes through. A press hides it until the pointer rests again.
+- `ui.pin_tooltip` (RMB) pins a UI element's tooltip. A pinned tooltip takes the pointer, and its own elements may have tooltips to pin in turn, up to five layers. A press inside a layer closes the layers above it; a press or RMB outside them all closes every layer.
+- While a tooltip is pinned, an invisible backdrop behind the UI takes the pointer from the world view: the first click there only closes the tooltips, and the camera does not turn until they are closed.
+- World tooltips cannot be pinned for now: RMB is the camera look there.
+- A layer closes when its element is gone, unless a rebuilt element with the same `key` replaced it; give rebuilt rows a key, as the inventory does. Content builders may capture only what outlives the tooltip, such as a shared pointer to the snapshot they show.
 
 ### UI components
 Screens and windows are built from shared parts; new UI should use them rather than styling boxes
@@ -884,7 +896,7 @@ by hand:
 - `dom_panel` and `dom_row` (`ui/dom_widgets.hpp`): a padded column for window content and panels,
   and a row, both with the standard gap.
 - `dom_size_mode::fit`: a width that fits the content's unwrapped width, such as a button sized to
-  its label.
+  its label. `max_width` caps it, wrapping the text inside, as tooltips do.
 - `dom_button` and `dom_button_set` (`ui/dom_widgets.hpp`): a button with normal, hover/focus,
   pressed, selected, disabled and hidden looks, an optional click handler and an optional action.
   Setting its state in place keeps its hover and focus.

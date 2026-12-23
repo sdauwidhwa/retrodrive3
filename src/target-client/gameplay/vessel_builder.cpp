@@ -123,13 +123,10 @@ auto update_vessel_builder(client_state& client, net::client_session& session, c
         client.build_rotation = {1, 0, 0, 0};
     if (input.active(act::view_look))
         return;
-    const auto uv = input.mouse_position() / viewport;
-    if (uv.x < 0 || uv.x >= 1 || uv.y < 0 || uv.y >= 1)
+    const auto pointer_ray = cursor_ray(client, viewport, input.mouse_position());
+    if (!pointer_ray)
         return;
-    // Unproject the near plane of the same reverse-Z lens, relative to the camera for precision.
-    const auto inverse    = glm::inverse(client.camera.render_to_clip(viewport.x / viewport.y, client.camera.position));
-    const auto near_point = inverse * glm::vec4{uv.x * 2 - 1, 1 - uv.y * 2, 1, 1};
-    const auto ray        = glm::normalize(glm::vec3{near_point} / near_point.w);
+    const auto ray = *pointer_ray;
     if (p_laid_kind) {
         const auto focused = std::ranges::find(client.displayed_vessels, client.focus.vessel, &vessel_state::id);
         if (focused != client.displayed_vessels.end() && focused->group) {

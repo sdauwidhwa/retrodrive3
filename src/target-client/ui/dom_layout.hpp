@@ -42,7 +42,7 @@ inline auto content_width(const dom_tree& tree, handle_dom_node handle, const gr
         else
             width = std::max(width, child_width);
     }
-    return width + style.padding_left + style.padding_right;
+    return std::min(width + style.padding_left + style.padding_right, style.max_width.value_or(std::numeric_limits<float>::infinity()));
 }
 
 inline auto shift_subtree(dom_tree& tree, handle_dom_node handle, glm::vec2 delta) -> void {
