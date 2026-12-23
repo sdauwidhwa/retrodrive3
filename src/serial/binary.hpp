@@ -101,6 +101,12 @@ auto write(std::vector<uint8_t>& out, const T& value) -> void {
         else
             for (const auto& item : value)
                 detail::write<tagged>(out, item);
+    } else if constexpr (text_map<T>) {
+        detail::put_length(out, value.size());
+        for (const auto& [key, element] : value) {
+            detail::write<tagged>(out, key);
+            detail::write<tagged>(out, element);
+        }
     } else if constexpr (optional<T> || shared<T>) {
         detail::put(out, static_cast<bool>(value), 1);
         if (value)
@@ -167,6 +173,17 @@ auto read(binary_reader& in, T& value) -> void {
         else
             for (auto& item : value)
                 detail::read<tagged>(in, item);
+    } else if constexpr (text_map<T>) {
+        const auto length = detail::get_length(in, 1);
+        value.clear();
+        for (size_t i = 0; i < length; ++i) {
+            typename T::key_type key;
+            detail::read<tagged>(in, key);
+            const auto [element, wz_inserted] = value.try_emplace(std::move(key));
+            if (!wz_inserted)
+                throw error("repeated key " + element->first);
+            detail::read<tagged>(in, element->second);
+        }
     } else if constexpr (optional<T> || shared<T>) {
         bool present{};
         detail::read<tagged>(in, present);
@@ -186,7 +203,7 @@ auto read(binary_reader& in, T& value) -> void {
         if constexpr (tagged) {
             const auto count = in.integer(4);
             for (uint64_t i = 0; i < count; ++i) {
-                const auto     wanted = static_cast<uint32_t>(in.integer(4));
+                const auto    wanted = static_cast<uint32_t>(in.integer(4));
                 binary_reader member_in{in.take(static_cast<size_t>(in.integer(4)))};
                 serial::for_each_member(value, [&](std::string_view name, auto& member) {
                     if (detail::key(name) != wanted)

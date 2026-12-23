@@ -18,10 +18,10 @@ auto dom_button_set(dom_tree& tree, handle_dom_node button, dom_button_state sta
     if (!p_button || p_button->v_children.empty())
         return;
     const bool wz_live               = state.wz_enabled && !state.wz_hidden;
-    p_button->style.background_color = state.wz_hidden ? glm::vec4{} : !state.wz_enabled ? ui_theme::k_button_disabled
-                                                                   : state.wz_selected   ? ui_theme::k_selected
-                                                                                         : ui_theme::k_button;
-    p_button->style.highlight_color  = wz_live ? ui_theme::k_hover : glm::vec4{};
+    p_button->style.background_color = state.wz_hidden ? glm::vec4{} : state.wz_selected ? (state.wz_enabled ? ui_theme::k_selected : ui_theme::k_selected_disabled)
+                                                                   : state.wz_enabled    ? ui_theme::k_button
+                                                                                         : ui_theme::k_button_disabled;
+    p_button->style.highlight_color  = wz_live ? ui_theme::highlight_of(state.wz_selected) : glm::vec4{};
     p_button->style.wz_focusable     = wz_live;
     p_button->on_click               = wz_live ? std::move(state.on_click) : std::function<void()>{};
     p_button->action                 = wz_live ? state.action : -1;
@@ -58,7 +58,7 @@ auto dom_list_item(dom_tree& tree, handle_dom_node parent, std::string_view labe
                                                 .stack_direction  = dom_stack_direction::row,
                                                 .gap              = ui_theme::k_gap,
                                                 .background_color = wz_selected ? ui_theme::k_selected : glm::vec4{},
-                                                .highlight_color  = ui_theme::k_hover,
+                                                .highlight_color  = ui_theme::highlight_of(wz_selected),
                                                 .wz_focusable     = true},
                                                parent);
     tree.get(item)->on_click = std::move(on_click);
@@ -73,6 +73,14 @@ auto dom_leading_slot(dom_tree& tree, handle_dom_node item, float width) -> hand
     auto&      children = tree.get(item)->v_children;
     std::rotate(children.begin(), children.end() - 1, children.end());
     return slot;
+}
+
+auto dom_fold_arrow(dom_tree& tree, handle_dom_node slot, bool wz_open, std::function<void()> on_toggle) -> void {
+    tree.create_text(std::u32string{wz_open ? ui_theme::k_fold_open : ui_theme::k_fold_closed}, {.color = ui_theme::k_text_muted}, {}, slot);
+    auto& node                 = *tree.get(slot);
+    node.style.highlight_color = ui_theme::k_hover;
+    node.style.wz_focusable    = true;
+    node.on_click              = std::move(on_toggle);
 }
 
 auto dom_clear_children(dom_tree& tree, handle_dom_node node) -> void {

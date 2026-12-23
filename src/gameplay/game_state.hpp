@@ -66,7 +66,7 @@ struct game_state {
 private:
     friend auto gameplay_tick(game_state&, thread_pool*) -> void;
     friend auto update_terrain_loading(game_state&, thread_pool&) -> void;
-    auto        apply_tick_commands() -> bool;
+    auto        apply_tick_commands(thread_pool* p_workers) -> bool;
     auto        apply_vessel_command(player_id player, const game_command& command, command_result& result) -> void;
     auto        apply_character_walker_command(player_id player, const game_command& command, command_result& result) -> void;
     auto        apply_cargo_crate_command(const game_command& command, command_result& result) -> void;

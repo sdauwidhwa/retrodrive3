@@ -130,7 +130,6 @@ auto build() -> schema {
     action(act::game_create_vessel, "game.create_vessel", "game.view", once, "Create vessel here", keys({"F9"}), 2);
     action(act::game_pilot, "game.pilot", "game.view", once, "Pilot", keys({"F10"}), 3);
     action(act::game_walker, "game.walker", "game.view", once, "Character", keys({"F8"}), 2);
-    action(act::game_create_crate, "game.create_crate", "game.view", once, "Create crate ahead", keys({"Shift+F9"}));
     action(act::view_look, "view.look", "game.view", continuous, "Look", keys({"RMB"}), 20, "view.look");
     action(act::camera_detach, "camera.detach", "game.view", once, "Free camera", keys({"V"}), 4);
     action(act::camera_zoom, "camera.zoom", "game.view", axis, "Zoom", wheel(), 5);

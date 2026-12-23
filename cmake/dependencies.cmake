@@ -69,6 +69,14 @@ FetchContent_Declare(
   GIT_SHALLOW    TRUE
 )
 
+# Vulkan Memory Allocator: buffers are sub-allocated from large memory blocks.
+FetchContent_Declare(
+  VulkanMemoryAllocator
+  GIT_REPOSITORY https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git
+  GIT_TAG        v3.5.0
+  GIT_SHALLOW    TRUE
+)
+
 # Jolt Physics
 # OVERRIDE_CXX_FLAGS defaults ON and otherwise clobbers this project's own
 # CMAKE_CXX_FLAGS_DEBUG/RELEASE (a documented Jolt CMake integration gotcha) -- disabled so Jolt
@@ -110,7 +118,7 @@ FetchContent_Declare(dr_libs
   GIT_TAG e381981afa52800b9a3864df548353ff67252fbc)
 
 # GLFW skips its uninstall target if RtAudio has already registered one.
-FetchContent_MakeAvailable(rtaudio kissfft dr_libs glm fmt cpptrace JoltPhysics glfw stb cgltf)
+FetchContent_MakeAvailable(rtaudio kissfft dr_libs glm fmt cpptrace JoltPhysics glfw stb cgltf VulkanMemoryAllocator)
 add_library(stb_headers INTERFACE)
 target_include_directories(stb_headers INTERFACE "${stb_SOURCE_DIR}")
 add_library(cgltf_headers INTERFACE)

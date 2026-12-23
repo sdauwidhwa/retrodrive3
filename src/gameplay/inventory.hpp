@@ -56,7 +56,8 @@ using item_module = std::variant<hand_extractor_module>;
 
 // A flexible container (volume_folded < volume_full) is folded while empty and full otherwise.
 struct item_definition {
-    std::string                       id;
+    std::string                       id;                          // "<data patch>:<number>", permanent (docs/game_data.md#record-ids).
+    std::string                       editor_name;                 // Renamable; never referenced.
     std::string                       engine_hardcoded_referenced; // Empty unless engine code names the record by ID; then says where and why (docs/game_data.md#engine-references).
     std::string                       name;
     item_category                     category{};
@@ -101,7 +102,8 @@ constexpr auto game_data_notes(const character_walker_capabilities*) {
 }
 // An actor type that is a container, such as a character.
 struct actor_definition {
-    std::string                                  id;
+    std::string                                  id;                          // "<data patch>:<number>", permanent (docs/game_data.md#record-ids).
+    std::string                                  editor_name;                 // Renamable; never referenced.
     std::string                                  engine_hardcoded_referenced; // Empty unless engine code names the record by ID; then says where and why (docs/game_data.md#engine-references).
     float                                        mass{};
     std::vector<inventory_definition>            inventories;

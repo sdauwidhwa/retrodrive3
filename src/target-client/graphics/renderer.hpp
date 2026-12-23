@@ -713,15 +713,12 @@ private:
     }
 
     auto flush_primary_mesh_retirements() noexcept -> void {
-        auto current = m_primary_mesh_retirements.begin();
-        while (current != m_primary_mesh_retirements.end()) {
-            if (current->last_use_submission <= m_completed_submission_serial) {
-                m_primary_pipeline.destroy_retired_mesh(current->mesh);
-                current = m_primary_mesh_retirements.erase(current);
-            } else {
-                ++current;
-            }
-        }
+        std::erase_if(m_primary_mesh_retirements, [this](const primary_mesh_retirement& retirement) {
+            if (retirement.last_use_submission > m_completed_submission_serial)
+                return false;
+            m_primary_pipeline.destroy_retired_mesh(retirement.mesh);
+            return true;
+        });
     }
 
     auto mark_all_submissions_complete() noexcept -> void {

@@ -78,7 +78,8 @@ constexpr auto game_data_notes(const power_standard*) {
     };
 }
 struct connection_kind_definition {
-    std::string                   id;
+    std::string                   id;                          // "<data patch>:<number>", permanent (docs/game_data.md#record-ids).
+    std::string                   editor_name;                 // Renamable; never referenced.
     std::string                   engine_hardcoded_referenced; // Empty unless engine code names the record by ID; then says where and why (docs/game_data.md#engine-references).
     std::string                   name, category, description;
     connection_form               form{};
@@ -169,7 +170,8 @@ constexpr auto serial_tag(const gearbox_module*) -> std::string_view { return "g
 using part_module = std::variant<thruster_module, station_module, core_drill_module, gearbox_module>;
 
 struct structure_part_definition {
-    std::string              id;
+    std::string              id;                          // "<data patch>:<number>", permanent (docs/game_data.md#record-ids).
+    std::string              editor_name;                 // Renamable; never referenced.
     std::string              engine_hardcoded_referenced; // Empty unless engine code names the record by ID; then says where and why (docs/game_data.md#engine-references).
     std::string              name, category, description;
     float                    density{};

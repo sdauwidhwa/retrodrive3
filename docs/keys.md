@@ -66,7 +66,6 @@ the inventory, drag a stack or a container onto an inventory, and click a contai
 | F5 | Game | Switch the terrain mesh between cubic and smooth |
 | F11 | View | Save the game |
 | F9 | View | Create a vessel here |
-| Shift+F9 | View | Create a crate 2.5 m ahead |
 | F10 | View | Pilot the vessel being built; from pilot mode, leave the seat |
 | F8 | View | Create a character, enter your first one, or leave the character view |
 | Hold RMB, move mouse | View | Look, or orbit the followed vessel |

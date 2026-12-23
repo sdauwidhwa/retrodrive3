@@ -13,14 +13,15 @@ A piece of furniture keeps one identity, its contents and its condition through 
 | Fixed | Welded to a vessel or a building | A part in the structure's layout; part of that rigid body |
 | Loose | Resting on a deck, the ground or a table, pushed and carried by vessels | Its own physics body, like `cargo_crate` today |
 | Held | In a character's hands | Attached to the character; counts toward its mass; in no inventory |
-| Packed | Folded into an inventory, such as a backpack or a crate | An item stack, like a backpack item today |
+| Packed | Stored in an inventory big enough, such as a crate, folded if its record has a folded form | A part stack ([construction.md](construction.md#assembled-parts)) |
 
 - **Transitions** are commands checked by the authority:
   - fix: loose to fixed, by the weld rules: contact, clearance, part limit;
   - unfix: fixed to loose, at the part's pose and with its structure's velocity;
   - pick up and put down: loose to held and back;
   - pack and unpack: held or loose to packed and back.
-- **Furniture kinds are part records** with an extra `furniture` block that says which forms they allow: whether they can be unfixed, how many hands carry them (one, two, or a lifter, see [jobs.md](jobs.md)), and the item kind of their packed form, if any. Shape, mass, look and modules come from the part record in every form.
+- **The loose and packed forms are not furniture's alone.** Any part can be detached, loose or stored, and any part or item record can have a folded form ([construction.md](construction.md#assembled-parts)). Unfixing is detaching with detached parts allowed to fall loose. What furniture adds is the held form and being unfixed in everyday use.
+- **Furniture kinds are part records** with an extra `furniture` block that says which forms they allow: whether they can be unfixed and how many hands carry them (one, two, or a lifter, see [jobs.md](jobs.md)). Shape, mass, look and modules come from the part record in every form.
 - **Modules work in every form where they make sense.** A crate's storage holds the same items fixed, loose or held. A chair's seat works fixed or loose. A stove may require being fixed. Each module says which forms it works in.
 - **Loose furniture replaces `cargo_crate`.** The loose actor becomes general: any furniture kind, carried and grouped as crates are today. Small dropped items become loose objects the same way ([inventory.md](inventory.md#requirements-not-built-yet)). Loose objects count toward the world's crate limit, which becomes a loose object limit.
 - **Buildings** are structures fixed to terrain ([pipes_and_cables.md](pipes_and_cables.md#scope)). Fixing furniture to a house is the same command as fixing it to a vessel. Furniture set on the ground for a picnic is loose, not fixed.
@@ -30,7 +31,7 @@ A piece of furniture keeps one identity, its contents and its condition through 
 - **Storage is a part module.** A `gameplay container` module lists inventories, as `actors.json` does for crates today. Fixed furniture and other parts, such as cargo bays and machine input and output buffers, use the same module.
 - **Contents stay through every form.** Fixing, unfixing, picking up and putting down never move items.
 - **No dismantling with contents.** Removing furniture from the world, as by Del in build mode, is refused while it holds anything: the contents may be larger than the furniture itself and have nowhere to go. Unfixing is always allowed, so players can push and carry a full crate around.
-- **Packing** follows the existing container item rules: a packed container is folded and can't hold anything, so only empty furniture packs.
+- **Folding** follows the existing container item rules: a folded container can't hold anything, so only empty furniture folds. Unfolded, it can be stored with its contents in an inventory big enough.
 - **Mass.** Contents count toward the mass of whatever holds the furniture: the vessel or building when fixed, the loose body, or the character carrying it.
 
 ## Damage (planned with the damage system)

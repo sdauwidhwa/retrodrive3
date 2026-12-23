@@ -15,10 +15,8 @@ std::vector<std::shared_ptr<const compiled_game_content>> v_retained_content;
 auto valid_name(std::string_view name, bool wz_dot) -> bool {
     return !name.empty() && std::ranges::all_of(name, [&](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || (wz_dot && c == '.'); });
 }
-// A record ID is the data patch that defines it, a colon, and a name.
 auto valid_id(std::string_view id, std::span<const std::string> data_patches) -> bool {
-    const auto colon = id.find(':');
-    return colon != std::string_view::npos && std::ranges::find(data_patches, id.substr(0, colon)) != data_patches.end() && valid_name(id.substr(colon + 1), true);
+    return record_number(id) && std::ranges::contains(data_patches, data_patch_owner(id));
 }
 
 template <class Record, class Compile>
@@ -28,9 +26,11 @@ auto compile_catalog(std::vector<Record>& catalog, std::span<const std::string> 
     for (size_t i = 0; i < catalog.size(); ++i) {
         auto& record = catalog[i];
         if (!valid_id(record.id, data_patches)) {
-            const auto problem = fmt::format("has an invalid ID \"{}\": want <data patch>:<name>, the name of a-z, 0-9, _ and .", record.id);
+            const auto problem = fmt::format("has an invalid ID \"{}\": want <data patch>:<number>, the number from 1", record.id);
             throw game_data_error(record.id, "id", problem, fmt::format("{} record {} {}", what, i, problem));
         }
+        if (!valid_name(record.editor_name, true))
+            throw game_data_error(record.id, "editor_name", "needs an editor name of a-z, 0-9, _ and .", fmt::format("{} {} needs an editor name of a-z, 0-9, _ and .", what, record.id));
         for (size_t j = 0; j < i; ++j)
             if (catalog[j].id == record.id)
                 throw game_data_error(record.id, "id", "is defined twice", fmt::format("{} {} is defined twice", what, record.id));
@@ -103,11 +103,11 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
     });
     if (content.deposit_resources.empty())
         throw std::runtime_error("game data needs a deposit resource");
-    content.root_part        = required<structure_part_definition>(content, "vanilla_000:frame");
-    content.character_walker = required<actor_definition>(content, "vanilla_000:character_walker");
-    content.cargo_crate      = required<actor_definition>(content, "vanilla_000:cargo_crate");
+    content.root_part        = required<structure_part_definition>(content, engine_records::frame);
+    content.character_walker = required<actor_definition>(content, engine_records::character_walker);
+    content.cargo_crate      = required<actor_definition>(content, engine_records::cargo_crate);
     if (!content.actors[content.character_walker.value].walker)
-        throw game_data_error("vanilla_000:character_walker", "walker", "needs walker capabilities", "vanilla_000:character_walker needs walker capabilities");
+        throw game_data_error(std::string{engine_records::character_walker}, "walker", "needs walker capabilities", fmt::format("{} (the character walker) needs walker capabilities", engine_records::character_walker));
 
     uint64_t   hash = 14695981039346656037ull;
     const auto mix  = [&](const auto& catalog) {

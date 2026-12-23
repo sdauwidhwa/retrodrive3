@@ -18,8 +18,7 @@ struct compiled_game_content {
     std::vector<item_definition>                   items;
     std::vector<actor_definition>                  actors;
     std::vector<deposit_resource_definition>       deposit_resources;
-    // Records the code relies on: vanilla_000:frame, vanilla_000:character_walker and
-    // vanilla_000:cargo_crate.
+    // Records the code relies on (engine_records).
     part_kind                                      root_part;
     catalog_index<actor_definition>                character_walker, cargo_crate;
     uint64_t                                       hash{}; // Of every catalog; saves and peers must match it.
@@ -29,6 +28,15 @@ struct compiled_game_content {
 
 // The data patches a new game selects. Official updates add patches instead of changing published ones.
 inline const std::vector<std::string> k_vanilla_data_patches{"vanilla_000"};
+
+// Records of vanilla_000 that engine code names (docs/game_data.md#engine-references). All but
+// main_engine are required.
+namespace engine_records {
+inline constexpr std::string_view frame            = "vanilla_000:1";
+inline constexpr std::string_view main_engine      = "vanilla_000:2";
+inline constexpr std::string_view character_walker = "vanilla_000:36";
+inline constexpr std::string_view cargo_crate      = "vanilla_000:37";
+}
 
 // Checks the catalogs, resolves references and computes the hash. Throws std::runtime_error naming
 // the record at fault.
@@ -60,7 +68,7 @@ auto catalog_of(Content& content) -> auto& {
     else
         return content.deposit_resources;
 }
-// By string ID, for setup and tools; ticks use indices.
+// By record ID, for setup and tools; ticks use indices.
 template <class Record>
 auto find_record(std::string_view id) -> std::optional<catalog_index<Record>> {
     const auto& catalog = catalog_of<Record>(game_content());
@@ -74,4 +82,13 @@ auto require_record(std::string_view id) -> catalog_index<Record> {
     if (const auto found = find_record<Record>(id))
         return *found;
     throw std::runtime_error("game data has no " + std::string{id});
+}
+// By the editor name a data patch gives its record, for tools.
+template <class Record>
+auto find_record_by_editor_name(std::string_view data_patch, std::string_view editor_name) -> std::optional<catalog_index<Record>> {
+    const auto& catalog = catalog_of<Record>(game_content());
+    for (size_t i = 0; i < catalog.size(); ++i)
+        if (catalog[i].editor_name == editor_name && catalog[i].id.starts_with(data_patch) && catalog[i].id.size() > data_patch.size() && catalog[i].id[data_patch.size()] == ':')
+            return catalog_index<Record>{static_cast<uint16_t>(i)};
+    return std::nullopt;
 }

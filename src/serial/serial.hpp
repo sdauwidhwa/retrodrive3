@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <glm/ext/quaternion_float.hpp>
 #include <glm/ext/vector_double3.hpp>
+#include <map>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -71,6 +72,9 @@ template <class T>
 concept vector = specialization_of<T, std::vector>::value;
 template <class T>
 concept optional = specialization_of<T, std::optional>::value;
+// Keyed by text, in key order.
+template <class T>
+concept text_map = specialization_of<T, std::map>::value && text<typename T::key_type>;
 template <class T>
 concept shared = specialization_of<T, std::shared_ptr>::value;
 template <class T>

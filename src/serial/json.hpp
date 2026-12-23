@@ -6,8 +6,8 @@
 
 // JSON. Objects are keyed by member name; unknown keys are skipped (an error when strict),
 // missing members keep their current values, and empty optionals are omitted. Enums are written by name
-// and read by name or number. Variants are [index, value], or objects with a "type" member when
-// tagged (serial.hpp). Non-finite floats are written as null and read back as NaN.
+// and read by name or number. Maps keyed by text are objects. Variants are [index, value], or objects
+// with a "type" member when tagged (serial.hpp). Non-finite floats are written as null and read back as NaN.
 namespace serial {
 struct json_reader {
     std::string_view text;
@@ -253,6 +253,16 @@ auto write_json(std::string& out, const T& value) -> void {
             for (size_t i = 0; i < fixed_size<T>; ++i)
                 item(serial::element(value, i));
         out += ']';
+    } else if constexpr (text_map<T>) {
+        out += '{';
+        for (const auto& [key, element] : value) {
+            if (out.back() != '{')
+                out += ',';
+            detail::write_string(out, key);
+            out += ':';
+            detail::write_json(out, element);
+        }
+        out += '}';
     } else if constexpr (optional<T> || shared<T>) {
         if (value)
             detail::write_json(out, *value);
@@ -352,6 +362,16 @@ auto read_json(json_reader& in, T& value) -> void {
     } else if constexpr (vector<T>) {
         value.clear();
         in.list('[', ']', [&] { detail::read_json(in, value.emplace_back()); });
+    } else if constexpr (text_map<T>) {
+        value.clear();
+        in.list('{', '}', [&] {
+            auto key = in.string();
+            in.expect(':');
+            const auto [element, wz_inserted] = value.try_emplace(std::move(key));
+            if (!wz_inserted)
+                in.fail("repeated key " + element->first);
+            detail::read_json(in, element->second);
+        });
     } else if constexpr (optional<T> || shared<T>) {
         if (in.literal("null")) {
             value.reset();

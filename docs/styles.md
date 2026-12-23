@@ -1,9 +1,9 @@
 # Styles
 
 These are preferred conventions for project-owned code, not a claim that every existing file
-conforms. Existing code mixes some naming styles, especially newer networking/session APIs and
-third-party interface overrides. This documentation audit does not rename those APIs or reformat
-the source tree. See [the audit](audit.md) for the implementation/design distinctions.
+conforms. Existing code mixes some naming styles: networking predicates such as `ready()`,
+`closed()` and `connected()` lack the `wz_` prefix, and third-party interface overrides follow
+their libraries.
 
 ## Symbols
 snake case for member variable, member methods, local variables  
@@ -50,7 +50,7 @@ remain implemented in headers; this guide does not imply they have been moved.
 
 Prefer keeping heavyweight third-party implementation details behind `.cpp` boundaries where
 practical. The current PCH still includes Jolt and platform headers, plus Vulkan/GLFW in client
-builds. Reducing that exposure is a separate design change, not something performed by this audit.
+builds. Reducing that exposure is a separate design change.
 
 ## Aggregate struct initialization
 Use designated initializer syntax on aggregate structs, especially Vulkan create info structures.

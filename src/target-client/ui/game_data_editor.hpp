@@ -73,8 +73,9 @@ private:
     auto delete_entry() -> void;
     auto entry_index(size_t patch, game_data_catalog catalog, std::string_view id) const -> size_t;
     auto touching(game_data_catalog catalog, std::string_view id) const -> std::vector<size_t>;
-    auto unique_id(size_t patch, game_data_catalog catalog, std::string_view name) const -> std::string;
+    auto unique_editor_name(size_t patch, game_data_catalog catalog, std::string_view name) const -> std::string;
     auto record_label(game_data_catalog catalog, std::string_view id) const -> std::string;
+    auto record_display_name(game_data_catalog catalog, std::string_view id) const -> std::string;
     auto invalid_fields() const -> size_t;
     auto status() const -> std::pair<std::string, bool>;
     template <class Record>
@@ -104,7 +105,8 @@ private:
     // wz_open is unset for an item without children.
     auto tree_item(std::string_view label, std::string_view detail, const selection& target, const std::string& key, int depth, bool wz_default_open, std::optional<bool> wz_open, bool wz_record, glm::vec4 detail_color = ui_theme::k_text_muted) -> void;
 
-    auto field_row(handle_dom_node parent, std::string_view label, int depth, bool wz_changed = false, bool wz_fault = false) -> handle_dom_node;
+    // A fold path puts an arrow before the label that shows or hides what the path holds.
+    auto field_row(handle_dom_node parent, std::string_view label, int depth, bool wz_changed = false, bool wz_fault = false, const std::string& fold_path = {}, bool wz_open = false) -> handle_dom_node;
     auto add_engine_notice(std::string_view text) -> void;
     auto add_note(handle_dom_node row, std::string_view unit, std::string_view description) -> void;
     auto add_button(handle_dom_node row, std::string_view label, bool wz_selected, const std::string& key, std::function<void()> on_click, bool wz_enabled = true) -> void;

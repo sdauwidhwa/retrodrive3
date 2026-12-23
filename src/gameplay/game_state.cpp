@@ -141,7 +141,7 @@ auto game_state::tick_game_head() const -> uint64_t {
     std::scoped_lock lock(m_command_mutex);
     return m_tick_game_head;
 }
-auto game_state::apply_tick_commands() -> bool {
+auto game_state::apply_tick_commands(thread_pool* p_workers) -> bool {
     std::vector<pending_command> commands;
     uint64_t                     tick;
     {
@@ -176,7 +176,7 @@ auto game_state::apply_tick_commands() -> bool {
                 if constexpr (std::is_same_v<T, extract_terrain_command> || std::is_same_v<T, terraform_command>) {
                     terrain_system::terrain_edit edit{.operation = terrain_system::terraform_operation::remove_solid, .center = value.center, .radius = value.radius};
                     if constexpr (std::is_same_v<T, extract_terrain_command>) {
-                        result.extraction = m_terrain_world.extract_sphere(value.center, value.radius, value.samples_per_axis);
+                        result.extraction = m_terrain_world.extract_sphere(value.center, value.radius, value.samples_per_axis, p_workers);
                         result.edit       = result.extraction->edit_id;
                     } else {
                         result.edit    = m_terrain_world.terraform_sphere(value.center, value.radius, value.operation, value.material);
@@ -228,7 +228,7 @@ auto gameplay_tick(game_state& state, thread_pool* p_workers) -> void {
     perf_zone_cpu        zone("gameplay_tick");
     if (state.is_replica())
         throw std::logic_error("a client replica is not a simulation authority");
-    if (!state.apply_tick_commands())
+    if (!state.apply_tick_commands(p_workers))
         return;
     const auto head = state.tick_game_head();
     state.bake_terrain(head, p_workers);

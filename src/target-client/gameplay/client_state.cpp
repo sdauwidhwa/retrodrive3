@@ -256,8 +256,6 @@ auto update_client_gameplay(client_state& client, const game_state& state, net::
         }
     if (input.fired(act::game_create_vessel))
         request_vessel_creation(client, session, latest);
-    if (input.fired(act::game_create_crate))
-        request_cargo_crate_creation(client, session);
     if (input.fired(act::game_pilot) && owned != latest.vessels.end()) {
         const bool focused_owned = allows_focus(state.allowed_control_modes, client.player, latest, {player_game_control_mode::pilot, client.focus.vessel});
         const auto choice        = client.focus.mode == player_game_control_mode::pilot ? default_gameplay_focus(state.allowed_control_modes)
@@ -387,39 +385,6 @@ auto request_character_walker_creation(client_state& client, net::client_session
     session.submit(spawn_character_walker_command{client.camera.position});
     client.walk_on_spawn = highest_id(latest.character_walkers);
     client.build_status  = "Creating character here...";
-}
-
-auto request_cargo_crate_creation(client_state& client, net::client_session& session) -> void {
-    const auto ahead = client.camera.target - client.camera.position;
-    const auto reach = glm::length(ahead) > 0 ? glm::normalize(ahead) * double{k_cargo_crate_spawn_reach} : glm::dvec3{};
-    session.submit(spawn_cargo_crate_command{client.camera.position + reach});
-}
-
-auto request_cargo_crate_removal(client_state& client, net::client_session& session, const vessel_snapshot& latest) -> void {
-    if (latest.cargo_crates.empty())
-        return;
-    session.submit(despawn_cargo_crate_command{latest.cargo_crates.back().id});
-    client.build_status = "Removing the newest crate...";
-}
-
-auto request_sample_items(client_state& client, net::client_session& session, const vessel_snapshot& latest) -> void {
-    if (latest.cargo_crates.empty())
-        return;
-    const inventory_address hold{
-        {container_kind::cargo_crate, latest.cargo_crates.back().id},
-        0
-    };
-    for (const auto& [id, count] : {
-             std::pair{"vanilla_000:backpack",       1u},
-             {"vanilla_000:tactical_vest",  1u},
-             {"vanilla_000:ration_pack",    6u},
-             {"vanilla_000:tool_kit",       1u},
-             {"vanilla_000:flour_sack",     1u},
-             {"vanilla_000:hand_extractor", 1u}
-    })
-        if (const auto kind = find_record<item_definition>(id))
-            session.submit(spawn_item_command{.destination = hold, .kind = *kind, .count = count});
-    client.build_status = "Filling the newest crate...";
 }
 
 auto aimed_cargo_crate(const client_state& client, const vessel_snapshot& latest) -> cargo_crate_id {

@@ -692,14 +692,8 @@ void application::run() {
                 request_vessel_creation(*client, *session, state->vessels());
                 explorer.open = false;
             }
-            if (std::exchange(explorer.create_crate_requested, false))
-                request_cargo_crate_creation(*client, *session);
-            if (std::exchange(explorer.fill_crate_requested, false))
-                request_sample_items(*client, *session, state->vessels());
             for (auto& request : std::exchange(inventory.requests, {}))
                 session->submit(std::move(request));
-            if (std::exchange(explorer.remove_crate_requested, false))
-                request_cargo_crate_removal(*client, *session, state->vessels());
             if (std::exchange(explorer.create_character_requested, false)) {
                 request_character_walker_creation(*client, *session, state->vessels());
                 explorer.open = false;

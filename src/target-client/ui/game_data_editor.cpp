@@ -27,6 +27,10 @@ auto record_name(const Record& record) -> std::string_view {
         return {};
 }
 
+struct entry_editor_name {
+    std::string editor_name;
+};
+
 auto label_of(std::string_view member) -> std::string {
     if (member.starts_with("wz_"))
         member.remove_prefix(3);
@@ -227,7 +231,7 @@ auto game_data_editor::create_patch() -> void {
             .id      = id,
             .wz_load = true,
             .wz_edit = true,
-            .created = data_patch{.id = id, .manifest = {.display_name = id, .dependencies = {std::string{k_root_data_patch}}}}
+            .created = data_patch{.id = id, .manifest = {.display_name = id, .dependencies = {{std::string{k_root_data_patch}, std::string{k_root_data_patch}}}}}
         });
         m_new_patch.set_text(U"");
     }
@@ -380,12 +384,12 @@ auto game_data_editor::confirm(const std::string& action, std::string_view quest
 }
 
 auto game_data_editor::add_dependency(size_t patch, std::string_view owner) -> void {
-    auto& dependencies = m_patches[patch].manifest.dependencies;
-    if (owner == m_patches[patch].id || std::ranges::contains(dependencies, owner))
+    auto& manifest = m_patches[patch].manifest;
+    if (owner == m_patches[patch].id || depends_on(manifest, owner))
         return;
     for (size_t i = 0; i < patch; ++i)
         if (m_patches[i].id == owner) {
-            dependencies.emplace_back(owner);
+            add_data_patch_dependency(manifest, owner);
             m_notice          += fmt::format("{} now depends on {}. ", m_patches[patch].id, owner);
             m_wz_notice_error  = false;
             return;
@@ -418,21 +422,37 @@ auto game_data_editor::touching(game_data_catalog catalog, std::string_view id) 
     return patches;
 }
 
-auto game_data_editor::unique_id(size_t patch, game_data_catalog catalog, std::string_view name) const -> std::string {
-    const auto taken = [&](const std::string& id) { return !touching(catalog, id).empty(); };
-    auto       id    = fmt::format("{}:{}", m_patches[patch].id, name);
-    for (int n = 2; taken(id); ++n)
-        id = fmt::format("{}:{}_{}", m_patches[patch].id, name, n);
-    return id;
+auto game_data_editor::unique_editor_name(size_t patch, game_data_catalog catalog, std::string_view name) const -> std::string {
+    const auto& patch_id = m_patches[patch].id;
+    const auto  taken    = [&](const std::string& candidate) {
+        return std::ranges::any_of(m_patches[patch].catalogs[std::to_underlying(catalog)], [&](const auto& entry) {
+            return data_patch_owner(entry.id) == patch_id && serial::from_json<entry_editor_name>(entry.json).editor_name == candidate;
+        });
+    };
+    auto unique = std::string{name};
+    for (int n = 2; taken(unique); ++n)
+        unique = fmt::format("{}_{}", name, n);
+    return unique;
 }
 
+// The editor name, which the data patch keeps unique; the ID when the data does not merge.
 auto game_data_editor::record_label(game_data_catalog catalog, std::string_view id) const -> std::string {
     if (!m_merged)
         return std::string{id};
     return with_catalog_record(catalog, [&]<class Record>(std::type_identity<Record>) {
         const auto& records = catalog_of<Record>(*m_merged);
         const auto  found   = std::ranges::find(records, id, &Record::id);
-        return found == records.end() || record_name(*found).empty() ? std::string{id} : std::string{record_name(*found)};
+        return found == records.end() || found->editor_name.empty() ? std::string{id} : found->editor_name;
+    });
+}
+
+auto game_data_editor::record_display_name(game_data_catalog catalog, std::string_view id) const -> std::string {
+    if (!m_merged)
+        return {};
+    return with_catalog_record(catalog, [&]<class Record>(std::type_identity<Record>) {
+        const auto& records = catalog_of<Record>(*m_merged);
+        const auto  found   = std::ranges::find(records, id, &Record::id);
+        return found == records.end() ? std::string{} : std::string{record_name(*found)};
     });
 }
 
@@ -576,10 +596,8 @@ auto game_data_editor::tree_item(std::string_view label, std::string_view detail
     if (wz_record)
         tree.create_text(U"\u25A4", {.color = ui_theme::k_info}, {}, dom_leading_slot(tree, item, k_mark_width));
     const auto arrow = dom_leading_slot(tree, item, k_mark_width);
-    if (!wz_open)
-        return;
-    tree.create_text(*wz_open ? U"\u25BE" : U"\u25B8", {.color = ui_theme::k_text_muted}, {}, arrow);
-    tree.get(arrow)->on_click = toggle;
+    if (wz_open)
+        dom_fold_arrow(tree, arrow, *wz_open, toggle);
 }
 
 auto game_data_editor::fill_tree() -> void {
@@ -596,7 +614,7 @@ auto game_data_editor::fill_tree() -> void {
     dom_clear_children(tree, m_list.content());
     const auto filter  = lowercase(to_utf8(m_filter.text()));
     const auto matches = [&](game_data_catalog catalog, const std::string& id) {
-        return filter.empty() || lowercase(id).contains(filter) || lowercase(record_label(catalog, id)).contains(filter);
+        return filter.empty() || lowercase(id).contains(filter) || lowercase(record_label(catalog, id)).contains(filter) || lowercase(record_display_name(catalog, id)).contains(filter);
     };
     const auto problem = [&](const std::string& id) { return !m_faulty_id.empty() && id == m_faulty_id; };
     if (m_tree_mode == tree_mode::by_patch) {
@@ -720,14 +738,20 @@ auto game_data_editor::fill_manifest() -> void {
         dom_caption(tree, dependency_row, "None: it is the root.", ui_theme::k_text_muted);
     for (size_t q = 0; q < p; ++q) {
         const auto& id = m_patches[q].id;
-        add_button(dependency_row, id, std::ranges::contains(patch.manifest.dependencies, id), fmt::format("dependency/{}", id), [this, p, id] {
-            auto& dependencies = m_patches[p].manifest.dependencies;
-            if (!std::erase(dependencies, id))
-                dependencies.push_back(id);
+        add_button(dependency_row, id, depends_on(patch.manifest, id), fmt::format("dependency/{}", id), [this, p, id] {
+            auto& manifest = m_patches[p].manifest;
+            if (depends_on(manifest, id))
+                remove_data_patch_dependency(manifest, id);
+            else
+                add_data_patch_dependency(manifest, id);
             edited(p);
             m_wz_grid_stale = true; }, m_wz_editable);
     }
     dom_caption(tree, m_grid, "A data patch references and overrides only the records of its own dependencies, which load before it.", ui_theme::k_text_muted);
+    for (const auto& [alias, dependency] : patch.manifest.dependencies)
+        if (alias != dependency)
+            dom_caption(tree, m_grid, fmt::format("Its files name {} by the alias {}.", dependency, alias), ui_theme::k_text_muted);
+    dom_caption(tree, m_grid, fmt::format("The next record it defines gets the number {}. Numbers are never reused.", patch.manifest.next_record_number), ui_theme::k_text_muted);
 }
 
 auto game_data_editor::fill_catalog() -> void {
@@ -759,8 +783,9 @@ auto game_data_editor::fill_catalog() -> void {
 template <class Record>
 auto game_data_editor::new_record(size_t patch) -> void {
     Record record{};
-    record.id     = unique_id(patch, catalog_of_record<Record>(), "new_record");
-    auto& entries = m_patches[patch].catalogs[std::to_underlying(catalog_of_record<Record>())];
+    record.editor_name = unique_editor_name(patch, catalog_of_record<Record>(), "new_record");
+    record.id          = new_record_id(m_patches[patch]);
+    auto& entries      = m_patches[patch].catalogs[std::to_underlying(catalog_of_record<Record>())];
     entries.push_back(data_patch_entry_of(std::optional<Record>{}, record));
     const selection chosen{patch, catalog_of_record<Record>(), record.id};
     edited(patch);
@@ -770,9 +795,9 @@ auto game_data_editor::new_record(size_t patch) -> void {
 
 template <class Record>
 auto game_data_editor::copy_as_new(size_t target) -> void {
-    auto       record = std::get<Record>(m_view);
-    const auto name   = std::string_view{record.id}.substr(data_patch_owner(record.id).size() + 1);
-    record.id         = unique_id(target, catalog_of_record<Record>(), name);
+    auto record        = std::get<Record>(m_view);
+    record.editor_name = unique_editor_name(target, catalog_of_record<Record>(), record.editor_name);
+    record.id          = new_record_id(m_patches[target]);
     record.engine_hardcoded_referenced.clear();
     edited(target);
     for_each_reference(record, [&](const std::string&, const auto& reference) { add_dependency(target, data_patch_owner(reference.id)); });
@@ -810,7 +835,7 @@ auto game_data_editor::fill_record() -> void {
         dom_caption(tree, m_grid, fmt::format("{} has no entry {}.", patch.id, id), ui_theme::k_text_muted);
         return;
     }
-    dom_caption(tree, m_grid, id, ui_theme::k_accent);
+    dom_caption(tree, m_grid, fmt::format("{}  {}", id, record_label(catalog, id)), ui_theme::k_accent);
     const auto mode_row = field_row(m_grid, "View", 0);
     for (const auto [mode, label] : {
              std::pair{record_mode::layer,   "Layer"  },
@@ -881,12 +906,19 @@ auto game_data_editor::fill_record() -> void {
     }
 
     const auto id_row = field_row(m_grid, "ID", 0, false, fault_of("id") != 0);
-    if (m_wz_override)
-        dom_caption(tree, id_row, value.id, ui_theme::k_text);
-    else
-        add_text(id_row, "record/id", value.id);
+    dom_caption(tree, id_row, value.id, ui_theme::k_text);
     if (fault_of("id") == 2)
         dom_caption(tree, id_row, m_faulty_problem, ui_theme::k_error);
+    const auto name_row = field_row(m_grid, "Editor name", 0, false, fault_of("editor_name") != 0);
+    if (m_wz_override) {
+        const auto saved = std::exchange(m_wz_editable, false);
+        add_text(name_row, "record/editor_name", value.editor_name);
+        m_wz_editable = saved;
+    } else
+        add_text(name_row, "record/editor_name", value.editor_name);
+    add_note(name_row, "", m_wz_override ? "Only the definition sets it." : "Renamable: references use the ID.");
+    if (fault_of("editor_name") == 2)
+        dom_caption(tree, name_row, m_faulty_problem, ui_theme::k_error);
     add_members(m_grid, "record", value, p_base, 0);
 }
 
@@ -950,12 +982,24 @@ auto game_data_editor::add_engine_notice(std::string_view text) -> void {
         dom_caption(*m_p_tree, row, m_faulty_problem, ui_theme::k_error);
 }
 
-auto game_data_editor::field_row(handle_dom_node parent, std::string_view label, int depth, bool wz_changed, bool wz_fault) -> handle_dom_node {
-    const auto indent = std::min(k_indent * static_cast<float>(depth), k_label_width / 2);
-    const auto row    = dom_row(*m_p_tree, parent, {.padding_left = indent});
-    dom_caption(*m_p_tree, row, label, wz_fault ? ui_theme::k_error : wz_changed ? ui_theme::k_accent
-                                                                                 : ui_theme::k_text,
-                k_label_width - indent);
+auto game_data_editor::field_row(handle_dom_node parent, std::string_view label, int depth, bool wz_changed, bool wz_fault, const std::string& fold_path, bool wz_open) -> handle_dom_node {
+    auto&      tree        = *m_p_tree;
+    const auto indent      = std::min(k_indent * static_cast<float>(depth), k_label_width / 2);
+    const auto row         = dom_row(tree, parent, {.padding_left = indent});
+    auto       label_width = k_label_width - indent;
+    if (!fold_path.empty()) {
+        const auto arrow = tree.create_box({.width_mode = dom_size_mode::fixed, .width = k_mark_width, .padding_top = ui_theme::k_button_padding_y, .flex_shrink = 0}, row);
+        dom_fold_arrow(tree, arrow, wz_open, [this, fold_path] {
+            if (!m_toggled.erase(fold_path))
+                m_toggled.insert(fold_path);
+            m_wz_grid_stale = true;
+        });
+        tree.get(arrow)->key  = dom_key(fold_path + "/toggle");
+        label_width          -= k_mark_width + ui_theme::k_gap;
+    }
+    dom_caption(tree, row, label, wz_fault ? ui_theme::k_error : wz_changed ? ui_theme::k_accent
+                                                                            : ui_theme::k_text,
+                label_width);
     return row;
 }
 
@@ -969,16 +1013,12 @@ auto game_data_editor::table_row(std::string_view label, std::string_view type, 
     const auto line       = dom_row(tree, cells[0]);
     const auto arrow      = tree.create_box({.width_mode = dom_size_mode::fixed, .width = k_mark_width, .padding_top = ui_theme::k_button_padding_y, .flex_shrink = 0}, line);
     if (!toggle_key.empty()) {
-        tree.create_text(wz_open ? U"\u25BE" : U"\u25B8", {.color = ui_theme::k_text_muted}, {}, arrow);
-        auto& node                 = *tree.get(arrow);
-        node.style.highlight_color = ui_theme::k_hover;
-        node.style.wz_focusable    = true;
-        node.key                   = dom_key(toggle_key + "/toggle");
-        node.on_click              = [this, toggle_key] {
+        dom_fold_arrow(tree, arrow, wz_open, [this, toggle_key] {
             if (!m_toggled.erase(toggle_key))
                 m_toggled.insert(toggle_key);
             m_wz_grid_stale = true;
-        };
+        });
+        tree.get(arrow)->key = dom_key(toggle_key + "/toggle");
     }
     dom_caption(tree, line, label, fault ? ui_theme::k_error : ui_theme::k_text);
     if (fault == 2)
@@ -1131,19 +1171,20 @@ template <class Record>
 auto game_data_editor::fill_picker_list(catalog_reference<Record>& value, size_t column) -> void {
     auto& tree = *m_p_tree;
     dom_clear_children(tree, m_picker_list);
-    const auto  patch        = column == k_none ? m_selection.patch : m_v_column_patches[column];
-    const auto  catalog      = catalog_of_record<Record>();
-    const auto  filter       = lowercase(to_utf8(m_picker_filter.text()));
-    const auto& dependencies = m_patches[patch].manifest.dependencies;
+    const auto  patch    = column == k_none ? m_selection.patch : m_v_column_patches[column];
+    const auto  catalog  = catalog_of_record<Record>();
+    const auto  filter   = lowercase(to_utf8(m_picker_filter.text()));
+    const auto& manifest = m_patches[patch].manifest;
     size_t      shown{}, hidden{};
     for (size_t q = 0; q <= patch; ++q) {
         const auto& owner     = m_patches[q].id;
-        const bool  wz_direct = q == patch || std::ranges::contains(dependencies, owner);
+        const bool  wz_direct = q == patch || depends_on(manifest, owner);
         for (const auto& entry : m_patches[q].catalogs[std::to_underlying(catalog)]) {
             if (data_patch_owner(entry.id) != owner)
                 continue;
-            const auto label = record_label(catalog, entry.id);
-            if (!filter.empty() && !lowercase(entry.id).contains(filter) && !lowercase(label).contains(filter))
+            const auto label        = record_label(catalog, entry.id);
+            const auto display_name = record_display_name(catalog, entry.id);
+            if (!filter.empty() && !lowercase(entry.id).contains(filter) && !lowercase(label).contains(filter) && !lowercase(display_name).contains(filter))
                 continue;
             if (shown == k_picker_rows) {
                 ++hidden;
@@ -1158,7 +1199,8 @@ auto game_data_editor::fill_picker_list(catalog_reference<Record>& value, size_t
                 m_open_cell.clear();
                 refreshed(column);
             });
-            dom_caption(tree, row, wz_direct ? entry.id : fmt::format("{} (adds {} as a dependency)", entry.id, owner), ui_theme::k_text_muted);
+            const auto detail = display_name.empty() ? entry.id : fmt::format("{}, {}", display_name, entry.id);
+            dom_caption(tree, row, wz_direct ? detail : fmt::format("{} (adds {} as a dependency)", detail, owner), ui_theme::k_text_muted);
         }
     }
     if (hidden)
@@ -1223,13 +1265,7 @@ auto game_data_editor::add_value(handle_dom_node parent, const std::string& path
     } else if constexpr (serial::vector<T>) {
         const bool wz_open      = wz_expanded(path, value.size(), depth);
         const bool wz_resizable = m_wz_editable && !m_wz_override;
-        const auto row          = field_row(parent, fmt::format("{} ({})", label, value.size()), depth, wz_changed, fault != 0);
-        if (!value.empty())
-            add_button(row, wz_open ? "Hide" : "Show", false, path + "/toggle", [this, path] {
-                if (!m_toggled.erase(path))
-                    m_toggled.insert(path);
-                m_wz_grid_stale = true;
-            });
+        const auto row          = field_row(parent, fmt::format("{} ({})", label, value.size()), depth, wz_changed, fault != 0, value.empty() ? std::string{} : path, wz_open);
         if (wz_resizable)
             add_button(row, "Add", false, path + "/add", [this, &value, path, depth] {
                 value.emplace_back();
@@ -1277,7 +1313,7 @@ template <class T>
 auto game_data_editor::add_members(handle_dom_node parent, const std::string& path, T& value, const T* p_base, int depth) -> void {
     static_assert(notes_exist<T>, "game_data_notes names a member that does not exist");
     const auto one = [&](std::string_view name, auto& member, const auto* p_member) {
-        if (depth == 0 && (name == "id" || name == "engine_hardcoded_referenced"))
+        if (depth == 0 && (name == "id" || name == "editor_name" || name == "engine_hardcoded_referenced"))
             return;
         game_data_note note{name};
         for (const auto& candidate : notes_of<T>())
@@ -1476,7 +1512,7 @@ auto game_data_editor::add_member_cells(const std::string& path, const std::vect
         const auto one = [&]<size_t N>() {
             if constexpr (serial::included<T, N>) {
                 const std::string_view name{reflection<T>::template variable_name<N>};
-                if (depth == 0 && (name == "id" || name == "engine_hardcoded_referenced"))
+                if (depth == 0 && (name == "id" || name == "editor_name" || name == "engine_hardcoded_referenced"))
                     return;
                 using M = std::remove_cvref_t<decltype(reflection<T>::template ref<N>(std::declval<T&>()))>;
                 std::vector<M*>       members(values.size());

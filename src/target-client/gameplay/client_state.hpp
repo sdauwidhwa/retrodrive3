@@ -78,7 +78,7 @@ struct client_state {
     std::vector<displayed_deposit>               displayed_deposits;
     std::optional<structure_part>                preview;
     bool                                         preview_valid{};
-    build_palette_entry                          build_choice{find_record<structure_part_definition>("vanilla_000:main_engine").value_or(part_kind{})};
+    build_palette_entry                          build_choice{find_record<structure_part_definition>(engine_records::main_engine).value_or(part_kind{})};
     glm::quat                                    build_rotation{1, 0, 0, 0};
     std::string                                  build_status;
     // A connection starts at a clicked socket and is laid when a second one is clicked.
@@ -103,10 +103,6 @@ auto update_client_gameplay(client_state& client, const game_state& state, net::
 
 auto request_vessel_creation(client_state& client, net::client_session& session, const vessel_snapshot& latest) -> void;
 auto request_character_walker_creation(client_state& client, net::client_session& session, const vessel_snapshot& latest) -> void;
-// Unlike the others, crate creation keeps the current view: crates are made where you stand.
-auto request_cargo_crate_creation(client_state& client, net::client_session& session) -> void;
-auto request_cargo_crate_removal(client_state& client, net::client_session& session, const vessel_snapshot& latest) -> void;
-auto request_sample_items(client_state& client, net::client_session& session, const vessel_snapshot& latest) -> void;
 // The nearest crate on the view ray within the character's reach, or zero.
 auto aimed_cargo_crate(const client_state& client, const vessel_snapshot& latest) -> cargo_crate_id;
 // The station handle the focused character looks at within reach, by vessel and part.

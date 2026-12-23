@@ -13,6 +13,7 @@
 #include "exception.hpp"
 #include "graphics/vk_util.hpp"
 
+#include "graphics/vma.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -240,13 +241,23 @@ public:
             };
             check(vkCreateDevice(m_physical_device, &create_info, nullptr, &m_device), "vkCreateDevice");
         }
+        const VmaAllocatorCreateInfo allocator_info{
+            .physicalDevice   = m_physical_device,
+            .device           = m_device,
+            .instance         = m_instance,
+            .vulkanApiVersion = VK_API_VERSION_1_3,
+        };
+        check(vmaCreateAllocator(&allocator_info, &m_allocator), "vmaCreateAllocator");
     }
 
     auto reset_device() noexcept -> void {
         if (m_device != VK_NULL_HANDLE) {
             vkDeviceWaitIdle(m_device);
+            if (m_allocator != VK_NULL_HANDLE)
+                vmaDestroyAllocator(m_allocator);
             vkDestroyDevice(m_device, nullptr);
         }
+        m_allocator = VK_NULL_HANDLE;
 
         m_device          = VK_NULL_HANDLE;
         m_physical_device = VK_NULL_HANDLE;
@@ -293,6 +304,8 @@ public:
 
     auto device() const noexcept -> VkDevice { return m_device; }
 
+    auto allocator() const noexcept -> VmaAllocator { return m_allocator; }
+
     auto queue_family() const noexcept -> uint32_t { return m_queue_family; }
 
     auto queue_count() const noexcept -> uint32_t { return m_queue_count; }
@@ -323,6 +336,7 @@ private:
     VkInstance               m_instance{VK_NULL_HANDLE};
     VkDebugUtilsMessengerEXT m_debug_messenger{VK_NULL_HANDLE};
     VkPhysicalDevice         m_physical_device{VK_NULL_HANDLE};
+    VmaAllocator             m_allocator{VK_NULL_HANDLE};
     VkDevice                 m_device{VK_NULL_HANDLE};
     uint32_t                 m_queue_family{std::numeric_limits<uint32_t>::max()};
     uint32_t                 m_queue_count{0};

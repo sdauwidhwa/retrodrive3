@@ -1,6 +1,7 @@
 [
   {
-    "id": "vanilla_000:small_pipe",
+    "id": 21,
+    "editor_name": "small_pipe",
     "engine_hardcoded_referenced": "",
     "name": "Small pipe",
     "category": "Pipes",
@@ -17,7 +18,8 @@
     }
   },
   {
-    "id": "vanilla_000:large_pipe",
+    "id": 22,
+    "editor_name": "large_pipe",
     "engine_hardcoded_referenced": "",
     "name": "Large pipe",
     "category": "Pipes",
@@ -34,7 +36,8 @@
     }
   },
   {
-    "id": "vanilla_000:low_voltage_dc_cable",
+    "id": 23,
+    "editor_name": "low_voltage_dc_cable",
     "engine_hardcoded_referenced": "",
     "name": "Low-voltage DC cable",
     "category": "Cables",
@@ -57,7 +60,8 @@
     }
   },
   {
-    "id": "vanilla_000:ac_cable",
+    "id": 24,
+    "editor_name": "ac_cable",
     "engine_hardcoded_referenced": "",
     "name": "AC cable",
     "category": "Cables",
@@ -80,7 +84,8 @@
     }
   },
   {
-    "id": "vanilla_000:high_voltage_dc_cable",
+    "id": 25,
+    "editor_name": "high_voltage_dc_cable",
     "engine_hardcoded_referenced": "",
     "name": "High-voltage DC cable",
     "category": "Cables",
@@ -103,7 +108,8 @@
     }
   },
   {
-    "id": "vanilla_000:light_shaft",
+    "id": 26,
+    "editor_name": "light_shaft",
     "engine_hardcoded_referenced": "",
     "name": "Light shaft",
     "category": "Shafts",
@@ -121,7 +127,8 @@
     "joint_angle_maximum": 30
   },
   {
-    "id": "vanilla_000:heavy_shaft",
+    "id": 27,
+    "editor_name": "heavy_shaft",
     "engine_hardcoded_referenced": "",
     "name": "Heavy shaft",
     "category": "Shafts",

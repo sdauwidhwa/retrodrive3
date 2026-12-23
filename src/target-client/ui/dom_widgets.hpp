@@ -28,6 +28,8 @@ auto dom_caption(dom_tree& tree, handle_dom_node parent, std::string_view value,
 auto dom_list_item(dom_tree& tree, handle_dom_node parent, std::string_view label, std::string_view detail, bool wz_selected, std::string_view key, std::function<void()> on_click, glm::vec4 detail_color = ui_theme::k_text_muted, float indent = 0) -> handle_dom_node;
 // A fixed slot before the label of a list item, so items with and without a mark line up.
 auto dom_leading_slot(dom_tree& tree, handle_dom_node item, float width) -> handle_dom_node;
+// Fills an empty box with the fold mark; clicking it calls on_toggle.
+auto dom_fold_arrow(dom_tree& tree, handle_dom_node slot, bool wz_open, std::function<void()> on_toggle) -> void;
 auto dom_clear_children(dom_tree& tree, handle_dom_node node) -> void;
 
 // Clears the tree and starts it with a root that declares the tree's input scope.

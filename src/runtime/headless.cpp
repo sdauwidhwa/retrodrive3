@@ -118,8 +118,14 @@ auto run_group_sim_check(thread_pool& workers) -> void {
 }
 
 namespace {
-auto part_named(std::string_view id) -> part_kind { return require_record<structure_part_definition>(id); }
-auto item_named(std::string_view id) -> item_kind { return require_record<item_definition>(id); }
+template <class Record>
+auto vanilla_named(std::string_view editor_name) -> catalog_index<Record> {
+    if (const auto found = find_record_by_editor_name<Record>(k_root_data_patch, editor_name))
+        return *found;
+    throw std::runtime_error(fmt::format("{} has no record named {}", k_root_data_patch, editor_name));
+}
+auto part_named(std::string_view editor_name) -> part_kind { return vanilla_named<structure_part_definition>(editor_name); }
+auto item_named(std::string_view editor_name) -> item_kind { return vanilla_named<item_definition>(editor_name); }
 
 volatile std::sig_atomic_t stop_requested{};
 void                       request_stop(int) { stop_requested = 1; }
@@ -197,7 +203,7 @@ auto                       run_network_loop(const launch_options& options, const
 auto run_carry_check(carry_model model, std::string_view label) -> void {
     structure_rigid_group hangar;
     const auto            weld = [&](structure_part_id on, glm::vec3 face, glm::vec3 normal) {
-        auto part = place_on_surface({.part = on, .point = face, .normal = normal, .face_center = face}, part_named("vanilla_000:frame"), {1, 0, 0, 0}, true);
+        auto part = place_on_surface({.part = on, .point = face, .normal = normal, .face_center = face}, part_named("frame"), {1, 0, 0, 0}, true);
         part.id   = hangar.revision + 1;
         if (!can_weld(hangar, part))
             throw std::logic_error("the hangar layout refuses a frame");
@@ -328,7 +334,7 @@ struct layout_welder {
                                          .normal      = {0, 0, 1},
                                          .face_center = {0, 0, 1}
         },
-                                     part_named("vanilla_000:hull_section"),
+                                     part_named("hull_section"),
                                      {1, 0, 0, 0},
                                      true));
     }
@@ -340,14 +346,14 @@ auto airship_layout() -> structure_rigid_group {
     const auto    snap  = [&](part_kind kind, structure_part_id target, size_t mount, int turns) { return layout.snap(kind, target, mount, turns); };
     auto&         group = layout.group;
     const auto    front = layout.hull_on_frame();
-    const auto    back  = snap(part_named("vanilla_000:hull_section"), front, 0, 0);
-    snap(part_named("vanilla_000:hull_bulkhead"), back, 0, 0);
-    snap(part_named("vanilla_000:propeller_engine"), front, 2, 0);
-    snap(part_named("vanilla_000:propeller_engine"), front, 3, 0);
-    snap(part_named("vanilla_000:control_surface"), back, 2, 0);
-    snap(part_named("vanilla_000:control_surface"), back, 3, 0);
-    const auto burner = snap(part_named("vanilla_000:burner"), front, 4, 0);
-    snap(part_named("vanilla_000:port_cover"), back, 4, 0);
+    const auto    back  = snap(part_named("hull_section"), front, 0, 0);
+    snap(part_named("hull_bulkhead"), back, 0, 0);
+    snap(part_named("propeller_engine"), front, 2, 0);
+    snap(part_named("propeller_engine"), front, 3, 0);
+    snap(part_named("control_surface"), back, 2, 0);
+    snap(part_named("control_surface"), back, 3, 0);
+    const auto burner = snap(part_named("burner"), front, 4, 0);
+    snap(part_named("port_cover"), back, 4, 0);
     const auto& lit = *std::ranges::find(group.parts, burner, &structure_part::id);
     const auto  top = lit.position + lit.rotation * glm::vec3{0, 0, 0.64f};
     weld(place_on_surface({
@@ -356,7 +362,7 @@ auto airship_layout() -> structure_rigid_group {
                               .normal      = {0, 1, 0},
                               .face_center = top
     },
-                          part_named("vanilla_000:gas_envelope"),
+                          part_named("gas_envelope"),
                           {1, 0, 0, 0},
                           true));
     return group;
@@ -367,7 +373,7 @@ auto airship_layout() -> structure_rigid_group {
 auto run_connection_check(uint64_t seed) -> void {
     layout_welder layout;
     const auto    hull     = layout.hull_on_frame();
-    const auto    through  = layout.snap(part_named("vanilla_000:utility_pass_through"), hull, 2, 0);
+    const auto    through  = layout.snap(part_named("utility_pass_through"), hull, 2, 0);
     const auto    floor    = std::ranges::find(layout.group.parts, hull, &structure_part::id)->position + glm::vec3{0, -1.17f, 0};
     const auto    on_floor = [&](std::string_view id, glm::vec3 offset) {
         const auto point = floor + offset;
@@ -381,12 +387,12 @@ auto run_connection_check(uint64_t seed) -> void {
                                             {1, 0, 0, 0},
                                             false));
     };
-    const auto tank     = on_floor("vanilla_000:small_tank", {-0.6f, 0, 0});
-    const auto far_tank = on_floor("vanilla_000:small_tank", {-0.6f, 0, 1.0f});
-    const auto box_a    = on_floor("vanilla_000:cable_junction_box", {-0.5f, 0, -0.9f});
-    const auto box_b    = on_floor("vanilla_000:cable_junction_box", {0.3f, 0, -0.9f});
-    const auto junction = on_floor("vanilla_000:small_pipe_junction", {0.8f, 0, 1.0f});
-    on_floor("vanilla_000:cable_junction_box", {0.25f, 0, 1.0f});
+    const auto tank     = on_floor("small_tank", {-0.6f, 0, 0});
+    const auto far_tank = on_floor("small_tank", {-0.6f, 0, 1.0f});
+    const auto box_a    = on_floor("cable_junction_box", {-0.5f, 0, -0.9f});
+    const auto box_b    = on_floor("cable_junction_box", {0.3f, 0, -0.9f});
+    const auto junction = on_floor("small_pipe_junction", {0.8f, 0, 1.0f});
+    on_floor("cable_junction_box", {0.25f, 0, 1.0f});
     const auto                 group = layout.group;
     const structure_connection pipe{
         {{{tank, 0}, {through, 2}}}},
@@ -404,7 +410,7 @@ auto run_connection_check(uint64_t seed) -> void {
                                              .normal      = {0, 1, 0},
                                              .face_center = {}
     },
-                                         part_named("vanilla_000:small_tank"),
+                                         part_named("small_tank"),
                                          {1, 0, 0, 0},
                                          false);
     const auto weld   = [&](const structure_rigid_group& g) {
@@ -483,7 +489,7 @@ auto run_connection_check(uint64_t seed) -> void {
                                                  .normal      = {0, 1, 0},
                                                  .face_center = point
         },
-                                             part_named("vanilla_000:transfer_gearbox"),
+                                             part_named("transfer_gearbox"),
                                              {1, 0, 0, 0},
                                              false));
     };
@@ -531,7 +537,7 @@ auto run_airship_check(uint64_t seed) -> void {
     const auto      location = axis + out * (radius + 300);
     const glm::vec3 up{-glm::normalize(terrain_system::environment_at(seed, location).gravity)};
     const auto      layout    = airship_layout();
-    const auto      propeller = std::ranges::find(layout.parts, part_named("vanilla_000:propeller_engine"), &structure_part::kind)->id;
+    const auto      propeller = std::ranges::find(layout.parts, part_named("propeller_engine"), &structure_part::kind)->id;
     float           mass{};
     for (const auto& part : layout.parts)
         mass += part_mass(part.kind);
@@ -662,7 +668,7 @@ auto run_deposit_check(uint64_t seed) -> void {
         nearest.rotation * glm::vec3{0, 1, 0}
     };
     auto tools = *empty_inventories(container_kind::character_walker);
-    if (!inventory_deliver(container_kind::character_walker, tools, new_item_stack(item_named("vanilla_000:hand_extractor"), 1)))
+    if (!inventory_deliver(container_kind::character_walker, tools, new_item_stack(item_named("hand_extractor"), 1)))
         throw std::logic_error("a character cannot hold a hand extractor");
 
     // The rig stands on the ground above the core, upright in its gravity, with the crate beside the drill.
@@ -673,7 +679,7 @@ auto run_deposit_check(uint64_t seed) -> void {
         depth += 0.25;
     layout_welder   rig;
     const auto      hull     = rig.hull_on_frame();
-    const auto      drill_id = rig.snap(part_named("vanilla_000:core_drill"), hull, 2, 0);
+    const auto      drill_id = rig.snap(part_named("core_drill"), hull, 2, 0);
     const auto&     drill    = *std::ranges::find(rig.group.parts, drill_id, &structure_part::id);
     const glm::vec3 rig_up{ground_up};
     const auto      rig_turn = view_toward(glm::cross(rig_up, std::abs(rig_up.x) < 0.9f ? glm::vec3{1, 0, 0} : glm::vec3{0, 0, 1}), rig_up);
@@ -792,19 +798,23 @@ auto run_terrain_gravity_check(uint64_t seed, thread_pool& workers) -> void {
         const auto rested = state.vessels();
         state.submit_command(player, {
                                          1,
-                                         terraform_command{.center = rested.cargo_crates.front().position - up * 1.0, .radius = 1.5, .operation = terrain_system::terraform_operation::remove_solid}
+                                         extract_terrain_command{.center = rested.cargo_crates.front().position - up * 1.0, .radius = 1.5}
         });
         for (int tick = 0; tick < 120; ++tick)
             gameplay_tick(state, p_workers);
-        return std::tuple{state.hash_state(), rested, state.vessels()};
+        double removed = -1;
+        for (const auto& result : state.take_command_results(player))
+            if (result.extraction)
+                removed = result.extraction->estimated_removed_volume_m3;
+        return std::tuple{state.hash_state(), rested, state.vessels(), removed};
     };
-    const auto [serial_hash, rested, dug]       = run(nullptr);
-    const auto [parallel_hash, unused, ignored] = run(&workers);
-    const auto& walker                          = rested.character_walkers.front();
-    const auto& crate                           = rested.cargo_crates.front();
-    const auto& vessel                          = rested.vessels.front();
+    const auto [serial_hash, rested, dug, serial_removed]         = run(nullptr);
+    const auto [parallel_hash, unused, ignored, parallel_removed] = run(&workers);
+    const auto& walker                                            = rested.character_walkers.front();
+    const auto& crate                                             = rested.cargo_crates.front();
+    const auto& vessel                                            = rested.vessels.front();
     fmt::print("Terrain gravity: {:.2f} m/s2 at a link surface; after 5 s the character is {} {:.2f} m above rock at {:.3f} m/s, the crate {:.2f} m above at {:.3f} m/s, "
-               "the vessel {:.3f} m/s; digging under the crate drops it {:.2f} m; serial {:016x}, parallel {:016x} ({})\n",
+               "the vessel {:.3f} m/s; digging {:.3f} m3 under the crate drops it {:.2f} m; serial {:016x}, parallel {:016x} ({})\n",
                glm::length(terrain_system::environment_at(seed, surface).gravity),
                walker.grounded ? "standing" : "NOT standing",
                clearance(walker.position),
@@ -812,10 +822,11 @@ auto run_terrain_gravity_check(uint64_t seed, thread_pool& workers) -> void {
                clearance(crate.position),
                glm::length(crate.linear_velocity),
                glm::length(vessel.linear_velocity),
+               serial_removed,
                glm::dot(crate.position - dug.cargo_crates.front().position, up),
                serial_hash,
                parallel_hash,
-               serial_hash == parallel_hash ? "equal" : "DIFFER");
+               serial_hash == parallel_hash && serial_removed == parallel_removed ? "equal" : "DIFFER");
 }
 
 // Digs around a link surface, bakes part of the edits away, and compares chunks with an unbaked
@@ -973,11 +984,12 @@ auto run_game_data_rewrite_check(const std::vector<std::filesystem::path>& data_
     }
     fmt::print("Game data rewrite: {} of {} files unchanged\n", unchanged, files);
 
-    const std::string frame_id{"vanilla_000:frame"};
+    const std::string frame_id{engine_records::frame};
+    const auto        frame_entry            = [&](std::string_view members) { return fmt::format(R"({{"id":"{}"{}}})", frame_id, members); };
     const auto        override_frame_content = [&](std::string json) {
         data_patch check{
             .id       = "override_check",
-            .manifest = {.dependencies = {patch}}};
+            .manifest = {.dependencies = {{patch, patch}}}};
         check.catalogs[std::to_underlying(game_data_catalog::parts)].push_back({frame_id, std::move(json)});
         const std::array load_order{root, check};
         return merge_data_patches(load_order);
@@ -986,15 +998,15 @@ auto run_game_data_rewrite_check(const std::vector<std::filesystem::path>& data_
         const auto merged = override_frame_content(std::move(json));
         return *std::ranges::find(merged.parts, frame_id, &structure_part_definition::id);
     };
-    const auto base               = override_frame(R"({"id":"vanilla_000:frame"})");
-    const auto entry              = R"({"id":"vanilla_000:frame","density":250,"appearance":{"roughness":0.25}})";
+    const auto base               = override_frame(frame_entry(""));
+    const auto entry              = frame_entry(R"(,"density":250,"appearance":{"roughness":0.25})");
     auto       expected           = base;
     expected.density              = 250;
     expected.appearance.roughness = 0.25f;
     const auto changed            = override_frame(entry);
     bool       wz_rejected{};
     try {
-        override_frame(R"({"id":"vanilla_000:frame","shape":{"pieces":[]}})");
+        override_frame(frame_entry(R"(,"shape":{"pieces":[]})"));
     } catch (const std::runtime_error&) {
         wz_rejected = true;
     }
@@ -1008,7 +1020,25 @@ auto run_game_data_rewrite_check(const std::vector<std::filesystem::path>& data_
         }
         return "accepted";
     };
-    fmt::print("Game data errors: {}; {}; {}\n", fault(R"({"id":"vanilla_000:frame","shape":{"pieces":[]}})"), fault(R"({"id":"vanilla_000:frame","engine_hardcoded_referenced":"Changed."})"), fault(R"({"id":"vanilla_000:frame","density":-1})"));
+    fmt::print("Game data errors: {}; {}; {}\n", fault(frame_entry(R"(,"shape":{"pieces":[]})")), fault(frame_entry(R"(,"engine_hardcoded_referenced":"Changed.")")), fault(frame_entry(R"(,"density":-1)")));
+
+    // A dependency's records are written under the manifest's alias and read back unchanged.
+    const auto coal = std::ranges::find(root.catalogs[std::to_underlying(game_data_catalog::items)], std::string_view{"coal"}, [](const data_patch_entry& item) { return serial::from_json<item_definition>(item.json).editor_name; });
+    data_patch aliased{
+        .id       = "alias_check",
+        .manifest = {.dependencies = {{"base", patch}}, .next_record_number = 2}
+    };
+    auto resource        = serial::from_json<deposit_resource_definition>(root.catalogs[std::to_underlying(game_data_catalog::deposit_resources)].front().json);
+    resource.id          = record_id(aliased.id, 1);
+    resource.editor_name = "alias_check_resource";
+    resource.item.id     = coal->id;
+    aliased.catalogs[std::to_underlying(game_data_catalog::deposit_resources)].push_back({resource.id, serial::to_json(resource)});
+    aliased.catalogs[std::to_underlying(game_data_catalog::parts)].push_back({frame_id, entry});
+    write_data_patch(aliased);
+    const auto file_text  = read(aliased.directory / "deposit_resources.json") + read(aliased.directory / "parts.json");
+    const auto read_back  = read_data_patch(aliased.id);
+    const bool wz_aliased = file_text.contains(fmt::format(R"("item": "base:{}")", *record_number(coal->id))) && file_text.contains(fmt::format(R"("id": "base:{}")", *record_number(frame_id))) && file_text.contains(R"("id": 1)");
+    fmt::print("Data patch aliases: {}, read back {}\n", wz_aliased ? "written" : "MISSING", read_back.catalogs == aliased.catalogs ? "equal" : "DIFFERENT");
 }
 
 auto print_environment_profile(uint64_t seed) -> void {
@@ -1062,7 +1092,7 @@ auto run_shared_launch(launch_configuration& configuration) -> std::optional<int
             thruster.parts.push_back({
                 .id        = 2,
                 .welded_to = 1,
-                .kind      = part_named("vanilla_000:main_engine"),
+                .kind      = part_named("main_engine"),
                 .position  = {0, 0, 1.55f}
             });
             vessel_checkpoint scenario{.next_vessel = 4, .next_player = 5, .next_character_walker = 2, .next_cargo_crate = 2, .next_item = 2};
@@ -1099,9 +1129,9 @@ auto run_shared_launch(launch_configuration& configuration) -> std::optional<int
                                              .position         = glm::dvec3{crate_deck},
                                              .linear_velocity  = drift + glm::cross(spin, crate_deck),
                                              .angular_velocity = spin});
-            auto backpack = new_item_stack(item_named("vanilla_000:backpack"), 1, 1);
-            backpack.inventories[0].content.push_back(new_item_stack(item_named("vanilla_000:ration_pack"), 1));
-            scenario.cargo_crates.back().inventories = {{.content = {std::move(backpack), new_item_stack(item_named("vanilla_000:flour_sack"), 1), new_item_stack(item_named("vanilla_000:ration_pack"), 6)}}};
+            auto backpack = new_item_stack(item_named("backpack"), 1, 1);
+            backpack.inventories[0].content.push_back(new_item_stack(item_named("ration_pack"), 1));
+            scenario.cargo_crates.back().inventories = {{.content = {std::move(backpack), new_item_stack(item_named("flour_sack"), 1), new_item_stack(item_named("ration_pack"), 6)}}};
             in_one_group_sim(scenario);
             state.restore_world(scenario, {});
             const auto pilot         = state.register_player(build_identity::id, {1, 1});
@@ -1121,9 +1151,9 @@ auto run_shared_launch(launch_configuration& configuration) -> std::optional<int
             },
                 back{{container_kind::character_walker, 1}, 0}, backpack_main{{container_kind::item, 1}, 0};
             const std::array<move_item_command, 3> moves{
-                move_item_command{.character = 1, .source = hold, .stack = 0, .kind = item_named("vanilla_000:backpack"),    .count = 1, .destination = back         },
-                move_item_command{.character = 1, .source = hold, .stack = 1, .kind = item_named("vanilla_000:ration_pack"), .count = 4, .destination = backpack_main},
-                move_item_command{.character = 1, .source = hold, .stack = 0, .kind = item_named("vanilla_000:flour_sack"),  .count = 1, .destination = backpack_main},
+                move_item_command{.character = 1, .source = hold, .stack = 0, .kind = item_named("backpack"),    .count = 1, .destination = back         },
+                move_item_command{.character = 1, .source = hold, .stack = 1, .kind = item_named("ration_pack"), .count = 4, .destination = backpack_main},
+                move_item_command{.character = 1, .source = hold, .stack = 0, .kind = item_named("flour_sack"),  .count = 1, .destination = backpack_main},
             };
             std::vector<command_status> move_results;
             uint64_t                    walker_sequence{};

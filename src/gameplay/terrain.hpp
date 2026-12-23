@@ -385,7 +385,7 @@ public:
                                         double              radius,
                                         terraform_operation operation,
                                         uint8_t             material = 0) -> terrain_edit_id;
-    [[nodiscard]] auto extract_sphere(glm::dvec3 center, double radius, uint32_t samples_per_axis = 24)
+    [[nodiscard]] auto extract_sphere(glm::dvec3 center, double radius, uint32_t samples_per_axis = 24, thread_pool* p_workers = nullptr)
         -> terrain_extraction_result;
 
 private:
@@ -474,6 +474,13 @@ inline constexpr int         k_poi_lod_split_chunks = 1;
 [[nodiscard]] constexpr auto lod_split_distance_in_meters(int lod) noexcept -> double {
     return k_poi_lod_split_chunks * chunk_span_in_meters(lod);
 }
+// Split boundaries (max-norm distance to a chunk box against whole chunk spans) and root
+// neighbourhood edges all lie on this grid, so a POI selects the same chunks anywhere inside one
+// cell, short of exactly on a boundary.
+inline constexpr double   k_poi_selection_cell = chunk_span_in_meters(1);
+[[nodiscard]] inline auto poi_selection_cell(glm::dvec3 position) noexcept -> glm::dvec3 {
+    return glm::floor(position / k_poi_selection_cell);
+}
 
 // Root neighborhood around the POI, including POIs on negative boundaries.
 [[nodiscard]] auto interest_roots(glm::dvec3 position) -> std::vector<chunk_id>;
@@ -527,12 +534,16 @@ public:
             m_requests_dirty = true;
     }
 
+    // Moving within a selection cell keeps the selection; only the request distances go stale.
     auto set_poi(interest_id interest, poi_id id, glm::dvec3 position) -> void {
-        auto&      view  = m_interests.at(interest);
-        const auto found = view.m_pois.find(id);
-        if (found != view.m_pois.end() && found->second == position)
-            return;
-        view.m_pois[id]        = position;
+        auto& view                 = m_interests.at(interest);
+        const auto [found, wz_new] = view.m_pois.try_emplace(id, position);
+        if (!wz_new) {
+            const bool wz_same_cell = poi_selection_cell(found->second) == poi_selection_cell(position);
+            found->second           = position;
+            if (wz_same_cell)
+                return;
+        }
         view.m_selection_dirty = true;
         m_requests_dirty       = true;
     }

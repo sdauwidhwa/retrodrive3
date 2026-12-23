@@ -43,7 +43,7 @@ inline auto list_item(dom_tree& tree, handle_dom_node parent, std::string_view l
                                                 .stack_direction  = dom_stack_direction::row,
                                                 .gap              = ui_theme::k_gap,
                                                 .background_color = wz_selected ? ui_theme::k_selected : glm::vec4{},
-                                                .highlight_color  = ui_theme::k_hover,
+                                                .highlight_color  = ui_theme::highlight_of(wz_selected),
                                                 .wz_focusable     = true},
                                                parent);
     tree.get(item)->on_click = std::move(on_click);

@@ -21,7 +21,7 @@ circuit node, not an inventory.
 |---|---|
 | item | A storable thing. Data while stored, a body only when dropped (not built yet). |
 | `item_kind` | Which item it is: an index into the item catalog, `data/vanilla_000/items.json` (see [game_data.md](game_data.md)). Ration pack, tool kit, flour sack, backpack, tactical vest, coal, white metal, hand extractor. |
-| `item_definition` | Per-kind data: string ID, name, category, mass, folded and full volume, the inventories it has, its modules (`hand_extractor`) |
+| `item_definition` | Per-kind data: record ID, editor name, name, category, mass, folded and full volume, the inventories it has, its modules (`hand_extractor`) |
 | `item_category` | What an item counts as for admission: general, back, torso |
 | `item_traits` | Per-stack data such as expiry tick and quality. Stacks merge only when their traits are equal. Not simulated yet. |
 | `item_stack` | Identical items of one kind with a count. A container item is always a stack of one with an `item_id`. |
@@ -111,7 +111,6 @@ admission rules. Despawning a character or crate destroys its contents.
 - Drag a stack onto any inventory row, onto a container row with one inventory, or onto the right
   side. Holding `inventory.split` (Shift) moves half, rounded up. The footer shows the character's
   mass and the last refusal.
-- **Fill newest crate with sample items** in the Gameplay assets window spawns a starter set, including a hand extractor.
 - Ores from deposits arrive in the character's inventories, or a crate beside a core drill; see [resources.md](resources.md).
 
 ## Requirements not built yet
@@ -134,9 +133,7 @@ admission rules. Despawning a character or crate destroys its contents.
 
 ## Open questions
 
-- Building: do welded parts come from inventory, and does removing a part return it? Or does
-  construction stay free?
-- Which item kinds beyond the starter set: ores, tools, ammunition?
+- Which item kinds beyond the starter set and the planned stone tools, ores and wood ([crafting.md](crafting.md#first-material-chains-planned)): ammunition?
 - Bulk solids from terrain extraction: stacks of fixed units (say 1 kg), or a separate quantity
   type?
 - Whether characters see each other's inventories (all contents are sent to every client today).

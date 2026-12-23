@@ -80,7 +80,6 @@ enum class act : int {
     game_create_vessel,
     game_pilot,
     game_walker,
-    game_create_crate,
     view_look,
     camera_detach,
     camera_zoom,

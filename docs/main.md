@@ -3,6 +3,7 @@
 Game targeting Linux and Windows, built natively on each system.
 
 - vulkan 1.4
+- Vulkan Memory Allocator (buffers are ranges of a few large memory blocks)
 - GLFW
 - GLM
 - DXC (lib shipped with application, compile to SPIR-V at runtime)
@@ -11,10 +12,9 @@ Game targeting Linux and Windows, built natively on each system.
 - WebAssembly controllers for player vessels and buildings (planned, see [game_data.md](game_data.md))
 
 This file describes the current implementation, with future work labeled explicitly.
-[Documentation audit](audit.md) records discrepancies, source evidence, and intended designs that
-remain unimplemented. [Styles](styles.md) contains coding preferences; it does not claim uniform
+[Styles](styles.md) contains coding preferences; it does not claim uniform
 conformance. [Narratives](narratives.md) is fictional worldbuilding, not a list of shipped gameplay
-systems. `prompt.txt` preserves earlier design discussion rather than current implementation status.
+systems.
 
 ## Executable source tags
 
@@ -283,7 +283,7 @@ character walkers with their pose, velocity and look, and the units taken from d
 terrain is in `<slot>/terrain-<checksum>.bin`, written only when it changed; a save removes such
 files that neither `world.bin` nor `world.bin.bak` names. world.bin is limited to 4 MB, the
 volumes file to 1 GB. The writer rotates the preceding checkpoint to `world.bin.bak`. A missing primary can be recovered from that backup.
-By default, an incompatible or damaged primary is reported and left intact.
+By default, an incompatible or damaged primary is reported and left intact; the backup is not tried in its place.
 
 **A save can only be loaded by the exact game version that wrote it.** The project build ID,
 shared by Windows and Linux, identifies that version. The loader rejects foreign IDs, older
@@ -381,7 +381,7 @@ orientation; temperature simulation remains unimplemented.
 Open **Gameplay assets (F2)** and select **Create vessel here**, or press **F9**. The server places
 a starter frame at the camera's world position. The build camera
 orbits it from behind and above. Players can own any number of vessels, up to 64 per session. Construction is free and uses
-no inventory. Build and piloting keys are listed in [keys.md](keys.md#build).
+no inventory; building from materials and removing by dismantling or detaching are planned in [construction.md](construction.md). Build and piloting keys are listed in [keys.md](keys.md#build).
 
 The **Parts** panel at the top right lists the part catalog (see [game_data.md](game_data.md)). Click a row or press its slot key to select it; below the list are its mass and description.
 
@@ -488,13 +488,7 @@ holds, the gravity felt (Gravity, Weak gravity or Zero gravity) and the air dens
 
 ### Cargo crates
 
-Cargo crates are loose 0.8 m, 60 kg boxes that nobody owns. **Shift+F9** or **Create crate ahead**
-in the Gameplay assets window (F2) creates one 2.5 m ahead of the camera, without leaving the
-current view. Inside a vessel's influence it starts aligned with the vessel and moving with it; a
-place that already holds something is refused. **Remove newest crate** removes the crate with the
-highest ID. Crates are carried like vessels, can be pushed by characters and vessels, and are
-saved. Up to 64 per session. **Fill newest crate with sample items** puts a backpack, a tactical
-vest, six ration packs, a tool kit and a flour sack into it.
+Cargo crates are loose 0.8 m, 60 kg boxes that nobody owns. `spawn_cargo_crate_command` creates one at a given position; inside a vessel's influence it starts aligned with the vessel and moving with it, and a place that already holds something is refused. Crates are carried like vessels, can be pushed by characters and vessels, and are saved. Up to 64 per session. The client has no way to create, remove or fill crates for now.
 
 ### Inventory
 
@@ -868,6 +862,11 @@ logs the first fractional rectangle per text path. The property defaults to off.
 The Logs pane enables it and uses the atlas's native 16-pixel glyph height on integral
 framebuffer coordinates.
 
+### UI conventions
+
+- **Folding** is shown only by ▸ (closed) and ▾ (open) before the label: tree items, table rows, lists in the game data editor, the control settings sections. Plus and minus mean adding, removing or stepping a value, never folding.
+- **Toggles** read on or off at a glance: selected is teal, unselected the plain button colour. Hover and focus lighten a control within its own hue (`ui_theme::highlight_of`), and a disabled toggle keeps a dimmed teal when on, so neither hides its state.
+
 ### dom_interaction
 Hit-tests the pointer once per update for hover/click/drag. Like CSS `:hover`, the hit node and its
 ancestors are hovered. The `ui.*` actions press, scroll, move focus (Tab/Shift+Tab) and confirm on
@@ -889,6 +888,7 @@ by hand:
 - `dom_button` and `dom_button_set` (`ui/dom_widgets.hpp`): a button with normal, hover/focus,
   pressed, selected, disabled and hidden looks, an optional click handler and an optional action.
   Setting its state in place keeps its hover and focus.
+- `dom_fold_arrow` (`ui/dom_widgets.hpp`): the clickable ▸/▾ mark for anything that folds.
 - `dom_root`: starts a tree with a root that declares the tree's input scope.
 - `floating_window` (`ui/floating_window.hpp`): a frame dragged by its title, resized from its
   bottom-right grip and closed with **×**, with an optional **Split** button and a content box for
@@ -957,7 +957,6 @@ The profiler belongs to the executable. Pass `--profile` to the client or server
 before world loading and worker startup. The executable stops an active capture and writes reports
 to `--path-logs` after destroying the session and joining its workers, on normal exit or exception
 unwinding. This includes the built-in server's final save and snapshot-job teardown.
-Measured stutter causes and proposed fixes are in [performance.md](performance.md).
 
 Without `--profile`, recording starts disabled. In the graphical client, **F6** starts a capture
 in the menu or gameplay. **F7** stops it immediately, writes reports, and opens the native

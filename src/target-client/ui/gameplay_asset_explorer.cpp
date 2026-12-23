@@ -104,7 +104,6 @@ auto gameplay_asset_explorer::prepare(dom_tree& tree, handle_dom_node parent, pl
     m_asset_rows            = std::move(asset_rows);
     m_can_create_vessel     = can_create_vessel;
     m_can_create_character  = can_create_character;
-    m_crates                = snapshot.cargo_crates.size();
     if (wz_structure)
         rebuild(parent, extent, interaction);
     while (m_rows.size() < m_asset_rows.size())
@@ -119,9 +118,6 @@ auto gameplay_asset_explorer::prepare(dom_tree& tree, handle_dom_node parent, pl
     if (m_can_create_vessel) {
         dom_button_set(tree, m_create_vessel, {.label = *m_can_create_vessel ? U"Create vessel here" : U"Vessel limit reached", .on_click = [this] { create_requested = true; }, .wz_enabled = *m_can_create_vessel});
         dom_button_set(tree, m_create_character, {.label = *m_can_create_character ? U"Create character here" : U"Character limit reached", .on_click = [this] { create_character_requested = true; }, .wz_enabled = *m_can_create_character});
-        dom_button_set(tree, m_create_crate, {.label = m_crates < engine.cargo_crates ? U"Create crate ahead" : U"Crate limit reached", .on_click = [this] { create_crate_requested = true; }, .wz_enabled = m_crates < engine.cargo_crates});
-        dom_button_set(tree, m_remove_crate, {.label = U"Remove newest crate", .on_click = [this] { remove_crate_requested = true; }, .wz_enabled = m_crates > 0});
-        dom_button_set(tree, m_fill_crate, {.label = U"Fill newest crate with sample items", .on_click = [this] { fill_crate_requested = true; }, .wz_enabled = m_crates > 0});
     }
     if (auto* p_empty = tree.get(m_empty))
         p_empty->text = m_asset_rows.empty() ? U"No vessels or characters in session" : U"";
@@ -175,15 +171,11 @@ auto gameplay_asset_explorer::rebuild(handle_dom_node parent, glm::vec2 extent, 
     m_current                           = text(m_panel, tree, "");
     for (size_t i = 0; i < m_views.size(); ++i)
         m_view_buttons.push_back(dom_button(tree, m_panel, {}));
-    m_create_vessel = m_create_character = m_create_crate = m_remove_crate = m_fill_crate = {};
+    m_create_vessel = m_create_character = {};
     if (m_can_create_vessel) {
         const auto create  = dom_row(tree, m_panel);
         m_create_vessel    = dom_button(tree, create, {}, {.flex_grow = 1});
         m_create_character = dom_button(tree, create, {}, {.flex_grow = 1});
-        const auto crates  = dom_row(tree, m_panel);
-        m_create_crate     = dom_button(tree, crates, {}, {.flex_grow = 1});
-        m_remove_crate     = dom_button(tree, crates, {}, {.flex_grow = 1});
-        m_fill_crate       = dom_button(tree, m_panel, {});
     }
     // The header leaves room for the list's scroll bar so its titles stay over their columns.
     const auto header = dom_row(tree, m_panel, {.padding_right = ui_theme::k_gap + ui_theme::k_scroll_width});

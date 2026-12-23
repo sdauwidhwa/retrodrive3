@@ -216,12 +216,11 @@ auto control_settings_panel::add_nav(handle_dom_node parent, int section, std::s
     const auto arrow                    = dom_leading_slot(tree, item, k_arrow_width);
     if (!wz_folder)
         return;
-    text(tree, arrow, std::ranges::contains(m_v_collapsed, section) ? "▸" : "▾", ui_theme::k_text_muted);
-    tree.get(arrow)->on_click = [this, section] {
+    dom_fold_arrow(tree, arrow, !std::ranges::contains(m_v_collapsed, section), [this, section] {
         if (std::erase(m_v_collapsed, section) == 0)
             m_v_collapsed.push_back(section);
         m_wz_stale_nav = true;
-    };
+    });
 }
 
 auto control_settings_panel::fill_list() -> void {

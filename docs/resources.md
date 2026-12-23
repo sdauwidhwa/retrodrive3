@@ -32,6 +32,16 @@ A deposit's ID is its class and grid cell. The client finds deposits near the ca
 
 Both run in the authority's tick, between commands and physics, in group and ID order.
 
+## Planned sources
+
+Design only. These feed the first material chains in [crafting.md](crafting.md#first-material-chains-planned).
+
+- **Loose stone.** A finite deposit resource that a character takes by hand, with no tool. It gives the first stone, for stone tools.
+- **Gravel ores.** Coal and white metal also come as gravel deposits. Gravel is dug with a shovel, and white metal gravel is smelted into white metal.
+- **Tools match deposits.** The `hand_extractor` module will say which deposit resources it works on, so a shovel digs gravel and not crystal bodies. Today any hand extractor works on any finite deposit.
+- **Trees.** Placed like finite deposits, from the seed and the unedited terrain, so only how much was chopped is state. An axe chops a tree into logs; a chopped tree disappears.
+- **Biomes.** Which trees grow and which deposits occur where. There is no biome system: terrain has only a colour, from `terrain_color`. A biome would be a deterministic function of the seed and position, like that colour, and could tint it too. Biomes need their own design before trees.
+
 ## State, saves and the wire
 
 The authority keeps the taken count of each finite deposit something was taken from, with a revision. Saves store that list in the simulation checkpoint. A server sends changed counts as `deposit_states` before each vessel snapshot, in revision order. The state hash includes the counts and extraction progress.

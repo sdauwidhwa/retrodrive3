@@ -1502,7 +1502,7 @@ auto world::terraform_sphere(glm::dvec3          center,
     return id;
 }
 
-auto world::extract_sphere(glm::dvec3 center, double radius, uint32_t samples_per_axis)
+auto world::extract_sphere(glm::dvec3 center, double radius, uint32_t samples_per_axis, thread_pool* p_workers)
     -> terrain_extraction_result {
     if (m_replica)
         throw std::logic_error("only the server calculates extraction");
@@ -1523,32 +1523,48 @@ auto world::extract_sphere(glm::dvec3 center, double radius, uint32_t samples_pe
     }
     std::sort(edits.begin(), edits.end(), [](const terrain_edit& a, const terrain_edit& b) { return a.id < b.id; });
 
-    const double     spacing        = radius * 2.0 / static_cast<double>(samples_per_axis);
-    const double     cell_volume    = spacing * spacing * spacing;
-    const glm::dvec3 min_corner     = center - glm::dvec3(radius);
-    uint64_t         solid_samples  = 0;
-    uint32_t         inside_samples = 0;
-    for (uint32_t z = 0; z < samples_per_axis; ++z) {
-        for (uint32_t y = 0; y < samples_per_axis; ++y) {
-            for (uint32_t x = 0; x < samples_per_axis; ++x) {
-                const glm::dvec3 position = min_corner +
-                                            glm::dvec3{(static_cast<double>(x) + 0.5) * spacing,
-                                                       (static_cast<double>(y) + 0.5) * spacing,
-                                                       (static_cast<double>(z) + 0.5) * spacing};
-                const glm::dvec3 offset   = position - center;
-                if (glm::dot(offset, offset) > radius * radius)
-                    continue;
-                ++inside_samples;
-                solid_samples += sample_authority(position, 0, edits) <= 0.0 ? 1u : 0u;
+    const double          spacing     = radius * 2.0 / static_cast<double>(samples_per_axis);
+    const double          cell_volume = spacing * spacing * spacing;
+    const glm::dvec3      min_corner  = center - glm::dvec3(radius);
+    // Counts are order-independent, so the result is the same however slices are shared out. The
+    // caller takes slices too and cancels jobs no worker has started, so busy workers never delay it.
+    std::atomic<uint32_t> next_slice{0};
+    std::atomic<uint64_t> solid_samples{0};
+    std::atomic<uint32_t> inside_samples{0};
+    const auto            count_slices = [&] {
+        for (uint32_t z; (z = next_slice.fetch_add(1, std::memory_order_relaxed)) < samples_per_axis;) {
+            uint64_t solid  = 0;
+            uint32_t inside = 0;
+            for (uint32_t y = 0; y < samples_per_axis; ++y) {
+                for (uint32_t x = 0; x < samples_per_axis; ++x) {
+                    const glm::dvec3 position = min_corner +
+                                                glm::dvec3{(static_cast<double>(x) + 0.5) * spacing,
+                                                           (static_cast<double>(y) + 0.5) * spacing,
+                                                           (static_cast<double>(z) + 0.5) * spacing};
+                    const glm::dvec3 offset   = position - center;
+                    if (glm::dot(offset, offset) > radius * radius)
+                        continue;
+                    ++inside;
+                    solid += sample_authority(position, 0, edits) <= 0.0 ? 1u : 0u;
+                }
             }
+            solid_samples.fetch_add(solid, std::memory_order_relaxed);
+            inside_samples.fetch_add(inside, std::memory_order_relaxed);
         }
-    }
+    };
+    task_group jobs;
+    if (p_workers)
+        for (size_t i = 0; i < std::min<size_t>(p_workers->worker_count(), samples_per_axis - 1); ++i)
+            jobs.submit(*p_workers, count_slices, p_workers->max_priority(), "terrain:extract_samples");
+    count_slices();
+    jobs.cancel_and_wait();
+    jobs.rethrow_if_failed();
 
     const terrain_edit_id edit_id = terraform_sphere(center, radius, terraform_operation::remove_solid);
     return {.edit_id                     = edit_id,
-            .estimated_removed_volume_m3 = static_cast<double>(solid_samples) * cell_volume,
+            .estimated_removed_volume_m3 = static_cast<double>(solid_samples.load()) * cell_volume,
             .sample_spacing_meters       = spacing,
-            .samples_inside_brush        = inside_samples};
+            .samples_inside_brush        = inside_samples.load()};
 }
 
 auto sample_open_space(world& target_world, glm::dvec3 world_position, double radius) -> open_space_result {

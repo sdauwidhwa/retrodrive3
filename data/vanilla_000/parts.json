@@ -1,6 +1,7 @@
 [
   {
-    "id": "vanilla_000:frame",
+    "id": 1,
+    "editor_name": "frame",
     "engine_hardcoded_referenced": "Required. The engine makes it the root part of every vessel: the first part, at the vessel's origin, that every other part is welded to (compile_game_content in game_content.cpp, valid_structure in structure.cpp).",
     "name": "Frame",
     "category": "Structure",
@@ -40,7 +41,8 @@
     "modules": []
   },
   {
-    "id": "vanilla_000:main_engine",
+    "id": 2,
+    "editor_name": "main_engine",
     "engine_hardcoded_referenced": "The build palette starts with this part selected (client_state.hpp); without it the palette starts on the first part.",
     "name": "Rocket engine",
     "category": "Propulsion",
@@ -124,17 +126,13 @@
       {
         "position": [0.2, 0, -0.55],
         "direction": [0, 0, -1],
-        "kind": {
-          "id": "vanilla_000:small_pipe"
-        },
+        "kind": 21,
         "port": "combustible_inlet"
       },
       {
         "position": [-0.2, 0, -0.55],
         "direction": [0, 0, -1],
-        "kind": {
-          "id": "vanilla_000:small_pipe"
-        },
+        "kind": 21,
         "port": "acid_agent_inlet"
       }
     ],
@@ -149,7 +147,8 @@
     ]
   },
   {
-    "id": "vanilla_000:hull_section",
+    "id": 3,
+    "editor_name": "hull_section",
     "engine_hardcoded_referenced": "",
     "name": "Hull section",
     "category": "Structure",
@@ -460,7 +459,8 @@
     "modules": []
   },
   {
-    "id": "vanilla_000:hull_bulkhead",
+    "id": 4,
+    "editor_name": "hull_bulkhead",
     "engine_hardcoded_referenced": "",
     "name": "Bulkhead",
     "category": "Structure",
@@ -553,7 +553,8 @@
     "modules": []
   },
   {
-    "id": "vanilla_000:port_cover",
+    "id": 5,
+    "editor_name": "port_cover",
     "engine_hardcoded_referenced": "",
     "name": "Port cover",
     "category": "Structure",
@@ -600,7 +601,8 @@
     "modules": []
   },
   {
-    "id": "vanilla_000:propeller_engine",
+    "id": 6,
+    "editor_name": "propeller_engine",
     "engine_hardcoded_referenced": "",
     "name": "Propeller engine",
     "category": "Propulsion",
@@ -851,9 +853,7 @@
       {
         "position": [-0.45, -0.2, -0.34],
         "direction": [-1, 0, 0],
-        "kind": {
-          "id": "vanilla_000:small_pipe"
-        },
+        "kind": 21,
         "port": "combustible_inlet"
       }
     ],
@@ -872,7 +872,8 @@
     ]
   },
   {
-    "id": "vanilla_000:control_surface",
+    "id": 7,
+    "editor_name": "control_surface",
     "engine_hardcoded_referenced": "",
     "name": "Control surface",
     "category": "Steering",
@@ -1024,7 +1025,8 @@
     ]
   },
   {
-    "id": "vanilla_000:burner",
+    "id": 8,
+    "editor_name": "burner",
     "engine_hardcoded_referenced": "",
     "name": "Burner",
     "category": "Lift",
@@ -1195,9 +1197,7 @@
       {
         "position": [-0.15, 0, -0.54],
         "direction": [0, 0, -1],
-        "kind": {
-          "id": "vanilla_000:small_pipe"
-        },
+        "kind": 21,
         "port": "combustible_inlet"
       }
     ],
@@ -1209,7 +1209,8 @@
     ]
   },
   {
-    "id": "vanilla_000:gas_envelope",
+    "id": 9,
+    "editor_name": "gas_envelope",
     "engine_hardcoded_referenced": "",
     "name": "Gas envelope",
     "category": "Lift",
@@ -1405,7 +1406,8 @@
     "modules": []
   },
   {
-    "id": "vanilla_000:core_drill",
+    "id": 10,
+    "editor_name": "core_drill",
     "engine_hardcoded_referenced": "",
     "name": "Core drill",
     "category": "Industry",
@@ -1516,9 +1518,7 @@
       {
         "position": [0, 0, -0.04],
         "direction": [0, 0, -1],
-        "kind": {
-          "id": "vanilla_000:light_shaft"
-        },
+        "kind": 26,
         "port": "drive"
       }
     ],
@@ -1533,7 +1533,8 @@
     ]
   },
   {
-    "id": "vanilla_000:small_pipe_junction",
+    "id": 11,
+    "editor_name": "small_pipe_junction",
     "engine_hardcoded_referenced": "",
     "name": "Small pipe junction",
     "category": "Fittings",
@@ -1573,56 +1574,45 @@
       {
         "position": [0.1, 0, 0],
         "direction": [1, 0, 0],
-        "kind": {
-          "id": "vanilla_000:small_pipe"
-        },
+        "kind": 21,
         "port": ""
       },
       {
         "position": [-0.1, 0, 0],
         "direction": [-1, 0, 0],
-        "kind": {
-          "id": "vanilla_000:small_pipe"
-        },
+        "kind": 21,
         "port": ""
       },
       {
         "position": [0, 0.1, 0],
         "direction": [0, 1, 0],
-        "kind": {
-          "id": "vanilla_000:small_pipe"
-        },
+        "kind": 21,
         "port": ""
       },
       {
         "position": [0, -0.1, 0],
         "direction": [0, -1, 0],
-        "kind": {
-          "id": "vanilla_000:small_pipe"
-        },
+        "kind": 21,
         "port": ""
       },
       {
         "position": [0, 0, 0.1],
         "direction": [0, 0, 1],
-        "kind": {
-          "id": "vanilla_000:small_pipe"
-        },
+        "kind": 21,
         "port": ""
       },
       {
         "position": [0, 0, -0.1],
         "direction": [0, 0, -1],
-        "kind": {
-          "id": "vanilla_000:small_pipe"
-        },
+        "kind": 21,
         "port": ""
       }
     ],
     "modules": []
   },
   {
-    "id": "vanilla_000:large_pipe_junction",
+    "id": 12,
+    "editor_name": "large_pipe_junction",
     "engine_hardcoded_referenced": "",
     "name": "Large pipe junction",
     "category": "Fittings",
@@ -1662,56 +1652,45 @@
       {
         "position": [0.25, 0, 0],
         "direction": [1, 0, 0],
-        "kind": {
-          "id": "vanilla_000:large_pipe"
-        },
+        "kind": 22,
         "port": ""
       },
       {
         "position": [-0.25, 0, 0],
         "direction": [-1, 0, 0],
-        "kind": {
-          "id": "vanilla_000:large_pipe"
-        },
+        "kind": 22,
         "port": ""
       },
       {
         "position": [0, 0.25, 0],
         "direction": [0, 1, 0],
-        "kind": {
-          "id": "vanilla_000:large_pipe"
-        },
+        "kind": 22,
         "port": ""
       },
       {
         "position": [0, -0.25, 0],
         "direction": [0, -1, 0],
-        "kind": {
-          "id": "vanilla_000:large_pipe"
-        },
+        "kind": 22,
         "port": ""
       },
       {
         "position": [0, 0, 0.25],
         "direction": [0, 0, 1],
-        "kind": {
-          "id": "vanilla_000:large_pipe"
-        },
+        "kind": 22,
         "port": ""
       },
       {
         "position": [0, 0, -0.25],
         "direction": [0, 0, -1],
-        "kind": {
-          "id": "vanilla_000:large_pipe"
-        },
+        "kind": 22,
         "port": ""
       }
     ],
     "modules": []
   },
   {
-    "id": "vanilla_000:cable_junction_box",
+    "id": 13,
+    "editor_name": "cable_junction_box",
     "engine_hardcoded_referenced": "",
     "name": "Cable junction box",
     "category": "Fittings",
@@ -1751,104 +1730,81 @@
       {
         "position": [0.15, 0, -0.08],
         "direction": [1, 0, 0],
-        "kind": {
-          "id": "vanilla_000:low_voltage_dc_cable"
-        },
+        "kind": 23,
         "port": ""
       },
       {
         "position": [-0.15, 0, 0.08],
         "direction": [-1, 0, 0],
-        "kind": {
-          "id": "vanilla_000:low_voltage_dc_cable"
-        },
+        "kind": 23,
         "port": ""
       },
       {
         "position": [-0.08, 0, 0.15],
         "direction": [0, 0, 1],
-        "kind": {
-          "id": "vanilla_000:low_voltage_dc_cable"
-        },
+        "kind": 23,
         "port": ""
       },
       {
         "position": [0.08, 0, -0.15],
         "direction": [0, 0, -1],
-        "kind": {
-          "id": "vanilla_000:low_voltage_dc_cable"
-        },
+        "kind": 23,
         "port": ""
       },
       {
         "position": [0.15, 0, 0],
         "direction": [1, 0, 0],
-        "kind": {
-          "id": "vanilla_000:ac_cable"
-        },
+        "kind": 24,
         "port": ""
       },
       {
         "position": [-0.15, 0, 0],
         "direction": [-1, 0, 0],
-        "kind": {
-          "id": "vanilla_000:ac_cable"
-        },
+        "kind": 24,
         "port": ""
       },
       {
         "position": [0, 0, 0.15],
         "direction": [0, 0, 1],
-        "kind": {
-          "id": "vanilla_000:ac_cable"
-        },
+        "kind": 24,
         "port": ""
       },
       {
         "position": [0, 0, -0.15],
         "direction": [0, 0, -1],
-        "kind": {
-          "id": "vanilla_000:ac_cable"
-        },
+        "kind": 24,
         "port": ""
       },
       {
         "position": [0.15, 0, 0.08],
         "direction": [1, 0, 0],
-        "kind": {
-          "id": "vanilla_000:high_voltage_dc_cable"
-        },
+        "kind": 25,
         "port": ""
       },
       {
         "position": [-0.15, 0, -0.08],
         "direction": [-1, 0, 0],
-        "kind": {
-          "id": "vanilla_000:high_voltage_dc_cable"
-        },
+        "kind": 25,
         "port": ""
       },
       {
         "position": [0.08, 0, 0.15],
         "direction": [0, 0, 1],
-        "kind": {
-          "id": "vanilla_000:high_voltage_dc_cable"
-        },
+        "kind": 25,
         "port": ""
       },
       {
         "position": [-0.08, 0, -0.15],
         "direction": [0, 0, -1],
-        "kind": {
-          "id": "vanilla_000:high_voltage_dc_cable"
-        },
+        "kind": 25,
         "port": ""
       }
     ],
     "modules": []
   },
   {
-    "id": "vanilla_000:utility_pass_through",
+    "id": 14,
+    "editor_name": "utility_pass_through",
     "engine_hardcoded_referenced": "",
     "name": "Utility pass-through",
     "category": "Fittings",
@@ -1895,120 +1851,93 @@
       {
         "position": [-0.15, 0.15, -0.04],
         "direction": [0, 0, -1],
-        "kind": {
-          "id": "vanilla_000:large_pipe"
-        },
+        "kind": 22,
         "port": ""
       },
       {
         "position": [-0.15, 0.15, 0.04],
         "direction": [0, 0, 1],
-        "kind": {
-          "id": "vanilla_000:large_pipe"
-        },
+        "kind": 22,
         "port": ""
       },
       {
         "position": [0.2, 0.2, -0.04],
         "direction": [0, 0, -1],
-        "kind": {
-          "id": "vanilla_000:small_pipe"
-        },
+        "kind": 21,
         "port": ""
       },
       {
         "position": [0.2, 0.2, 0.04],
         "direction": [0, 0, 1],
-        "kind": {
-          "id": "vanilla_000:small_pipe"
-        },
+        "kind": 21,
         "port": ""
       },
       {
         "position": [-0.2, -0.2, -0.04],
         "direction": [0, 0, -1],
-        "kind": {
-          "id": "vanilla_000:low_voltage_dc_cable"
-        },
+        "kind": 23,
         "port": ""
       },
       {
         "position": [-0.2, -0.2, 0.04],
         "direction": [0, 0, 1],
-        "kind": {
-          "id": "vanilla_000:low_voltage_dc_cable"
-        },
+        "kind": 23,
         "port": ""
       },
       {
         "position": [0, -0.2, -0.04],
         "direction": [0, 0, -1],
-        "kind": {
-          "id": "vanilla_000:ac_cable"
-        },
+        "kind": 24,
         "port": ""
       },
       {
         "position": [0, -0.2, 0.04],
         "direction": [0, 0, 1],
-        "kind": {
-          "id": "vanilla_000:ac_cable"
-        },
+        "kind": 24,
         "port": ""
       },
       {
         "position": [0.2, -0.2, -0.04],
         "direction": [0, 0, -1],
-        "kind": {
-          "id": "vanilla_000:high_voltage_dc_cable"
-        },
+        "kind": 25,
         "port": ""
       },
       {
         "position": [0.2, -0.2, 0.04],
         "direction": [0, 0, 1],
-        "kind": {
-          "id": "vanilla_000:high_voltage_dc_cable"
-        },
+        "kind": 25,
         "port": ""
       },
       {
         "position": [0.03, 0.05, -0.04],
         "direction": [0, 0, -1],
-        "kind": {
-          "id": "vanilla_000:light_shaft"
-        },
+        "kind": 26,
         "port": ""
       },
       {
         "position": [0.03, 0.05, 0.04],
         "direction": [0, 0, 1],
-        "kind": {
-          "id": "vanilla_000:light_shaft"
-        },
+        "kind": 26,
         "port": ""
       },
       {
         "position": [0.25, 0, -0.04],
         "direction": [0, 0, -1],
-        "kind": {
-          "id": "vanilla_000:heavy_shaft"
-        },
+        "kind": 27,
         "port": ""
       },
       {
         "position": [0.25, 0, 0.04],
         "direction": [0, 0, 1],
-        "kind": {
-          "id": "vanilla_000:heavy_shaft"
-        },
+        "kind": 27,
         "port": ""
       }
     ],
     "modules": []
   },
   {
-    "id": "vanilla_000:small_tank",
+    "id": 15,
+    "editor_name": "small_tank",
     "engine_hardcoded_referenced": "",
     "name": "Small tank",
     "category": "Fittings",
@@ -2048,16 +1977,15 @@
       {
         "position": [0.4, -0.3, 0],
         "direction": [1, 0, 0],
-        "kind": {
-          "id": "vanilla_000:small_pipe"
-        },
+        "kind": 21,
         "port": "contents"
       }
     ],
     "modules": []
   },
   {
-    "id": "vanilla_000:right_angle_gearbox",
+    "id": 16,
+    "editor_name": "right_angle_gearbox",
     "engine_hardcoded_referenced": "",
     "name": "Right-angle gearbox",
     "category": "Transmission",
@@ -2097,17 +2025,13 @@
       {
         "position": [0, 0, -0.12],
         "direction": [0, 0, -1],
-        "kind": {
-          "id": "vanilla_000:light_shaft"
-        },
+        "kind": 26,
         "port": "end"
       },
       {
         "position": [0.12, 0, 0],
         "direction": [1, 0, 0],
-        "kind": {
-          "id": "vanilla_000:light_shaft"
-        },
+        "kind": 26,
         "port": "side"
       }
     ],
@@ -2128,7 +2052,8 @@
     ]
   },
   {
-    "id": "vanilla_000:reduction_gearbox",
+    "id": 17,
+    "editor_name": "reduction_gearbox",
     "engine_hardcoded_referenced": "",
     "name": "Reduction gearbox",
     "category": "Transmission",
@@ -2168,17 +2093,13 @@
       {
         "position": [0, 0.06, -0.18],
         "direction": [0, 0, -1],
-        "kind": {
-          "id": "vanilla_000:light_shaft"
-        },
+        "kind": 26,
         "port": "fast"
       },
       {
         "position": [0, -0.06, 0.18],
         "direction": [0, 0, 1],
-        "kind": {
-          "id": "vanilla_000:light_shaft"
-        },
+        "kind": 26,
         "port": "slow"
       }
     ],
@@ -2199,7 +2120,8 @@
     ]
   },
   {
-    "id": "vanilla_000:transfer_gearbox",
+    "id": 18,
+    "editor_name": "transfer_gearbox",
     "engine_hardcoded_referenced": "",
     "name": "Transfer gearbox",
     "category": "Transmission",
@@ -2239,25 +2161,19 @@
       {
         "position": [0, 0, -0.12],
         "direction": [0, 0, -1],
-        "kind": {
-          "id": "vanilla_000:light_shaft"
-        },
+        "kind": 26,
         "port": "end"
       },
       {
         "position": [0.15, 0, 0],
         "direction": [1, 0, 0],
-        "kind": {
-          "id": "vanilla_000:light_shaft"
-        },
+        "kind": 26,
         "port": "right"
       },
       {
         "position": [-0.15, 0, 0],
         "direction": [-1, 0, 0],
-        "kind": {
-          "id": "vanilla_000:light_shaft"
-        },
+        "kind": 26,
         "port": "left"
       }
     ],
@@ -2282,7 +2198,8 @@
     ]
   },
   {
-    "id": "vanilla_000:heavy_right_angle_gearbox",
+    "id": 19,
+    "editor_name": "heavy_right_angle_gearbox",
     "engine_hardcoded_referenced": "",
     "name": "Heavy right-angle gearbox",
     "category": "Transmission",
@@ -2322,17 +2239,13 @@
       {
         "position": [0, 0, -0.25],
         "direction": [0, 0, -1],
-        "kind": {
-          "id": "vanilla_000:heavy_shaft"
-        },
+        "kind": 27,
         "port": "end"
       },
       {
         "position": [0.25, 0, 0],
         "direction": [1, 0, 0],
-        "kind": {
-          "id": "vanilla_000:heavy_shaft"
-        },
+        "kind": 27,
         "port": "side"
       }
     ],
@@ -2353,7 +2266,8 @@
     ]
   },
   {
-    "id": "vanilla_000:step_gearbox",
+    "id": 20,
+    "editor_name": "step_gearbox",
     "engine_hardcoded_referenced": "",
     "name": "Step gearbox",
     "category": "Transmission",
@@ -2393,17 +2307,13 @@
       {
         "position": [0, 0, -0.2],
         "direction": [0, 0, -1],
-        "kind": {
-          "id": "vanilla_000:heavy_shaft"
-        },
+        "kind": 27,
         "port": "heavy"
       },
       {
         "position": [0, 0.1, 0.2],
         "direction": [0, 0, 1],
-        "kind": {
-          "id": "vanilla_000:light_shaft"
-        },
+        "kind": 26,
         "port": "light"
       }
     ],

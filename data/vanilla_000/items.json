@@ -1,7 +1,8 @@
 [
   {
-    "id": "vanilla_000:ration_pack",
-    "engine_hardcoded_referenced": "The client's debug crate fill spawns it into the newest cargo crate (request_sample_items in client_state.cpp); skipped when missing.",
+    "id": 28,
+    "editor_name": "ration_pack",
+    "engine_hardcoded_referenced": "",
     "name": "Ration pack",
     "category": "general",
     "mass": 0.5,
@@ -11,8 +12,9 @@
     "modules": []
   },
   {
-    "id": "vanilla_000:tool_kit",
-    "engine_hardcoded_referenced": "The client's debug crate fill spawns it into the newest cargo crate (request_sample_items in client_state.cpp); skipped when missing.",
+    "id": 29,
+    "editor_name": "tool_kit",
+    "engine_hardcoded_referenced": "",
     "name": "Tool kit",
     "category": "general",
     "mass": 4,
@@ -22,8 +24,9 @@
     "modules": []
   },
   {
-    "id": "vanilla_000:flour_sack",
-    "engine_hardcoded_referenced": "The client's debug crate fill spawns it into the newest cargo crate (request_sample_items in client_state.cpp); skipped when missing.",
+    "id": 30,
+    "editor_name": "flour_sack",
+    "engine_hardcoded_referenced": "",
     "name": "Flour sack",
     "category": "general",
     "mass": 25,
@@ -33,8 +36,9 @@
     "modules": []
   },
   {
-    "id": "vanilla_000:backpack",
-    "engine_hardcoded_referenced": "The client's debug crate fill spawns it into the newest cargo crate (request_sample_items in client_state.cpp); skipped when missing.",
+    "id": 31,
+    "editor_name": "backpack",
+    "engine_hardcoded_referenced": "",
     "name": "Backpack",
     "category": "back",
     "mass": 1.2,
@@ -52,8 +56,9 @@
     "modules": []
   },
   {
-    "id": "vanilla_000:tactical_vest",
-    "engine_hardcoded_referenced": "The client's debug crate fill spawns it into the newest cargo crate (request_sample_items in client_state.cpp); skipped when missing.",
+    "id": 32,
+    "editor_name": "tactical_vest",
+    "engine_hardcoded_referenced": "",
     "name": "Tactical vest",
     "category": "torso",
     "mass": 1.5,
@@ -92,7 +97,8 @@
     "modules": []
   },
   {
-    "id": "vanilla_000:coal",
+    "id": 33,
+    "editor_name": "coal",
     "engine_hardcoded_referenced": "",
     "name": "Coal",
     "category": "general",
@@ -103,7 +109,8 @@
     "modules": []
   },
   {
-    "id": "vanilla_000:white_metal",
+    "id": 34,
+    "editor_name": "white_metal",
     "engine_hardcoded_referenced": "",
     "name": "White metal",
     "category": "general",
@@ -114,8 +121,9 @@
     "modules": []
   },
   {
-    "id": "vanilla_000:hand_extractor",
-    "engine_hardcoded_referenced": "The client's debug crate fill spawns it into the newest cargo crate (request_sample_items in client_state.cpp); skipped when missing.",
+    "id": 35,
+    "editor_name": "hand_extractor",
+    "engine_hardcoded_referenced": "",
     "name": "Hand extractor",
     "category": "general",
     "mass": 2,

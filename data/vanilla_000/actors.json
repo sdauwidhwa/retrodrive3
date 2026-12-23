@@ -1,6 +1,7 @@
 [
   {
-    "id": "vanilla_000:character_walker",
+    "id": 36,
+    "editor_name": "character_walker",
     "engine_hardcoded_referenced": "Required. The engine spawns every player's humanoid character as this actor, so its mass, inventories and walker capabilities are the character's (compile_game_content in game_content.cpp, inventory.cpp).",
     "mass": 80,
     "inventories": [
@@ -36,7 +37,8 @@
     }
   },
   {
-    "id": "vanilla_000:cargo_crate",
+    "id": 37,
+    "editor_name": "cargo_crate",
     "engine_hardcoded_referenced": "Required. The engine spawns every cargo crate as this actor, so its mass and inventories are the crate's (compile_game_content in game_content.cpp, inventory.cpp).",
     "mass": 60,
     "inventories": [

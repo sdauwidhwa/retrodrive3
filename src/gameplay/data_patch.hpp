@@ -8,6 +8,11 @@
 // named by its ID, holding manifest.json and one JSON array of entries per catalog. An entry whose
 // ID names the patch defines a record with every member. Any other entry overrides the record of a
 // dependency with only the members it changes; lists are written whole and keep their length.
+//
+// Record IDs (docs/game_data.md#record-ids). In memory, in merged game data and on the wire a
+// record ID is "<data patch>:<number>". In the files, the patch's own records are bare numbers and
+// a dependency's records are "<alias>:<number>", the alias mapped to the dependency by the
+// manifest, so renaming a data patch rewrites only manifests. A reference left empty is null.
 
 enum class game_data_catalog : uint8_t { parts,
                                          connection_kinds,
@@ -22,14 +27,17 @@ inline constexpr std::string_view k_root_data_patch          = "vanilla_000";
 inline constexpr std::string_view k_data_patch_manifest_file = "manifest.json";
 
 struct data_patch_manifest {
-    std::string              display_name;
-    // The only data patches whose records this one may reference or override. Each must load
-    // before it.
-    std::vector<std::string> dependencies;
+    std::string                        display_name;
+    // Alias to data patch ID: the only data patches whose records this one may reference or
+    // override. Each must load before it.
+    std::map<std::string, std::string> dependencies;
+    // Numbers are never reused, so a removed record's number cannot come to mean another record.
+    uint32_t                           next_record_number{1};
 };
 struct data_patch_entry {
     std::string id;
-    std::string json; // Compact.
+    std::string json; // Compact, with record IDs in memory form.
+    auto        operator==(const data_patch_entry&) const -> bool = default;
 };
 struct data_patch {
     std::string                                                          id;
@@ -73,6 +81,15 @@ constexpr auto catalog_of_record() -> game_data_catalog {
 auto valid_data_patch_id(std::string_view id) -> bool;
 // The data patch a record ID names.
 auto data_patch_owner(std::string_view record_id) -> std::string_view;
+auto record_id(std::string_view data_patch, uint32_t number) -> std::string;
+// Empty unless the ID is "<data patch>:<number>" with a number from 1.
+auto record_number(std::string_view record_id) -> std::optional<uint32_t>;
+auto depends_on(const data_patch_manifest& manifest, std::string_view data_patch) -> bool;
+// Under the data patch's ID as alias, or the first free one after it.
+auto add_data_patch_dependency(data_patch_manifest& manifest, std::string_view data_patch) -> void;
+auto remove_data_patch_dependency(data_patch_manifest& manifest, std::string_view data_patch) -> void;
+// Takes the next record number of the manifest.
+auto new_record_id(data_patch& patch) -> std::string;
 // The data patch IDs found in the data directories: the root first, then by ID.
 auto available_data_patches() -> std::vector<std::string>;
 auto read_data_patch(std::string_view id) -> data_patch;

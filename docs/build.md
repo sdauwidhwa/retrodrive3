@@ -104,12 +104,8 @@ compilation database. **F5** on `launch-client` and the multiplayer compound use
 | `llvm-reflection/build/` | LLVM's disposable Ninja tree. CMake records absolute paths here. Configure a fresh tree when changing its location. |
 | `llvm-reflection/build/bin/` | Reflection compiler, debugger, and language server used by the game and editor. |
 | `build/reflection-game/` | Game preset build, configuration-specific executables, and release ZIPs. |
-| `build/history/` | Archived local diagnostics and test output from the earlier shared artifact directory. |
 
-`build/source-audit/` was created by a manual run of `scripts/project.py` with
-`--output build/source-audit`. Its `project.json` lists classified sources by executable and
-configuration. Its `sources.cmake` contains the corresponding CMake source and include lists.
-Normal CMake configure writes both files to `<binary directory>/generated/`.
+Normal CMake configure runs `scripts/project.py`, which writes `project.json` (classified sources by executable and configuration) and `sources.cmake` (the corresponding CMake source and include lists) to `<binary directory>/generated/`.
 
 Use `cmake --build --preset reflection --target clean` to clean the game binaries.
 

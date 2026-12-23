@@ -21,7 +21,7 @@ auto serial_valid(catalog_index<Record> index) noexcept -> bool {
     return index.value < catalog_size<Record>();
 }
 
-// A reference to another record. Data files name it by string ID; compiling content resolves it.
+// A reference to another record by record ID (data_patch.hpp); compiling content resolves it.
 template <class Record>
 struct catalog_reference {
     std::string           id;

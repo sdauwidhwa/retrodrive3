@@ -24,7 +24,8 @@ inline constexpr double k_deposit_cell_core   = 3000.0;
 // A finite deposit of this resource holds finite_count_minimum + finite_count_span * size of its
 // item, with size uniform in [0, 1).
 struct deposit_resource_definition {
-    std::string                        id;
+    std::string                        id;                          // "<data patch>:<number>", permanent (docs/game_data.md#record-ids).
+    std::string                        editor_name;                 // Renamable; never referenced.
     std::string                        engine_hardcoded_referenced; // Empty unless engine code names the record by ID; then says where and why (docs/game_data.md#engine-references).
     std::string                        finite_name, core_name;
     catalog_reference<item_definition> item;
