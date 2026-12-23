@@ -1,6 +1,6 @@
 #include "ui/game_data_editor.hpp"
-#include "serial/serial.hpp"
 #include "ui/dom_widgets.hpp"
+#include "utils/serial/serial.hpp"
 #include "utils/utf8.hpp"
 #include <charconv>
 #include <fmt/format.h>

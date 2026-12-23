@@ -1,7 +1,7 @@
 #include "gameplay/game_content.hpp"
 #include "gameplay/game_state.hpp"
 #include "perf/zone_marker.hpp"
-#include "serial/binary.hpp"
+#include "utils/serial/binary.hpp"
 
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>

@@ -41,7 +41,7 @@ How game data becomes editable by players and data patches, and how WebAssembly 
 
 ## Records and catalogs
 
-- A record type is an ordinary aggregate, read and written by the existing reflection serializer (`src/serial`). No per-type parsing or editor code.
+- A record type is an ordinary aggregate, read and written by the existing reflection serializer (`src/utils/serial`). No per-type parsing or editor code.
 - **Behaviour stays code.** Data selects and tunes behaviour; it can't invent new behaviour. New behaviour comes from WebAssembly scripts or from a game update.
 - **Parts and part modules are strictly separate.** A part is the physical piece: shape, mass, mounts and sockets. A part module is one behaviour: a drill, a tank, a converter. A part record lists its modules as tagged entries, so a data patch makes a second drill by adding a part record with a drill module, and code looks for modules instead of testing kinds.
 - **Module lifecycle.** The part drives its modules: they set up their connections when a character installs the part, when the game loads it, and when it is enabled. During ticks they apply any update that follows from their state. Setup runs in a fixed order so results don't depend on timing.

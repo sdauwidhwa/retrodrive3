@@ -1,5 +1,5 @@
 #pragma once
-#include "serial/serial.hpp"
+#include "utils/serial/serial.hpp"
 #include <cstring>
 #include <limits>
 #include <span>

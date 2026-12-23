@@ -1,8 +1,8 @@
 #include "perf/capture.hpp"
 #include "core/thread_index.hpp"
 #include "log/log.hpp"
-#include "serial/json.hpp"
 #include "utils/platform_specific.hpp"
+#include "utils/serial/json.hpp"
 
 #include <atomic>
 #include <map>

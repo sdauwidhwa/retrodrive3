@@ -1,7 +1,7 @@
 #include "gameplay/world_checkpoint.hpp"
 #include "build_identity.hpp"
 #include "gameplay/game_content.hpp"
-#include "serial/binary.hpp"
+#include "utils/serial/binary.hpp"
 #include <algorithm>
 #include <array>
 #include <fmt/format.h>

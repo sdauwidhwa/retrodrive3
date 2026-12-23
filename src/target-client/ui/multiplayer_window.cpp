@@ -2,9 +2,9 @@
 #include "gameplay/player_identity.hpp"
 #include "log/log.hpp"
 #include "runtime/build_compatibility.hpp"
-#include "serial/json.hpp"
 #include "ui/dom_widgets.hpp"
 #include "utils/platform_specific.hpp"
+#include "utils/serial/json.hpp"
 #include <fmt/format.h>
 #include <fstream>
 #include <sstream>

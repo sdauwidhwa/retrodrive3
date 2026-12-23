@@ -8,9 +8,9 @@
 #include "network/host_status_query.hpp"
 #include "network/session.hpp"
 #include "runtime/build_compatibility.hpp"
-#include "serial/binary.hpp"
 #include "utils/defer.hpp"
 #include "utils/platform_specific.hpp"
+#include "utils/serial/binary.hpp"
 #include <charconv>
 #include <fmt/format.h>
 #include <fmt/ranges.h>

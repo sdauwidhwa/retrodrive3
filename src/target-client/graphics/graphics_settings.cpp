@@ -1,5 +1,5 @@
 #include "graphics/graphics_settings.hpp"
-#include "serial/json.hpp"
+#include "utils/serial/json.hpp"
 #include <cmath>
 #include <fmt/format.h>
 #include <fstream>

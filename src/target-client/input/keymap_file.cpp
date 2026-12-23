@@ -1,5 +1,5 @@
 #include "input/keymap_file.hpp"
-#include "serial/json.hpp"
+#include "utils/serial/json.hpp"
 #include <fmt/format.h>
 #include <fstream>
 #include <sstream>

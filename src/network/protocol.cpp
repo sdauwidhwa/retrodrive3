@@ -1,6 +1,6 @@
 #include "network/protocol.hpp"
 #include "runtime/build_compatibility.hpp"
-#include "serial/binary.hpp"
+#include "utils/serial/binary.hpp"
 #include <stdexcept>
 
 namespace net {

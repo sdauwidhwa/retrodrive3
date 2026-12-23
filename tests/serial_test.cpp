@@ -1,5 +1,5 @@
-#include "serial/binary.hpp"
-#include "serial/json.hpp"
+#include "utils/serial/binary.hpp"
+#include "utils/serial/json.hpp"
 #include <cstdlib>
 #include <fmt/format.h>
 #include <source_location>
@@ -51,7 +51,11 @@ auto test_binary() -> void {
 }
 
 auto test_json() -> void {
-    check(serial::to_json(record{bounded::second, {sparse::low, sparse::high}}) == R"({"kind":"second","values":["low","high"]})", "enums are written by name");
+    check(serial::to_json(record{
+              bounded::second,
+              {sparse::low, sparse::high}
+    }) == R"({"kind":"second","values":["low","high"]})",
+          "enums are written by name");
     check(serial::to_json(plain) == R"("plain")", "unscoped enums are written by name");
     const auto read = serial::from_json<record>(R"({"kind":1,"values":["low",-300,"top",500]})");
     check(read.kind == bounded::second && read.values == std::vector{sparse::low, sparse::low, sparse::high, sparse::high}, "names and integers are read");

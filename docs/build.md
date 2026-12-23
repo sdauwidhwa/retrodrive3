@@ -54,7 +54,7 @@ objects and precompiled headers.
 
 ### Serialization
 
-`src/serial/` serializes any aggregate through reflection, member by member in declaration order.
+`src/utils/serial/` serializes any aggregate through reflection, member by member in declaration order.
 It also handles numbers, enums, strings, glm vectors and quaternions, `std::array`, C arrays,
 `std::vector`, `std::optional`, `std::shared_ptr` and `std::variant`.
 

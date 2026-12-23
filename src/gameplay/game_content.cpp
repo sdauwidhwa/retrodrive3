@@ -2,7 +2,7 @@
 #include "gameplay/data_patch.hpp"
 #include "gameplay/game_data_error.hpp"
 #include "log/log.hpp"
-#include "serial/binary.hpp"
+#include "utils/serial/binary.hpp"
 #include <atomic>
 #include <fmt/ranges.h>
 #include <mutex>

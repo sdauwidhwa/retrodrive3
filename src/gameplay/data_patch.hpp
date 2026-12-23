@@ -1,7 +1,7 @@
 #pragma once
 #include "gameplay/game_content.hpp"
 #include "gameplay/game_data_error.hpp"
-#include "serial/json.hpp"
+#include "utils/serial/json.hpp"
 #include <array>
 
 // Data patches on disk (docs/game_data.md#data-patches-and-overrides). A data patch is a directory
