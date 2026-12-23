@@ -69,11 +69,7 @@ export RETRODRIVE_PATH_DATA=../../../../data
 
 ## Process arguments
 
-The client and the headless server use one parser (`runtime/launch.cpp`) and the same non-graphical
-dispatcher (`runtime/headless.cpp`), so every subcommand and option has identical syntax, validation
-and meaning in both. The first argument names a subcommand and options follow it. With no subcommand
-the client opens the menu; `server` explains that this needs a client build. `help` lists the interface.
-Joining opens presentation in the client; the headless executable joins as a console observer.
+The client and the headless server share one parser (`runtime/launch.cpp`), which turns the arguments into one `launch_command` per subcommand, and one dispatcher (`run_launch` in `target-runtime/main.cpp`), so every subcommand and option has identical syntax, validation and meaning in both. The first argument names a subcommand and options follow it. The executables differ only where the client opens presentation: with no subcommand the client opens the menu, where `server` explains that this needs a client build; `load-game` plays the slot in the client and only validates it in `server`; `multiplayer-join` enters the game in the client and joins as a console observer in `server`. The console loops of `headless-server` and the observer are in `runtime/headless.cpp`, the `headless-simulate` checks in `runtime/headless_simulate.cpp`. `help` lists the interface.
 
 ```
 help

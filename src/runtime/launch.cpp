@@ -3,6 +3,7 @@
 #include "gameplay/data_patch.hpp"
 #include "gameplay/player_identity.hpp"
 #include "network/tcp.hpp"
+#include "utils/platform_specific.hpp"
 #include <array>
 #include <charconv>
 #include <cstdlib>
@@ -12,13 +13,6 @@
 namespace {
 auto invalid(std::string detail) -> engine_exception {
     return engine_exception(engine_error_code::application_option_value_invalid, std::move(detail));
-}
-
-auto validate_port(std::string_view text) -> void {
-    unsigned   value{};
-    const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
-    if (result.ec != std::errc{} || result.ptr != text.data() + text.size() || !value || value > 65535)
-        throw invalid("headless-server: expected a TCP port of 1 to 65535");
 }
 
 auto environment_paths(const char* name) -> std::vector<std::filesystem::path> {
@@ -39,69 +33,100 @@ auto environment_paths(const char* name) -> std::vector<std::filesystem::path> {
     return result;
 }
 
-constexpr auto mode_bit(launch_mode mode) -> uint32_t { return 1u << std::to_underlying(mode); }
+auto environment_paths(const char* name, std::filesystem::path fallback) -> std::vector<std::filesystem::path> {
+    auto result = environment_paths(name);
+    if (result.empty())
+        result.push_back(std::move(fallback));
+    return result;
+}
 
 struct subcommand_spec {
     std::string_view name;
-    launch_mode      mode;
     size_t           value_count{};
-    void             (*apply)(launch_configuration&, std::span<const std::string_view> values);
+    auto             (*make)(std::span<const std::string_view> values) -> launch_command;
 };
 constexpr std::array k_subcommands{
-    subcommand_spec{"help",              launch_mode::help,              0, [](launch_configuration&,     std::span<const std::string_view>) {}                                                        },
-    subcommand_spec{"build-id",          launch_mode::build_id,          0, [](launch_configuration&,     std::span<const std::string_view>) {}                                                        },
-    subcommand_spec{"create-saved-game", launch_mode::create_saved_game, 1, [](launch_configuration& app, std::span<const std::string_view> values) { app.options.create_saved_game_path = values[0]; }},
-    subcommand_spec{"load-game",         launch_mode::load_game,         1, [](launch_configuration& app, std::span<const std::string_view> values) { app.options.load_game_path = values[0]; }        },
-    subcommand_spec{"multiplayer-join",  launch_mode::multiplayer_join,  1, [](launch_configuration& app, std::span<const std::string_view> values) {
+    subcommand_spec{"help",              0, [](std::span<const std::string_view>) -> launch_command { return launch_help{}; }                                          },
+    subcommand_spec{"build-id",          0, [](std::span<const std::string_view>) -> launch_command { return launch_build_id{}; }                                      },
+    subcommand_spec{"create-saved-game", 1, [](std::span<const std::string_view> values) -> launch_command { return launch_create_saved_game{.directory = values[0]}; }},
+    subcommand_spec{"load-game",         1, [](std::span<const std::string_view> values) -> launch_command { return launch_load_game{.directory = values[0]}; }        },
+    subcommand_spec{"multiplayer-join",  1, [](std::span<const std::string_view> values) -> launch_command {
                         if (const auto problem = net::endpoint_problem(values[0]); !problem.empty())
                             throw invalid(fmt::format("multiplayer-join: {}", problem));
-                        app.options.multiplayer_join_target = std::string{values[0]};
-                    }                                                                         },
-    subcommand_spec{"headless-server",   launch_mode::headless_server,   2, [](launch_configuration& app, std::span<const std::string_view> values) {
-                        validate_port(values[0]);
-                        app.options.headless_server_port      = std::string{values[0]};
-                        app.options.headless_server_save_path = values[1];
-                    }                                                                         },
-    subcommand_spec{"headless-simulate", launch_mode::headless_simulate, 1, [](launch_configuration& app, std::span<const std::string_view> values) {
+                        return launch_multiplayer_join{.endpoint = std::string{values[0]}};
+                    }                                                                                                       },
+    subcommand_spec{"headless-server",   2, [](std::span<const std::string_view> values) -> launch_command {
+                        uint16_t   port{};
+                        const auto parsed = std::from_chars(values[0].data(), values[0].data() + values[0].size(), port);
+                        if (parsed.ec != std::errc{} || parsed.ptr != values[0].data() + values[0].size() || !port)
+                            throw invalid("headless-server: expected a TCP port of 1 to 65535");
+                        return launch_headless_server{.port = port, .directory = values[1]};
+                    }                                                                                                       },
+    subcommand_spec{"headless-simulate", 1, [](std::span<const std::string_view> values) -> launch_command {
                         uint64_t   ticks{};
                         const auto parsed = std::from_chars(values[0].data(), values[0].data() + values[0].size(), ticks);
                         if (parsed.ec != std::errc{} || parsed.ptr != values[0].data() + values[0].size())
                             throw invalid("headless-simulate: expected an unsigned tick count");
-                        app.options.headless_ticks = ticks;
-                    }                                                                         },
+                        return launch_headless_simulate{.ticks = ticks};
+                    }                                                                                                       },
 };
 
+// apply returns false when the subcommand does not take the option.
 struct option_spec {
     std::string_view name;
     bool             takes_value{};
-    uint32_t         modes{}; // mode_bit of each subcommand that accepts it; 0 for every one.
-    void             (*apply)(launch_configuration&, std::string_view value);
+    std::string_view accepted_by; // The subcommands taking it, for the error; empty for every one.
+    auto             (*apply)(launch_configuration&, std::string_view value) -> bool;
 };
 constexpr std::array k_options{
-    option_spec{"--perf-capture",                       false, 0,                                                                                 [](launch_configuration& app, std::string_view) { app.options.perf_capture = true; }                      },
-    option_spec{"--data-patch",                         true,  mode_bit(launch_mode::create_saved_game) | mode_bit(launch_mode::headless_server), [](launch_configuration& app, std::string_view value) {
+    option_spec{"--perf-capture",                       false, "",                                     [](launch_configuration& app, std::string_view) {
+                    app.wz_perf_capture = true;
+                    return true;
+                }},
+    option_spec{"--data-patch",                         true,  "create-saved-game or headless-server", [](launch_configuration& app, std::string_view value) {
                     if (!valid_data_patch_id(value))
                         throw invalid("--data-patch: expected a data patch ID of a-z, 0-9 and _");
-                    app.options.data_patches.emplace_back(value);
-                }                                                            },
-    option_spec{"--dev-wipe-incompatible-version-save", false, mode_bit(launch_mode::headless_server),                                            [](launch_configuration& app, std::string_view) { app.options.dev_wipe_incompatible_version_save = true; }},
-    option_spec{"--player-profile",                     true,  mode_bit(launch_mode::multiplayer_join),                                           [](launch_configuration& app, std::string_view value) {
+                    return std::visit([&](auto& command) {
+                        if constexpr (requires { command.data_patches; }) {
+                            command.data_patches.emplace_back(value);
+                            return true;
+                        } else
+                            return false;
+                    },
+                                      app.command);
+                }},
+    option_spec{"--dev-wipe-incompatible-version-save", false, "headless-server",                      [](launch_configuration& app, std::string_view) {
+                    auto* command = std::get_if<launch_headless_server>(&app.command);
+                    if (!command)
+                        return false;
+                    command->wz_dev_wipe_incompatible_version_save = true;
+                    return true;
+                }},
+    option_spec{"--player-profile",                     true,  "multiplayer-join",                     [](launch_configuration& app, std::string_view value) {
+                    auto* command = std::get_if<launch_multiplayer_join>(&app.command);
+                    if (!command)
+                        return false;
                     if (!valid_player_profile(value))
                         throw invalid("--player-profile: expected 1 to 32 bytes of UTF-8 without control characters");
-                    app.options.player_profile = std::string{value};
-                }                                                            },
+                    command->player_profile = value;
+                    return true;
+                }},
 };
 }
 
 auto parse_launch_arguments(int argc, const char* const* argv) -> launch_configuration {
-    launch_configuration configuration;
-    configuration.paths.assets     = environment_paths("RETRODRIVE_PATH_ASSETS");
-    configuration.paths.data       = environment_paths("RETRODRIVE_PATH_DATA");
-    configuration.paths.shaders    = environment_paths("RETRODRIVE_PATH_SHADERS");
-    configuration.paths.logs       = environment_paths("RETRODRIVE_PATH_LOGS");
-    configuration.paths.config     = environment_paths("RETRODRIVE_PATH_CONFIG");
-    configuration.paths.saved_game = environment_paths("RETRODRIVE_PATH_SAVED_GAME");
-    configuration.paths.cache      = environment_paths("RETRODRIVE_PATH_CACHE");
+    const auto           working_directory = std::filesystem::current_path();
+    launch_configuration configuration{
+        .paths = {
+                  .assets     = environment_paths("RETRODRIVE_PATH_ASSETS", executable_directory() / "assets"),
+                  .data       = environment_paths("RETRODRIVE_PATH_DATA", executable_directory() / "data"),
+                  .shaders    = environment_paths("RETRODRIVE_PATH_SHADERS", executable_directory() / "shaders"),
+                  .logs       = environment_paths("RETRODRIVE_PATH_LOGS", working_directory / "logs"),
+                  .config     = environment_paths("RETRODRIVE_PATH_CONFIG", working_directory / "config"),
+                  .saved_game = environment_paths("RETRODRIVE_PATH_SAVED_GAME", working_directory / "saved_game"),
+                  .cache      = environment_paths("RETRODRIVE_PATH_CACHE", working_directory / "cache"),
+                  }
+    };
 
     int next = 1;
     if (next < argc && !std::string_view{argv[next]}.starts_with("--")) {
@@ -115,8 +140,7 @@ auto parse_launch_arguments(int argc, const char* const* argv) -> launch_configu
                 throw engine_exception(engine_error_code::application_option_value_missing, std::string{name});
             values[i] = argv[next];
         }
-        command->apply(configuration, std::span{values}.first(command->value_count));
-        configuration.mode = command->mode;
+        configuration.command = command->make(std::span{values}.first(command->value_count));
     }
 
     for (; next < argc; ++next) {
@@ -126,13 +150,6 @@ auto parse_launch_arguments(int argc, const char* const* argv) -> launch_configu
         const auto             option    = std::ranges::find(k_options, name, &option_spec::name);
         if (option == k_options.end())
             throw engine_exception(engine_error_code::unknown_application_option, fmt::format("{}; run help for the options", argument));
-        if (option->modes && !(option->modes & mode_bit(configuration.mode))) {
-            std::string accepted;
-            for (const auto& command : k_subcommands)
-                if (option->modes & mode_bit(command.mode))
-                    accepted += fmt::format("{}{}", accepted.empty() ? "" : " or ", command.name);
-            throw invalid(fmt::format("{} applies only to {}", name, accepted));
-        }
         std::string_view value;
         if (option->takes_value) {
             if (separator != std::string_view::npos)
@@ -143,12 +160,13 @@ auto parse_launch_arguments(int argc, const char* const* argv) -> launch_configu
                 throw engine_exception(engine_error_code::application_option_value_missing, std::string{name});
         } else if (separator != std::string_view::npos)
             throw engine_exception(engine_error_code::application_option_value_unexpected, std::string{name});
-        option->apply(configuration, value);
+        if (!option->apply(configuration, value))
+            throw invalid(fmt::format("{} applies only to {}", name, option->accepted_by));
     }
     return configuration;
 }
 
-auto launch_help() noexcept -> std::string_view {
+auto launch_help_text() noexcept -> std::string_view {
     return R"(RetroDrive [subcommand] [options] (identical for client and headless executables)
 Subcommands; with none, the client opens the menu:
   help                                    Show this text

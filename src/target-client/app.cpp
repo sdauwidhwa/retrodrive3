@@ -35,21 +35,17 @@
 
 namespace {
 
-using smoke_clock = std::chrono::steady_clock;
+using frame_clock = std::chrono::steady_clock;
 
 std::unique_ptr<application> g_application;
 
-constexpr std::uint32_t smoke_window_width{1280};
-constexpr std::uint32_t smoke_window_height{720};
+constexpr std::uint32_t k_window_width{1280};
+constexpr std::uint32_t k_window_height{720};
 
-// Fixed-timestep gameplay loop ("fix your timestep"): gameplay_tick always advances by exactly
-// smoke_fixed_dt, decoupled from the render/display rate, so simulation behavior (physics,
-// spawn/lifespan timing) is deterministic regardless of how fast frames actually render.
-// smoke_max_frame_time clamps how much *real* time one main loop pass is allowed to feed into the
-// accumulator, so a stall (e.g. a debugger pause) can't force a long burst of catch-up ticks that
-// takes even longer, digging the delay deeper (the classic "spiral of death").
-constexpr float smoke_fixed_dt{1.0f / 60};
-constexpr float smoke_max_frame_time{0.25f};
+// A local authority ticks at its world's tick rate, decoupled from the frame rate. k_max_frame_time
+// caps the real time one pass feeds the accumulator, so a stall such as a debugger pause cannot force
+// a burst of catch-up ticks that takes longer still.
+constexpr float k_max_frame_time{0.25f};
 
 enum class app_mode : std::uint8_t { main_menu,
                                      in_game };
@@ -177,7 +173,7 @@ auto application::initialize(launch_configuration configuration) -> application&
 
     g_application.reset(new application);
     g_application->paths   = std::move(configuration.paths);
-    g_application->options = std::move(configuration.options);
+    g_application->command = std::move(configuration.command);
     return *g_application;
 }
 
@@ -197,13 +193,15 @@ auto application::shutdown() noexcept -> void {
 
 
 void application::run() {
-    std::optional<std::filesystem::path> slot = options.load_game_path;
+    std::optional<std::filesystem::path> slot;
+    if (const auto* load = std::get_if<launch_load_game>(&command))
+        slot = load->directory;
     std::unique_ptr<net::server_session> loaded;
     if (slot)
         loaded = net::server_session::load_world(*slot);
     // Menu mode renders DOM content but does not run gameplay ticks.
     graphics::rendered_window window;
-    window.initialize(smoke_window_width, smoke_window_height, "RetroDrive - Smoke Test");
+    window.initialize(k_window_width, k_window_height, "RetroDrive");
 
     using input::act;
     std::vector<std::string> keymap_problems;
@@ -387,23 +385,24 @@ void application::run() {
     if (loaded) {
         session = net::client_session::local(std::move(loaded));
         enter_session();
-    } else if (options.multiplayer_join_target) {
-        session = net::client_session::connect(*options.multiplayer_join_target, net::load_or_create_client_key(paths.config.front()), options.player_profile.value_or(std::string{k_default_player_profile}), paths.cache.front());
+    } else if (const auto* join = std::get_if<launch_multiplayer_join>(&command)) {
+        session = net::client_session::connect(join->endpoint, net::load_or_create_client_key(paths.config.front()), join->player_profile, paths.cache.front());
         enter_session();
     }
 
     log_info("profiling: {} records, {} stops and opens the native timeline, {} toggles the timeline", player_input.keys_text(act::perf_record), player_input.keys_text(act::perf_stop), player_input.keys_text(act::perf_timeline));
 
-    auto  last_time   = smoke_clock::now();
-    auto  last_frame  = smoke_clock::now();
+    auto  last_time   = frame_clock::now();
+    auto  last_frame  = frame_clock::now();
     float accumulator = 0.0f;
-    auto  last_save   = smoke_clock::now();
+    auto  last_save   = frame_clock::now();
 
     // Server ticks and network traffic run on every pass, also between frames.
     const auto advance_session = [&] {
-        while (accumulator >= smoke_fixed_dt) {
+        const float tick_seconds = state->engine.tick_seconds();
+        while (accumulator >= tick_seconds) {
             session->tick_local(background_thread_pool);
-            accumulator -= smoke_fixed_dt;
+            accumulator -= tick_seconds;
         }
         session->pump(background_thread_pool);
         update_terrain_loading(*state, background_thread_pool);
@@ -416,10 +415,10 @@ void application::run() {
         if (rendering.wz_frame_requested())
             graphics::rendered_window::poll_events();
         else
-            graphics::rendered_window::wait_events_timeout(mode_state == app_mode::in_game ? std::max(0.001f, smoke_fixed_dt - accumulator) : 0.1);
+            graphics::rendered_window::wait_events_timeout(mode_state == app_mode::in_game ? std::max(0.001f, state->engine.tick_seconds() - accumulator) : 0.1);
         window.refresh_framebuffer_size();
-        const auto now  = smoke_clock::now();
-        accumulator    += std::min(std::chrono::duration<float>(now - last_time).count(), smoke_max_frame_time);
+        const auto now  = frame_clock::now();
+        accumulator    += std::min(std::chrono::duration<float>(now - last_time).count(), k_max_frame_time);
         last_time       = now;
         if (!rendering.wz_frame_requested()) {
             if (mode_state == app_mode::in_game)
@@ -497,7 +496,7 @@ void application::run() {
         const auto* p_timeline_canvas       = timeline.wz_visible() ? &diagnostics.canvas() : nullptr;
         const auto* p_diagnostics_tree      = timeline.wz_visible() ? &diagnostics.tree() : nullptr;
 
-        const float frame_time = std::min(std::chrono::duration<float>(now - last_frame).count(), smoke_max_frame_time);
+        const float frame_time = std::min(std::chrono::duration<float>(now - last_frame).count(), k_max_frame_time);
         last_frame             = now;
 
         if (mode_state == app_mode::in_game && std::exchange(wz_leave_requested, false)) {
@@ -756,7 +755,7 @@ void application::run() {
                     enter_session();
                     worlds.open = false;
                     slot        = request->directory;
-                    last_time   = smoke_clock::now();
+                    last_time   = frame_clock::now();
                     last_frame  = last_time;
                     accumulator = 0.0f;
                 } catch (const std::exception& error) {
@@ -769,7 +768,7 @@ void application::run() {
                     session = net::client_session::local(std::make_unique<net::server_session>(defaults.seed, defaults.allowed_control_modes, defaults.carry, std::move(content), defaults.engine));
                     enter_session();
                     slot.reset();
-                    last_time   = smoke_clock::now();
+                    last_time   = frame_clock::now();
                     last_frame  = last_time;
                     accumulator = 0.0f;
                 } catch (const std::exception& error) {
@@ -797,7 +796,7 @@ void application::run() {
                         multiplayer.open = false;
                         enter_session();
                         slot.reset();
-                        last_time   = smoke_clock::now();
+                        last_time   = frame_clock::now();
                         last_frame  = last_time;
                         accumulator = 0.0f;
                     }

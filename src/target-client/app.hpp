@@ -25,7 +25,7 @@ private:
 
 
     path_config    paths;
-    launch_options options;
+    launch_command command;
 
     // General-purpose background worker pool (see thread_pool's own class comment) — an
     // application-wide resource rather than something owned per-game-session, since it has no
