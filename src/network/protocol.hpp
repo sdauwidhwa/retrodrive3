@@ -5,17 +5,35 @@
 #include "gameplay/player_game_control_mode.hpp"
 #include "gameplay/player_identity.hpp"
 #include "gameplay/world_engine_settings.hpp"
+#include "gameplay/world_game_rules.hpp"
+#include "network/client_auth.hpp"
 #include "network/tcp.hpp"
 #include <string>
 #include <variant>
 
 namespace net {
 // Messages are untagged serial binary; the build ID is the only compatibility check. Fixed across
-// builds: the variant indices of hello (0) and rejected (3) and their leading string, so any build
-// can identify a foreign peer and explain the refusal.
+// builds: the variant indices of hello (0), host_status_request (1), host_status (2) and rejected (3),
+// the leading string of hello and rejected and all of host_status, so any build can identify a
+// foreign peer, explain the refusal and list a foreign host.
+// A TCP client then proves its key: the server answers with identity_challenge, the client with
+// identity_proof. The in-process client is the local seat and is not challenged.
 struct hello {
+    std::string     build;
+    player_identity identity;
+};
+// Sent instead of hello by a server list; the server answers with host_status and the client closes.
+struct host_status_request {};
+struct host_status {
     std::string build;
-    owner_key   credential{};
+    std::string world_name;
+    uint32_t    players_connected{};
+};
+struct identity_challenge {
+    identity_challenge_nonce nonce{};
+};
+struct identity_proof {
+    identity_signature signature{};
 };
 // The server's answer to an accepted hello. The client answers with game_data_request: it either has
 // this game data, active or cached, or asks for the data patches, which arrive before welcome.
@@ -32,6 +50,7 @@ struct welcome {
     player_game_control_mode_allowed allowed_control_modes;
     carry_model                      carry{};
     world_engine_settings            engine;
+    world_game_rules                 rules;
 };
 struct ready {};
 struct rejected {
@@ -66,8 +85,8 @@ inline auto serial_valid(const game_data_offer& value) noexcept -> bool {
     return !value.data_patches.empty() && value.data_patches.size() <= 256 && std::ranges::all_of(value.data_patches, [](const auto& id) { return valid_data_patch_id(id); });
 }
 inline auto serial_valid(const vessel_layout& value) noexcept -> bool { return value.vessel != 0; }
-using message = std::variant<hello, welcome, ready, rejected, terrain_system::authoritative_region, chunk_request, terrain_system::authoritative_chunk, command_request, receipt, command_result, vessel_snapshot, vessel_layout, container_contents, deposit_states, game_data_offer, game_data_request, data_patch>;
-static_assert(std::is_same_v<std::variant_alternative_t<0, message>, hello> && std::is_same_v<std::variant_alternative_t<3, message>, rejected>);
+using message = std::variant<hello, host_status_request, host_status, rejected, welcome, ready, terrain_system::authoritative_region, chunk_request, terrain_system::authoritative_chunk, command_request, receipt, command_result, vessel_snapshot, vessel_layout, container_contents, deposit_states, game_data_offer, game_data_request, data_patch, identity_challenge, identity_proof, faction_roster>;
+static_assert(std::is_same_v<std::variant_alternative_t<0, message>, hello> && std::is_same_v<std::variant_alternative_t<1, message>, host_status_request> && std::is_same_v<std::variant_alternative_t<2, message>, host_status> && std::is_same_v<std::variant_alternative_t<3, message>, rejected>);
 auto encode(const message& value) -> packet;
 auto decode(std::span<const uint8_t> bytes) -> message;
 }

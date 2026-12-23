@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gameplay/deposit.hpp"
+#include "gameplay/faction.hpp"
 #include "gameplay/player_identity.hpp"
 #include "gameplay/vessel.hpp"
 
@@ -13,8 +14,7 @@ struct saved_group_sim {
 struct saved_vessel {
     vessel_id             id{};
     group_sim_tick_id     group_sim{};
-    uint64_t              owner{};
-    owner_key             credential{};
+    faction_id            faction{};
     glm::dvec3            position{};
     glm::quat             rotation{1, 0, 0, 0};
     glm::vec3             linear_velocity{}, angular_velocity{};
@@ -24,8 +24,8 @@ struct saved_vessel {
 struct saved_character_walker {
     character_walker_id             id{};
     group_sim_tick_id               group_sim{};
-    uint64_t                        owner{};
-    owner_key                       credential{};
+    faction_id                      faction{};
+    player_id                       player{};
     glm::dvec3                      position{};
     glm::vec3                       linear_velocity{};
     glm::quat                       look{1, 0, 0, 0}; // World rotation.
@@ -43,8 +43,24 @@ struct saved_cargo_crate {
     std::vector<inventory_instance> inventories;
 };
 
+struct saved_player {
+    player_id       id{};
+    player_identity identity;
+    faction_id      faction{};
+};
+// Player factions only; NPC factions follow from the seed.
+struct saved_faction {
+    faction_id                         id{};
+    std::string                        name;
+    std::vector<faction_stance_toward> stances;
+};
+
 struct vessel_checkpoint {
     uint64_t                            tick{}, next_vessel{1}, next_player{1}, next_character_walker{1}, next_cargo_crate{1}, next_item{1};
+    faction_id                          next_faction{k_first_player_faction};
+    std::vector<saved_player>           players;
+    std::vector<saved_faction>          factions;
+    std::vector<faction_invitation>     faction_invitations;
     group_sim_tick_id                   next_group_sim{1};
     std::vector<saved_group_sim>        groups_sim;
     std::vector<saved_vessel>           vessels;

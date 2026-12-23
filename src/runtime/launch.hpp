@@ -10,7 +10,10 @@
 #include <string_view>
 #include <vector>
 
-// saved_game contains menu-created slots. Explicit CLI slot paths are independent of this root.
+// Read from the environment variables RETRODRIVE_PATH_ASSETS, _DATA, _SHADERS, _LOGS, _CONFIG,
+// _SAVED_GAME and _CACHE, each a list of directories separated by k_path_list_separators. Assets, data
+// and shaders are searched in order; the others use the first. saved_game contains menu-created
+// slots; save paths given to a subcommand are independent of it.
 class path_config {
 public:
     using path_t = std::filesystem::path;
@@ -56,21 +59,19 @@ public:
     }
 };
 
-// What a CLI invocation resolved to. All of these are independent of path_config::saved_game
-// (above) and of each other: --load-game/--create-saved-game each carry their own explicit path,
-// not a slot name within path_config::saved_game.
+// What a CLI invocation resolved to. load-game and create-saved-game each carry their own explicit
+// path, not a slot name within path_config::saved_game.
 struct launch_options {
     std::optional<std::filesystem::path> load_game_path;
     std::optional<std::filesystem::path> create_saved_game_path;
     std::optional<std::string>           multiplayer_join_target; // validated IPv4/DNS host:port
+    std::optional<std::string>           player_profile;          // See k_default_player_profile.
     std::optional<std::string>           headless_server_port;    // validated decimal TCP port
     std::optional<std::filesystem::path> headless_server_save_path;
     std::optional<uint64_t>              headless_ticks;
     std::vector<std::string>             data_patches; // After the root, for a world created here.
     bool                                 dev_wipe_incompatible_version_save{};
-    bool                                 profile{};
-    bool                                 print_build_id{};
-    bool                                 show_help{};
+    bool                                 perf_capture{};
 };
 
 
@@ -87,6 +88,7 @@ struct launch_configuration {
     launch_options options;
     launch_mode    mode{launch_mode::menu};
 };
-// Parse and validate the complete argument list in both products, before any runtime side effects.
+// Parse and validate the complete argument list and the path environment variables in both products,
+// before any runtime side effects. The mode is the subcommand, the first argument; none opens the menu.
 auto parse_launch_arguments(int argc, const char* const* argv) -> launch_configuration;
 auto launch_help() noexcept -> std::string_view;

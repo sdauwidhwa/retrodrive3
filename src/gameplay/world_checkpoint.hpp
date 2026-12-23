@@ -4,6 +4,7 @@
 #include "gameplay/terrain.hpp"
 #include "gameplay/vessel_checkpoint.hpp"
 #include "gameplay/world_engine_settings.hpp"
+#include "gameplay/world_game_rules.hpp"
 #include <filesystem>
 #include <stdexcept>
 #include <string>
@@ -11,14 +12,15 @@
 
 inline constexpr uint64_t k_default_world_seed{0xC0FFEE1234ULL};
 
-// Chosen when a world is created. The seed and carry model stay; the allowed modes, the engine settings other than the tick rate, and
-// the name may change whenever the world is loaded.
+// Chosen when a world is created. The seed and carry model stay; the allowed modes, the engine settings other than the tick rate, the
+// rules and the name may change whenever the world is loaded.
 struct world_options {
     uint64_t                         seed{k_default_world_seed};
     carry_model                      carry{};
     player_game_control_mode_allowed allowed_control_modes;
     std::string                      name; // UTF-8; may be empty.
     world_engine_settings            engine;
+    world_game_rules                 rules;
 };
 
 // The complete persistent world: its options, terrain edits and the simulation state.

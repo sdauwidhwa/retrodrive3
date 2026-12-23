@@ -44,7 +44,7 @@ LINE(image_empty_save, "image_empty_save")
 LINE(image_format_unresolved, "image_format_unresolved")
 LINE(image_write_failed, "image_write_failed")
 
-LINE(application_launch_mode_conflict, "application_launch_mode_conflict")
+LINE(unknown_application_subcommand, "unknown_application_subcommand")
 
 LINE(application_option_value_invalid, "application_option_value_invalid")
 LINE(application_client_unavailable, "application_client_unavailable")

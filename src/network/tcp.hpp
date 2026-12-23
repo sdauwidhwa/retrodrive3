@@ -10,6 +10,8 @@ namespace net {
 using packet                             = std::vector<uint8_t>;
 inline constexpr size_t max_packet_bytes = 2u * 1024u * 1024u;
 class tcp_listener;
+// Empty for host:port with a port of 1 to 65535, otherwise the reason it is not.
+auto endpoint_problem(std::string_view endpoint) -> std::string_view;
 class tcp_channel {
 public:
     // Initial connection only: queued output is held until connected, never replayed after loss.

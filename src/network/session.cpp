@@ -100,9 +100,10 @@ struct server_session::impl {
         player_id                               player{};
         uint64_t                                connection_id{};
         bool                                    rejected{};
-        std::optional<hello>                    greeting; // Accepted, awaiting game_data_request.
+        std::optional<hello>                    greeting;  // Accepted, awaiting identity_proof or game_data_request.
+        std::optional<identity_challenge_nonce> challenge; // Sent, awaiting identity_proof.
         size_t                                  region_cursor{};
-        uint64_t                                deposit_revision{};
+        uint64_t                                deposit_revision{}, faction_revision{};
         std::optional<uint64_t>                 vessel_tick;
         std::unordered_map<vessel_id, uint32_t> layout_revisions;
         std::map<container_ref, uint32_t>       inventory_revisions;
@@ -112,6 +113,13 @@ struct server_session::impl {
                 return;
             deposit_revision = changed.back().revision;
             connection->queue(deposit_states{std::move(changed)});
+        }
+        void send_factions(const game_state& game) {
+            auto roster = game.factions();
+            if (roster.revision == faction_revision)
+                return;
+            faction_revision = roster.revision;
+            connection->queue(std::move(roster));
         }
         void send_vessels(const vessel_snapshot& snapshot) {
             std::map<container_ref, uint32_t> current;
@@ -153,21 +161,21 @@ struct server_session::impl {
     // written again and files no checkpoint names can be removed.
     std::filesystem::path   volumes_directory;
     uint64_t                volumes_revision{}, volumes_file{};
-    impl(uint64_t seed, player_game_control_mode_allowed allowed_control_modes, carry_model carry, world_engine_settings engine)
-        : game(seed, false, allowed_control_modes, carry, engine) { game.attach_client_jobs(jobs); }
+    impl(uint64_t seed, player_game_control_mode_allowed allowed_control_modes, carry_model carry, world_engine_settings engine, world_game_rules rules)
+        : game(seed, false, allowed_control_modes, carry, engine, rules) { game.attach_client_jobs(jobs); }
     ~impl() {
         perf_zone_cpu zone("server:shutdown");
         jobs.cancel_and_wait();
         game.close();
     }
 };
-server_session::server_session(uint64_t seed, player_game_control_mode_allowed allowed_control_modes, carry_model carry, std::shared_ptr<const compiled_game_content> content, world_engine_settings engine) {
+server_session::server_session(uint64_t seed, player_game_control_mode_allowed allowed_control_modes, carry_model carry, std::shared_ptr<const compiled_game_content> content, world_engine_settings engine, world_game_rules rules) {
     if (!content)
         content = load_game_content(k_vanilla_data_patches);
     activate_game_content(content);
     if (const auto problem = world_engine_settings_problem(engine); !problem.empty())
         throw std::invalid_argument(std::string{problem});
-    m_impl = std::make_unique<impl>(seed, allowed_control_modes, carry, engine);
+    m_impl = std::make_unique<impl>(seed, allowed_control_modes, carry, engine, rules);
 }
 server_session::~server_session() = default;
 auto server_session::listen(uint16_t port) -> void { m_impl->listener = std::make_unique<tcp_listener>(port); }
@@ -198,7 +206,7 @@ auto server_session::save_world(const std::filesystem::path& directory) const ->
         volumes             = snapshot.chunks.empty() && snapshot.boxes.empty() ? 0 : write_terrain_volumes(directory, snapshot);
     }
     write_world_checkpoint(staged, {
-                                       .options         = {terrain.seed(), state().carry, state().allowed_control_modes, name, state().engine},
+                                       .options         = {terrain.seed(), state().carry, state().allowed_control_modes, name, state().engine, state().rules},
                                        .edits           = terrain.edits_snapshot(),
                                        .next_edit_id    = terrain.next_edit_id(),
                                        .terrain_volumes = volumes,
@@ -227,7 +235,7 @@ auto server_session::create_world(const std::filesystem::path& directory, const 
         std::filesystem::create_directories(directory.parent_path());
     if (!std::filesystem::create_directory(directory))
         throw std::runtime_error("save slot already exists: " + directory.string());
-    auto game  = std::make_unique<server_session>(options.seed, options.allowed_control_modes, options.carry, std::move(content), options.engine);
+    auto game  = std::make_unique<server_session>(options.seed, options.allowed_control_modes, options.carry, std::move(content), options.engine, options.rules);
     game->name = options.name;
     game->save_world(directory);
     return game;
@@ -292,7 +300,7 @@ auto server_session::load_world(const std::filesystem::path& directory, std::opt
     const auto& options         = changes.value_or(checkpoint.options);
     auto        engine          = options.engine;
     engine.tick_game_per_second = checkpoint.options.engine.tick_game_per_second;
-    auto result                 = std::make_unique<server_session>(checkpoint.options.seed, options.allowed_control_modes, checkpoint.options.carry, std::move(content), engine);
+    auto result                 = std::make_unique<server_session>(checkpoint.options.seed, options.allowed_control_modes, checkpoint.options.carry, std::move(content), engine, options.rules);
     result->name                = options.name;
     auto& game                  = result->m_impl->game;
     game.restore_world(checkpoint.simulation, checkpoint.edits, checkpoint.terrain_volumes ? read_terrain_volumes(directory, checkpoint.terrain_volumes) : terrain_system::terrain_volumes{}, checkpoint.next_edit_id);
@@ -328,6 +336,12 @@ auto server_session::pump(thread_pool& workers) -> void {
             for (const auto& bytes : peer.connection->pump()) {
                 auto value = decode(bytes);
                 if (!peer.player && !peer.rejected && !peer.greeting) {
+                    if (std::holds_alternative<host_status_request>(value)) {
+                        const auto players = std::ranges::count_if(self.peers, [](const auto& other) { return other->player && !other->rejected; });
+                        peer.connection->queue(host_status{std::string{build_identity::id}, name, static_cast<uint32_t>(players)});
+                        peer.rejected = true;
+                        continue;
+                    }
                     const auto* greeting = std::get_if<hello>(&value);
                     if (!greeting)
                         throw std::runtime_error("expected build handshake");
@@ -336,9 +350,28 @@ auto server_session::pump(thread_pool& workers) -> void {
                         peer.rejected = true;
                         continue;
                     }
-                    if (peer.connection->tcp && greeting->credential == local_owner_key)
-                        throw std::invalid_argument("local player profile unavailable remotely");
+                    if (!valid_player_profile(greeting->identity.profile)) {
+                        peer.connection->queue(rejected{"Invalid player profile name"});
+                        peer.rejected = true;
+                        continue;
+                    }
                     peer.greeting = *greeting;
+                    if (peer.connection->tcp) {
+                        if (greeting->identity.key == k_local_player_public_key)
+                            throw std::invalid_argument("local player profile unavailable remotely");
+                        peer.challenge = random_identity_challenge();
+                        peer.connection->queue(identity_challenge{*peer.challenge});
+                    } else
+                        peer.connection->queue(game_data_offer{game_content().data_patches, game_content().hash});
+                } else if (!peer.player && !peer.rejected && peer.challenge) {
+                    const auto* proof = std::get_if<identity_proof>(&value);
+                    if (!proof)
+                        throw std::runtime_error("expected identity proof");
+                    if (!check_identity_proof(*std::exchange(peer.challenge, std::nullopt), peer.greeting->identity, proof->signature)) {
+                        peer.connection->queue(rejected{"The client key could not be proven"});
+                        peer.rejected = true;
+                        continue;
+                    }
                     peer.connection->queue(game_data_offer{game_content().data_patches, game_content().hash});
                 } else if (!peer.player && !peer.rejected) {
                     const auto* request = std::get_if<game_data_request>(&value);
@@ -357,9 +390,16 @@ auto server_session::pump(thread_pool& workers) -> void {
                     if (!self.next_connection_id)
                         throw std::overflow_error("connection identities exhausted");
                     peer.connection_id = self.next_connection_id++;
-                    peer.player        = self.game.register_player(greeting.build, greeting.credential);
-                    peer.connection->queue(welcome{peer.player, self.game.terrain_world().seed(), self.game.allowed_control_modes, self.game.carry, self.game.engine});
+                    try {
+                        peer.player = self.game.register_player(greeting.identity, greeting.build);
+                    } catch (const std::invalid_argument& error) {
+                        peer.connection->queue(rejected{error.what()});
+                        peer.rejected = true;
+                        continue;
+                    }
+                    peer.connection->queue(welcome{peer.player, self.game.terrain_world().seed(), self.game.allowed_control_modes, self.game.carry, self.game.engine, self.game.rules});
                     const auto vessels = self.game.vessels();
+                    peer.send_factions(self.game);
                     peer.send_deposits(self.game);
                     peer.send_vessels(vessels);
                     // Regions precede ready. The client cannot generate edited terrain during join.
@@ -395,6 +435,7 @@ auto server_session::pump(thread_pool& workers) -> void {
             // Send fresh motion before bulk terrain, and avoid building a queue of stale poses.
             const auto vessels = self.game.vessels();
             if ((!peer.vessel_tick || vessels.tick >= *peer.vessel_tick + 3) && peer.connection->pending_bytes() < 256u * 1024u) {
+                peer.send_factions(self.game);
                 peer.send_deposits(self.game);
                 peer.send_vessels(vessels);
             }
@@ -454,6 +495,8 @@ struct client_session::impl {
     bool                                          handshake_started{};
     std::chrono::steady_clock::time_point         deadline{};
     std::filesystem::path                         cache;
+    std::optional<client_signing_key>             key; // Proves identity to a TCP server.
+    player_identity                               identity;
     std::optional<game_data_offer>                offer;
     std::vector<data_patch>                       v_received;
     bool                                          wz_game_data{}; // The offered game data is active.
@@ -476,16 +519,21 @@ auto client_session::local(std::unique_ptr<server_session> authority) -> std::un
     peer->connection->local  = pipe;
     peer->connection->side   = 1;
     value->local_server->m_impl->peers.push_back(std::move(peer));
-    value->connection->queue(hello{.build = std::string{build_identity::id}, .credential = local_owner_key});
+    value->identity = local_player_identity();
+    value->connection->queue(hello{.build = std::string{build_identity::id}, .identity = value->identity});
     return std::unique_ptr<client_session>(new client_session(std::move(value)));
 }
-auto client_session::connect(std::string_view endpoint, owner_key credential, const std::filesystem::path& cache) -> std::unique_ptr<client_session> {
-    log_info("connecting to {} (initial connection retries for up to 30 seconds)", endpoint);
+auto client_session::connect(std::string_view endpoint, const client_signing_key& key, std::string_view profile, const std::filesystem::path& cache) -> std::unique_ptr<client_session> {
+    if (!valid_player_profile(profile))
+        throw std::invalid_argument("invalid player profile name");
+    log_info("connecting to {} as {} (initial connection retries for up to 30 seconds)", endpoint, profile);
     auto value             = std::make_unique<impl>();
     value->cache           = cache;
+    value->key             = key;
+    value->identity        = {public_key_of(key), std::string{profile}};
     value->connection      = std::make_unique<channel>();
     value->connection->tcp = tcp_channel::connect(endpoint);
-    value->connection->queue(hello{.build = std::string{build_identity::id}, .credential = credential});
+    value->connection->queue(hello{.build = std::string{build_identity::id}, .identity = value->identity});
     return std::unique_ptr<client_session>(new client_session(std::move(value)));
 }
 auto client_session::ready() const noexcept -> bool { return m_impl->ready; }
@@ -540,7 +588,11 @@ auto client_session::pump(thread_pool& workers) -> void {
         auto value = decode(bytes);
         if (const auto* refusal = std::get_if<rejected>(&value))
             throw std::runtime_error(refusal->reason);
-        if (auto* offered = std::get_if<game_data_offer>(&value)) {
+        if (const auto* challenge = std::get_if<identity_challenge>(&value)) {
+            if (!self.key || self.offer)
+                throw std::runtime_error("unexpected identity challenge");
+            self.connection->queue(identity_proof{sign_identity_challenge(*self.key, challenge->nonce, self.identity)});
+        } else if (auto* offered = std::get_if<game_data_offer>(&value)) {
             if (self.offer)
                 throw std::runtime_error("duplicate game data offer");
             self.offer        = std::move(*offered);
@@ -565,7 +617,7 @@ auto client_session::pump(thread_pool& workers) -> void {
             if (!self.wz_game_data)
                 throw std::runtime_error("server sent welcome before its game data");
             self.player  = greeting->player;
-            self.replica = std::make_unique<game_state>(greeting->seed, true, greeting->allowed_control_modes, greeting->carry, greeting->engine);
+            self.replica = std::make_unique<game_state>(greeting->seed, true, greeting->allowed_control_modes, greeting->carry, greeting->engine, greeting->rules);
         } else if (!self.replica)
             throw std::runtime_error("server sent data before welcome");
         else if (std::holds_alternative<net::ready>(value)) {
@@ -581,6 +633,8 @@ auto client_session::pump(thread_pool& workers) -> void {
             if (!valid_inventories(contents->container.kind, contents->inventories, UINT64_MAX, ids))
                 throw std::runtime_error("invalid container contents");
             self.inventories[contents->container] = {contents->revision, std::make_shared<const std::vector<inventory_instance>>(std::move(contents->inventories))};
+        } else if (auto* roster = std::get_if<faction_roster>(&value)) {
+            self.replica->apply_server_factions(std::move(*roster));
         } else if (const auto* deposits = std::get_if<deposit_states>(&value)) {
             if (deposits->changed.size() > 65536)
                 throw std::runtime_error("excessive deposit states");

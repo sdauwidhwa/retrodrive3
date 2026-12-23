@@ -138,7 +138,7 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
         if (!body)
             throw std::runtime_error("could not create vessel rigid body");
         result.vessel = m_next_vessel++;
-        target.vessels.emplace(result.vessel, simulated_vessel{.owner = player, .body = body, .group = group});
+        target.vessels.emplace(result.vessel, simulated_vessel{.faction = faction_of_player(player), .body = body, .group = group});
         return;
     }
     std::visit([&](const auto& edit) {
@@ -152,12 +152,12 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
             }
             auto& physics = *p_physics;
             auto& vessel  = *p_vessel;
-            if (vessel.owner != player) {
+            if (vessel.faction != faction_of_player(player)) {
                 result.status = command_status::not_owner;
                 return;
             }
             if constexpr (std::is_same_v<T, control_vessel_command>) {
-                if (!allowed_control_modes.may_pilot(player, vessel.owner)) {
+                if (!allowed_control_modes.piloting) {
                     result.status = command_status::piloting_disabled;
                     return;
                 }
@@ -243,7 +243,7 @@ auto game_state::publish_vessels() -> void {
             for (const auto& [id, vessel] : physics.vessels) {
                 const auto pose              = physics.world->get_world_transform(vessel.body);
                 const auto [linear, angular] = physics.world->velocities(vessel.body);
-                snapshot.vessels.push_back({id, vessel.owner, pose.position, pose.rotation, linear, angular, vessel.group->revision, vessel.group, tick_group.id, physics.id, vessel.carrier});
+                snapshot.vessels.push_back({id, vessel.faction, pose.position, pose.rotation, linear, angular, vessel.group->revision, vessel.group, tick_group.id, physics.id, vessel.carrier});
             }
             for (const auto& [id, walker] : physics.character_walkers) {
                 const auto position = physics.world->get_world_transform(walker.body).position;
@@ -254,7 +254,8 @@ auto game_state::publish_vessels() -> void {
                 }
                 snapshot.character_walkers.push_back({
                     .id                 = id,
-                    .owner              = walker.owner,
+                    .faction            = walker.faction,
+                    .player             = walker.player,
                     .carrier            = walker.carrier,
                     .position           = position,
                     .linear_velocity    = physics.world->velocities(walker.body).first,
@@ -321,7 +322,7 @@ auto game_state::hash_state() const -> uint64_t {
                 const auto pose              = physics.world->get_world_transform(vessel.body);
                 const auto [linear, angular] = physics.world->velocities(vessel.body);
                 mix(id);
-                mix(vessel.owner);
+                mix(vessel.faction);
                 mix(vessel.throttle);
                 mix(vessel.control_until);
                 mix(vessel.group->revision);
@@ -340,7 +341,8 @@ auto game_state::hash_state() const -> uint64_t {
                 const auto pose              = physics.world->get_world_transform(walker.body);
                 const auto [linear, angular] = physics.world->velocities(walker.body);
                 mix(id);
-                mix(walker.owner);
+                mix(walker.faction);
+                mix(walker.player);
                 mix(walker.carrier);
                 mix(walker.support_debt);
                 mix(walker.look);
@@ -396,14 +398,16 @@ auto game_state::save_vessels() const -> vessel_checkpoint {
     for (const auto& tick_group : m_v_group_sim_tick)
         if (const auto& world = tick_group.v_group_sim_physics.front().world)
             out.groups_sim.push_back({tick_group.id, world->world_origin(), world->origin_velocity()});
-    const auto credential = [&](uint64_t owner) {
-        const auto key = m_owner_keys.find(owner);
-        return key == m_owner_keys.end() ? owner_key{} : key->second;
-    };
+    out.next_faction = m_next_faction;
+    for (const auto& [id, registered] : m_registered_players)
+        out.players.push_back({id, registered.identity, registered.faction});
+    for (const auto& [id, faction] : m_player_factions)
+        out.factions.push_back({id, faction.name, faction.stances});
+    out.faction_invitations.assign(m_faction_invitations.begin(), m_faction_invitations.end());
     for (const auto& v : m_vessel_snapshot.vessels)
-        out.vessels.push_back({v.id, v.group_sim_tick, v.owner, credential(v.owner), v.position, v.rotation, v.linear_velocity, v.angular_velocity, *v.group});
+        out.vessels.push_back({v.id, v.group_sim_tick, v.faction, v.position, v.rotation, v.linear_velocity, v.angular_velocity, *v.group});
     for (const auto& w : m_vessel_snapshot.character_walkers)
-        out.character_walkers.push_back({w.id, w.group_sim_tick, w.owner, credential(w.owner), w.position, w.linear_velocity, glm::normalize(w.reference * w.look), *w.inventories, w.station_vessel, w.station_part});
+        out.character_walkers.push_back({w.id, w.group_sim_tick, w.faction, w.player, w.position, w.linear_velocity, glm::normalize(w.reference * w.look), *w.inventories, w.station_vessel, w.station_part});
     for (const auto& c : m_vessel_snapshot.cargo_crates)
         out.cargo_crates.push_back({c.id, c.group_sim_tick, c.position, c.rotation, c.linear_velocity, c.angular_velocity, *c.inventories});
     for (const auto& [id, state] : m_deposits)
@@ -414,7 +418,7 @@ auto game_state::save_vessels() const -> vessel_checkpoint {
 auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const terrain_system::terrain_edit> edits, terrain_system::terrain_volumes volumes, terrain_system::terrain_edit_id next_edit_id) -> void {
     if (m_replica || m_tick_game_head || m_terrain_world.edit_revision() || vessel_count() || !m_players.empty() || !m_v_group_sim_tick.empty())
         throw std::logic_error("restore requires an inactive authority");
-    if (!saved.next_player || !saved.next_vessel || !saved.next_character_walker || !saved.next_cargo_crate || !saved.next_item || !saved.next_group_sim || saved.tick == UINT64_MAX)
+    if (!saved.next_player || !saved.next_vessel || !saved.next_character_walker || !saved.next_cargo_crate || !saved.next_item || !saved.next_group_sim || saved.next_faction < k_first_player_faction || saved.tick == UINT64_MAX)
         throw std::runtime_error("invalid saved simulation clocks or IDs");
     auto groups = saved.groups_sim;
     std::ranges::sort(groups, {}, &saved_group_sim::id);
@@ -426,17 +430,27 @@ auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const t
         poses.groups_sim_tick.push_back({group.id, saved.tick});
         poses.groups_sim_physics.push_back({group.id, group.id});
     }
-    std::set<owner_key>            keys;
-    std::set<player_id>            owners, walker_owners;
-    std::map<player_id, owner_key> credentials;
-    const auto                     check_credential = [&](player_id owner, const owner_key& key) {
-        if (key == owner_key{})
-            return true;
-        const auto [found, inserted] = credentials.emplace(owner, key);
-        return inserted ? keys.insert(key).second : found->second == key;
-    };
+    const auto                           npc_factions = generate_npc_factions(m_terrain_world.seed());
+    std::map<faction_id, player_faction> factions;
+    for (const auto& f : saved.factions)
+        if (f.id < k_first_player_faction || f.id >= saved.next_faction || !valid_player_profile(f.name) || !factions.emplace(f.id, player_faction{f.name, f.stances}).second)
+            throw std::runtime_error("invalid saved faction");
+    const auto wz_faction = [&](faction_id id) { return factions.contains(id) || std::ranges::contains(npc_factions, id, &faction_state::id); };
+    for (const auto& [id, faction] : factions)
+        if (!std::ranges::is_sorted(faction.stances, {}, &faction_stance_toward::faction) ||
+            !std::ranges::all_of(faction.stances, [&](const faction_stance_toward& item) { return item.faction != id && wz_faction(item.faction) && item.stance != faction_stance::neutral && item.stance < faction_stance::count; }))
+            throw std::runtime_error("invalid saved faction stance");
+    std::map<player_id, registered_player> players;
+    std::set<player_identity>              identities;
+    for (const auto& p : saved.players)
+        if (!p.id || p.id >= saved.next_player || !valid_player_profile(p.identity.profile) || !factions.contains(p.faction) || !identities.insert(p.identity).second ||
+            !players.emplace(p.id, registered_player{p.identity, p.faction}).second)
+            throw std::runtime_error("invalid saved player");
+    for (const auto& invitation : saved.faction_invitations)
+        if (!factions.contains(invitation.faction) || !players.contains(invitation.player))
+            throw std::runtime_error("invalid saved faction invitation");
     for (const auto& v : saved.vessels) {
-        if (v.id >= saved.next_vessel || v.owner >= saved.next_player || !check_credential(v.owner, v.credential) || !owners.insert(v.owner).second || !valid_structure(v.group))
+        if (v.id >= saved.next_vessel || !wz_faction(v.faction) || !valid_structure(v.group))
             throw std::runtime_error("invalid saved vessel identity or welds");
         structure_rigid_group assembled;
         for (size_t i = 1; i < v.group.parts.size(); ++i) {
@@ -450,12 +464,12 @@ auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const t
                 throw std::runtime_error("saved connection breaks the building rules");
             assembled.connections.push_back(connection);
         }
-        poses.vessels.push_back({v.id, v.owner, v.position, v.rotation, v.linear_velocity, v.angular_velocity, v.group.revision, {}, v.group_sim, v.group_sim});
+        poses.vessels.push_back({v.id, v.faction, v.position, v.rotation, v.linear_velocity, v.angular_velocity, v.group.revision, {}, v.group_sim, v.group_sim});
     }
     for (const auto& w : saved.character_walkers) {
-        if (!w.id || w.id >= saved.next_character_walker || !w.owner || w.owner >= saved.next_player || !check_credential(w.owner, w.credential) || !walker_owners.insert(w.owner).second)
+        if (!w.id || w.id >= saved.next_character_walker || !wz_faction(w.faction) || (w.player && (!players.contains(w.player) || players.at(w.player).faction != w.faction)))
             throw std::runtime_error("invalid saved character identity");
-        poses.character_walkers.push_back({.id = w.id, .owner = w.owner, .position = w.position, .linear_velocity = w.linear_velocity, .look = w.look, .group_sim_tick = w.group_sim, .group_sim_physics = w.group_sim});
+        poses.character_walkers.push_back({.id = w.id, .faction = w.faction, .player = w.player, .position = w.position, .linear_velocity = w.linear_velocity, .look = w.look, .group_sim_tick = w.group_sim, .group_sim_physics = w.group_sim});
     }
     for (const auto& c : saved.cargo_crates) {
         if (!c.id || c.id >= saved.next_cargo_crate)
@@ -509,7 +523,7 @@ auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const t
         if (!body)
             throw std::runtime_error("could not restore vessel body");
         target.world->set_angular_velocity(body, v.angular_velocity);
-        target.vessels.emplace(v.id, simulated_vessel{.owner = v.owner, .body = body, .group = std::move(group)});
+        target.vessels.emplace(v.id, simulated_vessel{.faction = v.faction, .body = body, .group = std::move(group)});
     }
     for (const auto& w : saved.character_walkers) {
         auto&      target = *find_group_sim(w.group_sim);
@@ -517,7 +531,7 @@ auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const t
         const auto body   = target.world->create_rigid_body_world(character_walker_shape(), mass, w.position, {1, 0, 0, 0}, w.linear_velocity, true, 0.0f);
         if (!body)
             throw std::runtime_error("could not restore character body");
-        target.character_walkers.emplace(w.id, simulated_character_walker{.owner = w.owner, .body = body, .look = glm::normalize(w.look), .inventories = w.inventories.empty() ? empty_inventories(container_kind::character_walker) : std::make_shared<const std::vector<inventory_instance>>(w.inventories)});
+        target.character_walkers.emplace(w.id, simulated_character_walker{.faction = w.faction, .player = w.player, .body = body, .look = glm::normalize(w.look), .inventories = w.inventories.empty() ? empty_inventories(container_kind::character_walker) : std::make_shared<const std::vector<inventory_instance>>(w.inventories)});
     }
     // Stations are restored once every vessel exists; one that no longer resolves is dropped.
     for (const auto& w : saved.character_walkers) {
@@ -541,7 +555,14 @@ auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const t
     for (const auto& group : groups)
         if (auto* p_physics = find_group_sim(group.id))
             p_physics->world->set_origin_velocity(group.origin_velocity);
-    m_owner_keys.insert(credentials.begin(), credentials.end());
+    {
+        std::scoped_lock lock(m_command_mutex);
+        m_registered_players = std::move(players);
+        m_player_factions    = std::move(factions);
+        m_faction_invitations.insert(saved.faction_invitations.begin(), saved.faction_invitations.end());
+        m_next_faction = saved.next_faction;
+        publish_factions();
+    }
     m_deposits         = std::move(deposits);
     m_deposit_revision = deposit_revision;
     if (!next_edit_id)

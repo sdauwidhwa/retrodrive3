@@ -11,7 +11,7 @@ function(retrodrive_add_executable target)
     RETRODRIVE_CLIENT=${has_client}
     GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
   target_precompile_headers(${target} PRIVATE "${PROJECT_SOURCE_DIR}/src/pch.hpp")
-  target_link_libraries(${target} PRIVATE glm::glm fmt::fmt cpptrace::cpptrace Jolt Threads::Threads)
+  target_link_libraries(${target} PRIVATE glm::glm fmt::fmt cpptrace::cpptrace Jolt monocypher Threads::Threads)
   if(WIN32)
     target_link_libraries(${target} PRIVATE ws2_32)
     # Merged into the embedded manifest: the UTF-8 code page.

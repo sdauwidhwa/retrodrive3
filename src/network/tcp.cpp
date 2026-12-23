@@ -132,13 +132,24 @@ tcp_channel::~tcp_channel() = default;
 auto tcp_channel::closed() const noexcept -> bool { return m_impl->ended && m_impl->input.empty(); }
 auto tcp_channel::connected() const noexcept -> bool { return !m_impl->connecting && !m_impl->ended; }
 auto tcp_channel::pending_bytes() const noexcept -> size_t { return m_impl->output_bytes; }
+auto endpoint_problem(std::string_view endpoint) -> std::string_view {
+    const auto separator = endpoint.rfind(':');
+    if (separator == std::string_view::npos || !separator)
+        return "Expected host:port, the host an IPv4 address or a DNS name.";
+    const auto port = endpoint.substr(separator + 1);
+    unsigned   value{};
+    const auto parsed = std::from_chars(port.data(), port.data() + port.size(), value);
+    if (parsed.ec != std::errc{} || parsed.ptr != port.data() + port.size() || !value || value > 65535)
+        return "Expected a port of 1 to 65535 after the colon.";
+    return {};
+}
 auto tcp_channel::connect(std::string_view endpoint, std::chrono::milliseconds timeout) -> std::unique_ptr<tcp_channel> {
     initialize_network();
     if (timeout <= std::chrono::milliseconds::zero())
         throw std::invalid_argument("connection timeout must be positive");
-    const auto separator = endpoint.rfind(':');
-    if (separator == std::string_view::npos || !separator || separator + 1 == endpoint.size())
-        throw std::invalid_argument("expected host:port");
+    if (const auto problem = endpoint_problem(endpoint); !problem.empty())
+        throw std::invalid_argument(std::string{problem});
+    const auto        separator = endpoint.rfind(':');
     const std::string host{endpoint.substr(0, separator)}, service{endpoint.substr(separator + 1)};
     addrinfo          hints{};
     hints.ai_family   = AF_INET;

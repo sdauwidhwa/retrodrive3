@@ -14,7 +14,8 @@ inline constexpr float k_character_walker_eye_height    = 0.65f; // Above the ca
 // compose it with the carrier's interpolated pose instead of interpolating two fast objects.
 struct character_walker_state {
     character_walker_id                                    id{};
-    uint64_t                                               owner{};
+    uint64_t                                               faction{};
+    uint64_t                                               player{};  // The player playing it; 0 for a faction character.
     uint64_t                                               carrier{}; // Vessel ID, 0 when free.
     glm::dvec3                                             position{};
     glm::vec3                                              linear_velocity{};

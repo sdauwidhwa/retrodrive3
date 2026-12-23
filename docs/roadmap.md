@@ -16,7 +16,7 @@ Status: agreed. The order of implementation across the design docs. Each stage l
 | R1 | **Game data editor (done).** Data patch manifests, a player-designated load order, per-field overrides and direct dependencies; data patch picker, tree by data patch or by catalog, record layers and editable layer columns, copy as new record or override, reflected field grid with the units and descriptions metadata hook, reference pickers, permanent record IDs with editor names and dependency aliases, live validation with errors at the field, engine reference notices, Save into the data patches opened for editing, Test. | [game_data.md](game_data.md#editor-built) |
 | R2 | **Saves that survive data edits.** ID tables in checkpoints built on the permanent record IDs, refusal only on missing IDs, so tuning doesn't invalidate saved worlds. | [game_data.md](game_data.md#record-ids), [step 2](game_data.md#order-of-work) |
 | R3 | **Object inspector and window modes.** The universal inspector below, reusing the editor's metadata hook and field widgets; window borders, and normal, borderless and pinned windows, so informational windows can become HUD. | [Object inspector](#object-inspector), [Window modes](#window-modes) |
-| R4 | **Identity, factions and control.** Client key pairs and player profiles; factions, membership, ownership by faction, player characters and player faction characters, NPC factions generated from the world seed, relations and opt-in PVP. Commanding faction characters waits for R13. | [Factions](#factions) |
+| R4 | **Identity, factions and control (done).** Client key pairs proven by signed challenges and player profiles; factions, membership by invitation, ownership by faction, player characters with a per-player limit, NPC factions generated from the world seed with a monolith each, one-sided stances and opt-in PVP. Player faction characters exist in the data; commanding them waits for R13. | [Factions](#factions) |
 | R5 | **Part storage and fixed crates.** | [furniture.md](furniture.md#order-of-work), steps 1 and 2 |
 | R6 | **Damage.** Part and module damage, repair, destruction removing parts and connections mid-tick and splitting a vessel whose welds are broken; crate leaking. | [Damage](#damage) |
 | R7 | **Machine stratum core.** `group_sim_circuit`, the network solve, cadence, sensors and triggers. | [simulation.md](simulation.md#machine-stratum) |
@@ -58,7 +58,6 @@ Windows get a border, and informational windows can be turned into HUD. Not buil
 - **Stacking.** Normal and borderless windows stack as windows do now, raised by opening and pressing. Pinned windows draw with the HUD, behind every window, and are never raised.
 - **Saved.** Each window's mode, place and size are saved with the player's settings, per kind of window, so a HUD made of pinned windows comes back next time.
 - **Prerequisites.**
-  - Nodes that hit testing skips (pointer-events none in CSS terms); `ui/dom_hit_test.hpp` has no such opt-out yet.
   - Moving a window without its title bar.
   - The unlock action matched against the rectangles of pinned windows, since hit testing no longer reaches them.
   - A saved layout per kind of window, which windows don't keep yet beyond the session.
@@ -73,17 +72,21 @@ Windows get a border, and informational windows can be turned into HUD. Not buil
 The game is mostly cooperative against the environment and NPC factions, with player against player allowed.
 
 - **A faction** owns vessels, buildings, furniture and items. Players belong to one faction; a faction can have several players. NPC factions are generated at random from the world seed, as terrain and deposits are; player factions are world state.
-- **Player characters** are the characters a player plays as, directly, in first person or by piloting. Each belongs to one player, and a player may have several. Only that player controls them.
-- **Player faction characters** belong to the faction but to no player. Players of the faction command them through gameplay colony jobs, including telling them to sleep, but never play as them.
-- **Relations** between factions are allied, neutral or hostile. PVP is two player factions being hostile; a world option allows it or not.
-- **Ownership moves from players to factions.** Today vessels and characters belong to a player; they will belong to a faction, and characters may additionally belong to a player.
+- **Membership (built).** A new player profile founds its own faction, named after the profile. A member invites another player, who joins by accepting. Leaving founds a new faction of one; a faction's last member cannot leave, so its property always has a member. When the last member joins another faction, the vessels of the old faction come along. A player faction with no members and no property is removed.
+- **Player characters (built)** are the characters a player plays as, directly, in first person or by piloting. Each belongs to one player and to that player's faction, and moves with the player between factions. A player may have up to the world option `limit_count_player_character_base` (3 by default). Only that player controls them.
+- **Player faction characters** belong to the faction but to no player. Players of the faction command them through gameplay colony jobs, including telling them to sleep, but never play as them. The data allows them; none are created before R13.
+- **Stances (built)** are one-sided: each faction regards each other faction as allied, neutral or hostile, whatever the other thinks of it. Until combat (R17), a stance decides access: a faction's vessels' stations are for its members and for the factions it marks allied. PVP is a player faction hostile to another; the world option `wz_player_versus_player`, off by default, allows it. NPC factions may always be marked hostile.
+- **Ownership (built).** Vessels belong to a faction, and every member may pilot and build them. Cargo crates belong to nobody.
+- **NPC factions (built)** number three to five per world, named from the seed. Until static buildings exist, each marks its presence with a monolith: a slab on the ground nearest the world origin, on the side facing it, collidable and shown with its owner and stances in its tooltip. Monoliths become NPC buildings once static buildings exist (R15).
 
 **Identity**
 
-- **Key pairs.** A client generates an Ed25519 key pair once, or uses an existing one, and keeps it in its config; it uses the same key on every server. Joining, it proves the key by signing a challenge from the server, so the private key never leaves the client. Today's per-server shared secret goes away.
-- **Profiles.** The client also names a profile, a string. The public key and the profile name together are a player profile in a server's saved world, so one key can hold several profiles on one server.
+- **Key pairs (built).** A client generates an Ed25519 key once and keeps it in its config; it uses the same key on every server. Joining, it proves the key by signing a challenge from the server, so the private key never leaves the client.
+- **Profiles (built).** The client also names a profile, a string, per entry in the Multiplayer window or with `--player-profile`. The public key and the profile name together are a player profile in a server's saved world, so one key can hold several profiles on one server.
+- **Library:** Monocypher, two portable C files with standard Ed25519, rather than the much larger libsodium.
 - **Later**, the key may be issued by Steam instead of generated.
-- **Library (proposal, to confirm at R4):** Monocypher, one portable C file with Ed25519, rather than the much larger libsodium. The transport stays unencrypted for now, which suits trusted playtest networks.
+- **Later: encrypted hosts**, in the manner of HTTPS. A host may have a domain name and a certificate key. Its unencrypted endpoint tells joining clients whether it also offers an encrypted one; `host_status` is the natural place to say so. Clients use encryption when offered but do not require it, unless a client setting insists. Until then the transport is unencrypted, which suits trusted playtest networks.
+- **Fewer launch options (built).** Modes are subcommands, each accepting only its own options; paths are environment variables; players join from the Multiplayer window, a server list with saved remote hosts and their status.
 
 ## Damage
 

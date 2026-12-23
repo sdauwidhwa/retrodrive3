@@ -44,7 +44,9 @@ auto game_state::update_terrain_colliders(group_sim_physics& physics, uint64_t t
     auto&                                           world = *physics.world;
     const double                                    span  = terrain_system::chunk_span_in_meters(0);
     std::set<terrain_system::chunk_id, chunk_order> needed;
-    for (const auto& member : group_sim_members(physics)) {
+    const auto                                      members = group_sim_members(physics);
+    update_monolith_colliders(physics, members);
+    for (const auto& member : members) {
         const double reach = member.radius + k_terrain_collider_margin + std::min(glm::length(member.velocity) * 2 * engine.tick_seconds(), k_terrain_collider_lookahead);
         if (!m_terrain_world.surface_may_be_near(member.position, reach))
             continue;
@@ -57,7 +59,7 @@ auto game_state::update_terrain_colliders(group_sim_physics& physics, uint64_t t
                         needed.insert({0, static_cast<int64_t>(z), static_cast<int64_t>(y), static_cast<int64_t>(x)});
                 }
     }
-    if (!needed.empty() && physics.terrain_colliders.empty())
+    if (!needed.empty() && !physics.wz_static_colliders())
         world.set_origin_velocity({});
     for (const auto& id : needed)
         physics.terrain_colliders[id].needed_until = tick + engine.tick_game_per_second;
@@ -83,4 +85,30 @@ auto game_state::update_terrain_colliders(group_sim_physics& physics, uint64_t t
         }
         ++it;
     }
+}
+
+auto game_state::update_monolith_colliders(group_sim_physics& physics, std::span<const group_sim_member> members) -> void {
+    auto&                world  = *physics.world;
+    const double         radius = glm::length(glm::dvec3{k_faction_monolith_half_extent});
+    std::set<faction_id> needed;
+    for (const auto& monolith : faction_monoliths())
+        for (const auto& member : members) {
+            const double reach = member.radius + radius + k_terrain_collider_margin + std::min(glm::length(member.velocity) * 2 * engine.tick_seconds(), k_terrain_collider_lookahead);
+            if (glm::distance(member.position, monolith.center) <= reach) {
+                needed.insert(monolith.faction);
+                break;
+            }
+        }
+    if (!needed.empty() && !physics.wz_static_colliders())
+        world.set_origin_velocity({});
+    std::erase_if(physics.monolith_colliders, [&](auto& item) {
+        if (needed.contains(item.first))
+            return false;
+        if (item.second)
+            world.destroy(item.second);
+        return true;
+    });
+    for (const auto& monolith : faction_monoliths())
+        if (needed.contains(monolith.faction) && !physics.monolith_colliders.contains(monolith.faction))
+            physics.monolith_colliders[monolith.faction] = world.create_static_triangle_mesh_collision(physics_world::prepare_static_box_collision(k_faction_monolith_half_extent, monolith.center, monolith.rotation));
 }

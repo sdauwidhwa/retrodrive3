@@ -3,6 +3,15 @@
 #include <chrono>
 #include <filesystem>
 #include <string>
+#include <string_view>
+
+// Any of these separates directories in one environment variable. Windows paths contain ':' after
+// the drive letter, so only ';' separates there.
+#ifdef _WIN32
+inline constexpr std::string_view k_path_list_separators = ";";
+#else
+inline constexpr std::string_view k_path_list_separators = ";:";
+#endif
 
 auto executable_directory() -> std::filesystem::path;
 // Common to logs and captures: process-start local time, then process ID.

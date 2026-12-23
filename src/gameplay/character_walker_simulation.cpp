@@ -47,6 +47,14 @@ auto game_state::apply_character_walker_command(player_id player, const game_com
             result.status = command_status::character_limit;
             return;
         }
+        size_t owned{};
+        for (const auto& tick_group : m_v_group_sim_tick)
+            for (const auto& physics : tick_group.v_group_sim_physics)
+                owned += std::ranges::count(physics.character_walkers, player, [](const auto& item) { return item.second.player; });
+        if (owned >= rules.limit_count_player_character_base) {
+            result.status = command_status::player_character_limit;
+            return;
+        }
         if (!m_next_character_walker)
             throw std::overflow_error("character identities exhausted");
         auto&      physics = group_sim_for(create->position, k_character_walker_bounding_radius, {});
@@ -55,7 +63,7 @@ auto game_state::apply_character_walker_command(player_id player, const game_com
         if (!body)
             throw std::runtime_error("could not create character body");
         result.character = m_next_character_walker++;
-        physics.character_walkers.emplace(result.character, simulated_character_walker{.owner = player, .body = body, .inventories = empty_inventories(container_kind::character_walker)});
+        physics.character_walkers.emplace(result.character, simulated_character_walker{.faction = faction_of_player(player), .player = player, .body = body, .inventories = empty_inventories(container_kind::character_walker)});
         return;
     }
     const auto id      = std::visit([](const auto& value) -> character_walker_id {
@@ -73,7 +81,7 @@ auto game_state::apply_character_walker_command(player_id player, const game_com
     }
     auto& physics = *located.p_physics;
     auto& walker  = *located.p_walker;
-    if (walker.owner != player) {
+    if (walker.player != player) {
         result.status = command_status::not_owner;
         return;
     }
@@ -87,6 +95,15 @@ auto game_state::apply_character_walker_command(player_id player, const game_com
         if (!physics.vessels.contains(operate->vessel)) {
             result.status = find_vessel(operate->vessel).p_vessel ? command_status::out_of_reach : command_status::unknown_vessel;
             return;
+        }
+        // Stations of other factions' vessels are for factions those consider allied.
+        if (const auto owner = physics.vessels.at(operate->vessel).faction; owner != walker.faction) {
+            std::scoped_lock lock(m_command_mutex);
+            const auto*      p_owner = find_faction(m_faction_roster, owner);
+            if (!p_owner || stance_toward(*p_owner, walker.faction) != faction_stance::allied) {
+                result.status = command_status::not_owner;
+                return;
+            }
         }
         const auto handle = station_world_position(physics, operate->vessel, operate->part);
         if (!handle) {
@@ -105,7 +122,7 @@ auto game_state::apply_character_walker_command(player_id player, const game_com
         walker.station_vessel = operate->vessel;
         walker.station_part   = operate->part;
     } else if (const auto* control = std::get_if<control_character_walker_command>(&command)) {
-        if (!allowed_control_modes.may_pilot(player, walker.owner)) {
+        if (!allowed_control_modes.piloting) {
             result.status = command_status::piloting_disabled;
             return;
         }
@@ -130,7 +147,7 @@ auto game_state::control_character_walkers(group_sim_physics& physics, uint64_t 
     for (auto& [id, walker] : physics.character_walkers) {
         {
             std::scoped_lock lock(m_command_mutex);
-            if (!m_players.contains(walker.owner))
+            if (!m_players.contains(walker.player))
                 walker.control_until = 0;
         }
         // A character on a station stays there; leaving its reach or losing the part gets it off.

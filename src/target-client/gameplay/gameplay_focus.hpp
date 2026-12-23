@@ -16,11 +16,12 @@ inline auto default_gameplay_focus(player_game_control_mode_allowed allowed_cont
     return {player_game_control_mode::fixed};
 }
 
-inline auto allows_focus(player_game_control_mode_allowed allowed_control_modes, uint64_t player, const vessel_snapshot& snapshot, gameplay_focus focus) -> bool {
+// A player walks its player characters, and pilots and builds its faction's vessels.
+inline auto allows_focus(player_game_control_mode_allowed allowed_control_modes, uint64_t player, uint64_t faction, const vessel_snapshot& snapshot, gameplay_focus focus) -> bool {
     const auto& vessels = snapshot.vessels;
     if (focus.mode == player_game_control_mode::walker) {
         const auto walker = std::ranges::find(snapshot.character_walkers, focus.character, &character_walker_state::id);
-        return !focus.vessel && walker != snapshot.character_walkers.end() && allowed_control_modes.may_pilot(player, walker->owner);
+        return !focus.vessel && walker != snapshot.character_walkers.end() && allowed_control_modes.piloting && player && walker->player == player;
     }
     if (focus.character)
         return false;
@@ -29,9 +30,9 @@ inline auto allows_focus(player_game_control_mode_allowed allowed_control_modes,
         if (vessel == vessels.end())
             return false;
         if (focus.mode == player_game_control_mode::build)
-            return allowed_control_modes.spectator && vessel->owner == player;
+            return allowed_control_modes.spectator && faction && vessel->faction == faction;
         if (focus.mode == player_game_control_mode::pilot)
-            return allowed_control_modes.may_pilot(player, vessel->owner);
+            return allowed_control_modes.piloting && faction && vessel->faction == faction;
         return focus.mode == player_game_control_mode::spectator && allowed_control_modes.spectator;
     }
     return (focus.mode == player_game_control_mode::spectator && allowed_control_modes.spectator) || focus.mode == player_game_control_mode::fixed;

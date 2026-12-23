@@ -35,7 +35,8 @@ include(cmake/targets.cmake)
 retrodrive_add_executable(server)
 retrodrive_add_executable(client)
 # Only shared libraries are staged beside the executables. Development runs read shaders, assets
-# and data patches from the checkout through --path-*; scripts/package_release.py assembles them.
+# and data patches from the checkout through the RETRODRIVE_PATH_* environment variables;
+# scripts/package_release.py assembles them.
 set(runtime_outputs)
 function(stage_runtime_file source directory)
   get_filename_component(name "${source}" NAME)

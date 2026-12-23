@@ -1,13 +1,13 @@
 #pragma once
 
 #include "gameplay/deposit.hpp"
+#include "gameplay/faction.hpp"
 #include "gameplay/terrain.hpp"
 #include "gameplay/vessel.hpp"
 #include <variant>
 
 // Network-visible identities are allocated by the server. Request sequences belong to a client
 // connection and prevent duplicate/reordered execution; they are not object or command identities.
-using player_id         = uint64_t;
 using server_command_id = uint64_t;
 
 struct terraform_command {
@@ -97,7 +97,24 @@ struct operate_station_command {
     vessel_id           vessel{};
     structure_part_id   part{};
 };
-using game_command = std::variant<terraform_command, extract_terrain_command, spawn_vessel_command, despawn_vessel_command, control_vessel_command, weld_part_command, remove_part_command, spawn_character_walker_command, despawn_character_walker_command, control_character_walker_command, spawn_cargo_crate_command, despawn_cargo_crate_command, move_item_command, spawn_item_command, operate_station_command, connect_sockets_command, disconnect_socket_command>;
+// Faction membership (docs/roadmap.md#factions). A member invites another player, who accepts to
+// join; leaving founds a new faction of one.
+struct invite_to_faction_command {
+    player_id player{};
+};
+struct accept_faction_invitation_command {
+    faction_id faction{};
+};
+struct leave_faction_command {};
+// The sender's faction's stance toward another faction.
+struct set_faction_stance_command {
+    faction_id     faction{};
+    faction_stance stance{};
+};
+using game_command = std::variant<terraform_command, extract_terrain_command, spawn_vessel_command, despawn_vessel_command, control_vessel_command, weld_part_command, remove_part_command, spawn_character_walker_command, despawn_character_walker_command, control_character_walker_command, spawn_cargo_crate_command, despawn_cargo_crate_command, move_item_command, spawn_item_command, operate_station_command, connect_sockets_command, disconnect_socket_command, invite_to_faction_command, accept_faction_invitation_command, leave_faction_command, set_faction_stance_command>;
+inline auto is_faction_command(const game_command& c) -> bool {
+    return std::holds_alternative<invite_to_faction_command>(c) || std::holds_alternative<accept_faction_invitation_command>(c) || std::holds_alternative<leave_faction_command>(c) || std::holds_alternative<set_faction_stance_command>(c);
+}
 inline auto is_terrain_command(const game_command& c) -> bool {
     return std::holds_alternative<terraform_command>(c) || std::holds_alternative<extract_terrain_command>(c);
 }
@@ -135,6 +152,10 @@ enum class command_status { queued,
                             station_taken,
                             invalid_connection,
                             unknown_connection,
+                            player_character_limit,
+                            unknown_faction,
+                            no_invitation,
+                            player_versus_player_disabled,
                             count };
 struct command_receipt {
     command_status    status;

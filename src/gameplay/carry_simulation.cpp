@@ -82,7 +82,7 @@ auto game_state::tick_game_physics(group_sim_tick& tick_group, group_sim_physics
     for (auto& [id, vessel] : physics.vessels) {
         {
             std::scoped_lock lock(m_command_mutex);
-            if (!m_players.contains(vessel.owner))
+            if (!wz_faction_attended(vessel.faction))
                 vessel.throttle = 0;
         }
         vessel.known_force = vessel.known_torque = {};
@@ -140,7 +140,7 @@ auto game_state::follow_physics_origin(group_sim_physics& physics) -> void {
         add(crate.body);
     if (mass_sum <= 0)
         return;
-    const auto velocity = physics.terrain_colliders.empty() ? momentum / mass_sum : glm::dvec3{};
+    const auto velocity = !physics.wz_static_colliders() ? momentum / mass_sum : glm::dvec3{};
     if (glm::length(velocity - world.origin_velocity()) > k_origin_velocity_slack)
         world.set_origin_velocity(velocity);
     const auto offset = moment / mass_sum;
@@ -254,7 +254,7 @@ auto game_state::apply_terrain_gravity(group_sim_physics& physics) -> void {
         if (vessel.carrier)
             continue;
         const auto gravity = pull(vessel.body);
-        if (physics.terrain_colliders.empty() || !world.wz_touching_static(vessel.body, k_support_margin))
+        if (!physics.wz_static_colliders() || !world.wz_touching_static(vessel.body, k_support_margin))
             vessel.terrain_gravity = gravity;
     }
     for (auto& [id, walker] : physics.character_walkers)

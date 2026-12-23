@@ -47,6 +47,14 @@ auto valid_command(const game_command& command) -> bool {
             const float length = glm::dot(value.look, value.look);
             return value.character && std::isfinite(length) && length > 0.5f && length < 2.0f && std::isfinite(value.move.x) && std::isfinite(value.move.y) &&
                    std::isfinite(value.move.z) && (!value.extract || value.extract->kind == deposit_class::finite);
+        } else if constexpr (std::is_same_v<T, invite_to_faction_command>) {
+            return value.player != 0;
+        } else if constexpr (std::is_same_v<T, accept_faction_invitation_command>) {
+            return value.faction != 0;
+        } else if constexpr (std::is_same_v<T, leave_faction_command>) {
+            return true;
+        } else if constexpr (std::is_same_v<T, set_faction_stance_command>) {
+            return value.faction != 0 && value.stance < faction_stance::count;
         } else {
             if (!std::isfinite(value.center.x) || !std::isfinite(value.center.y) || !std::isfinite(value.center.z) || !std::isfinite(value.radius) || value.radius <= 0)
                 return false;
@@ -67,38 +75,37 @@ auto valid_command(const game_command& command) -> bool {
 }
 }
 
-auto game_state::register_player(std::string_view build, owner_key key) -> player_id {
+auto game_state::register_player(const player_identity& identity, std::string_view build) -> player_id {
     if (m_replica)
         throw std::logic_error("replica cannot designate player identities");
     if (!same_build(build))
         throw std::invalid_argument("peer build ID does not match");
+    if (!valid_player_profile(identity.profile))
+        throw std::invalid_argument("invalid player profile name");
     std::scoped_lock lock(m_command_mutex);
     if (m_closed)
         throw std::logic_error("game session is closed");
-    if (key != owner_key{}) {
-        for (const auto& [id, stored] : m_owner_keys) {
-            if (stored != key)
-                continue;
-            if (!m_players.emplace(id, 0).second)
-                throw std::invalid_argument("player profile already connected");
-            return id;
-        }
+    for (const auto& [id, registered] : m_registered_players) {
+        if (registered.identity != identity)
+            continue;
+        if (!m_players.emplace(id, 0).second)
+            throw std::invalid_argument("player profile already connected");
+        publish_factions();
+        return id;
     }
     if (!m_next_player)
         throw std::overflow_error("server player identities exhausted");
-    const auto id = m_next_player;
+    const auto id = m_next_player++;
+    m_registered_players.emplace(id, registered_player{.identity = identity});
     m_players.emplace(id, 0);
-    if (key != owner_key{})
-        m_owner_keys.emplace(id, key);
-    ++m_next_player;
+    found_player_faction(id);
+    publish_factions();
     return id;
 }
 auto game_state::disconnect_player(player_id player) -> void {
     std::scoped_lock lock(m_command_mutex);
     m_players.erase(player);
-    if (std::ranges::find(m_vessel_snapshot.vessels, player, &vessel_state::owner) == m_vessel_snapshot.vessels.end() &&
-        std::ranges::find(m_vessel_snapshot.character_walkers, player, &character_walker_state::owner) == m_vessel_snapshot.character_walkers.end())
-        m_owner_keys.erase(player);
+    publish_factions();
     std::erase_if(m_pending_commands, [=](const auto& value) { return value.player == player; });
     std::erase_if(m_results, [=](const auto& value) { return value.player == player; });
 }
@@ -168,6 +175,8 @@ auto game_state::apply_tick_commands(thread_pool* p_workers) -> bool {
             apply_cargo_crate_command(payload, result);
         } else if (std::holds_alternative<move_item_command>(payload) || std::holds_alternative<spawn_item_command>(payload)) {
             apply_inventory_command(command.player, payload, result);
+        } else if (is_faction_command(payload)) {
+            apply_faction_command(command.player, payload, result);
         } else if (!is_terrain_command(payload)) {
             apply_vessel_command(command.player, payload, result);
         } else {

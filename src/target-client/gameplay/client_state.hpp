@@ -23,11 +23,14 @@ using build_palette_entry = std::variant<part_kind, connection_kind>;
 
 // Each client chooses its own focus from the control modes allowed by the server.
 struct client_state {
-    player_id             player{}; // assigned by the server
-    graphics::camera_info camera;
+    player_id                     player{};  // assigned by the server
+    faction_id                    faction{}; // The player's, from factions.
+    faction_roster                factions;  // Copied from the replica every frame.
+    std::vector<faction_monolith> faction_monoliths;
+    graphics::camera_info         camera;
     // Presentation-local only. Physics owns a distinct simulation origin: a headless server has
     // no camera, and two distant clients cannot drive one shared Jolt origin.
-    floating_origin       render_origin;
+    floating_origin               render_origin;
 
     // The request handle refers to game-owned loading data. The render thread meshes a copy of the
     // cover, taken when its revision changes, and never feeds back into game state.
@@ -128,7 +131,10 @@ struct hovered_cargo_crate {
 struct hovered_character_walker {
     character_walker_id character{};
 };
-using hovered_world_object = std::variant<hovered_vessel_part, hovered_cargo_crate, hovered_character_walker>;
+struct hovered_faction_monolith {
+    faction_id faction{};
+};
+using hovered_world_object = std::variant<hovered_vessel_part, hovered_cargo_crate, hovered_character_walker, hovered_faction_monolith>;
 // The nearest displayed part, crate or character on the view ray through a viewport point.
 auto hovered_world_object_at(const client_state& client, glm::vec2 viewport, glm::vec2 point) -> std::optional<hovered_world_object>;
 auto vessel_status_text(command_status status) -> std::string_view;

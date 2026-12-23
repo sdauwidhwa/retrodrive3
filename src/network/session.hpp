@@ -25,7 +25,7 @@ struct world_summary {
 class server_session {
 public:
     // Loads and activates the vanilla data patches unless given the game data.
-    explicit server_session(uint64_t seed, player_game_control_mode_allowed allowed_control_modes = {}, carry_model carry = {}, std::shared_ptr<const compiled_game_content> content = {}, world_engine_settings engine = {});
+    explicit server_session(uint64_t seed, player_game_control_mode_allowed allowed_control_modes = {}, carry_model carry = {}, std::shared_ptr<const compiled_game_content> content = {}, world_engine_settings engine = {}, world_game_rules rules = {});
     std::string name; // Saved with the world.
     ~server_session();
     auto        listen(uint16_t port) -> void;
@@ -51,7 +51,7 @@ public:
     static auto local(uint64_t seed, player_game_control_mode_allowed allowed_control_modes = {}) -> std::unique_ptr<client_session>;
     static auto local(std::unique_ptr<server_session> authority) -> std::unique_ptr<client_session>;
     // Downloaded data patches are cached under cache; empty keeps them in memory only.
-    static auto connect(std::string_view endpoint, owner_key credential = {}, const std::filesystem::path& cache = {}) -> std::unique_ptr<client_session>;
+    static auto connect(std::string_view endpoint, const client_signing_key& key, std::string_view profile, const std::filesystem::path& cache = {}) -> std::unique_ptr<client_session>;
     ~client_session();
     auto pump(thread_pool& workers) -> void;
     auto save_local(const std::filesystem::path& directory) const -> void;

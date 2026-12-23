@@ -73,6 +73,7 @@ enum class act : int {
     inventory_split,
 
     game_explorer,
+    game_factions,
     game_debug,
     game_lod,
     game_mesh,

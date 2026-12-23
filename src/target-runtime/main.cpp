@@ -72,7 +72,7 @@ auto main(int argc, const char** argv) -> int {
             set_log_directory(logs);
             set_perf_dump_directory(logs);
             set_perf_thread_name("main");
-            if (configuration.options.profile && !start_perf_capture())
+            if (configuration.options.perf_capture && !start_perf_capture())
                 log_info("profiling start failed");
             log_info("RetroDrive starting up (logs/perf directory: {})", logs.string());
             set_game_data_directories(configuration.paths.data);

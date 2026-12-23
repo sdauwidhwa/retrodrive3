@@ -1267,6 +1267,31 @@ auto generated_signed_distance(uint64_t seed, glm::dvec3 position, int detail_lo
     return sample_cascade_sdf(seed, position, std::clamp(detail_lod, 0, 15), *gather_web_for_root(seed, locate(position, 15).id), {});
 }
 
+auto generated_gradient(uint64_t seed, glm::dvec3 position, double step) -> glm::dvec3 {
+    glm::dvec3 result;
+    for (int axis = 0; axis < 3; ++axis) {
+        glm::dvec3 offset{};
+        offset[axis] = step;
+        result[axis] = (generated_signed_distance(seed, position + offset, 0) - generated_signed_distance(seed, position - offset, 0)) / (2 * step);
+    }
+    return result;
+}
+
+auto project_to_generated_surface(uint64_t seed, glm::dvec3 position, double step, int iterations) -> std::optional<glm::dvec3> {
+    double value = generated_signed_distance(seed, position, 0);
+    for (int i = 0; i < iterations && std::abs(value) > 0.005; ++i) {
+        const auto slope   = generated_gradient(seed, position, step);
+        const auto length2 = glm::dot(slope, slope);
+        if (length2 < 0.04)
+            return std::nullopt;
+        position -= slope * (value / length2);
+        value     = generated_signed_distance(seed, position, 0);
+    }
+    if (std::abs(value) > 0.05)
+        return std::nullopt;
+    return position;
+}
+
 auto terrain_color(uint64_t seed, glm::dvec3 position, int lod) noexcept -> glm::vec3 {
     static constexpr std::array<glm::vec3, 6> palette{
         {{0.62f, 0.38f, 0.24f},

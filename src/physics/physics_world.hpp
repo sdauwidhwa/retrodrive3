@@ -782,6 +782,17 @@ public:
         return mesh_result.Get();
     }
 
+    static auto prepare_static_box_collision(glm::vec3 half_extent, glm::dvec3 world_position, glm::quat rotation)
+        -> prepared_static_triangle_mesh_collision {
+        if (!wz_valid_rotation(rotation) || !wz_finite(half_extent))
+            return {};
+        ensure_jolt_initialized();
+        auto result = prepare_static_collision(new JPH::BoxShape(JPH::Vec3(half_extent.x, half_extent.y, half_extent.z)), world_position);
+        if (result)
+            result.m_storage->rotation = normalize_rotation(rotation);
+        return result;
+    }
+
     static auto prepare_static_collision(JPH::RefConst<JPH::Shape> shape, glm::dvec3 world_position)
         -> prepared_static_triangle_mesh_collision {
         prepared_static_triangle_mesh_collision result;

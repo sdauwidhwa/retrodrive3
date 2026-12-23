@@ -21,32 +21,6 @@ struct cell_random {
 
 auto field(uint64_t seed, glm::dvec3 position) -> double { return terrain_system::generated_signed_distance(seed, position, 0); }
 
-auto gradient(uint64_t seed, glm::dvec3 position, double step) -> glm::dvec3 {
-    glm::dvec3 result;
-    for (int axis = 0; axis < 3; ++axis) {
-        glm::dvec3 offset{};
-        offset[axis] = step;
-        result[axis] = (field(seed, position + offset) - field(seed, position - offset)) / (2 * step);
-    }
-    return result;
-}
-
-// Newton steps along the gradient onto the generated surface.
-auto project_to_surface(uint64_t seed, glm::dvec3 position, double step, int iterations) -> std::optional<glm::dvec3> {
-    double value = field(seed, position);
-    for (int i = 0; i < iterations && std::abs(value) > 0.005; ++i) {
-        const auto slope   = gradient(seed, position, step);
-        const auto length2 = glm::dot(slope, slope);
-        if (length2 < 0.04)
-            return std::nullopt;
-        position -= slope * (value / length2);
-        value     = field(seed, position);
-    }
-    if (std::abs(value) > 0.05)
-        return std::nullopt;
-    return position;
-}
-
 auto align_up(glm::dvec3 normal) -> glm::quat {
     const glm::vec3 to{normal};
     const float     d = to.y;
@@ -79,10 +53,10 @@ auto deposit_at(uint64_t seed, deposit_id id) -> std::optional<deposit> {
         start[axis] = origin[axis] + cell * (0.1 + 0.8 * random.next());
     if (std::abs(field(seed, start)) > 0.5 * cell)
         return std::nullopt;
-    const auto surface = project_to_surface(seed, start, wz_core ? 2.0 : 0.1, wz_core ? 16 : 8);
+    const auto surface = terrain_system::project_to_generated_surface(seed, start, wz_core ? 2.0 : 0.1, wz_core ? 16 : 8);
     if (!surface || glm::any(glm::lessThan(*surface, origin)) || glm::any(glm::greaterThanEqual(*surface, origin + glm::dvec3{cell})))
         return std::nullopt;
-    const auto normal = glm::normalize(gradient(seed, *surface, wz_core ? 2.0 : 0.1));
+    const auto normal = glm::normalize(terrain_system::generated_gradient(seed, *surface, wz_core ? 2.0 : 0.1));
 
     deposit result{.id = id};
     {

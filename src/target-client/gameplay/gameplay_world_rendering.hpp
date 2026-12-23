@@ -32,6 +32,7 @@ struct gameplay_world_frame {
     std::vector<character_walker_state>                       character_walkers;
     std::vector<cargo_crate_state>                            cargo_crates;
     std::vector<displayed_deposit>                            deposits;
+    std::vector<faction_monolith>                             faction_monoliths;
     gameplay_focus                                            focus;
     bool                                                      wz_camera_detached{};
     std::optional<structure_part>                             preview;
@@ -91,6 +92,9 @@ struct gameplay_world_rendering {
     std::filesystem::path                                               deposit_asset_directory;
     std::map<std::pair<deposit_resource, deposit_class>, deposit_model> deposit_models;
     std::map<deposit_id, std::vector<handle_rendered_object_primary>>   deposit_visuals;
+    handle_mesh_asset                                                   monolith_mesh;
+    handle_primary_pbr_material                                         monolith_material;
+    std::map<faction_id, handle_rendered_object_primary>                monolith_visuals;
     handle_rendered_object_primary                                      preview_render;
     graphics::terrain_render_manager                                    terrain_renderer;
 };

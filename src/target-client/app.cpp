@@ -9,7 +9,7 @@
 #include "input/controls.hpp"
 #include "input/keymap_file.hpp"
 #include "log/log.hpp"
-#include "network/owner_profile.hpp"
+#include "network/client_auth.hpp"
 #include "network/session.hpp"
 #include "perf/diagnostic_windows.hpp"
 #include "perf/zone_marker.hpp"
@@ -21,13 +21,16 @@
 #include "ui/dom_render.hpp"
 #include "ui/dom_tooltip_host.hpp"
 #include "ui/dom_widgets.hpp"
+#include "ui/factions_window.hpp"
 #include "ui/game_data_editor.hpp"
 #include "ui/gameplay_asset_explorer.hpp"
 #include "ui/gameplay_tooltips.hpp"
 #include "ui/inventory_window.hpp"
+#include "ui/multiplayer_window.hpp"
 #include "ui/settings_window.hpp"
 #include "ui/world_window.hpp"
 #include "utils/defer.hpp"
+#include <ranges>
 
 
 namespace {
@@ -50,11 +53,6 @@ constexpr float smoke_max_frame_time{0.25f};
 
 enum class app_mode : std::uint8_t { main_menu,
                                      in_game };
-
-// Set by a menu button's on_click (captured by reference), checked once per frame. New World and
-// Load World open world_window instead; Quit calls rendered_window::request_close().
-enum class menu_action : std::uint8_t { none,
-                                        multiplayer };
 
 auto begin_perf_capture(perf_timeline& timeline, const input::controls& keys) -> void {
     if (start_perf_capture()) {
@@ -275,20 +273,26 @@ void application::run() {
         ui_renderer.initialize(engine, unifont_path);
     }
 
-    gameplay_asset_explorer explorer;
-    inventory_window        inventory;
-    build_palette           palette;
-    bool                    inventory_last{}; // Opened after the explorer.
-    settings_window         settings;
+    gameplay_asset_explorer             explorer;
+    inventory_window                    inventory;
+    factions_window                     factions;
+    build_palette                       palette;
+    std::vector<const floating_window*> v_game_windows_opened; // Least recently opened first.
+    const auto                          opened = [&](const floating_window& window) {
+        std::erase(v_game_windows_opened, &window);
+        v_game_windows_opened.push_back(&window);
+    };
+    settings_window settings;
     settings.wz_vertical_sync_mode_supported = [&window](graphics::vertical_sync_mode mode) { return window.wz_vertical_sync_mode_supported(mode); };
-    world_window     worlds;
-    game_data_editor data_editor;
-    bool             wz_leave_requested{};
-    dom_tree         ui_tree;
+    world_window       worlds;
+    multiplayer_window multiplayer;
+    game_data_editor   data_editor;
+    bool               wz_leave_requested{};
+    dom_tree           ui_tree;
     // Screen pixel coordinates, origin top-left, +X right, +Y down, matching pipeline_simple's screen_to_clip.
     // General information sits top left, key bindings bottom left, window buttons top right, and
     // windows such as the asset explorer float above them.
-    constexpr float  k_hud_margin = 20;
+    constexpr float    k_hud_margin = 20;
     dom_root(ui_tree, static_cast<int>(input::scope_id::hud), {.height_mode = dom_size_mode::fixed});
     const auto      hud_info              = ui_tree.create_box({.padding_left = k_hud_margin, .padding_top = k_hud_margin, .gap = ui_theme::k_gap}, ui_tree.root());
     // Toggled by clearing its text and background rather than removing it, so interaction handles stay valid.
@@ -306,18 +310,15 @@ void application::run() {
     };
     const std::array v_window_buttons{
         window_button{dom_button(ui_tree, window_buttons, {}), "Gameplay assets", act::game_explorer},
+        window_button{dom_button(ui_tree, window_buttons, {}), "Factions",        act::game_factions},
         window_button{dom_button(ui_tree, window_buttons, {}), "Profiler",        act::perf_timeline},
         window_button{dom_button(ui_tree, window_buttons, {}), "Settings",        act::app_settings },
     };
     dom_button(ui_tree, window_buttons, {.label = U"Main menu", .on_click = [&wz_leave_requested] { wz_leave_requested = true; }});
     bool wz_debug_overlay_visible = false;
 
-    // Main menu content: New Game / Load Game / Multiplayer / Quit. New Game/Load Game both act
-    // on the single default save slot (see k_default_save_slot) — there's no save-slot browsing UI
-    // yet to pick a different one.
-    menu_action     pending_menu_action = menu_action::none;
     dom_tree        menu_tree;
-    handle_dom_node menu_status, menu_settings;
+    handle_dom_node menu_settings;
     {
         // The root fills the window so floating windows over the menu can be hit.
         dom_root(menu_tree, static_cast<int>(input::scope_id::menu), {.height_mode = dom_size_mode::fixed});
@@ -330,11 +331,10 @@ void application::run() {
         make_button(U"New World", [&] { worlds.show(world_window::page::create, paths.saved_game.front()); });
         make_button(U"Load World", [&] { worlds.show(world_window::page::load, paths.saved_game.front()); });
         make_button(U"Game Data Editor", [&] { data_editor.show(); });
-        make_button(U"Multiplayer", [&pending_menu_action] { pending_menu_action = menu_action::multiplayer; });
+        make_button(U"Multiplayer", [&] { multiplayer.show(paths.config.front()); });
         menu_settings = dom_button(menu_tree, panel, {});
         // Quit ends the loop the same way an OS-level close request already does.
         make_button(U"Quit", [&window] { window.request_close(); });
-        menu_status = menu_tree.create_text(U"", {}, {}, panel);
     }
 
     // Shared across both trees: its update() already detects the active dom_tree* changing and
@@ -346,6 +346,7 @@ void application::run() {
 
     app_mode                                  mode_state = app_mode::main_menu;
     std::unique_ptr<net::client_session>      session;
+    std::unique_ptr<net::client_session>      joining; // From the Multiplayer window until ready.
     game_state*                               state{}; // presentation reads only the replica owned by this connection
     std::optional<client_state>               client;
     // A new session's world rendering, handed to the render thread with the next frame.
@@ -387,7 +388,7 @@ void application::run() {
         session = net::client_session::local(std::move(loaded));
         enter_session();
     } else if (options.multiplayer_join_target) {
-        session = net::client_session::connect(*options.multiplayer_join_target, net::profile_for_server(paths.config.front(), *options.multiplayer_join_target), paths.cache.front());
+        session = net::client_session::connect(*options.multiplayer_join_target, net::load_or_create_client_key(paths.config.front()), options.player_profile.value_or(std::string{k_default_player_profile}), paths.cache.front());
         enter_session();
     }
 
@@ -443,6 +444,8 @@ void application::run() {
                 scope_requests.push_back({static_cast<int>(input::scope_id::window), settings.window().instance(), false});
             if (!in_game && worlds.open && worlds.window().instance())
                 scope_requests.push_back({static_cast<int>(input::scope_id::window), worlds.window().instance(), false});
+            if (!in_game && multiplayer.open && multiplayer.window().instance())
+                scope_requests.push_back({static_cast<int>(input::scope_id::window), multiplayer.window().instance(), false});
             if (!in_game && data_editor.open && data_editor.window().instance())
                 scope_requests.push_back({static_cast<int>(input::scope_id::window), data_editor.window().instance(), false});
             if (timeline.wz_visible() && (diagnostics.wz_pointer_over(mouse) || diagnostics.wz_consumed_input())) {
@@ -463,7 +466,7 @@ void application::run() {
             dom_scope_chain(shown_tree, ui_interaction.focused(shown_tree), false, scope_requests);
             // Neither hovered nor focused, the close action goes to the window opened last.
             if (in_game)
-                for (const auto* p_window : inventory_last ? std::array{&inventory.window(), &explorer.window()} : std::array{&explorer.window(), &inventory.window()})
+                for (const auto* p_window : v_game_windows_opened | std::views::reverse)
                     if (p_window->instance())
                         scope_requests.push_back({static_cast<int>(input::scope_id::window), p_window->instance(), false});
             player_input.update(scope_requests);
@@ -481,6 +484,8 @@ void application::run() {
             worlds.open = false;
         else if (data_editor.open && data_editor.window().wz_close_fired(player_input))
             data_editor.open = false;
+        else if (multiplayer.open && multiplayer.window().wz_close_fired(player_input))
+            multiplayer.open = false;
         if (player_input.fired(act::perf_record))
             begin_perf_capture(timeline, player_input);
         if (player_input.fired(act::perf_stop) && stop_and_log_perf_capture())
@@ -502,9 +507,10 @@ void application::run() {
                 } catch (const std::exception& error) {
                     log_error("save failed: {}", error.what());
                 }
-            explorer.open = inventory.open = false;
+            explorer.open = inventory.open = factions.open = false;
             explorer.hide(ui_tree, ui_interaction);
             inventory.hide(ui_tree, ui_interaction);
+            factions.hide(ui_tree, ui_interaction);
             palette.hide(ui_tree, ui_interaction);
             close_session();
             slot.reset();
@@ -521,9 +527,9 @@ void application::run() {
             else if (explorer.window().wz_close_fired(player_input))
                 explorer.open = false;
             if (explorer.open && !explorer.window().instance())
-                inventory_last = false;
+                opened(explorer.window());
             if (explorer.open)
-                explorer.prepare(ui_tree, ui_tree.root(), state->allowed_control_modes, state->engine, client->player, state->vessels(), client->focus, {window_extent.width, window_extent.height}, ui_interaction);
+                explorer.prepare(ui_tree, ui_tree.root(), state->allowed_control_modes, state->engine, client->player, client->faction, state->vessels(), client->focus, {window_extent.width, window_extent.height}, ui_interaction);
             if (player_input.fired(act::walker_inventory))
                 inventory.open = !inventory.open;
             else if (inventory.window().wz_close_fired(player_input))
@@ -542,14 +548,24 @@ void application::run() {
                     client->build_status = "No station or crate within reach there.";
             }
             if (inventory.open && !inventory.window().instance())
-                inventory_last = true;
+                opened(inventory.window());
             if (inventory.open)
                 inventory.prepare(ui_tree, ui_tree.root(), state->vessels(), state->engine, client->player, client->build_status, player_input.active(act::inventory_split), {window_extent.width, window_extent.height}, player_input.mouse_position(), ui_interaction);
+            if (player_input.fired(act::game_factions))
+                factions.open = !factions.open;
+            else if (factions.window().wz_close_fired(player_input))
+                factions.open = false;
+            if (factions.open && !factions.window().instance())
+                opened(factions.window());
+            if (factions.open)
+                factions.prepare(ui_tree, ui_tree.root(), client->factions, client->player, state->rules, {window_extent.width, window_extent.height}, ui_interaction);
         }
         if (!explorer.open)
             explorer.hide(ui_tree, ui_interaction);
         if (!inventory.open)
             inventory.hide(ui_tree, ui_interaction);
+        if (!factions.open)
+            factions.hide(ui_tree, ui_interaction);
         dom_tree& active_tree = mode_state == app_mode::main_menu ? menu_tree : ui_tree;
         if (settings.open)
             settings.prepare(active_tree, active_tree.root(), keymap_settings, graphics_settings, player_input, ui_renderer.atlas(), {window_extent.width, window_extent.height}, ui_interaction);
@@ -559,6 +575,13 @@ void application::run() {
             worlds.prepare(menu_tree, menu_tree.root(), {window_extent.width, window_extent.height}, ui_renderer.atlas(), ui_interaction);
         else
             worlds.hide(ui_interaction);
+        if (mode_state == app_mode::main_menu && multiplayer.open)
+            multiplayer.prepare(menu_tree, menu_tree.root(), {window_extent.width, window_extent.height}, ui_renderer.atlas(), ui_interaction);
+        else {
+            joining.reset();
+            multiplayer.set_joining({});
+            multiplayer.hide(ui_interaction);
+        }
         if (mode_state == app_mode::main_menu && data_editor.open)
             data_editor.prepare(menu_tree, menu_tree.root(), {window_extent.width, window_extent.height}, ui_renderer.atlas(), ui_interaction);
         else
@@ -641,8 +664,9 @@ void application::run() {
             auto& keys_box          = *ui_tree.get(hud_keys);
             keys_box.style.position = glm::vec2{k_hud_margin, extent.y - k_hud_margin - keys_box.computed_size.y};
             for (const auto& item : v_window_buttons) {
-                const bool wz_open = item.action == act::game_explorer ? explorer.open : item.action == act::app_settings ? settings.open
-                                                                                                                          : timeline.wz_visible();
+                const bool wz_open = item.action == act::game_explorer ? explorer.open : item.action == act::game_factions ? factions.open
+                                                                                     : item.action == act::app_settings    ? settings.open
+                                                                                                                           : timeline.wz_visible();
                 dom_button_set(ui_tree, item.button, {.label = to_u32string(fmt::format("{} ({})", item.title, player_input.keys_text(item.action))), .action = static_cast<int>(item.action), .wz_selected = wz_open});
             }
             if (player_input.fired(act::game_debug))
@@ -707,6 +731,8 @@ void application::run() {
             }
             for (auto& request : std::exchange(inventory.requests, {}))
                 session->submit(std::move(request));
+            if (auto command = std::exchange(factions.command, std::nullopt))
+                session->submit(std::move(*command));
             if (std::exchange(explorer.create_character_requested, false)) {
                 request_character_walker_creation(*client, *session, state->vessels());
                 explorer.open = false;
@@ -751,10 +777,35 @@ void application::run() {
                     data_editor.set_problem(error.what());
                 }
             }
-            if (pending_menu_action == menu_action::multiplayer) {
-                menu_tree.get(menu_status)->text = U"Join using --multiplayer-join host:port.";
+            if (auto request = multiplayer.take_request())
+                try {
+                    joining = net::client_session::connect(request->address, net::load_or_create_client_key(paths.config.front()), request->player_profile, paths.cache.front());
+                    multiplayer.set_joining(request->address);
+                } catch (const std::exception& error) {
+                    multiplayer.set_problem(error.what());
+                }
+            if (multiplayer.take_cancel()) {
+                joining.reset();
+                multiplayer.set_joining({});
             }
-            pending_menu_action = menu_action::none;
+            if (joining)
+                try {
+                    joining->pump(background_thread_pool);
+                    if (joining->ready()) {
+                        session = std::move(joining);
+                        multiplayer.set_joining({});
+                        multiplayer.open = false;
+                        enter_session();
+                        slot.reset();
+                        last_time   = smoke_clock::now();
+                        last_frame  = last_time;
+                        accumulator = 0.0f;
+                    }
+                } catch (const std::exception& error) {
+                    joining.reset();
+                    multiplayer.set_joining({});
+                    multiplayer.set_problem(error.what());
+                }
         } else {
             // Camera navigation is presentation-local (client_state), updated once per rendered
             // frame with real frame time. Updating it before terrain attention keeps streaming on

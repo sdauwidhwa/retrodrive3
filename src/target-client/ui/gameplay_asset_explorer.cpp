@@ -59,7 +59,7 @@ auto group_sim_lines(const vessel_snapshot& snapshot) -> std::vector<std::string
 }
 }
 
-auto gameplay_asset_explorer::prepare(dom_tree& tree, handle_dom_node parent, player_game_control_mode_allowed allowed_control_modes, const world_engine_settings& engine, uint64_t player, const vessel_snapshot& snapshot, gameplay_focus active, glm::vec2 extent, dom_interaction_state& interaction) -> void {
+auto gameplay_asset_explorer::prepare(dom_tree& tree, handle_dom_node parent, player_game_control_mode_allowed allowed_control_modes, const world_engine_settings& engine, uint64_t player, uint64_t faction, const vessel_snapshot& snapshot, gameplay_focus active, glm::vec2 extent, dom_interaction_state& interaction) -> void {
     m_p_tree = &tree;
     std::vector<gameplay_focus> views;
     if (allowed_control_modes.spectator)
@@ -69,16 +69,16 @@ auto gameplay_asset_explorer::prepare(dom_tree& tree, handle_dom_node parent, pl
     std::vector<asset_row> asset_rows;
     for (const auto& vessel : snapshot.vessels) {
         auto& row = asset_rows.emplace_back(fmt::format("Vessel {}{}", vessel.id, carried(vessel.carrier)));
-        if (allowed_control_modes.may_pilot(player, vessel.owner))
+        if (allowed_control_modes.piloting && faction && vessel.faction == faction)
             row.cells[0] = {player_game_control_mode::pilot, vessel.id};
-        if (allowed_control_modes.spectator && player == vessel.owner)
+        if (allowed_control_modes.spectator && faction && vessel.faction == faction)
             row.cells[1] = {player_game_control_mode::build, vessel.id};
         if (allowed_control_modes.spectator)
             row.cells[2] = {player_game_control_mode::spectator, vessel.id};
     }
     for (const auto& walker : snapshot.character_walkers) {
         auto& row = asset_rows.emplace_back(fmt::format("Character {}{}", walker.id, carried(walker.carrier)));
-        if (allowed_control_modes.may_pilot(player, walker.owner))
+        if (allowed_control_modes.piloting && player && walker.player == player)
             row.cells[0] = {.mode = player_game_control_mode::walker, .character = walker.id};
     }
     std::optional<bool> can_create_vessel, can_create_character;

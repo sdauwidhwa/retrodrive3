@@ -45,6 +45,30 @@ auto add_inventories(dom_tree& tree, handle_dom_node box, std::span<const invent
     }
 }
 
+// The owner, and how it and the viewer's faction regard each other.
+struct faction_relation {
+    std::string    owner;
+    bool           wz_own{}, wz_npc{};
+    faction_stance theirs{}, yours{};
+};
+auto relation_of(const client_state& client, faction_id owner) -> faction_relation {
+    const auto* p_owner = find_faction(client.factions, owner);
+    const auto* p_mine  = find_faction(client.factions, client.faction);
+    return {.owner  = faction_name(client.factions, owner),
+            .wz_own = owner == client.faction,
+            .wz_npc = p_owner && p_owner->wz_npc,
+            .theirs = p_owner ? stance_toward(*p_owner, client.faction) : faction_stance::neutral,
+            .yours  = p_mine ? stance_toward(*p_mine, owner) : faction_stance::neutral};
+}
+auto add_relation(dom_tree& tree, handle_dom_node box, const faction_relation& relation) -> void {
+    if (relation.wz_own) {
+        line(tree, box, fmt::format("{} · your faction", relation.owner), ui_theme::k_info);
+        return;
+    }
+    line(tree, box, fmt::format("{}{}", relation.owner, relation.wz_npc ? " · NPC faction" : ""), ui_theme::k_info);
+    line(tree, box, fmt::format("Their stance: {} · yours: {}", faction_stance_name(relation.theirs), faction_stance_name(relation.yours)));
+}
+
 auto identity_of(const hovered_world_object& object) -> std::uint64_t {
     const auto [id, part] = std::visit(
         [](const auto& hovered) -> std::pair<std::uint64_t, std::uint64_t> {
@@ -53,6 +77,8 @@ auto identity_of(const hovered_world_object& object) -> std::uint64_t {
                 return {hovered.vessel, hovered.part};
             else if constexpr (std::is_same_v<hovered_type, hovered_cargo_crate>)
                 return {hovered.crate, 0};
+            else if constexpr (std::is_same_v<hovered_type, hovered_faction_monolith>)
+                return {hovered.faction, 0};
             else
                 return {hovered.character, 0};
         },
@@ -89,13 +115,14 @@ auto world_object_tooltip(const client_state& client, const hovered_world_object
         const auto part = std::ranges::find(vessel->group->parts, p_part->part, &structure_part::id);
         if (part == vessel->group->parts.end())
             return {};
-        source.build = [kind = part->kind, vessel_id = vessel->id, parts = vessel->group->parts.size()](dom_tree& tree, handle_dom_node box) {
+        source.build = [kind = part->kind, vessel_id = vessel->id, parts = vessel->group->parts.size(), relation = relation_of(client, vessel->faction)](dom_tree& tree, handle_dom_node box) {
             const auto& definition = part_definition(kind);
             line(tree, box, definition.name, ui_theme::k_text);
             line(tree, box, fmt::format("{} · {}", definition.category, kilograms(part_mass(kind))));
             if (!definition.description.empty())
                 line(tree, box, definition.description);
             line(tree, box, fmt::format("Vessel {} · {} part{}", vessel_id, parts, parts == 1 ? "" : "s"));
+            add_relation(tree, box, relation);
         };
     } else if (const auto* p_crate = std::get_if<hovered_cargo_crate>(&object)) {
         const auto crate = std::ranges::find(client.displayed_cargo_crates, p_crate->crate, &cargo_crate_state::id);
@@ -113,12 +140,22 @@ auto world_object_tooltip(const client_state& client, const hovered_world_object
         const auto walker = std::ranges::find(client.displayed_character_walkers, p_walker->character, &character_walker_state::id);
         if (walker == client.displayed_character_walkers.end())
             return {};
-        source.build = [walker = *walker](dom_tree& tree, handle_dom_node box) {
+        const auto* p_player = find_faction_player(client.factions, walker->player);
+        source.build         = [walker = *walker, relation = relation_of(client, walker->faction), player = p_player ? p_player->profile : std::string{}](dom_tree& tree, handle_dom_node box) {
             const auto& definition = actor_definition_of(container_kind::character_walker);
             line(tree, box, fmt::format("Character {}", walker.id), ui_theme::k_text);
+            if (!player.empty())
+                line(tree, box, fmt::format("Played by {}", player));
             line(tree, box, walker.inventories ? fmt::format("{} with what it carries", kilograms(definition.mass + inventories_mass(*walker.inventories))) : kilograms(definition.mass));
             if (walker.station_vessel)
                 line(tree, box, fmt::format("At a station of vessel {}", walker.station_vessel));
+            add_relation(tree, box, relation);
+        };
+    } else if (const auto* p_monolith = std::get_if<hovered_faction_monolith>(&object)) {
+        source.build = [relation = relation_of(client, p_monolith->faction)](dom_tree& tree, handle_dom_node box) {
+            line(tree, box, "Monolith", ui_theme::k_text);
+            line(tree, box, "It marks where a faction holds ground.");
+            add_relation(tree, box, relation);
         };
     }
     return source;

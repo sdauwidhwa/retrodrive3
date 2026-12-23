@@ -280,6 +280,21 @@ auto sync_deposit_visuals(gameplay_world_rendering& rendering, const gameplay_wo
     }
 }
 
+auto sync_monolith_visuals(gameplay_world_rendering& rendering, const gameplay_world_frame& frame, graphics::renderer& engine, graphics::render_scene& scene) -> void {
+    if (!frame.faction_monoliths.empty() && !rendering.monolith_mesh) {
+        graphics::asset_manager assets(engine);
+        const std::array        pieces{box_piece({}, k_faction_monolith_half_extent)};
+        rendering.monolith_mesh     = assets.upload_mesh(pieces_mesh(pieces));
+        rendering.monolith_material = assets.upload_solid_material({.05f, .05f, .06f, 1}, .3f, .25f);
+    }
+    for (const auto& monolith : frame.faction_monoliths) {
+        auto& render = rendering.monolith_visuals[monolith.faction];
+        if (!render)
+            render = create_rendered(scene, rendering.monolith_mesh, rendering.monolith_material);
+        place_rendered(scene, render, monolith.center, glm::mat4_cast(monolith.rotation));
+    }
+}
+
 auto sync_character_walker_visuals(gameplay_world_rendering& rendering, const gameplay_world_frame& frame, graphics::renderer& engine, graphics::render_scene& scene) -> void {
     if (!frame.character_walkers.empty() && !rendering.character_walker_mesh) {
         graphics::asset_manager assets(engine);
@@ -417,6 +432,7 @@ auto render_gameplay_world(gameplay_world_rendering& rendering, const gameplay_w
     sync_character_walker_visuals(rendering, frame, engine, scene);
     sync_cargo_crate_visuals(rendering, frame, engine, scene);
     sync_deposit_visuals(rendering, frame, engine, scene);
+    sync_monolith_visuals(rendering, frame, engine, scene);
     auto& terrain = rendering.terrain_renderer;
     if (terrain.lod_coloring_enabled() != frame.wz_terrain_lod_coloring)
         terrain.toggle_lod_coloring();
@@ -462,6 +478,12 @@ auto close_gameplay_world_rendering(gameplay_world_rendering& rendering, graphic
         for (const auto& [mesh, material] : model.pieces)
             engine.destroy_primary_mesh(mesh);
     rendering.deposit_models.clear();
+    for (auto& [id, render] : rendering.monolith_visuals)
+        destroy_rendered(scene, render);
+    rendering.monolith_visuals.clear();
+    if (rendering.monolith_mesh)
+        engine.destroy_primary_mesh(rendering.monolith_mesh);
+    rendering.monolith_mesh = {};
     for (auto& mesh : rendering.part_meshes)
         if (mesh)
             engine.destroy_primary_mesh(mesh);

@@ -10,7 +10,7 @@ using vessel_id = uint64_t;
 // Wire/gameplay values, never Jolt IDs or client render handles.
 struct vessel_state {
     vessel_id                                    id{};
-    uint64_t                                     owner{};
+    uint64_t                                     faction{};
     glm::dvec3                                   position{};
     glm::quat                                    rotation{1, 0, 0, 0};
     glm::vec3                                    linear_velocity{}, angular_velocity{};

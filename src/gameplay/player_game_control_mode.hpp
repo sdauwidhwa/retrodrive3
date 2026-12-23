@@ -11,12 +11,9 @@ enum class player_game_control_mode {
     walker
 };
 
-// The host sends these permissions to each player in the welcome message.
+// The host sends these permissions to each player in the welcome message. Who may control what is
+// decided by factions: a player controls its player characters and its faction's vessels.
 struct player_game_control_mode_allowed {
     bool spectator{true};
     bool piloting{true};
-
-    auto may_pilot(std::uint64_t player, std::uint64_t owner) const -> bool {
-        return piloting && player != 0 && player == owner;
-    }
 };

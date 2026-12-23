@@ -108,7 +108,7 @@ auto game_state::apply_inventory_command(player_id player, const game_command& c
         result.status = command_status::unknown_character;
         return;
     }
-    if (walker.p_walker->owner != player || !allowed_control_modes.may_pilot(player, walker.p_walker->owner)) {
+    if (walker.p_walker->player != player || !allowed_control_modes.piloting) {
         result.status = command_status::not_owner;
         return;
     }

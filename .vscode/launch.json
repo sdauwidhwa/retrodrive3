@@ -7,17 +7,13 @@
             "debugAdapterExecutable": "${workspaceFolder}/${config:retrodrive.llvmBin}/lldb-dap",
             "request": "launch",
             "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/client",
-            "args": [
-                "--path-data",
-                "${workspaceFolder}/data",
-                "--path-assets",
-                "${workspaceFolder}/assets",
-                "--path-shaders",
-                "${workspaceFolder}/src/target-client/graphics/shaders",
-                "--path-logs",
-                "${workspaceFolder}/logs/vscode-client",
-                "--path-saved-game",
-                "${workspaceFolder}/saved_game"
+            "args": [],
+            "env": [
+                "RETRODRIVE_PATH_DATA=${workspaceFolder}/data",
+                "RETRODRIVE_PATH_ASSETS=${workspaceFolder}/assets",
+                "RETRODRIVE_PATH_SHADERS=${workspaceFolder}/src/target-client/graphics/shaders",
+                "RETRODRIVE_PATH_LOGS=${workspaceFolder}/logs/vscode-client",
+                "RETRODRIVE_PATH_SAVED_GAME=${workspaceFolder}/saved_game"
             ],
             "cwd": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo",
             "windows": {
@@ -33,20 +29,17 @@
             "request": "launch",
             "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/server",
             "args": [
-                "--headless-server",
+                "headless-server",
                 "7777",
                 "${workspaceFolder}/saved_game/vscode-multiplayer",
-                "--dev-wipe-incompatible-version-save",
-                "--path-data",
-                "${workspaceFolder}/data",
-                "--path-assets",
-                "${workspaceFolder}/assets",
-                "--path-shaders",
-                "${workspaceFolder}/src/target-client/graphics/shaders",
-                "--path-logs",
-                "${workspaceFolder}/logs/vscode-server",
-                "--path-saved-game",
-                "${workspaceFolder}/saved_game"
+                "--dev-wipe-incompatible-version-save"
+            ],
+            "env": [
+                "RETRODRIVE_PATH_DATA=${workspaceFolder}/data",
+                "RETRODRIVE_PATH_ASSETS=${workspaceFolder}/assets",
+                "RETRODRIVE_PATH_SHADERS=${workspaceFolder}/src/target-client/graphics/shaders",
+                "RETRODRIVE_PATH_LOGS=${workspaceFolder}/logs/vscode-server",
+                "RETRODRIVE_PATH_SAVED_GAME=${workspaceFolder}/saved_game"
             ],
             "cwd": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo",
             "windows": {
@@ -61,20 +54,16 @@
             "request": "launch",
             "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/client",
             "args": [
-                "--multiplayer-join",
-                "127.0.0.1:7777",
-                "--path-config",
-                "${workspaceFolder}/build/vscode-profile-1",
-                "--path-data",
-                "${workspaceFolder}/data",
-                "--path-assets",
-                "${workspaceFolder}/assets",
-                "--path-shaders",
-                "${workspaceFolder}/src/target-client/graphics/shaders",
-                "--path-logs",
-                "${workspaceFolder}/logs/vscode-client-1",
-                "--path-saved-game",
-                "${workspaceFolder}/saved_game"
+                "multiplayer-join",
+                "127.0.0.1:7777"
+            ],
+            "env": [
+                "RETRODRIVE_PATH_DATA=${workspaceFolder}/data",
+                "RETRODRIVE_PATH_ASSETS=${workspaceFolder}/assets",
+                "RETRODRIVE_PATH_SHADERS=${workspaceFolder}/src/target-client/graphics/shaders",
+                "RETRODRIVE_PATH_LOGS=${workspaceFolder}/logs/vscode-client-1",
+                "RETRODRIVE_PATH_SAVED_GAME=${workspaceFolder}/saved_game",
+                "RETRODRIVE_PATH_CONFIG=${workspaceFolder}/build/vscode-profile-1"
             ],
             "cwd": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo",
             "windows": {
@@ -89,20 +78,16 @@
             "request": "launch",
             "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/client",
             "args": [
-                "--multiplayer-join",
-                "127.0.0.1:7777",
-                "--path-config",
-                "${workspaceFolder}/build/vscode-profile-2",
-                "--path-data",
-                "${workspaceFolder}/data",
-                "--path-assets",
-                "${workspaceFolder}/assets",
-                "--path-shaders",
-                "${workspaceFolder}/src/target-client/graphics/shaders",
-                "--path-logs",
-                "${workspaceFolder}/logs/vscode-client-2",
-                "--path-saved-game",
-                "${workspaceFolder}/saved_game"
+                "multiplayer-join",
+                "127.0.0.1:7777"
+            ],
+            "env": [
+                "RETRODRIVE_PATH_DATA=${workspaceFolder}/data",
+                "RETRODRIVE_PATH_ASSETS=${workspaceFolder}/assets",
+                "RETRODRIVE_PATH_SHADERS=${workspaceFolder}/src/target-client/graphics/shaders",
+                "RETRODRIVE_PATH_LOGS=${workspaceFolder}/logs/vscode-client-2",
+                "RETRODRIVE_PATH_SAVED_GAME=${workspaceFolder}/saved_game",
+                "RETRODRIVE_PATH_CONFIG=${workspaceFolder}/build/vscode-profile-2"
             ],
             "cwd": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo",
             "windows": {

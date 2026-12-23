@@ -62,6 +62,7 @@ the inventory, drag a stack or a container onto an inventory, and click a contai
 | Keys | Scope | Action |
 |---|---|---|
 | F2 | Game | Gameplay assets |
+| Ctrl+F2 | Game | Factions |
 | F3 | Game | Debug overlay: player, terrain revision, profiler status |
 | F4 | Game | Terrain LOD colors |
 | F5 | Game | Switch the terrain mesh between cubic and smooth |

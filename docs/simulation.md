@@ -8,7 +8,7 @@ Status: phase 0 and the phase 1 smoke prototype are implemented.
 - `character_walker` walks and uses an EVA backpack.
 - `cargo_crate` is a loose box, carried like a vessel but never a carrier.
 - Characters and crates hold inventories (docs/inventory.md); their contents add to body mass.
-- `game_state::hash_state()` digests the simulation, and `--headless-simulate` prints it.
+- `game_state::hash_state()` digests the simulation, and `headless-simulate` prints it.
 - There is still one physics origin per tick group and one tick group, hence the 32,768 m spawn
   limit around the origin.
 - Snapshots carry group membership, carriers, walkers and crates. The F2 explorer shows them.
@@ -414,7 +414,7 @@ Bodies move between worlds with their absolute pose and motion converted through
 | 0. Extract | Time as `tick_game`, one `group_sim_tick` with one `group_sim_physics`, state hashing | Done |
 | 1. Carry | Moving origin, influence and carriers, carry, `character_walker` with EVA, `cargo_crate` | Smoke prototype done. Remaining: airlocks as compartments (needs phase 2 pressure), carry tuning |
 | 2. Machine stratum | `group_sim_circuit`, implicit flow and heat, sensors, triggers, cadence, controllers | Same results at forced 1-cadence steps and at chosen steps, within tolerance |
-| 3. Many tick groups | Per-group origin (removes the 32 km limit), `tick_game_grouping`, merge and split, parallel stepping, saved groups | Done: serial and parallel hashes equal in `--headless-simulate`. Envelopes wait for phase 4. |
+| 3. Many tick groups | Per-group origin (removes the 32 km limit), `tick_game_grouping`, merge and split, parallel stepping, saved groups | Done: serial and parallel hashes equal in `headless-simulate`. Envelopes wait for phase 4. |
 | G. Gravity | Field from world generation, per-body force | Free-fall paths match between Jolt and glide within tolerance; needed before A and phase 4 |
 | A. Air | Density by altitude, buoyancy, drag, control-surface forces, terrain colliders; see [flight.md](flight.md) | The first airship lifts off, trims, turns and lands |
 | 4. Lag and warp | Attend and release, glide, sprints, summons, `warp_physics`, `warp_glide` | Lockstep and sprinted hashes equal |

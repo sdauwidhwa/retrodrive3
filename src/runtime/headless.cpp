@@ -4,7 +4,8 @@
 #include "gameplay/game_state.hpp"
 #include "gameplay/orientation.hpp"
 #include "log/log.hpp"
-#include "network/owner_profile.hpp"
+#include "network/client_auth.hpp"
+#include "network/host_status_query.hpp"
 #include "network/session.hpp"
 #include "runtime/build_compatibility.hpp"
 #include "serial/binary.hpp"
@@ -67,6 +68,18 @@ auto run_orientation_check() -> void {
                gravity_alignment({0, -2.0f, 0}));
 }
 
+auto           test_identity(uint8_t n) -> player_identity { return {player_public_key{n}, fmt::format("test{}", n)}; }
+constexpr auto test_faction(faction_id n) -> faction_id { return k_first_player_faction + n - 1; }
+// Players 1 to count, each alone in faction test_faction(n).
+auto           add_test_players(vessel_checkpoint& scenario, uint8_t count) -> void {
+    scenario.next_player  = std::max<uint64_t>(scenario.next_player, count + 1u);
+    scenario.next_faction = test_faction(count + 1u);
+    for (uint8_t n = 1; n <= count; ++n) {
+        scenario.players.push_back({n, test_identity(n), test_faction(n)});
+        scenario.factions.push_back({test_faction(n), fmt::format("test{}", n), {}});
+    }
+}
+
 // Vessels 1 and 2 pass 8 m apart at a closing speed of 20 m/s while vessel 3 waits 100 km away,
 // and a crate is spawned another 100 km out. Serial and parallel stepping must hash equal.
 auto run_group_sim_check(thread_pool& workers) -> void {
@@ -81,25 +94,26 @@ auto run_group_sim_check(thread_pool& workers) -> void {
         scenario.vessels.push_back({
             .id              = 1,
             .group_sim       = 1,
-            .owner           = 1,
+            .faction         = test_faction(1),
             .position        = {-200, 0, 0},
             .linear_velocity = {10,   0, 0}
         });
         scenario.vessels.push_back({
             .id              = 2,
             .group_sim       = 2,
-            .owner           = 2,
+            .faction         = test_faction(2),
             .position        = {200, 0, 8},
             .linear_velocity = {-10, 0, 0}
         });
         scenario.vessels.push_back({
             .id        = 3,
             .group_sim = 3,
-            .owner     = 3,
+            .faction   = test_faction(3),
             .position  = {100000, 0, 0}
         });
+        add_test_players(scenario, 3);
         state.restore_world(scenario, {});
-        state.submit_command(state.register_player(), {1, spawn_cargo_crate_command{.position = {0, 0, 100000}}});
+        state.submit_command(state.register_player(test_identity(4)), {1, spawn_cargo_crate_command{.position = {0, 0, 100000}}});
         std::string counts;
         size_t      last{};
         for (int tick = 0; tick < 3600; ++tick) {
@@ -157,10 +171,11 @@ auto                       run_network_loop(const launch_options& options, const
         fmt::print("Server listening on IPv4 TCP port {}, build {}. Ctrl+C stops and saves the world.\n", server->port(), build_identity::id);
         std::fflush(stdout);
     } else
-        client = net::client_session::connect(*options.multiplayer_join_target, net::profile_for_server(paths.config.front(), *options.multiplayer_join_target), paths.cache.front());
+        client = net::client_session::connect(*options.multiplayer_join_target, net::load_or_create_client_key(paths.config.front()), options.player_profile.value_or(std::string{k_default_player_profile}), paths.cache.front());
     auto     previous = std::chrono::steady_clock::now(), last_save = previous;
     double   accumulated    = 0;
     uint64_t saved_revision = server ? server->state().terrain_world().edit_revision() : 0;
+    uint64_t saved_factions = server ? server->state().factions().revision : 0;
     bool     had_vessels    = server && !server->state().vessels().vessels.empty();
     bool     announced      = false;
     while (!stop_requested) {
@@ -176,10 +191,12 @@ auto                       run_network_loop(const launch_options& options, const
             const auto revision = server->state().terrain_world().edit_revision();
             if (now - last_save >= std::chrono::seconds{1}) {
                 const bool has_vessels = !server->state().vessels().vessels.empty();
-                if (revision != saved_revision || has_vessels || had_vessels)
+                const auto factions    = server->state().factions().revision;
+                if (revision != saved_revision || factions != saved_factions || has_vessels || had_vessels)
                     server->save_world(*options.headless_server_save_path);
                 had_vessels    = has_vessels;
                 saved_revision = revision;
+                saved_factions = factions;
                 last_save      = now;
             }
         } else {
@@ -230,27 +247,22 @@ auto run_carry_check(carry_model model, std::string_view label) -> void {
     const auto run = [&](glm::dvec3 walker_position, auto steer, int ticks) {
         game_state        state(1, false, {}, model);
         vessel_checkpoint scenario{.next_vessel = 3, .next_player = 3, .next_character_walker = 2, .next_cargo_crate = 1, .next_item = 1};
+        scenario.vessels.push_back({.id      = 1,
+                                    .faction = test_faction(1),
+                                    .group   = hangar});
         scenario.vessels.push_back({
-            .id         = 1,
-            .owner      = 1,
-            .credential = {1, 1},
-            .group      = hangar
+            .id       = 2,
+            .faction  = test_faction(2),
+            .position = {0, k_shuttle + 0.01, 0}
         });
-        scenario.vessels.push_back({
-            .id         = 2,
-            .owner      = 2,
-            .credential = {2, 2},
-            .position   = {0, k_shuttle + 0.01, 0}
-        });
-        scenario.character_walkers.push_back({
-            .id         = 1,
-            .owner      = 1,
-            .credential = {1, 1},
-            .position   = walker_position
-        });
+        scenario.character_walkers.push_back({.id       = 1,
+                                              .faction  = test_faction(1),
+                                              .player   = 1,
+                                              .position = walker_position});
         in_one_group_sim(scenario);
+        add_test_players(scenario, 2);
         state.restore_world(scenario, {});
-        const auto player = state.register_player(build_identity::id, {1, 1});
+        const auto player = state.register_player(test_identity(1));
         outcome    out;
         double     shuttle_start{};
         for (int tick = 0; tick < ticks; ++tick) {
@@ -370,6 +382,24 @@ auto airship_layout() -> structure_rigid_group {
 
 // Pipes and cables inside a hull: the building rules, the commands, removal with a part, and a
 // save round trip.
+auto run_host_status_check(uint64_t seed, thread_pool& workers) -> void {
+    net::server_session server(seed);
+    server.name = "Status check";
+    server.listen(0);
+    const auto             endpoint = fmt::format("127.0.0.1:{}", server.port());
+    net::host_status_query query(endpoint);
+    const auto             deadline = std::chrono::steady_clock::now() + std::chrono::seconds{10};
+    while (!query.answer() && std::chrono::steady_clock::now() < deadline) {
+        server.pump(workers);
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    const auto*            answer = query.answer();
+    net::host_status_query refused("127.0.0.1:1");
+    while (!refused.answer())
+        std::this_thread::sleep_for(std::chrono::milliseconds{10});
+    fmt::print("Host status: {}; same build {}, world \"{}\", {} players; closed port: {}\n", answer ? answer->status ? "answered" : answer->problem : "no answer in 10 s", answer && answer->status && same_build(answer->status->build), answer && answer->status ? answer->status->world_name : "", answer && answer->status ? answer->status->players_connected : 0, refused.answer()->problem);
+}
+
 auto run_connection_check(uint64_t seed) -> void {
     layout_welder layout;
     const auto    hull     = layout.hull_on_frame();
@@ -430,15 +460,13 @@ auto run_connection_check(uint64_t seed) -> void {
 
     game_state        state(seed);
     vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 1, .next_cargo_crate = 1, .next_item = 1};
-    scenario.vessels.push_back({
-        .id         = 1,
-        .owner      = 1,
-        .credential = {1, 1},
-        .group      = group
-    });
+    scenario.vessels.push_back({.id      = 1,
+                                .faction = test_faction(1),
+                                .group   = group});
     in_one_group_sim(scenario);
+    add_test_players(scenario, 1);
     state.restore_world(scenario, {});
-    const auto                  player = state.register_player(build_identity::id, {1, 1});
+    const auto                  player = state.register_player(test_identity(1));
     std::vector<command_status> statuses;
     uint64_t                    sequence{};
     const auto                  submit = [&](auto command) {
@@ -503,13 +531,11 @@ auto run_connection_check(uint64_t seed) -> void {
     with_shaft.connections.push_back({{{{feeding, 1}, {offset, 2}}}});
     game_state        shaft_state(seed);
     vessel_checkpoint shaft_scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 1, .next_cargo_crate = 1, .next_item = 1};
-    shaft_scenario.vessels.push_back({
-        .id         = 1,
-        .owner      = 1,
-        .credential = {1, 1},
-        .group      = with_shaft
-    });
+    shaft_scenario.vessels.push_back({.id      = 1,
+                                      .faction = test_faction(1),
+                                      .group   = with_shaft});
     in_one_group_sim(shaft_scenario);
+    add_test_players(shaft_scenario, 1);
     shaft_state.restore_world(shaft_scenario, {});
     fmt::print("Shafts: straight {} ({} points), through joints {}, too steep: {}, gearbox ends facing the same way: {}; a vessel with 2 shafts restores with {} connections\n",
                rule(shaft_group, straight),
@@ -522,11 +548,12 @@ auto run_connection_check(uint64_t seed) -> void {
 
 // A character on the starboard propeller's lever, 300 m above a link surface. Without the
 // operator the throttle does nothing; with it the propeller pushes in proportion to air density.
-auto run_airship_check(uint64_t seed) -> void {
+// 300 m above the surface of the first link, in the air.
+auto airship_check_location(uint64_t seed) -> std::optional<glm::dvec3> {
     const auto junctions = terrain_system::generate_junctions_near(seed, glm::dvec3{-200000}, glm::dvec3{200000});
     const auto links     = terrain_system::generate_links(seed, junctions);
     if (links.links.empty())
-        return;
+        return std::nullopt;
     const auto& link   = links.links.front();
     const auto  axis   = (link[0] + link[1]) * 0.5;
     const auto  along  = glm::normalize(link[1] - link[0]);
@@ -534,7 +561,14 @@ auto run_airship_check(uint64_t seed) -> void {
     double      radius = 0;
     while (radius < 40000 && terrain_system::generated_signed_distance(seed, axis + out * radius, 12) < 0)
         radius += 25;
-    const auto      location = axis + out * (radius + 300);
+    return axis + out * (radius + 300);
+}
+
+auto run_airship_check(uint64_t seed) -> void {
+    const auto found = airship_check_location(seed);
+    if (!found)
+        return;
+    const auto      location = *found;
     const glm::vec3 up{-glm::normalize(terrain_system::environment_at(seed, location).gravity)};
     const auto      layout    = airship_layout();
     const auto      propeller = std::ranges::find(layout.parts, part_named("propeller_engine"), &structure_part::kind)->id;
@@ -544,22 +578,20 @@ auto run_airship_check(uint64_t seed) -> void {
     const auto run = [&](bool manned) {
         game_state        state(seed);
         vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 2, .next_cargo_crate = 1, .next_item = 1};
-        scenario.vessels.push_back({
-            .id         = 1,
-            .owner      = 1,
-            .credential = {1, 1},
-            .position   = location,
-            .group      = layout
-        });
+        scenario.vessels.push_back({.id       = 1,
+                                    .faction  = test_faction(1),
+                                    .position = location,
+                                    .group    = layout});
         scenario.character_walkers.push_back({
-            .id         = 1,
-            .owner      = 1,
-            .credential = {1, 1},
-            .position   = location + glm::dvec3{0, -0.25, 2.7}
+            .id       = 1,
+            .faction  = test_faction(1),
+            .player   = 1,
+            .position = location + glm::dvec3{0, -0.25, 2.7}
         });
         in_one_group_sim(scenario, location);
+        add_test_players(scenario, 1);
         state.restore_world(scenario, {});
-        const auto player = state.register_player(build_identity::id, {1, 1});
+        const auto player = state.register_player(test_identity(1));
         uint64_t   sequence{};
         if (manned)
             state.submit_command(player, {
@@ -599,6 +631,99 @@ auto run_airship_check(uint64_t seed) -> void {
                static_cast<int>(status),
                restored,
                fall);
+}
+
+// Two players found their factions. Station access follows the owner's stance, player factions
+// may not turn hostile without PVP, the player character limit holds, an invitation moves a
+// player and its characters, and the roster survives a save round trip. Then the identity proof
+// and the seeded monoliths.
+auto run_faction_check(uint64_t seed) -> void {
+    const auto found = airship_check_location(seed);
+    if (!found)
+        return;
+    const auto        layout    = airship_layout();
+    const auto        propeller = std::ranges::find(layout.parts, part_named("propeller_engine"), &structure_part::kind)->id;
+    game_state        state(seed);
+    vessel_checkpoint scenario{.next_vessel = 2, .next_player = 3, .next_character_walker = 2, .next_cargo_crate = 1, .next_item = 1};
+    scenario.vessels.push_back({.id = 1, .faction = test_faction(1), .position = *found, .group = layout});
+    scenario.character_walkers.push_back({
+        .id       = 1,
+        .faction  = test_faction(2),
+        .player   = 2,
+        .position = *found + glm::dvec3{0, -0.25, 2.7}
+    });
+    in_one_group_sim(scenario, *found);
+    add_test_players(scenario, 2);
+    state.restore_world(scenario, {});
+    const auto                    first = state.register_player(test_identity(1)), second = state.register_player(test_identity(2));
+    std::map<player_id, uint64_t> sequences;
+    const auto                    run = [&](player_id player, game_command command) {
+        state.submit_command(player, {++sequences[player], std::move(command)});
+        gameplay_tick(state);
+        const auto results = state.take_command_results(player);
+        return results.empty() ? command_status::count : results.back().status;
+    };
+    std::vector<command_status> statuses;
+    statuses.push_back(run(second, operate_station_command{.character = 1, .vessel = 1, .part = propeller}));
+    statuses.push_back(run(first, set_faction_stance_command{test_faction(2), faction_stance::allied}));
+    statuses.push_back(run(second, operate_station_command{.character = 1, .vessel = 1, .part = propeller}));
+    statuses.push_back(run(first, set_faction_stance_command{test_faction(2), faction_stance::hostile}));
+    statuses.push_back(run(first, set_faction_stance_command{1, faction_stance::hostile}));
+    for (int i = 0; i < 3; ++i)
+        statuses.push_back(run(second, spawn_character_walker_command{
+                                           *found + glm::dvec3{4.0 * (i + 1), 20, 0}
+        }));
+    statuses.push_back(run(first, invite_to_faction_command{second}));
+    statuses.push_back(run(second, accept_faction_invitation_command{test_faction(1)}));
+    const auto joined     = state.factions();
+    const auto walkers    = state.vessels().character_walkers;
+    const bool wz_carried = std::ranges::all_of(walkers, [](const auto& walker) { return walker.faction == test_faction(1); });
+    statuses.push_back(run(second, leave_faction_command{}));
+    statuses.push_back(run(first, leave_faction_command{}));
+    std::string listed;
+    for (const auto status : statuses)
+        listed += fmt::format("{}{}", listed.empty() ? "" : ", ", static_cast<int>(status));
+    const auto count_player_factions = [](const faction_roster& roster) { return std::ranges::count(roster.factions, false, &faction_state::wz_npc); };
+    game_state restored(seed);
+    restored.restore_world(serial::from_tagged_binary<vessel_checkpoint>(serial::to_tagged_binary(state.save_vessels())), {});
+    const auto roster = state.factions(), restored_roster = restored.factions();
+    const bool wz_same = serial::to_binary(roster.factions) == serial::to_binary(restored_roster.factions) && roster.players.size() == restored_roster.players.size() &&
+                         std::ranges::equal(roster.players, restored_roster.players, {}, &faction_player::faction, &faction_player::faction);
+    fmt::print("Factions: command results {} (applied {}, not owner {}, PVP off {}, character limit {}, alone {}); after joining {} player factions, characters moved {}; "
+               "after leaving {}; save round trip {}\n",
+               listed,
+               static_cast<int>(command_status::applied),
+               static_cast<int>(command_status::not_owner),
+               static_cast<int>(command_status::player_versus_player_disabled),
+               static_cast<int>(command_status::player_character_limit),
+               static_cast<int>(command_status::invalid_payload),
+               count_player_factions(joined),
+               wz_carried ? "too" : "not",
+               count_player_factions(roster),
+               wz_same ? "equal" : "differs");
+
+    const net::client_signing_key key{.seed = {7}};
+    const player_identity         identity{net::public_key_of(key), "proof"};
+    const auto                    nonce     = net::random_identity_challenge();
+    const auto                    signature = net::sign_identity_challenge(key, nonce, identity);
+    auto                          other     = identity;
+    other.profile                           = "other";
+    fmt::print("Identity proof: accepted {}, for another profile {}, for another challenge {}, for the local key {}\n",
+               net::check_identity_proof(nonce, identity, signature),
+               net::check_identity_proof(nonce, other, signature),
+               net::check_identity_proof(net::random_identity_challenge(), identity, signature),
+               net::check_identity_proof(nonce, local_player_identity(), signature));
+
+    const auto  npc       = generate_npc_factions(seed);
+    const auto  monoliths = generate_faction_monoliths(seed);
+    std::string placed;
+    for (const auto& monolith : monoliths) {
+        const glm::dvec3 base  = monolith.center - glm::dvec3{
+                                                       monolith.rotation * glm::vec3{0, k_faction_monolith_half_extent.y - 0.5f, 0}
+        };
+        placed                += fmt::format("{}{} at {:.0f} m, base {}", placed.empty() ? "" : "; ", faction_name(state.factions(), monolith.faction), glm::length(monolith.center), terrain_system::generated_signed_distance(seed, base, 0) < 0 ? "in rock" : "in the air");
+    }
+    fmt::print("NPC factions: {}; monoliths: {}\n", npc.size(), placed);
 }
 
 // Readings along a ray from the first link's axis out through its surface into open space.
@@ -689,29 +814,25 @@ auto run_deposit_check(uint64_t seed) -> void {
 
     game_state        state(seed);
     vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 2, .next_cargo_crate = 2, .next_item = 1};
-    scenario.vessels.push_back({
-        .id         = 1,
-        .owner      = 1,
-        .credential = {1, 1},
-        .position   = rig_at,
-        .rotation   = rig_turn,
-        .group      = rig.group
-    });
-    scenario.character_walkers.push_back({
-        .id          = 1,
-        .owner       = 1,
-        .credential  = {1, 1},
-        .position    = nearest.center + up * (static_cast<double>(nearest.radius) + 1.0),
-        .inventories = tools
-    });
+    scenario.vessels.push_back({.id       = 1,
+                                .faction  = test_faction(1),
+                                .position = rig_at,
+                                .rotation = rig_turn,
+                                .group    = rig.group});
+    scenario.character_walkers.push_back({.id          = 1,
+                                          .faction     = test_faction(1),
+                                          .player      = 1,
+                                          .position    = nearest.center + up * (static_cast<double>(nearest.radius) + 1.0),
+                                          .inventories = tools});
     scenario.cargo_crates.push_back({.id = 1, .position = crate_at});
     in_one_group_sim(scenario, nearest.center);
     scenario.groups_sim.push_back({.id = 2, .origin = rig_at});
     scenario.next_group_sim            = 3;
     scenario.vessels[0].group_sim      = 2;
     scenario.cargo_crates[0].group_sim = 2;
+    add_test_players(scenario, 1);
     state.restore_world(scenario, {});
-    const auto player = state.register_player(build_identity::id, {1, 1});
+    const auto player = state.register_player(test_identity(1));
     for (int tick = 0; tick < 400; ++tick) {
         state.submit_command(player, {
                                          static_cast<uint64_t>(tick + 1),
@@ -775,24 +896,20 @@ auto run_terrain_gravity_check(uint64_t seed, thread_pool& workers) -> void {
     const auto run = [&](thread_pool* p_workers) {
         game_state        state(seed);
         vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 2, .next_cargo_crate = 2, .next_item = 1};
-        scenario.vessels.push_back({
-            .id         = 1,
-            .owner      = 1,
-            .credential = {1, 1},
-            .position   = surface + up * 6.0 - side * 8.0,
-            .rotation   = turn,
-            .group      = rig.group
-        });
-        scenario.character_walkers.push_back({
-            .id         = 1,
-            .owner      = 1,
-            .credential = {1, 1},
-            .position   = surface + up * 3.0
-        });
+        scenario.vessels.push_back({.id       = 1,
+                                    .faction  = test_faction(1),
+                                    .position = surface + up * 6.0 - side * 8.0,
+                                    .rotation = turn,
+                                    .group    = rig.group});
+        scenario.character_walkers.push_back({.id       = 1,
+                                              .faction  = test_faction(1),
+                                              .player   = 1,
+                                              .position = surface + up * 3.0});
         scenario.cargo_crates.push_back({.id = 1, .position = surface + up * 3.0 + side * 3.0});
         in_one_group_sim(scenario, surface);
+        add_test_players(scenario, 1);
         state.restore_world(scenario, {});
-        const auto player = state.register_player(build_identity::id, {1, 1});
+        const auto player = state.register_player(test_identity(1));
         for (int tick = 0; tick < 300; ++tick)
             gameplay_tick(state, p_workers);
         const auto rested = state.vessels();
@@ -1096,35 +1213,30 @@ auto run_shared_launch(launch_configuration& configuration) -> std::optional<int
                 .position  = {0, 0, 1.55f}
             });
             vessel_checkpoint scenario{.next_vessel = 4, .next_player = 5, .next_character_walker = 2, .next_cargo_crate = 2, .next_item = 2};
-            scenario.vessels.push_back({
-                .id               = 1,
-                .owner            = 1,
-                .credential       = {1, 1},
-                .linear_velocity  = drift,
-                .angular_velocity = spin,
-                .group            = thruster
-            });
+            scenario.vessels.push_back({.id               = 1,
+                                        .faction          = test_faction(1),
+                                        .linear_velocity  = drift,
+                                        .angular_velocity = spin,
+                                        .group            = thruster});
             scenario.vessels.push_back({
                 .id               = 2,
-                .owner            = 3,
+                .faction          = test_faction(3),
                 .position         = {-2, 0,    30},
                 .linear_velocity  = drift + glm::vec3{2,  0,    0 },
                 .angular_velocity = {0,  0.5f, 0 }
             });
             scenario.vessels.push_back({
                 .id               = 3,
-                .owner            = 4,
+                .faction          = test_faction(4),
                 .position         = {6, 0,    30},
                 .linear_velocity  = drift - glm::vec3{2, 0,    0 },
                 .angular_velocity = {0, 1.0f, 0 }
             });
-            scenario.character_walkers.push_back({
-                .id              = 1,
-                .owner           = 2,
-                .credential      = {2, 2},
-                .position        = glm::dvec3{deck},
-                .linear_velocity = drift + glm::cross(spin, deck)
-            });
+            scenario.character_walkers.push_back({.id              = 1,
+                                                  .faction         = test_faction(2),
+                                                  .player          = 2,
+                                                  .position        = glm::dvec3{deck},
+                                                  .linear_velocity = drift + glm::cross(spin, deck)});
             scenario.cargo_crates.push_back({.id               = 1,
                                              .position         = glm::dvec3{crate_deck},
                                              .linear_velocity  = drift + glm::cross(spin, crate_deck),
@@ -1133,9 +1245,10 @@ auto run_shared_launch(launch_configuration& configuration) -> std::optional<int
             backpack.inventories[0].content.push_back(new_item_stack(item_named("ration_pack"), 1));
             scenario.cargo_crates.back().inventories = {{.content = {std::move(backpack), new_item_stack(item_named("flour_sack"), 1), new_item_stack(item_named("ration_pack"), 6)}}};
             in_one_group_sim(scenario);
+            add_test_players(scenario, 4);
             state.restore_world(scenario, {});
-            const auto pilot         = state.register_player(build_identity::id, {1, 1});
-            const auto walker        = state.register_player(build_identity::id, {2, 2});
+            const auto pilot         = state.register_player(test_identity(1));
+            const auto walker        = state.register_player(test_identity(2));
             const auto deck_position = [&] {
                 const auto snapshot = state.vessels();
                 return snapshot.character_walkers.front().carrier ? snapshot.character_walkers.front().carrier_position : glm::vec3{NAN};
@@ -1215,6 +1328,7 @@ auto run_shared_launch(launch_configuration& configuration) -> std::optional<int
         print_environment_profile(0xC0FFEE1234ULL);
         run_orientation_check();
         run_airship_check(0xC0FFEE1234ULL);
+        run_faction_check(0xC0FFEE1234ULL);
         run_connection_check(0xC0FFEE1234ULL);
         run_deposit_check(0xC0FFEE1234ULL);
         run_game_data_rewrite_check(configuration.paths.data);
@@ -1224,6 +1338,7 @@ auto run_shared_launch(launch_configuration& configuration) -> std::optional<int
         thread_pool workers;
         run_terrain_bake_check(0xC0FFEE1234ULL, workers);
         run_group_sim_check(workers);
+        run_host_status_check(0xC0FFEE1234ULL, workers);
         run_terrain_gravity_check(0xC0FFEE1234ULL, workers);
         return 0;
     }

@@ -38,8 +38,8 @@ def main():
         parser.add_argument("--" + arg, required=True)
     parser.add_argument("--resources", type=Path, nargs="*", required=True)
     args = parser.parse_args()
-    build_id = output(args.client, "--build-id")
-    if not re.fullmatch("[0-9a-f]{64}", build_id) or output(args.server, "--build-id") != build_id:
+    build_id = output(args.client, "build-id")
+    if not re.fullmatch("[0-9a-f]{64}", build_id) or output(args.server, "build-id") != build_id:
         parser.error("client and server must have the same game version")
     name = args.name or f"retrodrive-internal-{build_id[:12]}"
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):

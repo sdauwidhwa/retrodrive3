@@ -5,31 +5,41 @@
 #include "gameplay/player_game_control_mode.hpp"
 #include "gameplay/vessel_checkpoint.hpp"
 #include "gameplay/world_engine_settings.hpp"
+#include "gameplay/world_game_rules.hpp"
 #include "physics/physics_world.hpp"
 #include "runtime/build_compatibility.hpp"
 #include <array>
 #include <map>
+#include <mutex>
+#include <set>
 #include <span>
 #include <tuple>
 
 // Server simulation, or a world replica with command execution and identity allocation disabled.
 // Presentation reads the replica; only the connection may import authoritative region/chunk data.
 struct game_state {
-    explicit game_state(uint64_t seed = 0, bool replica = false, player_game_control_mode_allowed allowed = {}, carry_model carry = {}, world_engine_settings engine = {})
+    explicit game_state(uint64_t seed = 0, bool replica = false, player_game_control_mode_allowed allowed = {}, carry_model carry = {}, world_engine_settings engine = {}, world_game_rules rules = {})
         : allowed_control_modes(allowed)
         , carry(carry)
         , engine(engine)
+        , rules(rules)
         , m_terrain_world(seed, replica)
         , m_replica(replica) {
         terrain_loading.attach_jobs(m_session_jobs);
+        if (!replica) {
+            m_npc_factions = generate_npc_factions(seed);
+            publish_factions();
+        }
     }
     ~game_state() { close(); }
     const player_game_control_mode_allowed allowed_control_modes;
     const carry_model                      carry;
     const world_engine_settings            engine;
+    const world_game_rules                 rules;
     auto                                   attach_client_jobs(task_group& jobs) -> void { jobs.attach_to(m_session_jobs); }
 
-    auto               register_player(std::string_view build = build_identity::id, owner_key key = {}) -> player_id;
+    // A new identity founds its own faction; a known one gets its player back.
+    auto               register_player(const player_identity& identity, std::string_view build = build_identity::id) -> player_id;
     auto               disconnect_player(player_id player) -> void;
     auto               submit_command(player_id authenticated_player, command_request request) -> command_receipt;
     auto               take_command_results(player_id player) -> std::vector<command_result>;
@@ -53,6 +63,11 @@ struct game_state {
     auto deposits_since(uint64_t revision) const -> std::vector<deposit_state>;
     auto apply_server_deposits(std::span<const deposit_state> changed) -> void;
     auto deposit_taken(deposit_id id) const -> uint32_t;
+    // The authority's current roster, or the replica's last received one.
+    auto factions() const -> faction_roster;
+    auto apply_server_factions(faction_roster value) -> void;
+    // Generated on first use.
+    auto faction_monoliths() const -> const std::vector<faction_monolith>&;
     auto save_vessels() const -> vessel_checkpoint;
     // A next_edit_id of zero follows the last edit.
     auto restore_world(const vessel_checkpoint& saved, std::span<const terrain_system::terrain_edit> edits, terrain_system::terrain_volumes volumes = {}, terrain_system::terrain_edit_id next_edit_id = 0) -> void;
@@ -71,6 +86,13 @@ private:
     auto        apply_character_walker_command(player_id player, const game_command& command, command_result& result) -> void;
     auto        apply_cargo_crate_command(const game_command& command, command_result& result) -> void;
     auto        apply_inventory_command(player_id player, const game_command& command, command_result& result) -> void;
+    auto        apply_faction_command(player_id player, const game_command& command, command_result& result) -> void;
+    auto        faction_of_player(player_id player) const -> faction_id;
+    // Callers of the rest hold m_command_mutex.
+    auto        wz_faction_attended(faction_id faction) const -> bool;
+    auto        found_player_faction(player_id player) -> faction_id;
+    auto        remove_abandoned_factions() -> void;
+    auto        publish_factions() -> void;
     // Hand extraction and core drills, once per tick between commands and stepping.
     auto        extract_deposits() -> void;
     auto        bake_terrain(uint64_t tick, thread_pool* p_workers) -> void;
@@ -78,7 +100,7 @@ private:
     auto        take_from_deposit(deposit_id id) -> void;
     auto        publish_vessels() -> void;
     struct simulated_vessel {
-        player_id                                    owner{};
+        faction_id                                   faction{};
         handle_rigid_body                            body;
         std::shared_ptr<const structure_rigid_group> group;
         float                                        throttle{};
@@ -90,7 +112,8 @@ private:
         std::map<structure_part_id, uint64_t>        drill_progress;                // Ticks toward the next unit, by core drill.
     };
     struct simulated_character_walker {
-        player_id                                              owner{};
+        faction_id                                             faction{};
+        player_id                                              player{}; // 0 for a faction character.
         handle_rigid_body                                      body;
         vessel_id                                              carrier{};
         float                                                  support_debt{};
@@ -165,9 +188,12 @@ private:
         // LOD0 terrain near the actors. A static collider cannot follow a moving frame, so the frame
         // rests while any exist.
         std::map<terrain_system::chunk_id, terrain_collider, chunk_order> terrain_colliders;
-        std::pair<uint64_t, uint64_t>                                     terrain_revisions; // Edit and volumes revisions last checked.
+        std::map<faction_id, handle_static_triangle_mesh_collision>       monolith_colliders; // Near the actors, like terrain colliders.
+        std::pair<uint64_t, uint64_t>                                     terrain_revisions;  // Edit and volumes revisions last checked.
 
         auto wz_empty() const -> bool { return vessels.empty() && character_walkers.empty() && cargo_crates.empty(); }
+        // The frame rests while any static collider exists.
+        auto wz_static_colliders() const -> bool { return !terrain_colliders.empty() || !monolith_colliders.empty(); }
     };
     // Holds exactly one group_sim_physics, with the same ID.
     struct group_sim_tick {
@@ -218,6 +244,7 @@ private:
     auto                                              tick_game_physics(group_sim_tick& tick_group, group_sim_physics& physics) -> void;
     auto                                              follow_physics_origin(group_sim_physics& physics) -> void;
     auto                                              update_terrain_colliders(group_sim_physics& physics, uint64_t tick) -> void;
+    auto                                              update_monolith_colliders(group_sim_physics& physics, std::span<const group_sim_member> members) -> void;
     // Shared by every group; built from the authority's chunk when its revision changes.
     auto                                              terrain_collider_shape(terrain_system::chunk_id id, uint64_t tick) -> const terrain_shape;
     auto                                              evict_terrain_shapes(uint64_t tick) -> void;
@@ -266,15 +293,31 @@ private:
         player_id         player;
         command_request   request;
     };
-    mutable std::mutex                       m_command_mutex;
-    std::unordered_map<player_id, uint64_t>  m_players;
-    std::vector<pending_command>             m_pending_commands;
-    std::vector<command_result>              m_results;
-    std::unordered_map<player_id, owner_key> m_owner_keys;
-    player_id                                m_next_player{1};
-    server_command_id                        m_next_command{1};
-    uint64_t                                 m_tick_game_head{};
-    bool                                     m_closed{};
+    mutable std::mutex                      m_command_mutex;
+    std::unordered_map<player_id, uint64_t> m_players; // Connected.
+    std::vector<pending_command>            m_pending_commands;
+    std::vector<command_result>             m_results;
+    struct registered_player {
+        player_identity identity;
+        faction_id      faction{};
+    };
+    struct player_faction {
+        std::string                        name;
+        std::vector<faction_stance_toward> stances; // Sorted by faction.
+    };
+    // Every player that ever joined keeps its entry, so its identity finds the same player again.
+    std::map<player_id, registered_player> m_registered_players;
+    std::map<faction_id, player_faction>   m_player_factions;
+    std::vector<faction_state>             m_npc_factions; // From the seed.
+    std::set<faction_invitation>           m_faction_invitations;
+    faction_id                             m_next_faction{k_first_player_faction};
+    faction_roster                         m_faction_roster; // What factions() returns; rebuilt by publish_factions.
+    mutable std::once_flag                 m_monoliths_generated;
+    mutable std::vector<faction_monolith>  m_faction_monoliths;
+    player_id                              m_next_player{1};
+    server_command_id                      m_next_command{1};
+    uint64_t                               m_tick_game_head{};
+    bool                                   m_closed{};
 
 public:
     // Loading requests are transient scheduling data, independent of authoritative world edits.

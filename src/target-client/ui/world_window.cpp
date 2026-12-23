@@ -146,6 +146,15 @@ auto world_window::show(page value, const std::filesystem::path& saves) -> void 
         };
         field.on_submit = [this] { confirm(); };
     }
+    m_character_limit.max_length = 4;
+    m_character_limit.filter     = decimal_digit;
+    m_character_limit.on_change  = [this] {
+        const auto digits            = to_utf8(m_character_limit.text());
+        const auto parsed            = std::from_chars(digits.data(), digits.data() + digits.size(), m_options.rules.limit_count_player_character_base);
+        m_wz_character_limit_invalid = digits.empty() || parsed.ec != std::errc{} || parsed.ptr != digits.data() + digits.size();
+        m_problem.clear();
+    };
+    m_character_limit.on_submit = [this] { confirm(); };
     m_v_saved.clear();
     if (value == page::load) {
         std::error_code ignored;
@@ -183,6 +192,8 @@ auto world_window::select(size_t index) -> void {
         m_engine_fields[i].set_text(to_u32string(shown.whole ? fmt::format("{}", m_options.engine.*shown.whole) : fmt::format("{}", m_options.engine.*shown.decimal)));
         m_engine_field_invalid[i] = false;
     }
+    m_character_limit.set_text(to_u32string(fmt::format("{}", m_options.rules.limit_count_player_character_base)));
+    m_wz_character_limit_invalid = false;
     m_problem.clear();
     m_wz_stale = true;
 }
@@ -191,7 +202,9 @@ auto world_window::seed_problem() const -> std::string_view {
     return m_page == page::create && m_seed.text().empty() ? "Enter a terrain seed of 1 to 16 hexadecimal digits." : "";
 }
 
-auto world_window::engine_problem() const -> std::string_view {
+auto world_window::typed_options_problem() const -> std::string_view {
+    if (m_wz_character_limit_invalid)
+        return "Enter the player characters per player as a number.";
     if (std::ranges::contains(m_engine_field_invalid, true))
         return "Enter every engine setting as a number.";
     return world_engine_settings_problem(m_options.engine);
@@ -199,7 +212,7 @@ auto world_window::engine_problem() const -> std::string_view {
 
 auto world_window::confirm() -> void {
     m_options.name = to_utf8(trimmed(m_name.text()));
-    if (!engine_problem().empty())
+    if (!typed_options_problem().empty())
         return;
     if (m_page == page::create)
         check_data_patches();
@@ -233,11 +246,11 @@ auto world_window::prepare(dom_tree& tree, handle_dom_node parent, glm::vec2 ext
         p_status->text = to_u32string(!m_problem.empty()                                  ? std::string_view{m_problem}
                                       : !seed_problem().empty()                           ? seed_problem()
                                       : m_page == page::create && !m_data_problem.empty() ? std::string_view{m_data_problem}
-                                                                                          : engine_problem());
+                                                                                          : typed_options_problem());
     if (m_page == page::create)
-        dom_button_set(tree, m_confirm, {.label = U"Create", .on_click = [this] { confirm(); }, .wz_enabled = seed_problem().empty() && m_p_content && engine_problem().empty()});
+        dom_button_set(tree, m_confirm, {.label = U"Create", .on_click = [this] { confirm(); }, .wz_enabled = seed_problem().empty() && m_p_content && typed_options_problem().empty()});
     else {
-        const bool wz_loadable = m_selected < m_v_saved.size() && m_v_saved[m_selected].summary.options && engine_problem().empty();
+        const bool wz_loadable = m_selected < m_v_saved.size() && m_v_saved[m_selected].summary.options && typed_options_problem().empty();
         dom_button_set(tree, m_confirm, {.label = U"Load", .on_click = [this] { confirm(); }, .wz_enabled = wz_loadable});
     }
     m_window.layout(tree, extent);
@@ -361,6 +374,11 @@ auto world_window::add_options(handle_dom_node parent, bool wz_fixed_editable) -
     };
     toggle("Spectating and building", "Free camera, building, and creating vessels, characters, crates and items.", m_options.allowed_control_modes.spectator);
     toggle("Piloting", "Players fly their vessels, walk their characters and move their items.", m_options.allowed_control_modes.piloting);
+    toggle("Player versus player", "Player factions may set each other hostile.", m_options.rules.wz_player_versus_player);
+    const auto characters = dom_row(tree, parent);
+    dom_caption(tree, characters, "Player characters", ui_theme::k_text, k_label_width);
+    tree.get(m_character_limit.create(tree, characters, *m_p_atlas, {.width_mode = dom_size_mode::fixed, .width = 100, .flex_shrink = 0}))->key = dom_key("rules/characters");
+    dom_caption(tree, characters, "Each player may have this many; lowering it keeps what exists.", ui_theme::k_text_muted);
 
     heading(tree, parent, "Engine settings");
     text(tree, parent, "These change how the engine runs, not how the game plays. Higher limits and wider margins cost performance, and unsuitable values can make the simulation misbehave. Change them only for a reason.", ui_theme::k_error);

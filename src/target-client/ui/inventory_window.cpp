@@ -51,7 +51,7 @@ auto inventory_window::prepare(dom_tree& tree, handle_dom_node parent, const ves
     m_engine                                               = engine;
     m_wz_split                                             = wz_split;
     m_status                                               = status;
-    const auto                                      walker = std::ranges::find(snapshot.character_walkers, player, &character_walker_state::owner);
+    const auto                                      walker = std::ranges::find(snapshot.character_walkers, player, &character_walker_state::player);
     std::vector<std::pair<container_ref, uint32_t>> signature;
     if (walker != snapshot.character_walkers.end()) {
         signature.emplace_back(container_ref{container_kind::character_walker, walker->id}, walker->inventory_revision);

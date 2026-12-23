@@ -35,8 +35,9 @@ auto forward_from_yaw_pitch(float yaw, float pitch) noexcept -> glm::vec3 {
 } // namespace
 
 auto initialize_client_state(client_state& client, game_state& state, player_id player) -> void {
-    client.player = player;
-    client.focus  = default_gameplay_focus(state.allowed_control_modes);
+    client.player            = player;
+    client.focus             = default_gameplay_focus(state.allowed_control_modes);
+    client.faction_monoliths = state.faction_monoliths();
     constexpr glm::dvec3 look_target{0.0, 0.0, 0.0};
     client.camera.position = {0.0, 2.0, 5.0};
     client.camera.far_z    = k_camera_far_z;
@@ -173,7 +174,7 @@ auto follow_asset(client_state& client, glm::dvec3 asset, float radius) -> void 
 } // namespace
 
 auto select_gameplay_focus(client_state& client, const game_state& state, gameplay_focus choice) -> bool {
-    if (!allows_focus(state.allowed_control_modes, client.player, state.vessels(), choice))
+    if (!allows_focus(state.allowed_control_modes, client.player, client.faction, state.vessels(), choice))
         return false;
     client.build_on_spawn.reset();
     client.focus = choice;
@@ -199,6 +200,7 @@ auto extract_gameplay_world_frame(client_state& client, const game_state& state,
         .character_walkers       = client.displayed_character_walkers,
         .cargo_crates            = client.displayed_cargo_crates,
         .deposits                = client.displayed_deposits,
+        .faction_monoliths       = client.faction_monoliths,
         .focus                   = client.focus,
         .wz_camera_detached      = client.wz_camera_detached,
         .preview                 = client.preview,
@@ -228,6 +230,9 @@ auto update_client_gameplay(client_state& client, const game_state& state, net::
     using input::act;
     const bool blocked = !input.scope_active(input::scope_id::game_view);
     const auto latest  = state.vessels();
+    client.factions    = state.factions();
+    const auto* p_me   = find_faction_player(client.factions, client.player);
+    client.faction     = p_me ? p_me->faction : 0;
     // Run the presentation clock behind the server. Catch up after stalls, but never extrapolate.
     if (!client.vessel_clock_started) {
         client.vessel_render_time   = state.engine.ticks_to_seconds(latest.tick) - 0.1;
@@ -239,26 +244,23 @@ auto update_client_gameplay(client_state& client, const game_state& state, net::
     client.displayed_character_walkers = state.sample_character_walkers(client.vessel_render_time, client.displayed_vessels);
     client.displayed_cargo_crates      = state.sample_cargo_crates(client.vessel_render_time, client.displayed_vessels);
     update_client_deposits(client, state);
-    const auto owned        = std::ranges::find(latest.vessels, client.player, &vessel_state::owner);
-    const auto owned_walker = std::ranges::find(latest.character_walkers, client.player, &character_walker_state::owner);
-    if (!allows_focus(state.allowed_control_modes, client.player, latest, client.focus))
+    const auto owned        = client.faction ? std::ranges::find(latest.vessels, client.faction, &vessel_state::faction) : latest.vessels.end();
+    const auto owned_walker = std::ranges::find(latest.character_walkers, client.player, &character_walker_state::player);
+    if (!allows_focus(state.allowed_control_modes, client.player, client.faction, latest, client.focus))
         client.focus = default_gameplay_focus(state.allowed_control_modes);
     // IDs only grow, so the first owned asset above the baseline is the one just created.
-    const auto spawned = [&](const auto& assets, auto baseline) {
-        return std::ranges::find_if(assets, [&](const auto& asset) { return asset.owner == client.player && asset.id > baseline; });
-    };
     if (client.build_on_spawn)
-        if (const auto created = spawned(latest.vessels, *client.build_on_spawn); created != latest.vessels.end())
+        if (const auto created = std::ranges::find_if(latest.vessels, [&](const auto& vessel) { return vessel.faction == client.faction && vessel.id > *client.build_on_spawn; }); created != latest.vessels.end())
             select_gameplay_focus(client, state, {player_game_control_mode::build, created->id});
     if (client.walk_on_spawn)
-        if (const auto created = spawned(latest.character_walkers, *client.walk_on_spawn); created != latest.character_walkers.end()) {
+        if (const auto created = std::ranges::find_if(latest.character_walkers, [&](const auto& walker) { return walker.player == client.player && walker.id > *client.walk_on_spawn; }); created != latest.character_walkers.end()) {
             client.walk_on_spawn.reset();
             select_gameplay_focus(client, state, {.mode = player_game_control_mode::walker, .character = created->id});
         }
     if (input.fired(act::game_create_vessel))
         request_vessel_creation(client, session, latest);
     if (input.fired(act::game_pilot) && owned != latest.vessels.end()) {
-        const bool focused_owned = allows_focus(state.allowed_control_modes, client.player, latest, {player_game_control_mode::pilot, client.focus.vessel});
+        const bool focused_owned = allows_focus(state.allowed_control_modes, client.player, client.faction, latest, {player_game_control_mode::pilot, client.focus.vessel});
         const auto choice        = client.focus.mode == player_game_control_mode::pilot ? default_gameplay_focus(state.allowed_control_modes)
                                                                                         : gameplay_focus{player_game_control_mode::pilot, focused_owned ? client.focus.vessel : owned->id};
         select_gameplay_focus(client, state, choice);
@@ -283,10 +285,10 @@ auto update_client_gameplay(client_state& client, const game_state& state, net::
             session.set_control(std::move(command));
     };
     if (client.last_controlled_vessel && client.last_controlled_vessel != controlled &&
-        allows_focus(state.allowed_control_modes, client.player, latest, {player_game_control_mode::pilot, client.last_controlled_vessel}))
+        allows_focus(state.allowed_control_modes, client.player, client.faction, latest, {player_game_control_mode::pilot, client.last_controlled_vessel}))
         stop(control_vessel_command{.vessel = client.last_controlled_vessel});
     if (client.last_controlled_character && client.last_controlled_character != walking &&
-        allows_focus(state.allowed_control_modes, client.player, latest, {.mode = player_game_control_mode::walker, .character = client.last_controlled_character}))
+        allows_focus(state.allowed_control_modes, client.player, client.faction, latest, {.mode = player_game_control_mode::walker, .character = client.last_controlled_character}))
         stop(control_character_walker_command{.character = client.last_controlled_character, .look = client.walker_look, .reference_epoch = client.walker_reference_epoch});
     client.last_controlled_vessel    = controlled;
     client.last_controlled_character = walking;
@@ -398,7 +400,7 @@ auto request_character_walker_creation(client_state& client, net::client_session
 }
 
 auto aimed_cargo_crate(const client_state& client, const vessel_snapshot& latest) -> cargo_crate_id {
-    const auto walker = std::ranges::find(latest.character_walkers, client.player, &character_walker_state::owner);
+    const auto walker = std::ranges::find(latest.character_walkers, client.focus.character, &character_walker_state::id);
     const auto ahead  = client.camera.target - client.camera.position;
     if (walker == latest.character_walkers.end() || glm::length(ahead) <= 0)
         return 0;
@@ -466,6 +468,29 @@ auto hovered_world_object_at(const client_state& client, glm::vec2 viewport, glm
             nearest = *distance;
             hovered = hovered_character_walker{walker.id};
         }
+    // Monoliths by their box, entered with the slab method in the box's frame.
+    for (const auto& monolith : client.faction_monoliths) {
+        const auto inverse = glm::conjugate(monolith.rotation);
+        const auto origin  = inverse * glm::vec3{client.camera.position - monolith.center};
+        const auto toward  = inverse * *ray;
+        float      enter = 0, leave = nearest;
+        for (int axis = 0; axis < 3 && enter <= leave; ++axis) {
+            const float half = k_faction_monolith_half_extent[axis];
+            if (std::abs(toward[axis]) < 1e-6f) {
+                if (std::abs(origin[axis]) > half)
+                    leave = -1;
+                continue;
+            }
+            const float lower = (-half - origin[axis]) / toward[axis];
+            const float upper = (half - origin[axis]) / toward[axis];
+            enter             = std::max(enter, std::min(lower, upper));
+            leave             = std::min(leave, std::max(lower, upper));
+        }
+        if (enter <= leave && enter < nearest) {
+            nearest = enter;
+            hovered = hovered_faction_monolith{monolith.faction};
+        }
+    }
     return hovered;
 }
 

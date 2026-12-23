@@ -27,12 +27,11 @@ Use **Run Build Task** in VS Code or the terminal commands in the [build guide](
 
 Each CMake build writes binaries, symbols and shared libraries to its own
 `<binary directory>/artifacts/<configuration>` directory. With the reflection preset this is
-`build/reflection-game/artifacts/RelWithDebInfo`. The build copies no game content. By default the executable looks for shaders, assets and data patches beside itself, where only a release package puts them. Development runs pass the checkout's directories with `--path-shaders`, `--path-assets` and `--path-data`, so the game data editor saves into the checkout. Explicit path options take precedence. Relative write paths use the caller's
-working directory.
+`build/reflection-game/artifacts/RelWithDebInfo`. The build copies no game content. By default the executable looks for shaders, assets and data patches beside itself, where only a release package puts them. Development runs point the environment variables `RETRODRIVE_PATH_SHADERS`, `RETRODRIVE_PATH_ASSETS` and `RETRODRIVE_PATH_DATA` at the checkout (see [Paths](#paths)), so the game data editor saves into the checkout. Relative paths use the caller's working directory.
 
 The game build requires Python 3.10+, CMake 3.24+, a C++23 toolchain, Vulkan 1.4, and DXC.
 
-`client --build-id` and `server --build-id` print the same compatibility ID for the same source/configuration.
+`client build-id` and `server build-id` print the same compatibility ID for the same source/configuration.
 The Python-generated SHA-256 ID normalizes CRLF line endings and hashes the fixed chunk layout,
 production source/header/`.inc`/HLSL files, Python build scripts, CMake scripts/templates, and
 `CMakeLists.txt`. All platform
@@ -45,7 +44,7 @@ separate protocol, save-format, world-generation or chunk-size version. The TCP 
 player registration reject a mismatched build ID before assigning a player ID. Chunk size is a
 source constant, so changing it changes the build ID.
 
-Both executables support `--headless-simulate <ticks>` for a finite simulation smoke run without a
+Both executables support `headless-simulate <ticks>` for a finite simulation smoke run without a
 window/device. It does not listen on a network socket or request terrain. Everything drifts at
 3 km/s, so the physics origin must follow. Vessel 1 thrusts and spins with a character walker and
 a cargo crate on its deck, and vessels 2 and 3 collide. The run prints a state hash, how far the
@@ -53,115 +52,77 @@ walker and the crate slid on the deck, and save round trip checks, once per carr
 [Carry models](simulation.md#carry-models)); the first block is the reference hash. It also prints an environment
 profile (gravity and air from about 1 km below a link surface to 5 km above it) and an airship
 check: a hull-and-propeller vessel built with the builder's snapping, 300 m above a surface, run
-for 2 s at full throttle unmanned and then with a character on a propeller's station. A carry check
+for 2 s at full throttle unmanned and then with a character on a propeller's station. A faction
+check has two players' factions use that airship's station under each stance, invite, join and leave, hit the PVP rule and the player character limit, and round-trip the roster through a save; it also checks identity proofs and lists the seeded NPC factions' monoliths. A host status check queries a server listening on a loopback port, then a closed port. A carry check
 drops a character into a hangar, jumps it in place for 5 s, and walks it off a shuttle parked in the
 hangar and back on with the backpack, printing how fast the vessels move afterwards under each
 carry model. Equal tick
 counts must print equal hashes on every run and from both executables. Game executable examples below use
-`build/reflection-game/artifacts/RelWithDebInfo` as the shell working directory and read game data from the checkout; headless modes need only `--path-data`. Run CMake from the
+`build/reflection-game/artifacts/RelWithDebInfo` as the shell working directory and read game data from the checkout; headless subcommands need only `RETRODRIVE_PATH_DATA`. Run CMake from the
 repository root:
 
 ```sh
-./client.exe --headless-simulate 60 --path-data ../../../../data
-./server.exe --headless-simulate 60 --path-data ../../../../data
+export RETRODRIVE_PATH_DATA=../../../../data
+./client.exe headless-simulate 60
+./server.exe headless-simulate 60
 ```
 
 ## Process arguments
 
-The combined and headless binaries use one parser (`runtime/launch.cpp`) and the same non-graphical
-mode dispatcher (`runtime/headless.cpp`). Every option below has identical syntax, validation,
-ordering rules, and meaning in both binaries. Only opening presentation requires a client-enabled
-build; `server` with no mode explains that requirement rather than attempting graphics startup.
-`--help` lists the common interface. Both executables can host the same IPv4 TCP server.
-Joining opens presentation in the combined build; the headless build joins as a console observer.
-Standalone `--load-game`/`--create-saved-game` remain placeholders.
+The client and the headless server use one parser (`runtime/launch.cpp`) and the same non-graphical
+dispatcher (`runtime/headless.cpp`), so every subcommand and option has identical syntax, validation
+and meaning in both. The first argument names a subcommand and options follow it. With no subcommand
+the client opens the menu; `server` explains that this needs a client build. `help` lists the interface.
+Joining opens presentation in the client; the headless executable joins as a console observer.
 
-For example, either executable accepts the same host invocation:
-
-```sh
-./client.exe --headless-server 7777 ../../saved_game/default --path-logs ../../logs/host --path-data ../../../../data
-./server.exe --headless-server 7777 ../../saved_game/default --path-logs ../../logs/host --path-data ../../../../data
+```
+help
+build-id
+create-saved-game <path>              [--data-patch <id>]...
+load-game <path>
+multiplayer-join <host>:<port>        [--player-profile <name>]
+headless-server <port> <save_path>    [--data-patch <id>]... [--dev-wipe-incompatible-version-save]
+headless-simulate <ticks>
 ```
 
-The runnable simulation smoke mode also accepts global paths before or after its mode argument:
+`--perf-capture` works with every subcommand (see [Perf](#perf)). Option values may be written `--name value` or `--name=value`; a value beginning with `--` needs the equals form. An unknown subcommand or option, a missing value, and an option given to a subcommand that does not take it are errors. Syntax and values are checked before dispatch; resources and connections are resolved later. `help` and `build-id` do not initialize logging or create directories.
+
+For example, either executable hosts the same server:
 
 ```sh
-./server.exe --path-logs ../../logs/server --headless-simulate 60 --path-data ../../../../data
-./client.exe --headless-simulate=60 --path-logs ./logs/client --path-data=../../../../data
+export RETRODRIVE_PATH_DATA=../../../../data RETRODRIVE_PATH_LOGS=../../logs/host
+./client.exe headless-server 7777 ../../saved_game/default
+./server.exe headless-server 7777 ../../saved_game/default
 ```
 
-Argument syntax, values, and mode conflicts are checked before dispatch; resources and connections
-are resolved later. Build-ID/help queries do not initialize logging or
-create directories; adding an unknown flag to either query is still an error. Launch modes, including
-queries and finite simulation, are mutually exclusive. Values support both `--name value` and
-`--name=value`; `--headless-server=7777 save_path` supplies its second value as a separate argument.
-A separate option is not consumed as a missing value. To use a value beginning with `--`, use the
-explicit equals form (or a relative path such as `./--folder`).
+### Paths
 
-Each `--path-*` option may be repeated, with these current consumers:
+Directories come from environment variables, not arguments: a packaged game needs none of them, and a development setup sets them once (the VS Code launch configurations written by `scripts/generate_vscode_launch_config.py` do). A variable may list several directories, separated by `;`, or on Linux also by `:` as in `PATH` (on Windows `:` belongs to drive letters); empty entries are skipped. An unset variable takes the default below; nothing is inferred from the directory layout, which differs between a checkout and a release package.
 
-| Option | Current behavior |
+| Variable | Current behavior |
 | --- | --- |
-| `--path-assets` | The client searches the supplied directories for its required font atlas. The default is the packaged `assets` directory beside the executable; development runs pass the checkout's `assets`. |
-| `--path-data` | Directories holding data patches. A game loads each of its data patches from the first directory that has it, when the game is created, loaded or joined. The default is the packaged `data` directory beside the executable; development runs pass the checkout's `data`, where the game data editor then saves. See [game_data.md](game_data.md). |
-| `--path-shaders` | The client searches supplied directories for `simple_object.vert.hlsl`, then uses that source directory for its pipelines. The default is the packaged `shaders` directory beside the executable; development runs pass the checkout's `src/target-client/graphics/shaders`. |
-| `--path-logs` | Only the first supplied path is used for logs and production profiler reports. The default is `cwd/logs`. |
-| `--path-config` | The first directory holds the multiplayer client profile for each server address. Defaults to `cwd/config`. |
-| `--path-saved-game` | Root for local world slots. Defaults to `cwd/saved_game`. Host checkpoints use the separate explicit `--headless-server` path. |
-| `--path-cache` | The first directory keeps data patches downloaded when joining a game, by content hash. Defaults to `cwd/cache`. See [game_data.md](game_data.md#current-state). |
+| `RETRODRIVE_PATH_ASSETS` | The client searches the directories for its required font atlas. The default is the packaged `assets` directory beside the executable; development runs set the checkout's `assets`. |
+| `RETRODRIVE_PATH_DATA` | Directories holding data patches. A game loads each of its data patches from the first directory that has it, when the game is created, loaded or joined. The default is the packaged `data` directory beside the executable; development runs set the checkout's `data`, where the game data editor then saves. See [game_data.md](game_data.md). |
+| `RETRODRIVE_PATH_SHADERS` | The client searches the directories for `simple_object.vert.hlsl`, then uses that source directory for its pipelines. The default is the packaged `shaders` directory beside the executable; development runs set the checkout's `src/target-client/graphics/shaders`. |
+| `RETRODRIVE_PATH_LOGS` | The first directory holds logs and production profiler reports. The default is `cwd/logs`. |
+| `RETRODRIVE_PATH_CONFIG` | The first directory holds the client key, `client_identity.key`, used on every server (see [Identity and factions](#identity-and-factions)), the settings and `saved_remote_hosts.json`. The default is `cwd/config`. |
+| `RETRODRIVE_PATH_SAVED_GAME` | Root for menu-created world slots. The default is `cwd/saved_game`. Subcommands take their own explicit save paths. |
+| `RETRODRIVE_PATH_CACHE` | The first directory keeps data patches downloaded when joining a game, by content hash. The default is `cwd/cache`. See [game_data.md](game_data.md#current-state). |
 
-`--data-patch <id>` (repeatable) loads the data patch after the root in a world created by `--create-saved-game` or `--headless-server`, in the order given. A saved world keeps its own data patches; the server warns when `--data-patch` asks for others.
+The renderer reads HLSL sources and compiles them with DXC at startup. The release packager copies
+those sources to `shaders/`; the build does not. Headless subcommands read only the data directories.
 
-`--path-shaders` is active: the renderer reads HLSL sources and compiles them with DXC at startup.
-The release packager copies those sources to `shaders/`; the build does not.
-Headless modes accept the common resource flags but do not create a renderer or load those assets.
+### Create a saved game
 
-### Global
+`create-saved-game <path>` creates a saved world and exits. The path must be a new directory. `--data-patch <id>` (repeatable) loads the data patch after the root, in the order given; it works the same with `headless-server` for a world created there. A saved world keeps its own data patches; the server warns when `--data-patch` asks for others.
 
-```
---help
---build-id
---profile
---path-assets     <path>
---path-data       <path>
---path-shaders    <path>
---path-logs       <path>
---path-config     <path>
---path-saved-game <path>
---path-cache      <path>
---data-patch      <id>
-```
+### Load a saved game
 
-`--path-saved-game` reserves a root folder for save slots. The host uses the explicit path supplied
-to `--headless-server`; hosts and local sessions use the same world checkpoint.
+`load-game <path>` opens the exact slot in single-player in the client. The headless executable validates and loads it, then exits.
 
-### Launch game and enter main menu
+### Join a server
 
-No argument is needed.
-
-### Launch game and load save
-
-```
---load-game <path>
-```
-
-The client opens the exact slot in single-player. The server validates and loads it, then exits.
-
-### Create (initialize) saved game
-
-```
---create-saved-game <path>
-```
-
-Creates a saved world and exits. The path must be a new directory.
-
-### Launch game and join server
-
-```
---multiplayer-join <host>:<port>
-```
-
-Connects using IPv4 or a DNS name, validates the build/chunk handshake, and enters the game.
+`multiplayer-join <host>:<port>` connects using IPv4 or a DNS name, validates the build/chunk handshake, proves the client key, and enters the game. `--player-profile` names the player profile to join as, 1 to 32 bytes of UTF-8 without control characters, `default` when left out. The client's [Multiplayer window](#menu) does the same from the menu.
 The headless executable performs the same handshake and stays connected as a console observer.
 DNS resolution is synchronous, outside the retry deadline, and a DNS error fails immediately.
 After resolution, transient initial TCP failures (such as refusal, timeout, or an unreachable host)
@@ -170,15 +131,10 @@ Other socket/setup errors fail immediately. Each pending attempt has a three-sec
 limit. Once TCP connects, a separate ten-second build-handshake timeout starts. Established-session
 disconnects are reported without automatic reconnect or command replay.
 
-### Launch headless server
+### Host a server
 
-```
---headless-server <port> <save_game_path>
-```
-
-Listens on all IPv4 interfaces at TCP port 1..65535; runs authority ticks at the world's tick rate (60 per second by default).
+`headless-server <port> <save_path>` listens on all IPv4 interfaces at TCP port 1..65535 and runs authority ticks at the world's tick rate (60 per second by default).
 Both executables use the same server code and worker snapshot generation. Ctrl+C stops and saves.
-Launch-mode options are mutually exclusive.
 
 ## Application flow
 ### Menu
@@ -193,6 +149,8 @@ Launch-mode options are mutually exclusive.
 | Data patches | Load, Up and Down per data patch found in the data directories; the root always loads first. The chosen order is compiled on every change, and Create stays disabled while it fails | Read-only |
 | Spectating and building | Allowed or not | Can change before loading |
 | Piloting | Allowed or not | Can change before loading |
+| Player versus player | Allowed or not; off by default | Can change before loading |
+| Player characters per player (`limit_count_player_character_base`) | Typed; 3 by default | Can change before loading |
 | Name | Typed; may stay empty | Can change before loading |
 | Engine settings: tick rate | Typed; 30 to 240 per second, 60 by default | Read-only |
 | Engine settings: vessel, character and crate limits, parts and connections per vessel, grouping interval, merge and split margins | Typed; 64, 64, 64, 64, 256, 20 ticks, 4 m and 32 m by default | Can change before loading |
@@ -204,11 +162,12 @@ the checkpoint as UTF-8, never in a file name. Load World lists the `world-` slo
 first, by name (or creation time when unnamed) and play time. It reads each checkpoint for
 its options and contents (`server_session::inspect_world`). A slot this build cannot read, such
 as one saved by another build, shows why and cannot be loaded. The allowed modes and name chosen when
-loading are saved with the world. Enter in a field creates or loads. Use `--load-game <directory>` to open any slot. The local authority
-autosaves every 15 seconds and on normal exit. **F11** saves immediately. Multiplayer uses
-`--multiplayer-join host:port`. The host owns the save.
+loading are saved with the world. Enter in a field creates or loads. Use `load-game <directory>` to open any slot. The local authority
+autosaves every 15 seconds and on normal exit. **F11** saves immediately.
 
 **Game Data Editor** opens the [game data editor](game_data.md#editor-built). It first asks which data patches to load, in which order, and which of them to edit. Its Test button starts an unsaved local world with the open data patches.
+
+**Multiplayer** opens a server list (`ui/multiplayer_window`): direct connect first, then the saved remote hosts. Each has an address and the player profile to join as (empty means `default`); a saved host also has a name. Add host, Delete host and edits, direct connect's included, are kept in `<config>/saved_remote_hosts.json`, written when the window closes or a join starts. When the window opens and on Refresh, every entry with a valid address is asked for its status (`network/host_status_query`): the list shows players online and latency, Different build, or No answer, and the selected entry shows the world name, players online, latency and whether the build matches. Join connects in the background while the menu keeps drawing; the footer shows the attempt with Cancel, and a refusal or failure stays there. Enter in a field joins. The host owns the save.
 
 In game, **Main menu** under the window buttons saves a saved world, closes the session and returns to the menu.
 
@@ -262,7 +221,7 @@ Initial join receives the seed, server player ID, and ordered historical regions
 Only then can local base loading start. Later notices invalidate intersecting data; old drawable
 terrain remains until replacements arrive. Stale snapshots cannot clear a newer invalidation.
 Server jobs whose edit watermark changed are retried. Reconnect receives the same metadata and
-requests current data again. A returning vessel owner uses its saved profile to reclaim control. Receipts and extraction/command results travel
+requests current data again. A returning player proves the same key and profile and gets its player back. Receipts and extraction/command results travel
 separately from geometry. Client commands are sent serially through their receipt, preserving sequence
 semantics even when a command is rejected.
 
@@ -272,14 +231,13 @@ at most 16 connections, eight outstanding chunk requests per peer, two running s
 and 65,536 terrain edits per server session, plus a 4,096-command ingress queue. In the combined
 application pool, snapshot jobs use priority 14 and local base generation uses 13. The headless
 pool has one priority level and no camera-driven base loader.
-This first transport is IPv4 TCP; account authentication, entity replication and compression/deltas
-are future work. Build compatibility binds a connection to a server-assigned
-player; it is not an account login.
+This first transport is IPv4 TCP, unencrypted; encryption, entity replication and compression/deltas
+are future work. Instead of `hello`, a server list sends `host_status_request`; the server answers with `host_status` (its build ID, world name and connected players) and the client closes. Like `hello` and `rejected`, both keep their message index and layout across builds, so a list shows a host of another build as such. After the build check a TCP client proves its client key (see [Identity and factions](#identity-and-factions)); the server then binds the connection to that profile's player.
 
 The authority writes a world checkpoint to `<slot>/world.bin`. It contains the terrain seed,
 edits and next edit ID, the checksum of the baked terrain file, one completed simulation tick, physics origin and origin velocity, ID allocator
 positions, persistent vessels with their welded layouts, poses, and linear and angular velocities,
-character walkers with their pose, velocity and look, and the units taken from deposits. Baked
+character walkers with their pose, velocity and look, the units taken from deposits, and the players, player factions and faction invitations. Baked
 terrain is in `<slot>/terrain-<checksum>.bin`, written only when it changed; a save removes such
 files that neither `world.bin` nor `world.bin.bak` names. world.bin is limited to 4 MB, the
 volumes file to 1 GB. The writer rotates the preceding checkpoint to `world.bin.bak`. A missing primary can be recovered from that backup.
@@ -292,18 +250,29 @@ IEEE floating point, stable object, weld and terrain edit IDs, and a checksum. R
 and physics handles are reconstructed. There is no cross-version migration. This also
 refuses saves from builds that only changed unrelated code; that is accepted for now.
 
-A returning single-player user controls the local seat in the slot, including after copying the
-slot to another platform. On a network host the owner's private per-server profile under
-`--path-config` reclaims the same vessel and player ID after disconnect or host restart.
-To move the network player to another computer, copy that profile too. The current TCP transport
+A returning single-player user controls the local seat in the slot, the player profile `Host`, including after copying the
+slot to another platform. On a network host a player's key and profile get the same player back after disconnect or host restart.
+To play as the same player on another computer, copy `client_identity.key` from the config directory. The current TCP transport
 is intended for trusted playtest networks. Two simultaneous clients need distinct profiles.
-The host autosaves terrain changes and vessel activity at most once per second and saves on
+The host autosaves terrain changes, faction changes and vessel activity at most once per second and saves on
 normal shutdown. Stored throttle is reset on load.
 
 For a disposable development save, add `--dev-wipe-incompatible-version-save` to
-`--headless-server <port> <save_path>`. If the selected checkpoint has a valid checksum
+`headless-server <port> <save_path>`. If the selected checkpoint has a valid checksum
 and a different build ID, the server deletes the slot's checkpoint and backup and starts a
 fresh world. Other files in the directory are preserved.
+
+### Identity and factions
+
+The rules are in [roadmap.md](roadmap.md#factions).
+
+- **Client key.** On first use the client writes a random 32-byte Ed25519 seed to `<config>/client_identity.key`, readable only by its user (`network/client_auth`, Monocypher). The same key serves every server.
+- **Handshake.** `hello` carries the build ID, the public key and the profile name. A TCP server answers with a random 32-byte `identity_challenge`; the client signs a domain tag, the challenge, its key and its profile name, and returns the `identity_proof`. Only then does the server offer its game data. A failed proof, an invalid profile name or a profile already connected is refused with a reason. The in-process client is the local seat, with the all-zero key that no TCP client may claim, and is not challenged.
+- **Players.** `game_state::register_player` finds a known identity's player, or allocates one and founds its faction. Every player that ever joined stays registered, so its identity finds the same player again.
+- **Factions.** `gameplay/faction.hpp` holds the shared types and the seeded NPC factions and monoliths; `faction_simulation.cpp` applies the membership and stance commands. NPC factions take IDs from 1, player factions from 64. The authority publishes a `faction_roster` with a revision whenever membership, stances, invitations or connections change; peers receive it before snapshots, as deposits.
+- **Ownership checks.** Vessel commands need the vessel's faction to be the player's; character and inventory commands need the character to be the player's. Taking a station on another faction's vessel needs that faction's stance toward the character's faction to be allied.
+- **Monoliths** are static boxes installed in a simulation group's world near its actors, like terrain colliders, and rest the group's frame the same way. Clients draw them and pick them for tooltips.
+- **Factions window** (Ctrl+F2, or its HUD button): the player's faction and members, invitations to accept, other players to invite, and the stance toward every other faction. Hover tooltips of parts, characters and monoliths show the owner and both stances.
 
 ### Manual first multiplayer check
 
@@ -311,14 +280,15 @@ In VS Code, select **multiplayer: 1 server + 2 clients** in Run and Debug and pr
 The compound builds both targets and launches the host on port 7777 alongside two joining clients.
 Clients retry until the listener starts; no Python launch helper is required. It uses the existing
 CodeLLDB debugger. Each process has its own `logs/vscode-*` directory; terrain saves to
-`saved_game/vscode-multiplayer`. All three use `build/reflection-game/artifacts/RelWithDebInfo` as cwd and receive explicit paths
-for resources, logs, and saves. Stopping one compound debug session stops all three.
+`saved_game/vscode-multiplayer`. All three use `build/reflection-game/artifacts/RelWithDebInfo` as cwd and receive path environment variables
+for resources, logs, and saves; each client has its own config directory, so its own client key. Stopping one compound debug session stops all three.
 
 Run these in separate terminals with `build/reflection-game/artifacts/RelWithDebInfo` as cwd:
 
 ```sh
-./server.exe --headless-server 7777 ./saved_game/network-test --path-logs ./logs/server --path-data ../../../../data
-./client.exe --multiplayer-join 127.0.0.1:7777 --path-logs ./logs/client --path-data ../../../../data --path-assets ../../../../assets --path-shaders ../../../../src/target-client/graphics/shaders
+export RETRODRIVE_PATH_DATA=../../../../data RETRODRIVE_PATH_ASSETS=../../../../assets RETRODRIVE_PATH_SHADERS=../../../../src/target-client/graphics/shaders
+RETRODRIVE_PATH_LOGS=./logs/server ./server.exe headless-server 7777 ./saved_game/network-test
+RETRODRIVE_PATH_LOGS=./logs/client ./client.exe multiplayer-join 127.0.0.1:7777
 ```
 
 1. Use the same build ID. Fly to terrain (right mouse look, WASD/Space/Ctrl, wheel for speed).
@@ -326,7 +296,7 @@ Run these in separate terminals with `build/reflection-game/artifacts/RelWithDeb
    applied tick/extraction log and eventual mesh update; F3 should show an advancing terrain revision.
 3. Close and reconnect the client to the still-running server. Revisit the same coordinates: the edit
    should remain. Optionally stop/restart the host with the same save path and check it again.
-4. Optional two-client manual check: launch a second client with separate `--path-config` and log directories, move both to
+4. Optional two-client manual check: launch a second client with another `--player-profile` and separate log directories, move both to
    the same coordinates, edit from either client, and verify both converge. Close one during loading
    and verify the other continues. This two-client integration check is deliberately not automated yet.
 
@@ -355,7 +325,7 @@ supplies the connection-bound server-assigned player identity separately. Local 
 message codec and server ingress through an in-process channel in the combined executable. Ingress validates membership, sequence, payload,
 and queue capacity without mutating the world. The next fixed simulation tick applies the accepted
 batch in server receipt order, before physics, and returns server IDs and the actual applied tick.
-Clients collect only their own results. Disconnect clears queued requests and results. Sequences restart on reconnect. A profiled vessel owner retains its player ID across reconnects and world loads. A guest connection receives a fresh ID and cannot reclaim a saved pilot seat.
+Clients collect only their own results. Disconnect clears queued requests and results. Sequences restart on reconnect. A player profile keeps its player ID across reconnects and world loads.
 
 `task_group` owns callback lifetimes on the shared application worker pool. Each terrain loader and
 client mesh manager has a group; dependent groups attach to their owning `game_state`'s parent group.
@@ -380,7 +350,7 @@ orientation; temperature simulation remains unimplemented.
 
 Open **Gameplay assets (F2)** and select **Create vessel here**, or press **F9**. The server places
 a starter frame at the camera's world position. The build camera
-orbits it from behind and above. Players can own any number of vessels, up to 64 per session. Construction is free and uses
+orbits it from behind and above. Vessels belong to the creator's faction, whose members may all pilot and build them, up to 64 per session. Construction is free and uses
 no inventory; building from materials and removing by dismantling or detaching are planned in [construction.md](construction.md). Build and piloting keys are listed in [keys.md](keys.md#build).
 
 The **Parts** panel at the top right lists the part catalog (see [game_data.md](game_data.md)). Click a row or press its slot key to select it; below the list are its mass and description.
@@ -439,7 +409,7 @@ after 15 `tick_game` (0.25 s) without refresh.
 
 ### Character walkers
 
-Open **Gameplay assets (F2)** and select **Create character here**, or press **F8**. Players can own any number of characters, up to 64 per session. F8 creates a character
+Open **Gameplay assets (F2)** and select **Create character here**, or press **F8**. Each player may have up to the world's player character limit (3 by default), and up to 64 per session; only that player walks them. F8 creates a character
 when you have none, otherwise it enters your first character or leaves the character view. Keys
 are listed in [keys.md](keys.md#character). Look is relative to the carrying vessel, and detaching
 the camera stops the character.
@@ -965,12 +935,12 @@ start. Neither profiling nor first-use log setup is a lock-free/zero-allocation 
 
 ### Perf
 
-The profiler belongs to the executable. Pass `--profile` to the client or server to start recording
+The profiler belongs to the executable. Pass `--perf-capture` to the client or server to start recording
 before world loading and worker startup. The executable stops an active capture and writes reports
-to `--path-logs` after destroying the session and joining its workers, on normal exit or exception
+to the logs directory after destroying the session and joining its workers, on normal exit or exception
 unwinding. This includes the built-in server's final save and snapshot-job teardown.
 
-Without `--profile`, recording starts disabled. In the graphical client, **F6** starts a capture
+Without `--perf-capture`, recording starts disabled. In the graphical client, **F6** starts a capture
 in the menu or gameplay. **F7** stops it immediately, writes reports, and opens the native
 timeline. **Ctrl+F8** toggles the timeline, and **F3** shows recording status.
 
@@ -1086,5 +1056,5 @@ or an OS-level `fsync` guarantee.
 Log files use `<launch_time>_process_<pid>_thread_<n>.log`, with launch local time as
 `YYYYMMDD-HHMMSS`. Profiler filenames start with the capture time and carry the same
 `<launch_time>_process_<pid>` identifier, so names in a shared directory sort by time. Processes
-can share a log directory without overwriting one another; separate `--path-logs` directories still
+can share a log directory without overwriting one another; separate `RETRODRIVE_PATH_LOGS` directories still
 make server/client roles easier to browse.

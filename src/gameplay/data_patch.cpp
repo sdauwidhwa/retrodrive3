@@ -308,7 +308,7 @@ auto read_data_patch(std::string_view id) -> data_patch {
         throw std::runtime_error(fmt::format("invalid data patch ID \"{}\": want a-z, 0-9 and _", id));
     const auto found = std::ranges::find_if(v_data_directories, [&](const auto& directory) { return std::filesystem::is_directory(directory / id); });
     if (found == v_data_directories.end())
-        throw std::runtime_error(fmt::format("no data directory holds the data patch {} (searched {}; --path-data adds directories)", id, fmt::join(v_data_directories | std::views::transform([](const auto& directory) { return directory.string(); }), ", ")));
+        throw std::runtime_error(fmt::format("no data directory holds the data patch {} (searched {}; RETRODRIVE_PATH_DATA adds directories)", id, fmt::join(v_data_directories | std::views::transform([](const auto& directory) { return directory.string(); }), ", ")));
     return read_data_patch_directory(*found / id);
 }
 

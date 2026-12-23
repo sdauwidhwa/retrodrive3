@@ -45,7 +45,8 @@ private:
     auto select(size_t index) -> void;
     auto confirm() -> void;
     auto seed_problem() const -> std::string_view;
-    auto engine_problem() const -> std::string_view;
+    // Of the typed rules and engine settings.
+    auto typed_options_problem() const -> std::string_view;
     // Compiles the chosen data patches for a new world.
     auto check_data_patches() -> void;
 
@@ -54,6 +55,8 @@ private:
     dom_text_field                                   m_name, m_seed;
     std::array<dom_text_field, k_engine_field_count> m_engine_fields;
     std::array<bool, k_engine_field_count>           m_engine_field_invalid{};
+    dom_text_field                                   m_character_limit;
+    bool                                             m_wz_character_limit_invalid{};
     floating_window                                  m_window;
     dom_scroll_view                                  m_list, m_detail_view;
     page                                             m_page{};
