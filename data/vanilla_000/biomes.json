@@ -1,0 +1,176 @@
+[
+  {
+    "id": 40,
+    "editor_name": "rust_barrens",
+    "engine_hardcoded_referenced": "",
+    "name": "Rust barrens",
+    "layer": "surface",
+    "weight": 1,
+    "temperature": {
+      "minimum": 0.5
+    },
+    "humidity": {
+      "maximum": 0.5
+    },
+    "palette": [
+      [0.8, 0.32, 0.14],
+      [0.68, 0.24, 0.1]
+    ],
+    "deposits": [
+      {
+        "resource": 39,
+        "weight": 0.6
+      },
+      {
+        "resource": 38,
+        "weight": 0.4
+      }
+    ]
+  },
+  {
+    "id": 41,
+    "editor_name": "olive_moor",
+    "engine_hardcoded_referenced": "",
+    "name": "Olive moor",
+    "layer": "surface",
+    "weight": 1,
+    "temperature": {
+      "minimum": 0.5
+    },
+    "humidity": {
+      "minimum": 0.5
+    },
+    "palette": [
+      [0.32, 0.58, 0.18],
+      [0.22, 0.46, 0.14]
+    ],
+    "deposits": [
+      {
+        "resource": 38,
+        "weight": 0.75
+      },
+      {
+        "resource": 39,
+        "weight": 0.25
+      }
+    ]
+  },
+  {
+    "id": 42,
+    "editor_name": "slate_fields",
+    "engine_hardcoded_referenced": "",
+    "name": "Slate fields",
+    "layer": "surface",
+    "weight": 1,
+    "temperature": {
+      "maximum": 0.5
+    },
+    "humidity": {
+      "minimum": 0.5
+    },
+    "palette": [
+      [0.2, 0.38, 0.74],
+      [0.28, 0.48, 0.82]
+    ],
+    "deposits": [
+      {
+        "resource": 38,
+        "weight": 0.5
+      },
+      {
+        "resource": 39,
+        "weight": 0.5
+      }
+    ]
+  },
+  {
+    "id": 43,
+    "editor_name": "mauve_wastes",
+    "engine_hardcoded_referenced": "",
+    "name": "Mauve wastes",
+    "layer": "surface",
+    "weight": 1,
+    "temperature": {
+      "maximum": 0.5
+    },
+    "humidity": {
+      "maximum": 0.5
+    },
+    "palette": [
+      [0.66, 0.26, 0.7],
+      [0.54, 0.2, 0.58]
+    ],
+    "deposits": [
+      {
+        "resource": 39,
+        "weight": 0.7
+      },
+      {
+        "resource": 38,
+        "weight": 0.3
+      }
+    ]
+  },
+  {
+    "id": 44,
+    "editor_name": "deep_crust",
+    "engine_hardcoded_referenced": "",
+    "name": "Deep crust",
+    "layer": "deep_underground",
+    "weight": 1,
+    "temperature": {},
+    "humidity": {},
+    "palette": [
+      [0.16, 0.16, 0.18],
+      [0.22, 0.22, 0.24]
+    ],
+    "deposits": [
+      {
+        "resource": 38,
+        "weight": 0.6
+      },
+      {
+        "resource": 39,
+        "weight": 0.4
+      }
+    ]
+  },
+  {
+    "id": 45,
+    "editor_name": "open_sky",
+    "engine_hardcoded_referenced": "",
+    "name": "Open sky",
+    "layer": "sky",
+    "weight": 1,
+    "temperature": {},
+    "humidity": {},
+    "palette": [
+      [1, 1, 1]
+    ],
+    "deposits": []
+  },
+  {
+    "id": 46,
+    "editor_name": "bedrock_strata",
+    "engine_hardcoded_referenced": "",
+    "name": "Bedrock strata",
+    "layer": "underground",
+    "weight": 1,
+    "temperature": {},
+    "humidity": {},
+    "palette": [
+      [0.88, 0.78, 0.2],
+      [0.78, 0.68, 0.16]
+    ],
+    "deposits": [
+      {
+        "resource": 38,
+        "weight": 0.6
+      },
+      {
+        "resource": 39,
+        "weight": 0.4
+      }
+    ]
+  }
+]

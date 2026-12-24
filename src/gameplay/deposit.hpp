@@ -29,16 +29,14 @@ struct deposit_resource_definition {
     std::string                        engine_hardcoded_referenced; // Empty unless engine code names the record by ID; then says where and why (docs/game_data.md#engine-references).
     std::string                        finite_name, core_name;
     catalog_reference<item_definition> item;
-    double                             weight{};
     uint32_t                           finite_count_minimum{}, finite_count_span{};
     std::string                        finite_model, core_model;
 };
 constexpr auto game_data_notes(const deposit_resource_definition*) {
     return std::array{
-        game_data_note{"item",         "", "An item ID."                                        },
-        game_data_note{"weight",       "", "Relative chance that a deposit holds this resource."},
-        game_data_note{"finite_model", "", "A glTF file in assets/deposits."                    },
-        game_data_note{"core_model",   "", "A glTF file in assets/deposits."                    },
+        game_data_note{"item",         "", "An item ID."                    },
+        game_data_note{"finite_model", "", "A glTF file in assets/deposits."},
+        game_data_note{"core_model",   "", "A glTF file in assets/deposits."},
     };
 }
 

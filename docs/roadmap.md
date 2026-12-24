@@ -14,7 +14,7 @@ Status: agreed. The order of implementation across the design docs. Each stage l
 | Stage | Work | Details |
 |---|---|---|
 | R1 | **Game data editor (done).** Data patch manifests, a player-designated load order, per-field overrides and direct dependencies; data patch picker, tree by data patch or by catalog, record layers and editable layer columns, copy as new record or override, reflected field grid with the units and descriptions metadata hook, reference pickers, permanent record IDs with editor names and dependency aliases, live validation with errors at the field, engine reference notices, Save into the data patches opened for editing, Test. | [game_data.md](game_data.md#editor-built) |
-| R2 | **Saves that survive data edits.** ID tables in checkpoints built on the permanent record IDs, refusal only on missing IDs, so tuning doesn't invalidate saved worlds. | [game_data.md](game_data.md#record-ids), [step 2](game_data.md#order-of-work) |
+| R2 | **Saves that survive data edits (dropped for now).** Until the game takes shape, a save loads only with the game data and build that wrote it; changed data or terrain would leave saved buildings and deposits with nothing sound to map onto. Migrating some player data may come later. | [game_data.md](game_data.md#multiplayer-and-saves) |
 | R3 | **Object inspector and window modes.** The universal inspector below, reusing the editor's metadata hook and field widgets; window borders, and normal, borderless and pinned windows, so informational windows can become HUD. | [Object inspector](#object-inspector), [Window modes](#window-modes) |
 | R4 | **Identity, factions and control (done).** Client key pairs proven by signed challenges and player profiles; factions, membership by invitation, ownership by faction, player characters with a per-player limit, NPC factions generated from the world seed with a monolith each, one-sided stances and opt-in PVP. Player faction characters exist in the data; commanding them waits for R13. | [Factions](#factions) |
 | R5 | **Part storage and fixed crates.** | [furniture.md](furniture.md#order-of-work), steps 1 and 2 |
@@ -31,7 +31,7 @@ Status: agreed. The order of implementation across the design docs. Each stage l
 | R16 | **Data patches and scripting.** Wasmtime patchers, server scripts. | [game_data.md](game_data.md#order-of-work), steps 3 to 6 |
 | R17 | **NPC factions at large, and PVP combat.** NPC behaviour on gameplay colony jobs and AI, and what fighting between factions needs. | [Factions](#factions) |
 
-Planned but not yet staged: crafting and the first material chains ([crafting.md](crafting.md)), construction from materials with dismantling and detaching ([construction.md](construction.md)), and trees with biomes ([resources.md](resources.md#planned-sources)).
+Planned but not yet staged: crafting and the first material chains ([crafting.md](crafting.md)), construction from materials with dismantling and detaching ([construction.md](construction.md)), and trees ([resources.md](resources.md#planned-sources)). Biomes are built ([resources.md](resources.md#biomes)).
 
 Simulation phase 4 (lag and warp, [simulation.md](simulation.md#phases)) is needed once distant sites run unattended, at the latest with R15.
 

@@ -1,5 +1,5 @@
 #pragma once
-#include "gameplay/deposit.hpp"
+#include "gameplay/biome.hpp"
 #include "gameplay/inventory.hpp"
 #include "gameplay/structure.hpp"
 #include <filesystem>
@@ -18,6 +18,7 @@ struct compiled_game_content {
     std::vector<item_definition>                   items;
     std::vector<actor_definition>                  actors;
     std::vector<deposit_resource_definition>       deposit_resources;
+    std::vector<biome_definition>                  biomes;
     // Records the code relies on (engine_records).
     part_kind                                      root_part;
     catalog_index<actor_definition>                character_walker, cargo_crate;
@@ -65,8 +66,10 @@ auto catalog_of(Content& content) -> auto& {
         return content.items;
     else if constexpr (std::is_same_v<Record, actor_definition>)
         return content.actors;
-    else
+    else if constexpr (std::is_same_v<Record, deposit_resource_definition>)
         return content.deposit_resources;
+    else
+        return content.biomes;
 }
 // By record ID, for setup and tools; ticks use indices.
 template <class Record>

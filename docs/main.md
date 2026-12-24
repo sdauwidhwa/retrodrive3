@@ -501,7 +501,7 @@ later edits. The int16 encoding and the CSG minimum and maximum are monotone, so
 applying every edit to the generated field, bit for bit; the headless check compares both. A baked
 chunk is never classified empty or solid from its centre. Gameplay samples in a baked chunk
 interpolate its lattice, as a replica does with snapshots. Rock colour is a separate
-deterministic function of the seed and position (`terrain_color`) and is never stored. Generated chunks are
+deterministic function of the seed, the position and the biome records (`terrain_color`, [resources.md](resources.md#biomes)) and is never stored. Generated chunks are
 disposable caches of that field, not canonical world state. A request for one LOD creates exactly
 that chunk and never materializes descendants.
 

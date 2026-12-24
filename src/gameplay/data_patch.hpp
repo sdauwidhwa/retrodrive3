@@ -19,6 +19,7 @@ enum class game_data_catalog : uint8_t { parts,
                                          items,
                                          actors,
                                          deposit_resources,
+                                         biomes,
                                          count };
 inline constexpr size_t k_game_data_catalog_count = std::to_underlying(game_data_catalog::count);
 
@@ -60,8 +61,10 @@ auto with_catalog_record(game_data_catalog catalog, F&& f) -> decltype(auto) {
         return f(std::type_identity<item_definition>{});
     case game_data_catalog::actors:
         return f(std::type_identity<actor_definition>{});
-    default:
+    case game_data_catalog::deposit_resources:
         return f(std::type_identity<deposit_resource_definition>{});
+    default:
+        return f(std::type_identity<biome_definition>{});
     }
 }
 template <class Record>
@@ -74,8 +77,10 @@ constexpr auto catalog_of_record() -> game_data_catalog {
         return game_data_catalog::items;
     else if constexpr (std::is_same_v<Record, actor_definition>)
         return game_data_catalog::actors;
-    else
+    else if constexpr (std::is_same_v<Record, deposit_resource_definition>)
         return game_data_catalog::deposit_resources;
+    else
+        return game_data_catalog::biomes;
 }
 
 auto valid_data_patch_id(std::string_view id) -> bool;

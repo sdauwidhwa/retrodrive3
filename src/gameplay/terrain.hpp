@@ -181,9 +181,9 @@ struct lod15_meta_list_links {
 [[nodiscard]] auto generated_gradient(uint64_t seed, glm::dvec3 position, double step) -> glm::dvec3;
 // Newton steps along the gradient onto the LOD0 generated surface; empty where they do not settle.
 [[nodiscard]] auto project_to_generated_surface(uint64_t seed, glm::dvec3 position, double step, int iterations) -> std::optional<glm::dvec3>;
-// Rock albedo at a position: broad colour regions with finer variation. Bands finer than about four
-// cells of lod are left out, so distant meshes do not alias.
-[[nodiscard]] auto terrain_color(uint64_t seed, glm::dvec3 position, int lod) noexcept -> glm::vec3;
+[[nodiscard]] auto lattice_hash(uint64_t seed, int64_t x, int64_t y, int64_t z, uint64_t salt) noexcept -> uint64_t;
+// Smooth noise from -1 to 1 over a lattice of the wavelength.
+[[nodiscard]] auto value_noise(uint64_t seed, glm::dvec3 position, double wavelength, uint64_t salt) noexcept -> double;
 // The random values behind the generated field at a position, from the root down to LOD0.
 [[nodiscard]] auto describe_generation(uint64_t seed, glm::dvec3 position) -> std::string;
 

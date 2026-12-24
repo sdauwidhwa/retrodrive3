@@ -1,5 +1,6 @@
 #include "runtime/headless_simulate.hpp"
 #include "core/thread_pool.hpp"
+#include "gameplay/biome.hpp"
 #include "gameplay/data_patch.hpp"
 #include "gameplay/game_state.hpp"
 #include "gameplay/orientation.hpp"
@@ -657,6 +658,104 @@ auto run_faction_check(uint64_t seed) -> void {
 // Deposits around a link surface: placement repeats exactly, finite deposits sit in the ground and
 // cores are wrapped in rock. A character empties some of the nearest deposit by hand, a resting
 // core drill fills a crate, and both survive a save round trip.
+// Biomes over a 16 km square of a link surface: each biome's share 100 m above, at the surface, and
+// 100 m and 300 m down, how far a biome runs along the surface before another begins, the cost of
+// terrain_color, and how far coarser mesh surfaces lie off the LOD0 one and whether they keep its biome.
+auto run_biome_check(uint64_t seed) -> void {
+    const auto junctions = terrain_system::generate_junctions_near(seed, glm::dvec3{-200000}, glm::dvec3{200000});
+    const auto links     = terrain_system::generate_links(seed, junctions);
+    if (links.links.empty())
+        return;
+    const auto& link   = links.links.front();
+    const auto  axis   = (link[0] + link[1]) * 0.5;
+    const auto  along  = glm::normalize(link[1] - link[0]);
+    const auto  out    = glm::normalize(glm::cross(along, std::abs(along.y) < 0.9 ? glm::dvec3{0, 1, 0} : glm::dvec3{1, 0, 0}));
+    const auto  side   = glm::cross(along, out);
+    double      radius = 0;
+    while (radius < 40000 && terrain_system::generated_signed_distance(seed, axis + out * radius, 0) < 0)
+        radius += 1;
+
+    const auto&                                         biomes = game_content().biomes;
+    std::vector<size_t>                                 counts(biomes.size());
+    size_t                                              samples = 0, changes = 0, neighbours = 0, repeated = 0;
+    std::vector<glm::dvec3>                             points;
+    constexpr int                                       k_steps = 101;
+    constexpr double                                    k_step  = 160.0;
+    std::vector<std::optional<biome>>                   grid(k_steps * k_steps);
+    constexpr std::array                                k_mesh_lods{3, 6, 9, 12};
+    std::array<std::vector<double>, k_mesh_lods.size()> lod_offsets;
+    std::array<size_t, k_mesh_lods.size()>              lod_same{}, lod_same_layer{};
+    for (int i = 0; i < k_steps; ++i)
+        for (int j = 0; j < k_steps; ++j) {
+            const double angle   = (j - k_steps / 2) * k_step / radius;
+            const auto   start   = axis + along * ((i - k_steps / 2) * k_step) + (out * std::cos(angle) + side * std::sin(angle)) * radius;
+            const auto   surface = terrain_system::project_to_generated_surface(seed, start, 0.5, 16);
+            if (!surface)
+                continue;
+            const auto found                            = biome_at(seed, *surface, biome_depth(seed, *surface));
+            repeated                                   += biome_at(seed, *surface, biome_depth(seed, *surface)) == found;
+            grid[static_cast<size_t>(i * k_steps + j)]  = found;
+            ++counts[found.value];
+            ++samples;
+            points.push_back(*surface);
+            const auto normal = glm::normalize(terrain_system::generated_gradient(seed, *surface, 0.5));
+            for (size_t l = 0; l < k_mesh_lods.size(); ++l) {
+                double t = 0;
+                for (int step = 0; step < 12; ++step)
+                    t -= terrain_system::generated_signed_distance(seed, *surface + normal * t, k_mesh_lods[l]);
+                const auto mesh_point = *surface + normal * t;
+                const auto lod0_depth = biome_depth(seed, mesh_point);
+                lod_offsets[l].push_back(std::abs(lod0_depth));
+                lod_same[l]       += biome_at(seed, mesh_point, biome_mesh_depth(seed, mesh_point, k_mesh_lods[l])) == found;
+                lod_same_layer[l] += biome_layer_at(lod0_depth) == biome_layer::surface;
+            }
+            for (const double offset : {100.0, -100.0, -300.0}) {
+                const auto point = *surface + normal * offset;
+                ++counts[biome_at(seed, point, biome_depth(seed, point)).value];
+            }
+        }
+    for (int i = 0; i < k_steps; ++i)
+        for (int j = 0; j + 1 < k_steps; ++j)
+            for (const auto [a, b] : {
+                     std::pair{grid[static_cast<size_t>(i * k_steps + j)], grid[static_cast<size_t>(i * k_steps + j + 1)]  },
+                     std::pair{grid[static_cast<size_t>(j * k_steps + i)], grid[static_cast<size_t>((j + 1) * k_steps + i)]}
+            })
+                if (a && b) {
+                    ++neighbours;
+                    changes += *a != *b;
+                }
+    std::string shares;
+    for (size_t b = 0; b < biomes.size(); ++b)
+        shares += fmt::format("{}{} {:.0f}%", b ? ", " : "", biomes[b].name, 100.0 * static_cast<double>(counts[b]) / static_cast<double>(std::max<size_t>(samples, 1)));
+    const auto start = std::chrono::steady_clock::now();
+    glm::vec3  sum{};
+    for (const auto& point : points)
+        sum += terrain_color(seed, point, 0);
+    const auto   mean   = sum / static_cast<float>(std::max<size_t>(points.size(), 1));
+    const double micros = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() / static_cast<double>(std::max<size_t>(points.size(), 1));
+    fmt::print("Biomes: {} surface points, each layer 100 m up, at the surface, 100 m and 300 m down: {}; picked identically twice {}; a biome runs {:.0f} m on average; terrain_color {:.1f} us a vertex, mean colour {:.2f} {:.2f} {:.2f}\n",
+               samples,
+               shares,
+               repeated == samples ? "yes" : "NO",
+               changes ? k_step * static_cast<double>(neighbours) / static_cast<double>(changes) : 0.0,
+               micros,
+               mean.x,
+               mean.y,
+               mean.z);
+    for (size_t l = 0; l < k_mesh_lods.size(); ++l) {
+        auto& offsets = lod_offsets[l];
+        std::ranges::sort(offsets);
+        const auto at = [&](double fraction) { return offsets.empty() ? 0.0 : offsets[static_cast<size_t>(fraction * static_cast<double>(offsets.size() - 1))]; };
+        fmt::print("  LOD{} mesh surface: {:.0f} m off the LOD0 surface at the median, {:.0f} m at the 95th percentile, {:.0f} m at most; in the LOD0 surface layer {:.0f}%; same biome as the LOD0 point {:.0f}%\n",
+                   k_mesh_lods[l],
+                   at(0.5),
+                   at(0.95),
+                   at(1.0),
+                   100.0 * static_cast<double>(lod_same_layer[l]) / static_cast<double>(std::max<size_t>(samples, 1)),
+                   100.0 * static_cast<double>(lod_same[l]) / static_cast<double>(std::max<size_t>(samples, 1)));
+    }
+}
+
 auto run_deposit_check(uint64_t seed) -> void {
     const auto junctions = terrain_system::generate_junctions_near(seed, glm::dvec3{-200000}, glm::dvec3{200000});
     const auto links     = terrain_system::generate_links(seed, junctions);
@@ -1243,6 +1342,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     run_airship_check(0xC0FFEE1234ULL);
     run_faction_check(0xC0FFEE1234ULL);
     run_connection_check(0xC0FFEE1234ULL);
+    run_biome_check(0xC0FFEE1234ULL);
     run_deposit_check(0xC0FFEE1234ULL);
     run_game_data_rewrite_check(paths.data);
     run_carry_check(carry_model::deferred_reaction, "deferred reaction");

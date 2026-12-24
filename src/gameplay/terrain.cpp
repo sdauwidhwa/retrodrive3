@@ -254,13 +254,17 @@ deterministic_generation_cache<seeded_chunk_key, web_gather_result, seeded_chunk
     return g_web_gather_cache.get_or_generate(key, [=] { return generate_web_gather(seed, root); });
 }
 
-[[nodiscard]] auto lattice_hash(uint64_t seed, int64_t x, int64_t y, int64_t z, uint64_t salt) noexcept -> uint64_t {
+}
+
+auto lattice_hash(uint64_t seed, int64_t x, int64_t y, int64_t z, uint64_t salt) noexcept -> uint64_t {
     uint64_t hash = hash_mix(seed ^ salt);
     hash          = hash_mix(hash ^ static_cast<uint64_t>(x));
     hash          = hash_mix(hash ^ static_cast<uint64_t>(y));
     hash          = hash_mix(hash ^ static_cast<uint64_t>(z));
     return hash;
 }
+
+namespace {
 
 [[nodiscard]] auto lattice_value(uint64_t seed, int64_t x, int64_t y, int64_t z, uint64_t salt) noexcept -> double {
     const uint64_t bits = lattice_hash(seed, x, y, z, salt) >> 11;
@@ -271,10 +275,12 @@ deterministic_generation_cache<seeded_chunk_key, web_gather_result, seeded_chunk
     return value * value * value * (value * (value * 6.0 - 15.0) + 10.0);
 }
 
-[[nodiscard]] auto value_noise(uint64_t   seed,
-                               glm::dvec3 position,
-                               double     wavelength,
-                               uint64_t   salt) noexcept -> double {
+}
+
+auto value_noise(uint64_t   seed,
+                 glm::dvec3 position,
+                 double     wavelength,
+                 uint64_t   salt) noexcept -> double {
     const glm::dvec3 scaled = position / wavelength;
     const int64_t    ix     = static_cast<int64_t>(std::floor(scaled.x));
     const int64_t    iy     = static_cast<int64_t>(std::floor(scaled.y));
@@ -297,6 +303,8 @@ deterministic_generation_cache<seeded_chunk_key, web_gather_result, seeded_chunk
     const double z1y1 = lerp(corner[6], corner[7], fx);
     return lerp(lerp(z0y0, z0y1, fy), lerp(z1y0, z1y1, fy), fz);
 }
+
+namespace {
 
 [[nodiscard]] auto terrain_layer_noise(uint64_t                   seed,
                                        glm::dvec3                 position,
@@ -1290,29 +1298,6 @@ auto project_to_generated_surface(uint64_t seed, glm::dvec3 position, double ste
     if (std::abs(value) > 0.05)
         return std::nullopt;
     return position;
-}
-
-auto terrain_color(uint64_t seed, glm::dvec3 position, int lod) noexcept -> glm::vec3 {
-    static constexpr std::array<glm::vec3, 6> palette{
-        {{0.62f, 0.38f, 0.24f},
-         {0.70f, 0.56f, 0.36f},
-         {0.48f, 0.50f, 0.30f},
-         {0.36f, 0.42f, 0.52f},
-         {0.55f, 0.40f, 0.52f},
-         {0.72f, 0.66f, 0.58f}}
-    };
-    const double cell = cell_size_in_meters(lod);
-    const auto   band = [&](double wavelength, uint64_t salt) {
-        const double weight = std::clamp(wavelength / (4.0 * cell) - 1.0, 0.0, 1.0);
-        return weight > 0.0 ? weight * value_noise(seed, position, wavelength, salt) : 0.0;
-    };
-    const double region = 0.75 * value_noise(seed, position, 9000.0, 0xc0102ULL) + 0.25 * value_noise(seed, position, 3000.0, 0xc0103ULL);
-    const double index  = std::clamp((region * 1.4 + 1.0) * 0.5 + 0.35 * band(400.0, 0xc0104ULL), 0.0, 1.0) * static_cast<double>(palette.size() - 1);
-    const auto   low    = std::min(static_cast<size_t>(index), palette.size() - 2);
-    const double blend  = smoothstep5(std::clamp(index - static_cast<double>(low), 0.0, 1.0));
-    const double shade  = 1.0 + 0.18 * band(60.0, 0xc0105ULL) + 0.08 * band(4.0, 0xc0106ULL);
-    const auto   albedo = glm::mix(palette[low], palette[low + 1], static_cast<float>(blend));
-    return glm::clamp(albedo * static_cast<float>(shade), glm::vec3{0.0f}, glm::vec3{1.0f});
 }
 
 auto describe_generation(uint64_t seed, glm::dvec3 position) -> std::string {

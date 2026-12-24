@@ -1,4 +1,5 @@
 #include "gameplay/deposit.hpp"
+#include "gameplay/biome.hpp"
 #include "gameplay/game_content.hpp"
 #include "gameplay/terrain.hpp"
 
@@ -58,28 +59,11 @@ auto deposit_at(uint64_t seed, deposit_id id) -> std::optional<deposit> {
         return std::nullopt;
     const auto normal = glm::normalize(terrain_system::generated_gradient(seed, *surface, wz_core ? 2.0 : 0.1));
 
-    deposit result{.id = id};
-    {
-        const auto& resources = game_content().deposit_resources;
-        double      total{};
-        for (const auto& resource : resources)
-            total += resource.weight;
-        const double draw = random.next();
-        double       below{};
-        result.resource = {static_cast<uint16_t>(resources.size() - 1)};
-        for (size_t i = 0; i + 1 < resources.size(); ++i) {
-            below += resources[i].weight;
-            if (draw < below / total) {
-                result.resource = {static_cast<uint16_t>(i)};
-                break;
-            }
-        }
-    }
-    const double size   = random.next();
-    const float  yaw    = static_cast<float>(random.next() * glm::two_pi<double>());
-    result.rotation     = align_up(normal) * glm::angleAxis(yaw, glm::vec3{0, 1, 0});
-    const auto [u, v]   = tangent_basis(normal);
-    result.content.kind = deposit_resource_of(result.resource).item.index;
+    deposit      result{.id = id};
+    const double size = random.next();
+    const float  yaw  = static_cast<float>(random.next() * glm::two_pi<double>());
+    result.rotation   = align_up(normal) * glm::angleAxis(yaw, glm::vec3{0, 1, 0});
+    const auto [u, v] = tangent_basis(normal);
     if (wz_core) {
         result.radius = static_cast<float>(25.0 + 20.0 * size);
         result.center = *surface - normal * (result.radius + 15.0 + 25.0 * random.next());
@@ -95,19 +79,36 @@ auto deposit_at(uint64_t seed, deposit_id id) -> std::optional<deposit> {
             if (field(seed, result.center + axis * (result.radius + 4.0)) >= 0.0)
                 return std::nullopt;
         }
-        return result;
+    } else {
+        result.radius = static_cast<float>(1.1 + 0.9 * size);
+        result.center = *surface - normal * (0.3 * result.radius);
+        // Never in the air: the ring around its buried base is rock.
+        for (int i = 0; i < 8; ++i) {
+            const double angle = glm::two_pi<double>() * i / 8;
+            const auto   point = *surface - normal * (0.25 * result.radius) + (u * std::cos(angle) + v * std::sin(angle)) * (0.85 * result.radius);
+            if (field(seed, point) >= 0.0)
+                return std::nullopt;
+        }
+    }
+
+    const auto& deposits = biome_of(biome_at(seed, result.center, biome_depth(seed, result.center))).deposits;
+    if (deposits.empty())
+        return std::nullopt;
+    double total{};
+    for (const auto& entry : deposits)
+        total += entry.weight;
+    const double draw = random.next() * total;
+    double       below{};
+    result.resource = deposits.back().resource.index;
+    for (const auto& entry : deposits) {
+        below += entry.weight;
+        if (draw < below) {
+            result.resource = entry.resource.index;
+            break;
+        }
     }
     const auto& resource = deposit_resource_of(result.resource);
-    result.content       = new_item_stack(resource.item.index, resource.finite_count_minimum + static_cast<uint32_t>(resource.finite_count_span * size));
-    result.radius        = static_cast<float>(1.1 + 0.9 * size);
-    result.center        = *surface - normal * (0.3 * result.radius);
-    // Never in the air: the ring around its buried base is rock.
-    for (int i = 0; i < 8; ++i) {
-        const double angle = glm::two_pi<double>() * i / 8;
-        const auto   point = *surface - normal * (0.25 * result.radius) + (u * std::cos(angle) + v * std::sin(angle)) * (0.85 * result.radius);
-        if (field(seed, point) >= 0.0)
-            return std::nullopt;
-    }
+    result.content       = wz_core ? item_stack{.kind = resource.item.index} : new_item_stack(resource.item.index, resource.finite_count_minimum + static_cast<uint32_t>(resource.finite_count_span * size));
     return result;
 }
 

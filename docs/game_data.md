@@ -4,16 +4,16 @@ How game data becomes editable by players and data patches, and how WebAssembly 
 
 ## Current state
 
-- **Files.** A data patch is a directory under `data/` named by its ID, with a `manifest.json` and one file per catalog. The vanilla game is the data patch `vanilla_000`: `data/vanilla_000/{connections,parts,items,actors,deposit_resources}.json` hold every pipe, cable and shaft kind, part, item, actor inventory layout and deposit resource. `RETRODRIVE_PATH_DATA` names the directories searched for data patches. The build copies none; development runs set it to the checkout's `data`, and the release packager puts it beside the executables. Each file is a JSON array of records, read strictly: an unknown field, an unknown enum name or module type, a malformed or duplicate ID, an unknown alias, or a dangling reference stops loading with a message naming the record.
+- **Files.** A data patch is a directory under `data/` named by its ID, with a `manifest.json` and one file per catalog. The vanilla game is the data patch `vanilla_000`: `data/vanilla_000/{connections,parts,items,actors,deposit_resources,biomes}.json` hold every pipe, cable and shaft kind, part, item, actor inventory layout, deposit resource and biome. `RETRODRIVE_PATH_DATA` names the directories searched for data patches. The build copies none; development runs set it to the checkout's `data`, and the release packager puts it beside the executables. Each file is a JSON array of records, read strictly: an unknown field, an unknown enum name or module type, a malformed or duplicate ID, an unknown alias, or a dangling reference stops loading with a message naming the record.
 - **Loading per game.** A game loads its data patches when it is created, loaded or joined (`gameplay/game_content.hpp`): a new game the patches chosen in New World (or with `--data-patch`), a loaded game the patches its save names, in the saved load order, and a joining client the server's. A world's data patches and their order are fixed when it is created; Load World shows them read-only. The files are read and compiled every time. A running game never sees later edits to the files. The loaded content becomes the process's active game data until the next game loads; earlier content stays in memory, so nothing reading it can be left dangling.
-- **Records in code.** `structure_part_definition`, `item_definition`, `actor_definition` and `deposit_resource_definition` are plain aggregates. `part_kind`, `item_kind` and `deposit_resource` are `catalog_index` types over `uint16_t`.
+- **Records in code.** `structure_part_definition`, `item_definition`, `actor_definition`, `deposit_resource_definition` and `biome_definition` are plain aggregates. `part_kind`, `item_kind`, `deposit_resource` and `biome` are `catalog_index` types over `uint16_t`.
 - **Code relies on** the frame (the root of every vessel), the character walker and the cargo crate (actor inventories) of `vanilla_000`, named by the number constants in `engine_records` (`gameplay/game_content.hpp`). Loading fails without them. The headless checks look records up by editor name (`find_record_by_editor_name`).
 - **Modules.** Parts have `thruster`, `station`, `core_drill` and `gearbox` modules; items have `hand_extractor`. The reach and pace of hand extraction and drilling are module fields.
 - **Sockets.** Parts list sockets that reference connection kinds; see [pipes_and_cables.md](pipes_and_cables.md).
 - **Actors.** `actors.json` gives each actor its mass and inventories; the character also its walking speed and acceleration, jump speed, EVA thrust, and station and inventory reach.
 - **Durations are in seconds**, such as a drill's or extractor's `seconds_per_unit`, so data holds at any tick rate. Engine settings such as the tick rate and limits are world options, not game data ([main.md](main.md#menu)).
 - **Shapes.** A part's `shape` holds its convex pieces as vertex and face lists. Pieces taken from glTF meshes will be another way to fill `shape`; everything else reads the resolved pieces. Its `appearance` (colour, metalness, roughness) stands in for glTF materials.
-- **Saves.** A checkpoint starts with a header holding its data patches, its content hash and a summary (options, tick, counts), so the save list needs no game data. Loading a save loads its data patches and refuses to continue if their content hash differs from the saved one. ID tables in saves (below) will relax this.
+- **Saves.** A checkpoint starts with a header holding its data patches, its content hash and a summary (options, tick, counts), so the save list needs no game data. Loading a save loads its data patches and refuses to continue if their content hash differs from the saved one. This stays so until the game takes shape (see [Multiplayer and saves](#multiplayer-and-saves)).
 - **Join.** The server answers an accepted `hello` with `game_data_offer`: its load order and content hash. The client uses game data it already has when the hash matches, first the active data (always the case in a local game), then its download cache; otherwise it asks for the data patches, which the server sends one message each before `welcome`. The client merges and compiles them like local files, refuses them unless they compile to the offered hash, and caches them in `<cache>/data_patches/<content hash>/<data patch>/` (default `cwd/cache`). A downloaded patch never mixes with the local data directories, and nothing removes old cache entries yet. A data patch must stay under the 2 MB message limit to be sent.
 - **Several patches.** Built as described in [Data patches and overrides](#data-patches-and-overrides) (`gameplay/data_patch.hpp`). The headless run checks that rewriting `vanilla_000` changes no byte, that an override merges field by field, and that a dependency's records are written under its alias and read back unchanged.
 - **JSON.** Enums are written by name (numbers are still read), maps keyed by text are objects, variants whose alternatives name a `serial_tag` are objects with a `"type"` member, and `serial::readable_json` lays data files out one member per line.
@@ -30,7 +30,7 @@ How game data becomes editable by players and data patches, and how WebAssembly 
 
 | Term | Meaning |
 |---|---|
-| catalog | All records of one type: parts, items, actors, deposit resources, later materials, recipes and so on |
+| catalog | All records of one type: parts, items, actors, deposit resources, biomes, later materials, recipes and so on |
 | record | One definition, a reflected C++ aggregate such as `structure_part_definition` |
 | data patch | A directory of records (and later scripts) with an ID of `a-z`, `0-9` and `_`. Official ones are `vanilla_000`, `vanilla_001` and so on |
 | record ID | A record's permanent identity, `<data patch>:<number>`, e.g. `vanilla_000:2`. See [Record IDs](#record-ids) |
@@ -46,7 +46,7 @@ How game data becomes editable by players and data patches, and how WebAssembly 
 - **Parts and part modules are strictly separate.** A part is the physical piece: shape, mass, mounts and sockets. A part module is one behaviour: a drill, a tank, a converter. A part record lists its modules as tagged entries, so a data patch makes a second drill by adding a part record with a drill module, and code looks for modules instead of testing kinds.
 - **Module lifecycle.** The part drives its modules: they set up their connections when a character installs the part, when the game loads it, and when it is enabled. During ticks they apply any update that follows from their state. Setup runs in a fixed order so results don't depend on timing.
 - **Modules are plain structs plus simulation functions**, not a class hierarchy. Categories such as prop, jet or rocket exist only as editor templates, records with sensible values filled in, so a hybrid needs no new code.
-- **Record types are catalogs.** Each catalog holds one record type with a fixed set of fields: parts, connection kinds (pipes, cables, shafts), items, actors and deposit resources. They play the role of xEdit's record signatures (ARMO, WEAP) and StarCraft II's data types (unit, ability, upgrade, effect). Within a type, optional members and module lists vary what a record holds: a part with a gearbox module, an item with a hand extractor, an actor with walker capabilities, much as a StarCraft II effect picks its class.
+- **Record types are catalogs.** Each catalog holds one record type with a fixed set of fields: parts, connection kinds (pipes, cables, shafts), items, actors, deposit resources and biomes. They play the role of xEdit's record signatures (ARMO, WEAP) and StarCraft II's data types (unit, ability, upgrade, effect). Within a type, optional members and module lists vary what a record holds: a part with a gearbox module, an item with a hand extractor, an actor with walker capabilities, much as a StarCraft II effect picks its class.
 - **References** between records (a deposit resource's item) are record IDs in files and become typed indices when the data is compiled. A dangling reference is an error that names both records. The reference's type names its catalog, so the editor's picker lists only records of that type.
 - Editor metadata comes from an ADL hook next to the type, in the style of `serial_valid`: `game_data_notes(const T*)` lists a unit and a description per member (`src/gameplay/game_data_note.hpp`). It is never stored in the compiled records. There are no recommended ranges; the checks reject only what the engine cannot run.
 
@@ -75,7 +75,6 @@ As in xEdit, a record's identity never names its data patch inside that patch's 
 - **Files.** A data patch's own records are bare numbers (`"id": 12`, `"item": 33`). Another data patch's records go through the alias the manifest gives each dependency: `"dependencies": {"base": "vanilla_000"}`, then `"base:4"`. A dependency the editor adds takes its ID as alias. Removing or reordering dependencies changes nothing else, and renaming a data patch changes one line in each dependent's manifest. A reference left empty is `null`.
 - **Everywhere else** an ID is `<data patch>:<number>`: merging, the editor, compiling, the wire and saves. Reading a file expands numbers and aliases; writing translates back, walking each entry by its record type to find the IDs. Engine code names vanilla records by the constants in `engine_records`.
 - **No performance reason for dense numbers.** Ticks and messages use the compiled `catalog_index`, numbered densely per catalog however the files number records. File numbers are only matched while compiling, once per game load, and deletions and merging would break density anyway.
-- **Saved worlds** naming a renamed data patch still need a rename mapping; this belongs with the ID tables in saves.
 
 ## Data patches and overrides
 
@@ -93,9 +92,7 @@ As in xEdit, a record's identity never names its data patch inside that patch's 
 
 - **Join.** The server sends its data patches to joining clients (built, see [Current state](#current-state)). Scripts and assets come later; assets are larger and wait longer.
 - **Wire.** Messages carry indices. Both sides compiled the same data, so no translation is needed.
-- **Saves.** A checkpoint will store, per catalog, the record IDs it uses once in a table, and indices into that table. Loading maps them to the current indices, so changed fields simply take effect and added patches don't disturb the save.
-- **Removed IDs.** A save that uses an ID missing from the current data will refuse to load and list the missing IDs. Later, loading removes what uses a removed ID (an item stack, a part and its welded children) without breaking the rest of the save.
-- **Build rule unchanged.** A checkpoint still loads only in the build that wrote it until saves get format versioning. That is a separate piece of work.
+- **Saves are discarded, not carried over.** A checkpoint loads only in the build that wrote it and only with the same game data (content hash). Carrying a world to changed data has no sound answer while terrain, placement and parts still change: what becomes of a building whose ground moved, or of a deposit whose placement rule changed. Until the game takes shape, old saves are refused. Letting players migrate some of their data (vessels, inventories) may come later.
 
 ## Editor
 
@@ -195,7 +192,7 @@ Patchers and server scripts are written outside the game in any language that co
 ## Order of work
 
 1. **Catalogs (done).** Record IDs, typed indices, compile, link and validate; parts, items, actor inventories and deposit resources in `vanilla_000` with identical values; part and item modules replace the kind tests; game data loaded per game; content hash in checkpoints and the join handshake. The data was dumped from the former C++ tables, and every headless simulation hash stayed the same.
-2. **Saves and join.** ID tables in checkpoints, refusal on missing IDs. [Record IDs](#record-ids) and the server sending its data patches to joining clients are built.
+2. **Saves and join.** [Record IDs](#record-ids) and the server sending its data patches to joining clients are built. Saves surviving data edits are dropped for now ([Multiplayer and saves](#multiplayer-and-saves)).
 3. **Data patches (built).** Manifests, selection and load order, per-field overrides, choosing them for a new world.
 4. **Editor (built, see [above](#editor-built)).** Main menu entry, record tree, layer view, writing to the data patches opened for editing, live validation with errors at the field, test games, layer columns, reference pickers. Previews are left.
 5. **Wasmtime and patchers.** Load-time scripts need neither concurrency nor budgets per tick, so they are the simplest first use.
@@ -203,7 +200,7 @@ Patchers and server scripts are written outside the game in any language that co
 7. **Controllers.** Once the machine stratum and `group_sim_circuit` exist.
 8. **Later.**
    - The server sends scripts and assets on join.
-   - Save repair for removed IDs.
+   - Migrating some player data from old saves.
    - Record inheritance (a record defaults to a parent's fields, as in StarCraft II).
    - Hot reload in test sessions.
    - An in-game controller language.

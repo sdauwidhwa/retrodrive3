@@ -98,11 +98,13 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
     });
     compile_catalog(content.deposit_resources, patches, "deposit resource", [&](auto& record) {
         resolve(content, record.item, "item");
-        if (!(record.weight > 0) || !std::isfinite(record.weight))
-            throw game_data_field_error("weight", "needs a positive weight");
     });
-    if (content.deposit_resources.empty())
-        throw std::runtime_error("game data needs a deposit resource");
+    compile_catalog(content.biomes, patches, "biome", [&](auto& record) {
+        compile_biome_definition(record);
+        for (size_t d = 0; d < record.deposits.size(); ++d)
+            resolve(content, record.deposits[d].resource, fmt::format("deposits/{}/resource", d));
+    });
+    check_biome_coverage(content.biomes);
     content.root_part        = required<structure_part_definition>(content, engine_records::frame);
     content.character_walker = required<actor_definition>(content, engine_records::character_walker);
     content.cargo_crate      = required<actor_definition>(content, engine_records::cargo_crate);
@@ -120,6 +122,7 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
     mix(content.items);
     mix(content.actors);
     mix(content.deposit_resources);
+    mix(content.biomes);
     content.hash = hash;
     return content;
 }
@@ -171,3 +174,5 @@ template <>
 auto catalog_size<actor_definition>() noexcept -> size_t { return active_catalog_size<actor_definition>(); }
 template <>
 auto catalog_size<deposit_resource_definition>() noexcept -> size_t { return active_catalog_size<deposit_resource_definition>(); }
+template <>
+auto catalog_size<biome_definition>() noexcept -> size_t { return active_catalog_size<biome_definition>(); }

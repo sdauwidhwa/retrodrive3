@@ -1,5 +1,6 @@
 #include "graphics/terrain_mesh.hpp"
 
+#include "gameplay/biome.hpp"
 #include "gameplay/terrain_surface.hpp"
 #include "graphics/cpu/mesh.hpp"
 #include "log/log.hpp"
@@ -24,7 +25,7 @@ using terrain_system::k_chunk_size_in_cells;
     std::vector<glm::vec4> colors;
     colors.reserve(positions.size());
     for (const glm::vec3 position : positions)
-        colors.emplace_back(terrain_system::terrain_color(input.seed, origin + glm::dvec3{position}, lod), 1.0f);
+        colors.emplace_back(terrain_color(input.seed, origin + glm::dvec3{position}, lod), 1.0f);
     return colors;
 }
 
