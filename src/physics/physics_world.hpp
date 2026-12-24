@@ -998,9 +998,13 @@ private:
         return std::isfinite(length_squared) && length_squared > static_cast<double>(std::numeric_limits<float>::epsilon());
     }
 
+    // Unit rotations pass unchanged: normalizing again moves the last bit, and a saved rotation
+    // must restore exactly.
     static auto normalize_rotation(const glm::quat& rotation) noexcept -> glm::quat {
         const double length_squared = static_cast<double>(rotation.w) * rotation.w + static_cast<double>(rotation.x) * rotation.x +
                                       static_cast<double>(rotation.y) * rotation.y + static_cast<double>(rotation.z) * rotation.z;
+        if (std::abs(length_squared - 1.0) <= 1e-6)
+            return rotation;
         const float  inverse_length = static_cast<float>(1.0 / std::sqrt(length_squared));
         return glm::quat{
             rotation.w * inverse_length,
