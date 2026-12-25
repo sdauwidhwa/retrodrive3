@@ -2,6 +2,7 @@
 #include "gameplay/catalog_index.hpp"
 #include "gameplay/game_data_note.hpp"
 #include "pch.hpp"
+#include "utils/seeded_random.hpp"
 #include <compare>
 #include <glm/ext/vector_double3.hpp>
 
@@ -57,7 +58,7 @@ struct tree_cell_id {
     auto    operator<=>(const tree_cell_id&) const = default;
     struct hasher {
         auto operator()(const tree_cell_id& id) const noexcept -> size_t {
-            return std::hash<uint64_t>{}(static_cast<uint64_t>(id.x) * 0x9e3779b97f4a7c15ULL ^ static_cast<uint64_t>(id.y) * 0xc2b2ae3d27d4eb4fULL ^ static_cast<uint64_t>(id.z));
+            return static_cast<size_t>(hash_values(0, id.x, id.y, id.z));
         }
     };
 };

@@ -3,6 +3,7 @@
 #include "core/deterministic_generation_cache.hpp"
 #include "core/task_group.hpp"
 #include "utils/debug_table.hpp"
+#include "utils/seeded_random.hpp"
 
 #include <algorithm>
 #include <array>
@@ -76,22 +77,10 @@ struct chunk_id {
 
     struct hasher {
         [[nodiscard]] constexpr auto operator()(const chunk_id& id) const noexcept -> size_t {
-            uint64_t hash = mix(static_cast<uint64_t>(id.x));
-            hash          = mix(hash ^ static_cast<uint64_t>(id.y));
-            hash          = mix(hash ^ static_cast<uint64_t>(id.z));
-            hash          = mix(hash ^ static_cast<uint64_t>(id.lod));
+            uint64_t hash = hash_values(0, id.x, id.y, id.z, id.lod);
             if constexpr (sizeof(size_t) < sizeof(uint64_t))
                 hash ^= hash >> 32;
             return static_cast<size_t>(hash);
-        }
-
-    private:
-        [[nodiscard]] static constexpr auto mix(uint64_t value) noexcept -> uint64_t {
-            value ^= value >> 30;
-            value *= 0xbf58476d1ce4e5b9ULL;
-            value ^= value >> 27;
-            value *= 0x94d049bb133111ebULL;
-            return value ^ (value >> 31);
         }
     };
 

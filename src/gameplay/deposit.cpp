@@ -2,24 +2,9 @@
 #include "gameplay/biome.hpp"
 #include "gameplay/game_content.hpp"
 #include "gameplay/terrain.hpp"
+#include "utils/seeded_random.hpp"
 
 namespace {
-constexpr auto hash_mix(uint64_t value) noexcept -> uint64_t {
-    value ^= value >> 30;
-    value *= 0xbf58476d1ce4e5b9ULL;
-    value ^= value >> 27;
-    value *= 0x94d049bb133111ebULL;
-    return value ^ (value >> 31);
-}
-
-struct cell_random {
-    uint64_t state;
-    auto     next() noexcept -> double {
-        state += 0x9e3779b97f4a7c15ULL;
-        return static_cast<double>(hash_mix(state) >> 11) * 0x1.0p-53;
-    }
-};
-
 auto field(uint64_t seed, glm::dvec3 position) -> double { return terrain_system::generated_signed_distance(seed, position, 0); }
 
 auto align_up(glm::dvec3 normal) -> glm::quat {
@@ -45,7 +30,7 @@ auto deposit_cell_size(deposit_class kind) noexcept -> double {
 auto deposit_at(uint64_t seed, deposit_id id) -> std::optional<deposit> {
     const double     cell   = deposit_cell_size(id.kind);
     const glm::dvec3 origin = glm::dvec3{static_cast<double>(id.x), static_cast<double>(id.y), static_cast<double>(id.z)} * cell;
-    cell_random      random{hash_mix(hash_mix(hash_mix(hash_mix(seed ^ 0xde9051700ULL ^ std::to_underlying(id.kind)) ^ static_cast<uint64_t>(id.x)) ^ static_cast<uint64_t>(id.y)) ^ static_cast<uint64_t>(id.z))};
+    seeded_random    random{hash_values(0, seed ^ 0xde9051700ULL ^ std::to_underlying(id.kind), id.x, id.y, id.z)};
     const bool       wz_core = id.kind == deposit_class::core;
     if (random.next() >= (wz_core ? 0.35 : 0.2))
         return std::nullopt;

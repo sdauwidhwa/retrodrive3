@@ -12,13 +12,6 @@ namespace terrain_system {
 
 namespace {
 
-[[nodiscard]] constexpr auto hash_mix(uint64_t value) noexcept -> uint64_t {
-    value ^= value >> 30;
-    value *= 0xbf58476d1ce4e5b9ULL;
-    value ^= value >> 27;
-    value *= 0x94d049bb133111ebULL;
-    return value ^ (value >> 31);
-}
 
 [[nodiscard]] auto chunk_aabb_touches(chunk_id a, chunk_id b) noexcept -> bool {
     const glm::dvec3 a_min          = chunk_origin_in_meters(a);
@@ -38,11 +31,7 @@ namespace {
 }
 
 [[nodiscard]] auto junction_center_for_cell(uint64_t seed, glm::ivec3 cell) noexcept -> glm::dvec3 {
-    uint64_t hash = seed;
-    hash          = hash_mix(hash ^ static_cast<uint64_t>(static_cast<int64_t>(cell.x)));
-    hash          = hash_mix(hash ^ static_cast<uint64_t>(static_cast<int64_t>(cell.y)));
-    hash          = hash_mix(hash ^ static_cast<uint64_t>(static_cast<int64_t>(cell.z)));
-    hash          = hash_mix(hash ^ 0x11ULL);
+    uint64_t hash = hash_values(seed, cell.x, cell.y, cell.z, 0x11);
 
     const auto jitter_axis = [&](uint64_t salt) {
         hash = hash_mix(hash + salt);
@@ -59,10 +48,7 @@ namespace {
     if (std::tie(cell_b.x, cell_b.y, cell_b.z) < std::tie(cell_a.x, cell_a.y, cell_a.z))
         std::swap(cell_a, cell_b);
 
-    uint64_t hash = seed;
-    for (int coordinate : {cell_a.x, cell_a.y, cell_a.z, cell_b.x, cell_b.y, cell_b.z})
-        hash = hash_mix(hash ^ static_cast<uint64_t>(static_cast<int64_t>(coordinate)));
-    hash = hash_mix(hash ^ 0x77ULL);
+    const uint64_t hash = hash_values(seed, cell_a.x, cell_a.y, cell_a.z, cell_b.x, cell_b.y, cell_b.z, 0x77);
     return static_cast<double>(hash % 1000000ULL) / 1000000.0;
 }
 [[nodiscard]] auto link_spawns(uint64_t seed, glm::dvec3 a, glm::dvec3 b) noexcept -> bool {
@@ -258,11 +244,7 @@ deterministic_generation_cache<seeded_chunk_key, web_gather_result, seeded_chunk
 }
 
 auto lattice_hash(uint64_t seed, int64_t x, int64_t y, int64_t z, uint64_t salt) noexcept -> uint64_t {
-    uint64_t hash = hash_mix(seed ^ salt);
-    hash          = hash_mix(hash ^ static_cast<uint64_t>(x));
-    hash          = hash_mix(hash ^ static_cast<uint64_t>(y));
-    hash          = hash_mix(hash ^ static_cast<uint64_t>(z));
-    return hash;
+    return hash_values(0, seed ^ salt, x, y, z);
 }
 
 namespace {

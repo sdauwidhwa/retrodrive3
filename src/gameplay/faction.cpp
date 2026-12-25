@@ -1,27 +1,12 @@
 #include "gameplay/faction.hpp"
 #include "gameplay/terrain.hpp"
+#include "utils/seeded_random.hpp"
 #include <algorithm>
 #include <array>
 #include <glm/gtc/constants.hpp>
 #include <limits>
 
 namespace {
-constexpr auto hash_mix(uint64_t value) noexcept -> uint64_t {
-    value ^= value >> 30;
-    value *= 0xbf58476d1ce4e5b9ULL;
-    value ^= value >> 27;
-    value *= 0x94d049bb133111ebULL;
-    return value ^ (value >> 31);
-}
-
-struct seeded_random {
-    uint64_t state;
-    auto     next() noexcept -> double {
-        state += 0x9e3779b97f4a7c15ULL;
-        return static_cast<double>(hash_mix(state) >> 11) * 0x1.0p-53;
-    }
-    auto pick(size_t count) noexcept -> size_t { return std::min(count - 1, static_cast<size_t>(next() * static_cast<double>(count))); }
-};
 
 constexpr std::array k_name_onsets{"K", "V", "S", "T", "Dr", "M", "Or", "Z", "Al", "N", "Gr", "Th"};
 constexpr std::array k_name_middles{"ar", "en", "ol", "ir", "aum", "es", "ul", "ov", "ae", "in"};

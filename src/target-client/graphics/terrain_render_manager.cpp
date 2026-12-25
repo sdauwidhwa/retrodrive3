@@ -9,6 +9,7 @@
 #include "graphics/terrain_mesh.hpp"
 #include "log/log.hpp"
 #include "perf/zone_marker.hpp"
+#include "utils/seeded_random.hpp"
 
 namespace graphics {
 
@@ -161,13 +162,6 @@ static_assert(!cover_changes_affect_mesh_plan({.lod = 0, .z = 0, .y = 0, .x = 2}
     return result;
 }
 
-[[nodiscard]] constexpr auto hash_mix64(uint64_t value) noexcept -> uint64_t {
-    value ^= value >> 30;
-    value *= 0xbf58476d1ce4e5b9ULL;
-    value ^= value >> 27;
-    value *= 0x94d049bb133111ebULL;
-    return value ^ (value >> 31);
-}
 
 // Finds the chunk that should_render says currently owns world position `position`, at whichever
 // LOD that turns out to be. should_render is a non-overlapping cover (each point belongs to at
@@ -195,7 +189,7 @@ static_assert(!cover_changes_affect_mesh_plan({.lod = 0, .z = 0, .y = 0, .x = 2}
                                    const terrain_system::world&           world) -> mesh_build_plan {
     perf_zone_cpu   zone("terrain:boundary_plan");
     mesh_build_plan plan;
-    plan.signature = hash_mix64(hash_mix64(static_cast<uint64_t>(algorithm)) ^ hash_mix64(self.m_version));
+    plan.signature = hash_mix(hash_mix(static_cast<uint64_t>(algorithm)) ^ hash_mix(self.m_version));
     if (algorithm != terrain_render::terrain_mesh_algorithm::smooth || self.m_content != terrain_system::chunk_content::surface || !self.m_surface)
         return plan;
 
@@ -241,10 +235,10 @@ static_assert(!cover_changes_affect_mesh_plan({.lod = 0, .z = 0, .y = 0, .x = 2}
         claimed.insert(*neighbor);
         plan.boundary_neighbors.push_back({.id = *neighbor, .snapshot = *snapshot, .contact_direction = direction});
         const uint64_t direction_code = static_cast<uint64_t>((direction[2] + 1) * 9 + (direction[1] + 1) * 3 + direction[0] + 1);
-        plan.signature                = hash_mix64(plan.signature ^
-                                                   hash_mix64(direction_code ^
-                                                              hash_mix64(static_cast<uint64_t>(chunk_id::hasher{}(*neighbor))) ^
-                                                              hash_mix64(snapshot->m_version)));
+        plan.signature                = hash_mix(plan.signature ^
+                                                 hash_mix(direction_code ^
+                                                          hash_mix(static_cast<uint64_t>(chunk_id::hasher{}(*neighbor))) ^
+                                                          hash_mix(snapshot->m_version)));
     };
 
     const auto for_each_direction = [](int min_axes, int max_axes, auto&& visit) {

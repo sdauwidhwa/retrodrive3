@@ -4,6 +4,7 @@
 #include "gameplay/game_data_error.hpp"
 #include "gameplay/terrain.hpp"
 #include "perf/zone_marker.hpp"
+#include "utils/seeded_random.hpp"
 
 namespace {
 constexpr uint64_t k_salt_trees          = 0x7ee5ULL;
@@ -12,17 +13,6 @@ constexpr double   k_tree_gravity        = 2.0;         // Metres per second squ
 constexpr double   k_tree_spacing        = 1.5;         // Metres between trunks, beyond their radii.
 constexpr double   k_tree_sink           = 0.3;
 constexpr double   k_tree_surface_search = k_tree_cell; // Farther than half the cell's diagonal, with a margin.
-
-struct cell_random {
-    uint64_t state;
-    auto     next() noexcept -> double {
-        state          += 0x9e3779b97f4a7c15ULL;
-        uint64_t value  = state;
-        value           = (value ^ (value >> 30)) * 0xbf58476d1ce4e5b9ULL;
-        value           = (value ^ (value >> 27)) * 0x94d049bb133111ebULL;
-        return static_cast<double>((value ^ (value >> 31)) >> 11) * 0x1.0p-53;
-    }
-};
 
 auto inside(tree_cell_id cell, glm::dvec3 position) -> bool { return tree_cell_of(position) == cell; }
 }
@@ -89,7 +79,7 @@ auto trees_in_cell(uint64_t seed, tree_cell_id cell) -> std::vector<tree> {
     for (const auto& entry : definition.trees)
         total += entry.weight;
 
-    cell_random       random{terrain_system::lattice_hash(seed, cell.x, cell.y, cell.z, k_salt_trees)};
+    seeded_random     random{terrain_system::lattice_hash(seed, cell.x, cell.y, cell.z, k_salt_trees)};
     std::vector<tree> out;
     for (uint16_t index = 0; index < k_tree_candidates; ++index) {
         glm::dvec3 start;
