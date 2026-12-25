@@ -440,10 +440,13 @@ auto render_gameplay_world(gameplay_world_rendering& rendering, const gameplay_w
         terrain.toggle_mesh_algorithm();
     if (frame.p_terrain_world && frame.terrain_cover)
         terrain.update(engine, scene, workers, *frame.p_terrain_world, *frame.terrain_cover, frame.terrain_interest_key, frame.terrain_interest_revision, frame.terrain_selection_revision);
+    if (frame.p_terrain_world)
+        rendering.tree_renderer.update(engine, scene, workers, frame.p_terrain_world->seed(), frame.render_origin_world + glm::dvec3{frame.camera_render_position});
 }
 
 auto close_gameplay_world_rendering(gameplay_world_rendering& rendering, graphics::renderer& engine, graphics::render_scene& scene) -> void {
     rendering.terrain_renderer.close(engine, scene);
+    rendering.tree_renderer.close(engine, scene);
     destroy_rendered(scene, rendering.preview_render);
     destroy_preview_connection(engine, scene, rendering);
     for (auto& render : rendering.socket_markers)

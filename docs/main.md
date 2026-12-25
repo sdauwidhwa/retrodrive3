@@ -542,6 +542,8 @@ compares a signed-distance sample at the query center against the radius; it doe
 coarse chunks or perform a full volume/collision test. Coarse-first gameplay space queries remain
 a design goal, not a wired simulation feature.
 
+Trees within the same reach get static trunk cylinders ([resources.md](resources.md#trees)).
+
 Interest is what brings unloaded terrain and other static objects alive, and it comes in two kinds. **Soft interest** is the `world_partition` interests: cameras and predictive loading. It feeds runtime jobs and caches and may change only how soon something is ready. **Hard interest** is what the simulation touches, today the collider reach of simulation groups. A tick builds what its hard interest needs within that tick when no cache holds it, so no result depends on when a runtime job finishes. Caches keyed by content serve both. Everything the simulation computes comes from hard interest.
 
 Sparse sphere CSG edits change canonical terrain on the authority. A CSG edit also changes field values outside its sphere, so chunk lattices apply an edit only within two cells of its sphere, and every edit lookup (chunk generation, cache freshness, LOD15 roots, replica edit bounds) widens the sphere by those same two cells of the chunk's LOD. Same-LOD neighbors therefore store identical samples on their shared faces; otherwise a hole dug near a chunk face cracked open. Cached
@@ -648,8 +650,20 @@ CPU mesh jobs, uploads, and visible cover. Mesh workers consume immutable versio
 and never generate or mutate gameplay terrain. The renderer keeps the old GPU-ready cover until every replacement mesh
 is ready, then switches parent/child geometry in small atomic octree transactions. It advances only
 one octree level per transaction, so fine terrain does not wait for an entire LOD15 root. Replacement
-meshes remain off-scene while staging. Face-, edge-, and corner-touching transactions switch
-together, and mixed-LOD meshes linked by a coarse-boundary dependency commit in the same frame.
+meshes remain off-scene while staging. A transaction switches together with every transaction that
+replaces a face-, edge- or corner-touching chunk of the cover not yet shown as planned, so touching
+meshes on screen always come from plans that saw each other: same-LOD neighbours changed by one
+edit, neighbours splitting or merging side by side, and mixed-LOD meshes linked by a coarse-boundary
+dependency commit in the same frame. The price is larger transactions while streaming: a front of
+touching changes waits for its slowest mesh.
+
+Known minor problem: moving near the surface can still open a hole into the void for a moment
+where chunks change LOD. A chunk that is uniformly air or rock keeps no samples, so it is neither
+meshed nor borrowed from. Beside a coarser chunk whose surface reaches their shared face, nothing
+closes the strip between the coarse surface's edge and the finer surface in another chunk; a finer
+chunk beside a uniform coarser one cannot adapt its face. The hole lasts as long as that
+arrangement of LODs. Fixing it would mean generating samples for uniform chunks that touch an LOD
+boundary and meshing and borrowing with them.
 Retired scene records are hidden immediately even though their destruction is deferred for
 frames-in-flight safety. Bounded in-flight work and retained generation results preserve useful
 progress across POI changes; they do not guarantee immediate fine terrain at every moving viewpoint.

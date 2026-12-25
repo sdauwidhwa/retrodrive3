@@ -41,33 +41,18 @@ Design only. These feed the first material chains in [crafting.md](crafting.md#f
 - **Loose stone.** A finite deposit resource that a character takes by hand, with no tool. It gives the first stone, for stone tools.
 - **Gravel ores.** Coal and white metal also come as gravel deposits. Gravel is dug with a shovel, and white metal gravel is smelted into white metal.
 - **Tools match deposits.** The `hand_extractor` module will say which deposit resources it works on, so a shovel digs gravel and not crystal bodies. Today any hand extractor works on any finite deposit.
-- **Trees.** See [Trees](#trees) below.
-
-### Trees
-
-- **Placement.** Biome records get a field for the trees that grow in them. Trees are placed per 32 m tree cell from the seed, the biome and the unedited surface, so digging never moves a tree and only felling is state.
-- **Felling.** Felled trees are saved as felled spheres, like terrain edits: a tree whose base lies inside one is gone. An axe chops a tree into logs and fells it with a small sphere at its base; a blast fells every tree in its sphere, so a barrage stays a few records.
-- **Detaching.** When an edit leaves a tree's base in open space, the tree is felled and becomes a loose body that falls. The loose body is not saved: once unloaded, it is gone.
-- **Simulation.** Trees wake with the terrain under hard interest ([main.md](main.md#gameplay-world-and-terrain)): when a simulation group installs a terrain collider chunk, it installs a static cylinder for each tree whose base is in that chunk, as part of the chunk's static body, and removes them with it. The body is rebuilt when the chunk's terrain or its felled spheres change.
-- **Projectiles.** A shell tests the segment it covers each tick against the terrain and tree cylinders of the chunks that segment crosses, woken like collider chunks in the same tick. Only trunks stop shells; canopies do not. Firing queues the chunks along the predicted path under soft interest, which can only make them ready sooner. Chunks far from the surface are classified as empty from one sample, so a shell in the open costs little.
-- **Drawing.** Per viewer, by distance:
-  - Very far: no trees. Where its biome grows trees, the terrain takes the trees' colour instead of the rock's.
-  - Far: a blanket, a canopy shell with thickness over forested ground, built with the terrain mesh.
-  - Mid: individual trees, without collision.
-  - Near: the trees the simulation has awake.
-
-  Mid and near hide felled trees. Very far and far ignore felling.
+- **Felling trees.** Standing trees are built; felling them is planned under [Trees](#planned).
 
 ## Biomes
 
-A biome is a game data record (`biomes.json`, `gameplay/biome.hpp`): a name, a layer, a weight, temperature and humidity ranges, a rock colour palette and the deposit resources found in it, by weight. Which biome holds a point follows from the seed, the unedited terrain and the records alone, so it is never stored, and digging never changes it.
+A biome is a game data record (`biomes.json`, `gameplay/biome.hpp`): a name, a layer, a weight, temperature and humidity ranges, a rock colour palette, the deposit resources found in it, by weight, and the [trees](#trees) growing in it. Which biome holds a point follows from the seed, the unedited terrain and the records alone, so it is never stored, and digging never changes it.
 
 ### Biome climate
 
-The biome climate of a point (`biome_climate`, `biome_climate_at` in `gameplay/biome.hpp`) is what the biome records are tested against. It is a smooth field of the point, not of its region, so the air and the biome always agree. It has three measures:
+The biome climate of a point (`biome_climate`, `biome_climate_at` in `gameplay/biome.hpp`) is a smooth field of the point and the air's climate. The biome pick tests records against the climate of zoomed cells around the point instead ([Pick](#regions-pick-and-colour)), so near a border the biome and the air can disagree by a few kelvin. It has three measures:
 
 - **Humidity**, 0 to 1, comes from smooth noise at the point with a wavelength of 16 km. Values near 0.5 are commoner than the extremes; a range of 0 to 0.25 covers about a quarter of the world.
-- **Temperature** is in kelvin. It starts from smooth noise like humidity, spread from 253.15 K (-20 °C) to 323.15 K (50 °C) and called the datum climate, then falls about 11.7 K for every km of the point's height (`k_biome_lapse_rate`), clamped between 200 K and 323.15 K. Height is the ground's elevation plus the point's height above the generated surface; underground points take the ground's elevation alone. Elevation (`biome_elevation`) is how far the two broadest noise bands (32 km and 4 km) raise the ground above the bare web, the generated surface before noise: it measures mountains and basins, not height above the ground, and is the same function at every LOD. Across link surfaces it runs from about -3 km to +3 km (5th to 95th percentile). So warm places get snow on their peaks, cold places are snowy except in deep valleys, and hot places stay bare; borders between climates follow contour lines. A biome's `temperature` and `humidity` ranges must hold the values.
+- **Temperature** is in kelvin. It starts from smooth noise like humidity, spread from 253.15 K (-20 °C) to 323.15 K (50 °C) and called the datum climate, then falls about 11.7 K for every km of the point's height (`k_biome_lapse_rate`), clamped between 200 K and 323.15 K. Height is the ground's elevation plus the point's height above the generated surface; underground points take the ground's elevation alone. Elevation (`biome_elevation`) is how far the two broadest noise bands (32 km and 4 km) raise the ground above the bare web, the generated surface before noise: it measures mountains and basins, not height above the ground, and is the same function at every LOD. Across link surfaces it runs from about -3 km to +3 km (5th to 95th percentile). So warm places get snow on their peaks, cold places are snowy except in deep valleys, and hot places stay bare. A biome's `temperature` and `humidity` ranges must hold the values of the cell its depth decides in.
 - **Depth** is the point's distance below the generated surface, negative above it. It picks one of four layers, and a biome's `layer` must match: sky from 60 m above the surface, surface down to 40 m below, underground to 200 m, deep underground below that. Terrain piled above the generated surface stays in the surface layer up to 60 m. Meshes coarser than LOD3 (beyond about 128 m) show the surface layer everywhere: their vertices lie off the full-detail surface by up to a cell, and their fields leave out finer noise (about 10 m off at LOD9, 100 m at LOD12), so measured depth there would be noise. Dug pits and tunnels therefore show their layers only up close.
 
 Compiling the game data refuses biomes that leave a biome climate without a biome, naming the layer, temperature and humidity.
@@ -78,16 +63,16 @@ The air temperature ([main.md](main.md#environment)) is this temperature; there 
 
 A biome may name a `parent`, a biome it subdivides, as Red dunes and Rust crags subdivide Rust barrens. Biomes without a parent are top-level. The child names the parent, so a data patch adds children under another patch's biome without editing it. A child must have its parent's layer, and the tree is at most four levels deep (`k_biome_tree_depth`); compiling the game data refuses anything else, as well as parents that loop.
 
-The pick descends the tree: first among the top-level biomes, then among the children of the winner, and so on. Siblings compete only by weight, unless a child narrows the temperature or humidity ranges; then it competes only where the climate fits it. A biome whose children all fail to fit, or that has none, is the result. Each depth picks in cells of its own zoom level: top-level biomes in whole regions, their children in 1024 m cells, then 256 m and 64 m (`k_biome_zoom_levels_per_depth`). The cells nest, so a child's patches always lie inside its parent. Coverage is checked for top-level biomes only.
+The pick descends the tree: first among the top-level biomes, then among the children of the winner, and so on. Siblings compete only by weight, unless a child narrows the temperature or humidity ranges; then it competes only in cells whose climate fits it. A biome whose children all fail to fit, or that has none, is the result. Each depth picks in cells of its own zoom level: top-level biomes in whole regions, their children in 1024 m cells, then 256 m and 64 m (`k_biome_zoom_levels_per_depth`). The cells nest, so a child's patches always lie inside its parent. Coverage is checked for top-level biomes only.
 
 Since every biome on the way down is a full record, a parent needs its own palette: distant terrain shows the parent where its children's patches are finer than the mesh can show (see Colour), so its palette should sit between its children's. Children carry their own deposits.
 
 ### Regions, pick and colour
 
-- **Regions.** The world is split into cubes of 4096 m. Six zoom steps down to 64 m cells roughen their edges: at each step a cell takes the region of the neighbouring parent on its side instead of its own with a chance of 0.2. A point's region is found by walking up from its 64 m cell, one hash per step, with no neighbours to evaluate. The random picks of the three axes drift apart between neighbouring cells, so region borders are ragged and speckled rather than smooth. They show only between biomes that fit the same climate; borders between climates are smooth.
-- **Pick.** At each depth of the [biome tree](#biome-tree), among the candidates that fit the biome climate of the point, each draws a number from the cell of that depth and its own record ID and scores it raised to one over its weight; the highest wins. Biomes that fit the same climate therefore take whole cells each instead of mixing, and a biome a data patch adds takes only the cells it wins.
+- **Regions.** The world is split into cubes of 4096 m. Six zoom steps down to 64 m cells roughen their edges: at each step a cell takes the region of the neighbouring parent on its side instead of its own with a chance of 0.2. A point's region is found by walking up from its 64 m cell, one hash per step, with no neighbours to evaluate. The random picks of the three axes drift apart between neighbouring cells, so region borders are ragged and speckled rather than smooth. Every depth of the biome tree decides in the point's zoomed cells (below), so borders between climates are ragged the same way.
+- **Pick.** Every depth of the [biome tree](#biome-tree) follows one rule. It decides in the point's zoomed cell of its own level (the region, then 1024, 256 and 64 m), among the candidates whose ranges fit the climate at that cell's centre and whose layer fits the point's depth; finer zoom steps copy the decision, and nothing is checked at the point. The two coarsest depths read the climate of the zoomed 1024 m cell instead of their own, so snow caps survive at mountain scale (`k_climate_level`). Each candidate draws a number from the cell and its own record ID and scores it raised to one over its weight; the highest wins. Biomes that fit the same climate therefore take whole cells each instead of mixing, and a biome a data patch adds takes only the cells it wins. Climate borders become staircases of 1024 m cells roughened by four zoom steps, and a biome occasionally spills a cell or two into a climate it does not fit.
 - **Colour.** `terrain_color` blends the palettes of the biomes picked in the regions of the eight 64 m cells around a vertex, so region borders fade over a cell. A distant mesh stops the zoom steps at cells of at least two vertex spacings, so its borders are the smoother outline of the near ones instead of aliased speckle, and the pick stops at the depth whose cells it still reaches: meshes stop showing 64 m patches beyond about 2 km, 256 m patches beyond about 8 km and 1024 m patches beyond about 32 km, where only top-level biomes remain. Within a biome, noise at 1500 and 600 m moves along its palette; finer shading is the same for every biome.
-- **Vanilla.** Snow takes the coldest surface temperatures, up to 263.65 K (-9.5 °C); four surface biomes split the rest at 288.15 K (15 °C) and humidity 0.5; Rust barrens splits into Red dunes and Rust crags as an example of the tree; one biome fills each other layer. Their colours are far apart so that biomes are easy to tell apart while tuning. On 980 sampled link surface points Snow covers 20 %, the other top-level biomes 15 to 25 % each, and Red dunes and Rust crags 13 % and 11 %. By datum temperature: hot places (35 °C and up) have no snow; warm ones 10 %, more than half of the ground above 2 km and none below -1 km; cold ones (under 5 °C) 42 %, but only 2 % below -1 km. Finite deposits lie in the surface layer and cores, 40 to 85 m deep, underground.
+- **Vanilla.** Snow takes the coldest surface temperatures, up to 263.65 K (-9.5 °C); four surface biomes split the rest at 288.15 K (15 °C) and humidity 0.5; Rust barrens splits into Red dunes and Rust crags as an example of the tree; one biome fills each other layer. Their colours are far apart so that biomes are easy to tell apart while tuning. On 980 sampled link surface points Snow covers 20 %, the other top-level biomes 14 to 26 % each, and Red dunes and Rust crags 14 % and 11 %. By datum temperature: hot places (35 °C and up) have 1 % snow, spilled across borders; warm ones 11 %, more than half of the ground above 2 km and none below -1 km; cold ones (under 5 °C) 42 %, but only 2 % below -1 km. Along a line a biome runs about 1.5 km on average. Finite deposits lie in the surface layer and cores, 40 to 85 m deep, underground.
 
 | Biome | Layer | Temperature | Humidity | Colour |
 |---|---|---|---|---|
@@ -101,6 +86,38 @@ Since every biome on the way down is a full record, a parent needs its own palet
 | Open sky | sky | any | any | cyan |
 | Bedrock strata | underground | any | any | yellow |
 | Deep crust | deep underground | any | any | near black |
+
+## Trees
+
+A tree species is a game data record (`tree_species.json`, `gameplay/tree.hpp`): a name, a cone or round crown, ranges of height and trunk radius, the crown's radius and base as fractions of the height, and trunk and crown colours. A biome lists the species growing in it by weight (`trees`) and a `tree_density` in trees per hectare.
+
+- **Placement.** `trees_in_cell` places the trees of a 32 m tree cell from the seed, the biome and the unedited surface, so digging never moves a tree and only felling will be state. The cell's biome is the one where its centre meets the surface, and gravity at its centre gives up; a cell in gravity under 2 m/s² grows none. Each of 48 candidates draws its random numbers first, so refusing one never moves another. A candidate is kept with the density over 468 per hectare (what 48 candidates give on flat ground), projected onto the surface, and refused outside the cell, on slopes steeper than 40°, within 1.5 m of another trunk, or where the ground half-way up or at the top of the tree is rock, so caves and overhangs stay bare. Trunks stand along gravity's up, sunk so that slopes never show under them. A tree's ID is its cell and candidate index.
+- **Cost.** Placing a cell takes about 0.1 ms, at most about 1 ms, once the 32 km environment chunk around it exists; the first reading in an environment chunk takes about 70 ms, and an actor in it has already paid that.
+- **Simulation.** Trees wake under hard interest ([main.md](main.md#gameplay-world-and-terrain)), from the same reach as terrain colliders. Each tree whose trunk comes within an actor's reach gets its own static cylinder, of the trunk's radius and the tree's full height, installed and removed in tree ID order and kept a second after it was last needed. A trunk rises at most 60 m along gravity's up, so the cells searched run that far down from each actor. A cell not yet placed is placed within the tick; the game state keeps placed cells (`game_state::trees_in_cell`).
+- **Drawing.** Clients place and mesh blocks of 4×4×4 tree cells (128 m) in runtime jobs, nearest first, within 512 m by cubic distance, one merged mesh per block: trunks and crowns of six-sided rings with smooth normals, in the species' colours. Terrain meshes of LOD5 and coarser (beyond 256 m) blend each biome's mean crown colour over the rock by the share of flat ground its crowns would cover if scattered at random, 1 − e^(−density × mean crown area). Drawn trees and tinted ground overlap from 256 to 512 m, so no gap shows. The tint ignores slopes, so distant cliffs in forested biomes look green. The debug overlay lists the nearest trees.
+- **Vanilla.** Measured on 984 cells at link surface points, spacing and slopes leave about three quarters of the density in the forests.
+
+| Species | Crown | Height | Grows in, trees per hectare (measured) |
+|---|---|---|---|
+| Moor broadleaf | round | 9 to 17 m | Olive moor, 80 % of 220 (156) |
+| Slate fir | cone | 10 to 24 m | Olive moor, 20 % of 220; Slate fields 120 (89); Snow 30 (23) |
+| Mauve spire | round, high | 6 to 14 m | Mauve wastes 60 (46) |
+| Rust thorn | round | 3 to 6 m | Rust crags 20 (18) |
+
+Rust barrens and Red dunes are bare.
+
+### Planned
+
+- **Felling.** Felled trees are saved as felled spheres, like terrain edits: a tree whose base lies inside one is gone. An axe chops a tree into logs and fells it with a small sphere at its base; a blast fells every tree in its sphere, so a barrage stays a few records.
+- **Detaching.** When an edit leaves a tree's base in open space, the tree is felled and becomes a loose body that falls. The loose body is not saved: once unloaded, it is gone.
+- **Projectiles.** A shell tests the segment it covers each tick against the terrain and tree cylinders it crosses, woken like colliders in the same tick. Only trunks stop shells; canopies do not. Firing queues the cells along the predicted path under soft interest, which can only make them ready sooner. Chunks far from the surface are classified as empty from one sample, so a shell in the open costs little.
+- **Drawing layers.** Per viewer, by distance:
+  - Very far: no trees; the terrain takes the trees' colour (built).
+  - Far: a blanket, a canopy shell with thickness over forested ground, built with the terrain mesh.
+  - Mid: individual trees, without collision (built, as the drawn trees).
+  - Near: the trees the simulation has awake. Today they are drawn like mid trees.
+
+  Mid and near hide felled trees. Very far and far ignore felling.
 
 ## State, saves and the wire
 

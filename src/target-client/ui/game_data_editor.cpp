@@ -15,7 +15,7 @@ constexpr size_t    k_picker_rows{40};
 // not depend on each other.
 constexpr glm::vec4 k_wins_color = ui_theme::k_selected, k_overridden_color = ui_theme::k_button, k_conflict_color{0.42f, 0.16f, 0.16f, 1};
 
-constexpr std::array<std::string_view, k_game_data_catalog_count> k_catalog_names{"Parts", "Connections", "Items", "Actors", "Deposit resources", "Biomes"};
+constexpr std::array<std::string_view, k_game_data_catalog_count> k_catalog_names{"Parts", "Connections", "Items", "Actors", "Deposit resources", "Biomes", "Tree species"};
 
 template <class Record>
 auto record_name(const Record& record) -> std::string_view {

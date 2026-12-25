@@ -48,11 +48,15 @@ Simulation phase 4 (lag and warp, [simulation.md](simulation.md#phases)) is need
 Built and checked headless, not yet seen in the game (added 2026-12-24):
 
 - **Biome tree.** Red dunes and Rust crags as 1024 m patches inside Rust barrens up close; distant terrain beyond about 32 km shows Rust barrens instead ([resources.md](resources.md#biome-tree)).
-- **Biome climate.** Snow on warm peaks, snowy cold areas with bare valleys, no snow in hot places; borders between climates smooth, borders between same-climate biomes ragged ([resources.md](resources.md#biome-climate)).
+- **Biome climate.** Snow on warm peaks, snowy cold areas with bare valleys, next to no snow in hot places; every biome border zig-zags, climate borders as staircases of about 1 km roughened down to 64 m, with rare spills of a biome into the wrong climate ([resources.md](resources.md#regions-pick-and-colour)).
 - **One temperature in kelvin.** The air temperature on the HUD matches the biome climate row of the debug panel on the ground, and falls about 11.7 K per km as a vessel climbs.
 - **Debug panel as a spreadsheet.** Columns line up, numbers right-aligned, the panel width fits the noise band rows; the Biome climate row names the biome under the camera.
 - **Game data editor, Biomes catalog.** The `parent` picker (Add, Remove, Go to) and temperature ranges in kelvin; a broken tree shows its error at the field.
 - **Multiplayer window.**
+- **Standing trees.** Forests in Olive moor, firs in Slate fields and Snow, spires in Mauve wastes, thorn bushes in Rust crags; none on steep slopes, in caves or under overhangs. Blocks appear nearest first without hitches, and distant forested ground turns the crowns' colour with no gap between drawn trees and tinted ground ([resources.md](resources.md#trees)).
+- **Tree collision.** A character walks into a trunk and stops; a vessel flying low through a forest hits trunks, even where it is too high to wake terrain colliders; crowns do not collide.
+- **No terrain holes while digging.** Digging near chunk faces no longer opens holes into the void for a moment (confirmed); watch that streaming still keeps up while flying fast. Brief holes where chunks change LOD near the surface remain a known minor problem ([main.md](main.md#gameplay-world-and-terrain)).
+- **Game data editor, Tree species catalog.** Species fields, the biome `trees` list and `tree_density`, and their errors at the field.
 
 ## Object inspector
 

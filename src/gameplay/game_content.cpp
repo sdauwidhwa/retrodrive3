@@ -99,12 +99,17 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
     compile_catalog(content.deposit_resources, patches, "deposit resource", [&](auto& record) {
         resolve(content, record.item, "item");
     });
+    compile_catalog(content.tree_species, patches, "tree species", [&](auto& record) {
+        compile_tree_species_definition(record);
+    });
     compile_catalog(content.biomes, patches, "biome", [&](auto& record) {
         compile_biome_definition(record);
         if (record.parent)
             resolve(content, *record.parent, "parent");
         for (size_t d = 0; d < record.deposits.size(); ++d)
             resolve(content, record.deposits[d].resource, fmt::format("deposits/{}/resource", d));
+        for (size_t t = 0; t < record.trees.size(); ++t)
+            resolve(content, record.trees[t].species, fmt::format("trees/{}/species", t));
     });
     check_biome_catalog(content.biomes);
     content.root_part        = required<structure_part_definition>(content, engine_records::frame);
@@ -125,6 +130,7 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
     mix(content.actors);
     mix(content.deposit_resources);
     mix(content.biomes);
+    mix(content.tree_species);
     content.hash = hash;
     return content;
 }
@@ -178,3 +184,5 @@ template <>
 auto catalog_size<deposit_resource_definition>() noexcept -> size_t { return active_catalog_size<deposit_resource_definition>(); }
 template <>
 auto catalog_size<biome_definition>() noexcept -> size_t { return active_catalog_size<biome_definition>(); }
+template <>
+auto catalog_size<tree_species_definition>() noexcept -> size_t { return active_catalog_size<tree_species_definition>(); }

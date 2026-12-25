@@ -3,6 +3,7 @@
 #include "gameplay/carry_model.hpp"
 #include "gameplay/game_commands.hpp"
 #include "gameplay/player_game_control_mode.hpp"
+#include "gameplay/tree.hpp"
 #include "gameplay/vessel_checkpoint.hpp"
 #include "gameplay/world_engine_settings.hpp"
 #include "gameplay/world_game_rules.hpp"
@@ -68,6 +69,8 @@ struct game_state {
     auto apply_server_factions(faction_roster value) -> void;
     // Generated on first use.
     auto faction_monoliths() const -> const std::vector<faction_monolith>&;
+    // Generated on first use and kept; safe from any thread.
+    auto trees_in_cell(tree_cell_id cell) const -> std::shared_ptr<const std::vector<tree>>;
     auto save_vessels() const -> vessel_checkpoint;
     // A next_edit_id of zero follows the last edit.
     auto restore_world(const vessel_checkpoint& saved, std::span<const terrain_system::terrain_edit> edits, terrain_system::terrain_volumes volumes = {}, terrain_system::terrain_edit_id next_edit_id = 0) -> void;
@@ -154,6 +157,11 @@ private:
             return std::tie(a.lod, a.z, a.y, a.x) < std::tie(b.lod, b.z, b.y, b.x);
         }
     };
+    struct tree_collider {
+        handle_static_triangle_mesh_collision handle;
+        bool                                  wz_built{};
+        uint64_t                              needed_until{}; // Exclusive tick_game.
+    };
     struct terrain_collider {
         handle_static_triangle_mesh_collision handle; // Invalid for a chunk without surface.
         bool                                  wz_built{};
@@ -189,11 +197,12 @@ private:
         // rests while any exist.
         std::map<terrain_system::chunk_id, terrain_collider, chunk_order> terrain_colliders;
         std::map<faction_id, handle_static_triangle_mesh_collision>       monolith_colliders; // Near the actors, like terrain colliders.
+        std::map<tree_id, tree_collider>                                  tree_colliders;     // Near the actors, like terrain colliders.
         std::pair<uint64_t, uint64_t>                                     terrain_revisions;  // Edit and volumes revisions last checked.
 
         auto wz_empty() const -> bool { return vessels.empty() && character_walkers.empty() && cargo_crates.empty(); }
         // The frame rests while any static collider exists.
-        auto wz_static_colliders() const -> bool { return !terrain_colliders.empty() || !monolith_colliders.empty(); }
+        auto wz_static_colliders() const -> bool { return !terrain_colliders.empty() || !monolith_colliders.empty() || !tree_colliders.empty(); }
     };
     // Holds exactly one group_sim_physics, with the same ID.
     struct group_sim_tick {
@@ -245,6 +254,7 @@ private:
     auto                                              follow_physics_origin(group_sim_physics& physics) -> void;
     auto                                              update_terrain_colliders(group_sim_physics& physics, uint64_t tick) -> void;
     auto                                              update_monolith_colliders(group_sim_physics& physics, std::span<const group_sim_member> members) -> void;
+    auto                                              update_tree_colliders(group_sim_physics& physics, std::span<const group_sim_member> members, uint64_t tick) -> void;
     // Shared by every group; built from the authority's chunk when its revision changes.
     auto                                              terrain_collider_shape(terrain_system::chunk_id id, uint64_t tick) -> const terrain_shape;
     auto                                              evict_terrain_shapes(uint64_t tick) -> void;
@@ -288,6 +298,7 @@ private:
     std::map<deposit_id, std::optional<deposit>>                                                  m_deposit_cache;
     std::mutex                                                                                    m_terrain_shape_mutex;
     std::unordered_map<terrain_system::chunk_id, terrain_shape, terrain_system::chunk_id::hasher> m_terrain_shapes;
+    mutable deterministic_generation_cache<tree_cell_id, std::vector<tree>, tree_cell_id::hasher> m_tree_cells;
     struct pending_command {
         server_command_id id;
         player_id         player;

@@ -813,6 +813,57 @@ auto run_biome_check(uint64_t seed) -> void {
     }
 }
 
+// Tree cells at link surface points: trees per hectare by biome, taking a cell crossed by flat ground
+// as 0.1024 ha, how long placing a cell takes, and whether placing twice agrees.
+auto run_tree_check(uint64_t seed) -> void {
+    const auto                             junctions = terrain_system::generate_junctions_near(seed, glm::dvec3{-200000}, glm::dvec3{200000});
+    const auto                             links     = terrain_system::generate_links(seed, junctions);
+    const auto&                            biomes    = game_content().biomes;
+    std::vector<std::pair<size_t, size_t>> by_biome(biomes.size()); // Trees and cells.
+    std::set<tree_cell_id>                 seen;
+    size_t                                 trees = 0, agreed = 0;
+    double                                 total_ms = 0, slowest_ms = 0;
+    for (size_t l = 0; l < std::min<size_t>(links.links.size(), 300); ++l)
+        for (int k = 0; k < 8; ++k) {
+            const auto& ends      = links.links[l];
+            const auto  direction = glm::normalize(ends[1] - ends[0]);
+            const auto  normal    = glm::normalize(glm::cross(direction, glm::dvec3{std::sin(l * 2.4 + k * 0.8), std::cos(l * 2.4 + k * 0.8), std::sin(l * 1.3 + k)}));
+            double      radius    = 0;
+            const auto  axis      = glm::mix(ends[0], ends[1], 0.3 + 0.05 * k);
+            while (radius < 40000 && terrain_system::generated_signed_distance(seed, axis + normal * radius, 0) < 0)
+                radius += 4;
+            const auto surface = terrain_system::project_to_generated_surface(seed, axis + normal * radius, 2.0, 24);
+            if (!surface)
+                continue;
+            const auto cell = tree_cell_of(*surface);
+            if (!seen.insert(cell).second)
+                continue;
+            (void)terrain_system::environment_at(seed, tree_cell_origin(cell) + glm::dvec3{k_tree_cell / 2});
+            const auto   start       = std::chrono::steady_clock::now();
+            const auto   found       = trees_in_cell(seed, cell);
+            const double ms          = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+            total_ms                += ms;
+            slowest_ms               = std::max(slowest_ms, ms);
+            const auto again         = trees_in_cell(seed, cell);
+            agreed                  += std::ranges::equal(found, again, [](const tree& a, const tree& b) { return a.id == b.id && a.species == b.species && a.base == b.base && a.height == b.height; });
+            trees                   += found.size();
+            const auto picked        = biome_at(seed, *surface, biome_depth(seed, *surface)).value;
+            by_biome[picked].first  += found.size();
+            by_biome[picked].second += 1;
+        }
+    std::string shares;
+    for (size_t b = 0; b < biomes.size(); ++b)
+        if (by_biome[b].second)
+            shares += fmt::format(", {} {:.0f} of {:.0f}", biomes[b].name, static_cast<double>(by_biome[b].first) / (0.1024 * static_cast<double>(by_biome[b].second)), biomes[b].tree_density);
+    fmt::print("Trees: {} cells at link surface points, {} trees; per hectare against the biome's density{}; placing a cell {:.2f} ms on average, {:.1f} ms at most; placed identically twice {}\n",
+               seen.size(),
+               trees,
+               shares,
+               total_ms / static_cast<double>(std::max<size_t>(seen.size(), 1)),
+               slowest_ms,
+               agreed == seen.size() ? "yes" : "NO");
+}
+
 auto run_deposit_check(uint64_t seed) -> void {
     const auto junctions = terrain_system::generate_junctions_near(seed, glm::dvec3{-200000}, glm::dvec3{200000});
     const auto links     = terrain_system::generate_links(seed, junctions);
@@ -1400,6 +1451,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     run_faction_check(0xC0FFEE1234ULL);
     run_connection_check(0xC0FFEE1234ULL);
     run_biome_check(0xC0FFEE1234ULL);
+    run_tree_check(0xC0FFEE1234ULL);
     run_deposit_check(0xC0FFEE1234ULL);
     run_game_data_rewrite_check(paths.data);
     run_carry_check(carry_model::deferred_reaction, "deferred reaction");

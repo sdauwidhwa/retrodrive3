@@ -5,6 +5,7 @@
 #include "gameplay/gameplay_focus.hpp"
 #include "graphics/render_scene.hpp"
 #include "graphics/terrain_render_manager.hpp"
+#include "graphics/tree_render_manager.hpp"
 
 #include <map>
 #include <span>
@@ -97,6 +98,7 @@ struct gameplay_world_rendering {
     std::map<faction_id, handle_rendered_object_primary>                monolith_visuals;
     handle_rendered_object_primary                                      preview_render;
     graphics::terrain_render_manager                                    terrain_renderer;
+    graphics::tree_render_manager                                       tree_renderer;
 };
 
 auto render_gameplay_world(gameplay_world_rendering& rendering, const gameplay_world_frame& frame, graphics::renderer& engine, graphics::render_scene& scene, thread_pool& workers) -> void;

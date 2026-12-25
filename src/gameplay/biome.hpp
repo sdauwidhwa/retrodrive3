@@ -1,5 +1,6 @@
 #pragma once
 #include "gameplay/deposit.hpp"
+#include "gameplay/tree.hpp"
 
 // See docs/resources.md#biomes. Which biome holds a point follows from the seed, the unedited
 // terrain and the biome records alone, so digging never changes it.
@@ -19,10 +20,10 @@ inline constexpr double k_biome_sky_altitude           = 60.0; // Metres above t
 inline constexpr double k_biome_underground_depth      = 40.0;
 inline constexpr double k_biome_deep_underground_depth = 200.0;
 
-// What a biome's ranges and layer are tested against (docs/resources.md#biome-climate), all of the
-// point: temperature in kelvin from smooth noise lowered by the ground's elevation and the height
-// above the ground; humidity from smooth noise, 0 to 1; and depth. The temperature is also the
-// air's. Regions only decide among the biomes that fit.
+// The climate of a point (docs/resources.md#biome-climate): temperature in kelvin from smooth noise
+// lowered by the ground's elevation and the height above the ground; humidity from smooth noise,
+// 0 to 1; and depth. The temperature is the air's. A biome's ranges are tested against the climate
+// of a zoomed cell around the point and its layer against the point's depth (docs/resources.md#regions-pick-and-colour).
 struct biome_climate {
     double temperature, humidity, depth;
 };
@@ -39,6 +40,10 @@ struct biome_deposit {
     catalog_reference<deposit_resource_definition> resource;
     double                                         weight{};
 };
+struct biome_tree {
+    catalog_reference<tree_species_definition> species;
+    double                                     weight{};
+};
 struct biome_definition {
     std::string                                        id;                          // "<data patch>:<number>", permanent (docs/game_data.md#record-ids).
     std::string                                        editor_name;                 // Renamable; never referenced.
@@ -50,22 +55,32 @@ struct biome_definition {
     biome_range                                        temperature, humidity;
     std::vector<glm::vec3>                             palette;
     std::vector<biome_deposit>                         deposits;
+    double                                             tree_density{};
+    std::vector<biome_tree>                            trees;
 };
 constexpr auto game_data_notes(const biome_definition*) {
     return std::array{
-        game_data_note{"parent",      "", "The biome this one subdivides; none for a top-level biome. Picked by weight among the siblings that fit, in patches a quarter the size of the parent's; distant terrain shows the parent."},
-        game_data_note{"layer",       "", "Sky from 60 m above the generated surface, surface down to 40 m, underground to 200 m, deep underground below."                                                                           },
-        game_data_note{"weight",      "", "Relative chance of winning a region where other biomes of the layer fit as well."                                                                                                         },
-        game_data_note{"temperature", "", "Range of the temperature in kelvin (273.15 is 0 C): smooth noise from 253.15 to 323.15, about 11.7 lower per km of elevation."                                                            },
-        game_data_note{"humidity",    "", "Range of the region's humidity, 0 to 1."                                                                                                                                                  },
-        game_data_note{"palette",     "", "Rock colours, red, green and blue 0 to 1, blended across the biome by noise."                                                                                                             },
-        game_data_note{"deposits",    "", "Deposit resources found in the biome, by relative weight; empty for none."                                                                                                                },
+        game_data_note{"parent",       "",       "The biome this one subdivides; none for a top-level biome. Picked by weight among the siblings that fit, in patches a quarter the size of the parent's; distant terrain shows the parent."},
+        game_data_note{"layer",        "",       "Sky from 60 m above the generated surface, surface down to 40 m, underground to 200 m, deep underground below."                                                                           },
+        game_data_note{"weight",       "",       "Relative chance of winning a region where other biomes of the layer fit as well."                                                                                                         },
+        game_data_note{"temperature",  "",       "Range of the temperature in kelvin (273.15 is 0 C): smooth noise from 253.15 to 323.15, about 11.7 lower per km of elevation."                                                            },
+        game_data_note{"humidity",     "",       "Range of the region's humidity, 0 to 1."                                                                                                                                                  },
+        game_data_note{"palette",      "",       "Rock colours, red, green and blue 0 to 1, blended across the biome by noise."                                                                                                             },
+        game_data_note{"deposits",     "",       "Deposit resources found in the biome, by relative weight; empty for none."                                                                                                                },
+        game_data_note{"tree_density", "per ha", "Trees per hectare on flat ground, at most 468. Slopes steeper than 40 degrees and ground under overhangs stay bare."                                                                      },
+        game_data_note{"trees",        "",       "Tree species growing in the biome, by relative weight; empty for none."                                                                                                                   },
     };
 }
 constexpr auto game_data_notes(const biome_deposit*) {
     return std::array{
         game_data_note{"resource", "", "A deposit resource ID."                               },
         game_data_note{"weight",   "", "Relative chance that a deposit in the biome holds it."},
+    };
+}
+constexpr auto game_data_notes(const biome_tree*) {
+    return std::array{
+        game_data_note{"species", "", "A tree species ID."                             },
+        game_data_note{"weight",  "", "Relative chance that a tree in the biome is it."},
     };
 }
 

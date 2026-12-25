@@ -9,8 +9,8 @@
 namespace {
 std::vector<std::filesystem::path> v_data_directories;
 
-constexpr std::array<std::string_view, k_game_data_catalog_count> k_catalog_files{"parts.json", "connections.json", "items.json", "actors.json", "deposit_resources.json", "biomes.json"};
-constexpr std::array<std::string_view, k_game_data_catalog_count> k_catalog_records{"part", "connection kind", "item", "actor", "deposit resource", "biome"};
+constexpr std::array<std::string_view, k_game_data_catalog_count> k_catalog_files{"parts.json", "connections.json", "items.json", "actors.json", "deposit_resources.json", "biomes.json", "tree_species.json"};
+constexpr std::array<std::string_view, k_game_data_catalog_count> k_catalog_records{"part", "connection kind", "item", "actor", "deposit resource", "biome", "tree species"};
 
 struct entry_id {
     std::string id;

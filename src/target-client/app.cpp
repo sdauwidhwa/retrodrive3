@@ -92,6 +92,28 @@ auto unit_readout(glm::vec3 velocity, glm::vec3 gravity, double air_density) -> 
     return text + fmt::format(" | Air {:.2f} kg/m3", air_density);
 }
 
+// The nearest trees in the camera's tree cell and the 26 around it, placed on first use.
+auto describe_nearby_trees(const game_state& state, glm::dvec3 position) -> std::vector<debug_table_row> {
+    std::vector<std::shared_ptr<const std::vector<tree>>> cells;
+    std::vector<const tree*>                              nearby;
+    const auto                                            center = tree_cell_of(position);
+    for (int64_t z = -1; z <= 1; ++z)
+        for (int64_t y = -1; y <= 1; ++y)
+            for (int64_t x = -1; x <= 1; ++x)
+                for (const auto& value : *cells.emplace_back(state.trees_in_cell({center.x + x, center.y + y, center.z + z})))
+                    nearby.push_back(&value);
+    std::ranges::sort(nearby, {}, [&](const tree* p_tree) { return glm::distance(p_tree->base, position); });
+    std::vector<debug_table_row> rows{
+        {.label = "Trees", .values = {"at m", "height m", "trunk m"}, .note = fmt::format("{} in the 27 cells around", nearby.size()), .wz_header = true}
+    };
+    for (size_t i = 0; i < std::min<size_t>(nearby.size(), 4); ++i)
+        rows.push_back({
+            .label  = tree_species_of(nearby[i]->species).name,
+            .values = {fmt::format("{:.0f}", glm::distance(nearby[i]->base, position)), fmt::format("{:.1f}", nearby[i]->height), fmt::format("{:.2f}", nearby[i]->trunk_radius)}
+        });
+    return rows;
+}
+
 auto build_debug_rows(const client_state& client, const game_state& state, float frame_time, const input::controls& keys) -> std::vector<debug_table_row> {
     using input::act;
     const glm::dvec3             position      = client.camera.position;
@@ -122,6 +144,7 @@ auto build_debug_rows(const client_state& client, const game_state& state, float
     };
     std::ranges::move(terrain_system::describe_generation(seed, position), std::back_inserter(rows));
     std::ranges::move(describe_nearby_deposits(client), std::back_inserter(rows));
+    std::ranges::move(describe_nearby_trees(state, position), std::back_inserter(rows));
     return rows;
 }
 

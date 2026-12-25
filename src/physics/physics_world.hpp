@@ -793,6 +793,19 @@ public:
         return result;
     }
 
+    // Its axis runs along the rotation's +Y through world_position, its centre.
+    static auto prepare_static_cylinder_collision(float radius, float half_height, glm::dvec3 world_position, glm::quat rotation)
+        -> prepared_static_triangle_mesh_collision {
+        if (!wz_valid_rotation(rotation) || !(radius > 0.0f) || !(half_height > 0.0f) || !std::isfinite(radius) || !std::isfinite(half_height))
+            return {};
+        ensure_jolt_initialized();
+        const float convex_radius = std::min({JPH::cDefaultConvexRadius, 0.5f * radius, 0.5f * half_height});
+        auto        result        = prepare_static_collision(new JPH::CylinderShape(half_height, radius, convex_radius), world_position);
+        if (result)
+            result.m_storage->rotation = normalize_rotation(rotation);
+        return result;
+    }
+
     static auto prepare_static_collision(JPH::RefConst<JPH::Shape> shape, glm::dvec3 world_position)
         -> prepared_static_triangle_mesh_collision {
         prepared_static_triangle_mesh_collision result;
@@ -1005,7 +1018,7 @@ private:
                                       static_cast<double>(rotation.y) * rotation.y + static_cast<double>(rotation.z) * rotation.z;
         if (std::abs(length_squared - 1.0) <= 1e-6)
             return rotation;
-        const float  inverse_length = static_cast<float>(1.0 / std::sqrt(length_squared));
+        const float inverse_length = static_cast<float>(1.0 / std::sqrt(length_squared));
         return glm::quat{
             rotation.w * inverse_length,
             rotation.x * inverse_length,

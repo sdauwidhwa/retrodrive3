@@ -637,7 +637,33 @@ auto terrain_render_manager::prepare_streaming(preparation_input input, const te
         }
     }
 
-
+    // Touching chunks on screen must come from plans that saw each other, or a crack shows until
+    // the later one commits. A target therefore switches together with whatever replaces a
+    // face-, edge- or corner-touching chunk of the cover that is not already shown as planned: a
+    // same-LOD neighbour changed by the same edit, a neighbour splitting or merging beside it, or a
+    // coarser chunk it borrows from. Probes go just outside the target at its own and coarser LODs;
+    // finer neighbours find the pair from their side.
+    for (size_t transaction_index = 0; transaction_index < transactions.size(); ++transaction_index)
+        for (chunk_id target : transactions[transaction_index].group.targets) {
+            const int64_t span  = int64_t{1} << target.lod;
+            const auto    probe = [&](int direction, int64_t low) { return direction < 0 ? low - 1 : direction > 0 ? low + span
+                                                                                                                   : low + span / 2; };
+            for (int dz = -1; dz <= 1; ++dz)
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        if (!dx && !dy && !dz)
+                            continue;
+                        const int64_t pz = probe(dz, target.z), py = probe(dy, target.y), px = probe(dx, target.x);
+                        for (int lod = target.lod; lod <= 15; ++lod) {
+                            const chunk_id owner{.lod = lod, .z = (pz >> lod) << lod, .y = (py >> lod) << lod, .x = (px >> lod) << lod};
+                            if (!should_render.contains(owner))
+                                continue;
+                            if (const auto other = transaction_for_target.find(owner); other != transaction_for_target.end())
+                                join_components(transaction_index, other->second);
+                            break;
+                        }
+                    }
+        }
 
     auto result                = std::make_unique<prepared_cover>();
     result->interest_key       = input.interest_key;

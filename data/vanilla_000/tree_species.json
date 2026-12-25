@@ -1,0 +1,62 @@
+[
+  {
+    "id": 50,
+    "editor_name": "moor_broadleaf",
+    "engine_hardcoded_referenced": "",
+    "name": "Moor broadleaf",
+    "canopy": "round",
+    "height_minimum": 9,
+    "height_maximum": 17,
+    "trunk_radius_minimum": 0.25,
+    "trunk_radius_maximum": 0.5,
+    "canopy_radius": 0.3,
+    "canopy_base": 0.35,
+    "trunk_color": [0.36, 0.25, 0.16],
+    "canopy_color": [0.24, 0.42, 0.14]
+  },
+  {
+    "id": 51,
+    "editor_name": "slate_fir",
+    "engine_hardcoded_referenced": "",
+    "name": "Slate fir",
+    "canopy": "cone",
+    "height_minimum": 10,
+    "height_maximum": 24,
+    "trunk_radius_minimum": 0.2,
+    "trunk_radius_maximum": 0.45,
+    "canopy_radius": 0.18,
+    "canopy_base": 0.12,
+    "trunk_color": [0.3, 0.22, 0.15],
+    "canopy_color": [0.12, 0.28, 0.18]
+  },
+  {
+    "id": 52,
+    "editor_name": "mauve_spire",
+    "engine_hardcoded_referenced": "",
+    "name": "Mauve spire",
+    "canopy": "round",
+    "height_minimum": 6,
+    "height_maximum": 14,
+    "trunk_radius_minimum": 0.15,
+    "trunk_radius_maximum": 0.3,
+    "canopy_radius": 0.22,
+    "canopy_base": 0.6,
+    "trunk_color": [0.42, 0.34, 0.4],
+    "canopy_color": [0.52, 0.3, 0.5]
+  },
+  {
+    "id": 53,
+    "editor_name": "rust_thorn",
+    "engine_hardcoded_referenced": "",
+    "name": "Rust thorn",
+    "canopy": "round",
+    "height_minimum": 3,
+    "height_maximum": 6,
+    "trunk_radius_minimum": 0.12,
+    "trunk_radius_maximum": 0.2,
+    "canopy_radius": 0.35,
+    "canopy_base": 0.4,
+    "trunk_color": [0.4, 0.26, 0.18],
+    "canopy_color": [0.5, 0.4, 0.2]
+  }
+]
