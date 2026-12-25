@@ -1,6 +1,7 @@
 #if RETRODRIVE_CLIENT
 #include "app.hpp"
 #endif
+#include "crash_report.hpp"
 #include "exception.hpp"
 #include "gameplay/game_content.hpp"
 #include "log/log.hpp"
@@ -11,30 +12,13 @@
 #include "runtime/headless.hpp"
 #include "runtime/headless_simulate.hpp"
 #include "utils/defer.hpp"
+#include "utils/platform_specific.hpp"
 #include <fmt/format.h>
 
-#include <cpptrace/cpptrace.hpp>
-#include <cpptrace/formatting.hpp>
 #include <cpptrace/from_current.hpp>
 
 
 namespace {
-
-auto print_current_exception_trace() noexcept -> void {
-    try {
-        const cpptrace::stacktrace trace = cpptrace::from_current_exception();
-        if (!trace.empty()) {
-            cpptrace::get_default_formatter().print(stderr, trace, false);
-        } else {
-            std::fputs("Stack trace unavailable.\n", stderr);
-        }
-    } catch (...) {
-        // A crash reporter must not replace the original failure with one of its own. This also
-        // covers deliberately stripped Release builds where symbol resolution may have little
-        // information to work with.
-        std::fputs("Stack trace resolution failed.\n", stderr);
-    }
-}
 
 auto print_current_exception_message() noexcept -> void {
     try {
@@ -108,10 +92,9 @@ auto run_launch(const launch_configuration& configuration) -> int {
 } // namespace
 
 auto main(int argc, const char** argv) -> int {
-    // Covers std::terminate(), including exceptions that escape a background worker. The outer
-    // CPPTRACE_TRY/CATCH below additionally preserves the throw site for normally propagated
-    // exceptions instead of reporting only this top-level handler.
-    cpptrace::register_terminate_handler();
+    // The outer CPPTRACE_TRY/CATCH below additionally keeps the throw site of exceptions that
+    // reach main, instead of reporting only this frame.
+    install_crash_handlers(build_identity::id);
 
     int exit_code = 0;
     CPPTRACE_TRY {
@@ -122,6 +105,7 @@ auto main(int argc, const char** argv) -> int {
             std::error_code ignored;
             std::filesystem::create_directories(logs, ignored);
             set_log_directory(logs);
+            set_crash_report_file(logs / fmt::format("{}_crash.txt", process_run_id()));
             set_perf_dump_directory(logs);
             set_perf_thread_name("main");
             if (configuration.wz_perf_capture && !start_perf_capture())
@@ -134,7 +118,7 @@ auto main(int argc, const char** argv) -> int {
     }
     CPPTRACE_CATCH(...) {
         print_current_exception_message();
-        print_current_exception_trace();
+        report_current_exception();
         exit_code = 1;
     }
 

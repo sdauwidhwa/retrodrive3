@@ -1,11 +1,14 @@
-"""Package the two tested executables, their staged libraries, the game content of the checkout and the WebAssembly compiler."""
+"""Package the two tested executables, their staged libraries, the game content of the checkout and the WebAssembly compiler,
+and beside it the secret symbols archive that names the frames of crash reports from that package."""
 import argparse
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
+import tempfile
 import uuid
 import zipfile
 
@@ -33,6 +36,41 @@ def digest(path):
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             result.update(block)
     return result.hexdigest()
+
+
+def split_debug_info(executable, directory, parser):
+    """Linux: the stripped executable players get, and its debug info for the symbols archive."""
+    objcopy = shutil.which("llvm-objcopy") or shutil.which("objcopy")
+    if not objcopy:
+        parser.error("splitting Linux debug info needs objcopy (binutils) or llvm-objcopy")
+    debug = directory / (executable.name + ".debug")
+    stripped = directory / executable.name
+    subprocess.run([objcopy, "--only-keep-debug", executable, debug], check=True)
+    subprocess.run([objcopy, "--strip-all", f"--add-gnu-debuglink={debug.name}", executable, stripped],
+                   check=True, cwd=directory)
+    shutil.copymode(executable, stripped)
+    return stripped, debug
+
+
+def publish(archive, files, manifest, parser):
+    manifest = {**manifest, "sha256": {key: digest(file) for key, file in sorted(files.items())}}
+    # Stage in the release directory so the published hard link inherits its normal access rights.
+    staged = archive.parent / f".{archive.stem}-{uuid.uuid4().hex}.tmp"
+    package = zipfile.ZipFile(staged, "x", compression=zipfile.ZIP_DEFLATED)
+    try:
+        with package:
+            for key, file in sorted(files.items()):
+                package.write(file, key)
+            package.writestr("manifest.json", json.dumps(manifest, indent=2) + "\n")
+        try:
+            os.link(staged, archive)
+        except FileExistsError:
+            with zipfile.ZipFile(archive) as existing:
+                if json.loads(existing.read("manifest.json")) != manifest:
+                    parser.error(f"{archive.name} already names a different package; choose a new candidate name")
+    finally:
+        staged.unlink()
+    print(f"{archive}\nSHA-256 {digest(archive)}")
 
 
 def compiler_files(compiler, resources, parser):
@@ -110,26 +148,21 @@ def main():
         if not matches:
             parser.error(f"no {pattern} in {source}")
         files.update({f"{destination}/{file.relative_to(root / source).as_posix()}": file for file in matches})
-    manifest["sha256"] = {key: digest(file) for key, file in sorted(files.items())}
     args.output.mkdir(parents=True, exist_ok=True)
-    archive = args.output / (name + ".zip")
-    # Stage in the release directory so the published hard link inherits its normal access rights.
-    staged = args.output / f".{name}-{uuid.uuid4().hex}.tmp"
-    package = zipfile.ZipFile(staged, "x", compression=zipfile.ZIP_DEFLATED)
-    try:
-        with package:
-            for key, file in sorted(files.items()):
-                package.write(file, key)
-            package.writestr("manifest.json", json.dumps(manifest, indent=2) + "\n")
-        try:
-            os.link(staged, archive)
-        except FileExistsError:
-            with zipfile.ZipFile(archive) as existing:
-                if json.loads(existing.read("manifest.json")) != manifest:
-                    parser.error(f"{archive.name} already names a different package; choose a new candidate name")
-    finally:
-        staged.unlink()
-    print(f"{archive}\nSHA-256 {digest(archive)}")
+    symbols = {}
+    with tempfile.TemporaryDirectory(dir=args.output, prefix=".split-") as split_directory:
+        for executable in (args.client, args.server):
+            key = executable.relative_to(args.client.parent).as_posix()
+            if args.system == "Windows":
+                pdb = executable.with_suffix(".pdb")
+                if not pdb.is_file():
+                    parser.error(f"{pdb} is missing")
+                symbols.update({key: executable, pdb.name: pdb})
+            else:
+                files[key], symbols[executable.name + ".debug"] = split_debug_info(executable, Path(split_directory), parser)
+        publish(args.output / (name + ".zip"), files, manifest, parser)
+        publish(args.output / (name + "-symbols.zip"), symbols,
+                {"game_version": build_id, "git_commit": manifest["git_commit"]}, parser)
 
 
 if __name__ == "__main__":

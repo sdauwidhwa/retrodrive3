@@ -32,7 +32,7 @@ def system_tool(name: str, cache: list[str], variable: str) -> str:
 # What the game build and the editor use, copied out of the Ninja tree. Its bin also holds lld's
 # other linkers, and clang prefers linkers beside itself; that lld-link lacks libxml2 to merge the
 # game's manifest, so the game must keep finding the system's.
-TOOLCHAIN_TOOLS = ("clang", "clang++", "clang-scan-deps", "clangd", "wasm-ld",
+TOOLCHAIN_TOOLS = ("clang", "clang++", "clang-scan-deps", "clangd", "wasm-ld", "llvm-symbolizer",
                    "lldb", "lldb-dap", "lldb-server", "lldb-argdumper")
 
 
@@ -50,11 +50,8 @@ def install_toolchain(build_dir: Path, windows: bool) -> Path:
     for relative in files:
         source, destination = build_dir / relative, toolchain / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
-        if source.is_symlink():
-            if not destination.is_symlink() or destination.readlink() != source.readlink():
-                destination.unlink(missing_ok=True)
-                destination.symlink_to(source.readlink())
-            continue
+        if destination.is_symlink():
+            destination.unlink()
         current = destination.stat() if destination.exists() else None
         if current and current.st_size == source.stat().st_size and current.st_mtime_ns == source.stat().st_mtime_ns:
             continue
@@ -87,7 +84,7 @@ def main() -> None:
     windows = os.name == "nt"
     cache_file = build_dir / "CMakeCache.txt"
     cache = cache_file.read_text(encoding="utf-8").splitlines() if cache_file.exists() else []
-    components = ["clang", "clang-resource-headers", "clang-scan-deps", "clangd", "lld",
+    components = ["clang", "clang-resource-headers", "clang-scan-deps", "clangd", "lld", "llvm-symbolizer",
                   "liblldb", "lldb", "lldb-argdumper", "lldb-server", "lldb-dap"]
     configure = [
         "cmake", "-S", source / "llvm", "-B", build_dir, "-G", "Ninja",

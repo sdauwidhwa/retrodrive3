@@ -381,7 +381,7 @@ private:
     }
 
     struct framebuffer_extent {
-        int width{}, height{};
+        int width, height;
     };
     struct window_placement {
         int  x{}, y{}, width{}, height{};

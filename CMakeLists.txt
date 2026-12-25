@@ -28,6 +28,13 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${RETRODRIVE_ARTIFACT_DIRECTORY}")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${RETRODRIVE_ARTIFACT_DIRECTORY}")
 set(CMAKE_PDB_OUTPUT_DIRECTORY "${RETRODRIVE_ARTIFACT_DIRECTORY}")
 
+# Executables carry checkout-relative source paths (__FILE__, std::source_location) and only the
+# PDB's file name, so they name no developer's folders. The secret symbols keep full paths.
+add_compile_options("-fmacro-prefix-map=${PROJECT_SOURCE_DIR}/=")
+if(WIN32)
+  add_link_options("LINKER:/pdbaltpath:%_PDB%")
+endif()
+
 include(cmake/dependencies.cmake)
 include(cmake/project.cmake)
 include(cmake/targets.cmake)

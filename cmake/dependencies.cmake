@@ -40,12 +40,15 @@ FetchContent_Declare(
 
 # cpptrace
 # Keep this static so Windows builds do not need a matching cpptrace DLL beside the client.
-# cpptrace selects DbgHelp/PDB support on Windows and DWARF support on Linux automatically.
-# Debug and RelWithDebInfo builds therefore include source locations; a Release build without
-# debug information still produces a useful best-effort trace containing addresses and any
-# symbols retained in the binary.
+# Windows names addresses with DbgHelp and the PDBs. Linux runs the system's addr2line, found on
+# PATH at crash time; without binutils a trace shows addresses only. cpptrace's Linux default,
+# libdwarf, is LGPL and would be linked into the game.
 set(CPPTRACE_BUILD_SHARED OFF CACHE BOOL "" FORCE)
 set(CPPTRACE_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  set(CPPTRACE_GET_SYMBOLS_WITH_ADDR2LINE ON CACHE BOOL "" FORCE)
+  set(CPPTRACE_ADDR2LINE_SEARCH_SYSTEM_PATH ON CACHE BOOL "" FORCE)
+endif()
 FetchContent_Declare(
   cpptrace
   GIT_REPOSITORY https://github.com/jeremy-rifkin/cpptrace.git
@@ -93,6 +96,9 @@ FetchContent_Declare(
 set(OVERRIDE_CXX_FLAGS OFF CACHE BOOL "" FORCE)
 set(DOUBLE_PRECISION OFF CACHE BOOL "" FORCE)
 set(INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "" FORCE)
+# The game derives from Jolt classes such as GroupFilter. The Itanium ABI emits a class's typeinfo
+# only beside its key function inside Jolt, so Linux links need Jolt built with RTTI too.
+set(CPP_RTTI_ENABLED ON CACHE BOOL "" FORCE)
 # RetroDrive uses Jolt's CPU rigid-body library, not its optional compute/hair backends. Leaving
 # these enabled makes Jolt attach generated DXIL/SPIR-V/Metal shader outputs to the library target;
 # in a FetchContent sub-build their relative include path is wrong and, more importantly, none of
@@ -271,15 +277,3 @@ list(APPEND RETRODRIVE_LICENSES
   "stb=${stb_SOURCE_DIR}/LICENSE"
   "vulkan_memory_allocator=${vulkanmemoryallocator_SOURCE_DIR}/LICENSE.txt"
   "wasmtime=${wasmtime_SOURCE_DIR}/LICENSE")
-# cpptrace fetches these itself where it reads DWARF (Linux).
-FetchContent_GetProperties(libdwarf)
-if(libdwarf_POPULATED)
-  list(APPEND RETRODRIVE_LICENSES
-    "libdwarf=${libdwarf_SOURCE_DIR}/COPYING"
-    "libdwarf=${libdwarf_SOURCE_DIR}/src/lib/libdwarf/LIBDWARFCOPYRIGHT"
-    "libdwarf=${libdwarf_SOURCE_DIR}/src/lib/libdwarf/LGPL.txt")
-endif()
-FetchContent_GetProperties(zstd)
-if(zstd_POPULATED)
-  list(APPEND RETRODRIVE_LICENSES "zstd=${zstd_SOURCE_DIR}/LICENSE")
-endif()
