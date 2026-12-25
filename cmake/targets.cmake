@@ -11,7 +11,7 @@ function(retrodrive_add_executable target)
     RETRODRIVE_CLIENT=${has_client}
     GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
   target_precompile_headers(${target} PRIVATE "${PROJECT_SOURCE_DIR}/src/pch.hpp")
-  target_link_libraries(${target} PRIVATE glm::glm fmt::fmt cpptrace::cpptrace Jolt monocypher Threads::Threads)
+  target_link_libraries(${target} PRIVATE glm::glm fmt::fmt cpptrace::cpptrace Jolt monocypher wasmtime Threads::Threads)
   if(WIN32)
     target_link_libraries(${target} PRIVATE ws2_32)
     # Merged into the embedded manifest: the UTF-8 code page.
@@ -28,4 +28,13 @@ function(retrodrive_add_executable target)
       set_target_properties(${target} PROPERTIES BUILD_WITH_INSTALL_RPATH YES INSTALL_RPATH "$ORIGIN")
     endif()
   endif()
+endfunction()
+
+# Compiles one C++ source into a WebAssembly module with the reflection compiler's wasm32 target.
+function(retrodrive_add_webassembly_module target output source)
+  add_custom_command(OUTPUT "${output}"
+    COMMAND "${CMAKE_CXX_COMPILER}" --target=wasm32 -std=c++23 -O2 -nostdlib -fno-exceptions -fno-rtti
+      -Wl,--no-entry -Wl,--strip-all -o "${output}" "${source}"
+    DEPENDS "${source}" VERBATIM)
+  add_custom_target(${target} DEPENDS "${output}")
 endfunction()

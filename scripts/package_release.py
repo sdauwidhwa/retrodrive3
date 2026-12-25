@@ -1,4 +1,4 @@
-"""Package the two tested executables, their staged libraries and the game content of the checkout."""
+"""Package the two tested executables, their staged libraries, the game content of the checkout and the WebAssembly compiler."""
 import argparse
 import hashlib
 import json
@@ -15,7 +15,12 @@ CONTENT = [
     ("assets", "Unifont_Full_Map.png", "assets"),
     ("assets/deposits", "*.gltf", "assets/deposits"),
     ("data", "*/*.json", "data"),
+    ("sdk", "include/*.h", "sdk"),
 ]
+# The reflection compiler's WebAssembly tools, so players can compile scripts without installing anything.
+COMPILER_TOOLS = ("clang", "wasm-ld")
+# On Windows the tools need the Visual C++ runtime beside them, as the game does.
+WINDOWS_RUNTIME_PREFIXES = ("msvcp", "vcruntime", "concrt", "ucrtbase", "api-ms-win-")
 
 
 def output(*cmd):
@@ -30,6 +35,25 @@ def digest(path):
     return result.hexdigest()
 
 
+def compiler_files(compiler, resources, parser):
+    bin_dir = compiler.parent
+    suffix = compiler.suffix
+    files = {}
+    for tool in COMPILER_TOOLS:
+        path = bin_dir / (tool + suffix)
+        if not path.is_file():
+            parser.error(f"{path} is missing; run scripts/build_reflection_toolchain.py")
+        files[f"compiler/bin/{tool}{suffix}"] = path
+    resource_dir = Path(output(compiler, "-print-resource-dir"))
+    headers = resource_dir / "include"
+    prefix = resource_dir.relative_to(bin_dir.parent).as_posix()
+    files.update({f"compiler/{prefix}/include/{file.relative_to(headers).as_posix()}": file
+                  for file in sorted(headers.rglob("*")) if file.is_file()})
+    files.update({f"compiler/bin/{file.name}": file for file in resources
+                  if file.name.lower().startswith(WINDOWS_RUNTIME_PREFIXES)})
+    return files
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ("root", "client", "server", "compiler", "output"):
@@ -37,6 +61,7 @@ def main():
     for arg in ("config", "system", "arch", "name"):
         parser.add_argument("--" + arg, required=True)
     parser.add_argument("--resources", type=Path, nargs="*", required=True)
+    parser.add_argument("--licenses", nargs="+", required=True, metavar="NAME=FILE")
     args = parser.parse_args()
     build_id = output(args.client, "build-id")
     if not re.fullmatch("[0-9a-f]{64}", build_id) or output(args.server, "build-id") != build_id:
@@ -73,6 +98,13 @@ def main():
                 parser.error("compiler implementation differs from pin; bootstrap the pinned compiler")
     files = {file.relative_to(args.client.parent).as_posix(): file
              for file in (args.client, args.server, *args.resources)}
+    files.update(compiler_files(args.compiler, args.resources, parser))
+    for entry in args.licenses:
+        library, _, path = entry.partition("=")
+        license_file = Path(path)
+        if not library or not license_file.is_file():
+            parser.error(f"license {entry} is not a file")
+        files[f"licenses/{library}/{license_file.name}"] = license_file
     for source, pattern, destination in CONTENT:
         matches = sorted((root / source).glob(pattern))
         if not matches:

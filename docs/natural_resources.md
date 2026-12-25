@@ -108,8 +108,16 @@ Rust barrens and Red dunes are bare.
 
 ### Planned
 
-- **Felling.** Felled trees are saved as felled spheres, like terrain edits: a tree whose base lies inside one is gone. An axe chops a tree into logs and fells it with a small sphere at its base; a blast fells every tree in its sphere, so a barrage stays a few records.
-- **Detaching.** When an edit leaves a tree's base in open space, the tree is felled and becomes a loose body that falls. The loose body is saved, as its tree ID with its pose and velocities, so a save and load continue the fall. It holds no interest of its own: once no hard interest covers it, its group pauses where it is until interest returns ([simulation.md](simulation.md#pausing-plan)). Felled trees and debris kept outside hard interest share one world limit; past it, the oldest are removed. Only leaving interest removes them: saving and loading never does.
+- **Felled records.** Felled trees are saved as records, like terrain edits, and a felled tree never stands again.
+- **Trees as structures.** The first axe hit on a standing tree records it felled and puts a structure anchored to the terrain in its place: a trunk part and a canopy part welded to it, of the species' parametric part kinds with the tree's height and trunk radius ([construction.md](construction.md#parametric-parts-plan)). Drawn trees come from the same generators, so nothing changes visibly.
+- **Axe.** Each action fills a progress bar, kept as the part's condition and saved with it:
+  - on a standing trunk, it detaches the tree from the ground, and the tree falls as a loose structure;
+  - on a felled trunk, it destroys the trunk into wood chunks;
+  - on a canopy, standing or felled, it destroys the canopy into leaves, wood chunks and short sticks.
+
+  Destroying a trunk that still holds its canopy splits the canopy off as a loose structure of its own. A sawmill turns a felled trunk into planks and long sticks. Yields follow from the species and the part's dimensions.
+- **Blasts.** A blast records every tree in its sphere felled, so a barrage stays a few records. The 20 farthest from its centre become loose trees; the rest are obliterated. An edit that leaves tree bases in open space treats those trees the same way.
+- **Loose trees** are structures, saved like vessels, so a save and load continue a fall. They hold no interest of their own: once no hard interest covers one, its group pauses where it is until interest returns ([simulation.md](simulation.md#pausing-plan)). Loose trees and debris kept outside hard interest share one world limit; past it, the oldest are removed. Only leaving interest removes them: saving and loading never does.
 - **Projectiles.** A shell is saved and, like an actor, is a hard interest: the chunks along the segment it covers each tick are built within the tick, so it keeps them loaded and its flight never depends on runtime job timing. Each projectile kind has a maximum flight time, in vacuum too; past it, the shell is removed. It tests the segment it covers each tick against the terrain and tree cylinders it crosses, woken like colliders in the same tick. Only trunks stop shells; canopies do not. Firing queues the cells along the predicted path under soft interest, which can only make them ready sooner. Chunks far from the surface are classified as empty from one sample, so a shell in the open costs little.
 - **Drawing layers.** Per viewer, by distance:
   - Very far: no trees; the terrain takes the trees' colour (built).

@@ -8,7 +8,7 @@ Game targeting Linux and Windows, built natively on each system.
 - GLM
 - DXC (lib shipped with application, compile to SPIR-V at runtime)
 - Jolt Physics
-- WebAssembly scripting through Wasmtime (planned, see [game_data.md](game_data.md))
+- WebAssembly scripting through Wasmtime (runtime built, scripts planned, see [game_data.md](game_data.md#scripting-with-webassembly))
 - WebAssembly controllers for player vessels and buildings (planned, see [game_data.md](game_data.md))
 
 This file describes the current implementation, with future work labeled explicitly. [Styles](code_style.md) contains coding preferences; it does not claim uniform conformance. [Narratives](narratives.md) is fictional worldbuilding, not a list of shipped gameplay systems.

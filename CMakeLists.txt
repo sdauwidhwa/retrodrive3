@@ -19,7 +19,7 @@ int main() {}
 ]] RETRODRIVE_REFLECTION_COMPILER)
 if(NOT RETRODRIVE_REFLECTION_COMPILER)
   message(FATAL_ERROR "RetroDrive requires the current reflection compiler: run scripts/build_reflection_toolchain.py, "
-    "then configure with -DCMAKE_CXX_COMPILER=<repo>/llvm-reflection/build/bin/clang++ (see docs/build_system.md).")
+    "then configure with -DCMAKE_CXX_COMPILER=<repo>/llvm-reflection/build/toolchain/bin/clang++ (see docs/build_system.md).")
 endif()
 
 # Each game build tree and configuration owns its binaries and runtime resources.
@@ -78,7 +78,7 @@ add_custom_target(retrodrive_package
     --root "${PROJECT_SOURCE_DIR}" --client "$<TARGET_FILE:client>" --server "$<TARGET_FILE:server>"
     --compiler "${CMAKE_CXX_COMPILER}" --system "${CMAKE_SYSTEM_NAME}" --arch "${CMAKE_SYSTEM_PROCESSOR}"
     --config "$<CONFIG>" --output "${CMAKE_BINARY_DIR}/releases/$<CONFIG>" --name "${RETRODRIVE_RELEASE_NAME}"
-    --resources ${runtime_outputs}
+    --resources ${runtime_outputs} --licenses ${RETRODRIVE_LICENSES}
   DEPENDS client server runtime_resources VERBATIM)
 
 enable_testing()

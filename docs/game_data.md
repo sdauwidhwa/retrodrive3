@@ -1,6 +1,6 @@
 # Game data, editor and scripting
 
-How game data becomes editable by players and data patches, and how WebAssembly scripts run. Game data as records, data patches with overrides, and the editor are implemented; the rest is a plan.
+How game data becomes editable by players and data patches, and how WebAssembly scripts run. Game data as records, data patches with overrides, the editor and the WebAssembly runtime are implemented; the rest is a plan.
 
 ## Current state
 
@@ -149,7 +149,9 @@ As in xEdit, a record's identity never names its data patch inside that patch's 
 
 ### Runtime
 
-- **Wasmtime**, at a pinned version, using its official prebuilt C library for Windows and Linux x64.
+Built: `webassembly_module` (`webassembly/webassembly_runtime.hpp`) compiles a module once and runs an export in a fresh instance per call, with host functions as imports. CTest's `webassembly` test checks imports, fuel, the memory limit, canonical NaNs and traps. Nothing in the game calls it yet.
+
+- **Wasmtime** 52.0.1, its official prebuilt C library for Windows and Linux x64, fetched by CMake with its SHA-256 and linked statically.
 - **Deterministic configuration:**
   - Cranelift native compilation with NaN canonicalization.
   - Fuel metering rather than epochs, so a budget cuts a script off at the same instruction on every machine.
@@ -164,9 +166,10 @@ As in xEdit, a record's identity never names its data patch inside that patch's 
 |---|---|---|---|
 | patcher | Once, while game data compiles, at its data patch's position in load order | Records of the layers below it, read and write | Scale every hull part's density |
 | server script | On the authority, on game events and at a fixed cadence | Game state through host APIs | A community server's economy or rules |
+| generator | When a part's shape is needed, on the authority, replicas and in the editor; results are cached | Its parameters only; it is a pure function | A bent corridor, a tree trunk ([construction.md](construction.md#parametric-parts-plan)) |
 | controller | In `tick_game_logic`, at the controller cadence when a trigger is pending (see [simulation.md](simulation.md)) | Its circuit's sensors and actuators, and its vessel's data | Hover hold, door sequencing, a drill rig cycle |
 
-Replicas never run server scripts or controllers; they receive results as they receive any state. In a single-player game the in-process authority runs them.
+Replicas never run server scripts or controllers; they receive results as they receive any state. In a single-player game the in-process authority runs them. Generators run everywhere, because layouts carry only their parameters.
 
 ### State and concurrency
 
@@ -178,6 +181,11 @@ Replicas never run server scripts or controllers; they receive results as they r
 - **Budgets.** Each call has a fuel budget. A script that runs out or traps has its queued writes discarded and is marked faulted. The fault shows in the HUD for controllers and in the editor for data patches.
 
 ### Authoring
+
+- **Mods ship `.wasm` only.** The game never compiles a script it received from another player or a data patch; it only runs it. Compiling is more dangerous than running a sandboxed module.
+- **Vanilla generators** are C++ sources beside their data patch, compiled by the game build with the reflection compiler's wasm32 target and placed beside the executables like libraries (planned).
+- **Shipped compiler.** Packages include the reflection compiler's `clang` and `wasm-ld` with clang's own headers in `compiler/`, and the SDK header in `sdk/include/retrodrive.h`. `scripts/build_reflection_toolchain.py` builds them; `scripts/package_release.py` ships them. Any other compiler targeting wasm32 works too.
+- **Rust (planned).** The game looks for `rustc` and `cargo` on the system. When they are missing it points the player to https://www.google.com/search?q=how+to+install+rust+and+cargo; when present it helps run them for `wasm32-unknown-unknown` and adds the SDK.
 
 Patchers and server scripts are written outside the game in any language that compiles to WebAssembly, then placed in a data patch. Player controllers start the same way: the editor loads a `.wasm` file and shows which game functions it imports and which entry points it exports. A built-in language that compiles inside the game is later work; until then, controllers without code (PID, timers, logic gates) stay as data in circuits.
 
@@ -193,7 +201,7 @@ Patchers and server scripts are written outside the game in any language that co
 2. **Saves and join.** [Record IDs](#record-ids) and the server sending its data patches to joining clients are built. Saves surviving data edits are dropped for now ([Multiplayer and saves](#multiplayer-and-saves)).
 3. **Data patches (built).** Manifests, selection and load order, per-field overrides, choosing them for a new world.
 4. **Editor (built, see [above](#editor-built)).** Main menu entry, record tree, layer view, writing to the data patches opened for editing, live validation with errors at the field, test games, layer columns, reference pickers. Previews are left.
-5. **Wasmtime and patchers.** Load-time scripts need neither concurrency nor budgets per tick, so they are the simplest first use.
+5. **Wasmtime (built), generators, then patchers.** The runtime and the shipped compiler come first; generators are their first use ([construction.md](construction.md#parametric-parts-plan)). Load-time scripts need neither concurrency nor budgets per tick.
 6. **Server scripts.** Host APIs, the concurrency rules above, faults.
 7. **Controllers.** Once the machine stratum and `group_sim_circuit` exist.
 8. **Later.**

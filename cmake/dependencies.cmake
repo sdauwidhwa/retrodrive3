@@ -142,6 +142,31 @@ target_include_directories(retrodrive_audio PUBLIC ${PROJECT_SOURCE_DIR}/src/tar
   PRIVATE ${dr_libs_SOURCE_DIR} ${rtaudio_SOURCE_DIR})
 target_link_libraries(retrodrive_audio PRIVATE rtaudio kissfft::kissfft)
 
+# WebAssembly (docs/game_data.md#runtime): Wasmtime's official prebuilt C library, linked statically.
+if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+  set(wasmtime_archive "wasmtime-v52.0.1-x86_64-windows-c-api.zip")
+  set(wasmtime_sha256 "18fea985003c81a45cbd63d705d0009f53ec01675dce560dc8701db0ff020c02")
+  set(wasmtime_library "lib/wasmtime.lib")
+  set(wasmtime_system_libraries ws2_32 advapi32 userenv ntdll shell32 ole32 bcrypt)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  set(wasmtime_archive "wasmtime-v52.0.1-x86_64-linux-c-api.tar.xz")
+  set(wasmtime_sha256 "a700878350b2bd6ac51396504acb7c5ef89817dd8e72f9e8a7be5888396c65e2")
+  set(wasmtime_library "lib/libwasmtime.a")
+  set(wasmtime_system_libraries Threads::Threads dl m)
+else()
+  message(FATAL_ERROR "No Wasmtime C library is pinned for ${CMAKE_SYSTEM_NAME}")
+endif()
+FetchContent_Declare(wasmtime
+  URL "https://github.com/bytecodealliance/wasmtime/releases/download/v52.0.1/${wasmtime_archive}"
+  URL_HASH SHA256=${wasmtime_sha256}
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_MakeAvailable(wasmtime)
+add_library(wasmtime STATIC IMPORTED)
+set_target_properties(wasmtime PROPERTIES IMPORTED_LOCATION "${wasmtime_SOURCE_DIR}/${wasmtime_library}")
+target_include_directories(wasmtime INTERFACE "${wasmtime_SOURCE_DIR}/include")
+target_compile_definitions(wasmtime INTERFACE LIBWASM_STATIC WASI_API_EXTERN=)
+target_link_libraries(wasmtime INTERFACE ${wasmtime_system_libraries})
+
 find_package(Vulkan 1.4 REQUIRED)
 
 # Helpers
@@ -211,4 +236,50 @@ if(WIN32 AND (MSVC OR CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC"))
       endif()
     endforeach()
   endif()
+endif()
+
+# Licenses of everything a package ships, as <name>=<file>. scripts/package_release.py copies each
+# into licenses/<name>/ and fails when one is missing. The Vulkan SDK carries no DXC license, so
+# DXC's comes from the commit the SDK's dxcompiler reports.
+set(dxc_license_commit fe2615732899960b4077d02511810a80ccc4ffc9)
+set(dxc_license_files
+  "LICENSE.TXT=27a49e35d1da96eba18fba54bc882667ff0ff8c0254f16f2b6e165d605ba7df8"
+  "ThirdPartyNotices.txt=19512a5d0a015ef16d167272c164da49a604614a786206212a80ad486ed0be6d")
+set(RETRODRIVE_LICENSES)
+foreach(file_and_hash IN LISTS dxc_license_files)
+  string(REPLACE "=" ";" file_and_hash "${file_and_hash}")
+  list(GET file_and_hash 0 license_file)
+  list(GET file_and_hash 1 license_hash)
+  set(license_path "${CMAKE_BINARY_DIR}/licenses/dxc/${license_file}")
+  file(DOWNLOAD "https://raw.githubusercontent.com/microsoft/DirectXShaderCompiler/${dxc_license_commit}/${license_file}"
+    "${license_path}" EXPECTED_HASH SHA256=${license_hash} TLS_VERIFY ON)
+  list(APPEND RETRODRIVE_LICENSES "dxc=${license_path}")
+endforeach()
+list(APPEND RETRODRIVE_LICENSES
+  "cgltf=${cgltf_SOURCE_DIR}/LICENSE"
+  "cpptrace=${cpptrace_SOURCE_DIR}/LICENSE"
+  "dr_libs=${dr_libs_SOURCE_DIR}/LICENSE"
+  "fmt=${fmt_SOURCE_DIR}/LICENSE"
+  "glfw=${glfw_SOURCE_DIR}/LICENSE.md"
+  "glm=${glm_SOURCE_DIR}/copying.txt"
+  "jolt_physics=${joltphysics_SOURCE_DIR}/LICENSE"
+  "kissfft=${kissfft_SOURCE_DIR}/COPYING"
+  "kissfft=${kissfft_SOURCE_DIR}/LICENSES/BSD-3-Clause"
+  "llvm=${PROJECT_SOURCE_DIR}/llvm-reflection/LICENSE.TXT"
+  "monocypher=${monocypher_SOURCE_DIR}/LICENCE.md"
+  "rtaudio=${rtaudio_SOURCE_DIR}/LICENSE"
+  "stb=${stb_SOURCE_DIR}/LICENSE"
+  "vulkan_memory_allocator=${vulkanmemoryallocator_SOURCE_DIR}/LICENSE.txt"
+  "wasmtime=${wasmtime_SOURCE_DIR}/LICENSE")
+# cpptrace fetches these itself where it reads DWARF (Linux).
+FetchContent_GetProperties(libdwarf)
+if(libdwarf_POPULATED)
+  list(APPEND RETRODRIVE_LICENSES
+    "libdwarf=${libdwarf_SOURCE_DIR}/COPYING"
+    "libdwarf=${libdwarf_SOURCE_DIR}/src/lib/libdwarf/LIBDWARFCOPYRIGHT"
+    "libdwarf=${libdwarf_SOURCE_DIR}/src/lib/libdwarf/LGPL.txt")
+endif()
+FetchContent_GetProperties(zstd)
+if(zstd_POPULATED)
+  list(APPEND RETRODRIVE_LICENSES "zstd=${zstd_SOURCE_DIR}/LICENSE")
 endif()

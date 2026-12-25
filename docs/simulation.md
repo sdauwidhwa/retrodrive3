@@ -328,8 +328,8 @@ Only groups where something ticks keep the world around them alive. Each group i
 - **Passive groups** build their own colliders and step as usual, but never wake anything, so debris cannot keep its neighbours awake in a chain.
 - **Pausing** releases the group's Jolt world and colliders and keeps only its members' poses and velocities, as a save does. Waking rebuilds the world as loading does, so pausing and waking share one path with saving and loading. Like a merge or split, it loses contacts and nothing else.
 - **Waking** is checked every tick before stepping, like merges, so nothing reaches a paused body before it is back in a Jolt world. A paused group covered by a ticking group's collider reach resumes as passive, and merges as usual within the merge margin. Paused groups never move, so they are found by position and never checked against each other. Pausing is decided at each `tick_game_grouping`.
-- **Splitting** produces them: walking away from a felled tree splits it into its own group, which pauses once no ticking group covers it.
-- **Limit.** Felled trees and debris in paused groups share one world limit; past it, the oldest are removed. Only pausing counts toward it: saving and loading never remove anything ([natural_resources.md](natural_resources.md#planned)).
+- **Splitting** produces them: walking away from a loose tree splits it into its own group, which pauses once no ticking group covers it.
+- **Limit.** Loose trees and debris in paused groups share one world limit; past it, the oldest are removed. Only pausing counts toward it: saving and loading never remove anything ([natural_resources.md](natural_resources.md#planned)).
 - **Saves** store paused groups like any other.
 
 ## Warp

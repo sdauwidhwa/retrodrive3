@@ -26,7 +26,7 @@ From the repository root, run the VS Code task **bootstrap reflection toolchain*
 python scripts/build_reflection_toolchain.py
 ```
 
-The script uses the system LLVM tools on `PATH`, CMake, and Ninja. On Windows it uses `clang-cl` with the MSVC C++ Build Tools and Windows SDK. Its Ninja files, object files and intermediate tools go in `llvm-reflection/build`. LLVM builds its host tools in the bin directory and its resource headers in the lib directory under that tree. The bootstrap then checks that the resulting compiler provides `<clang_reflection.hpp>`. With `--source`, the build directory defaults to `build` inside that LLVM checkout. Use `--build-dir` to select an existing build configured for the same source and absolute path. For a Windows cache configured with MSVC's `ml64`, run this from the x64 Native Tools prompt. Rerun the bootstrap after changing the fork. When replacing an installed compiler, use `cmake --build --preset reflection --clean-first` for the next game build to refresh its objects and precompiled headers.
+The script uses the system LLVM tools on `PATH`, CMake, and Ninja. On Windows it uses `clang-cl` with the MSVC C++ Build Tools and Windows SDK. Its Ninja files, object files and intermediate tools go in `llvm-reflection/build`. LLVM builds its host tools in the bin directory and its resource headers in the lib directory under that tree. It builds the host and WebAssembly targets and lld for `wasm-ld`, then copies the tools the game build and the editor use, with clang's headers, to `llvm-reflection/build/toolchain`; unchanged files are skipped. Nothing uses the Ninja tree's `bin` directly: it also holds lld's other linkers, and clang prefers linkers beside itself, but that `lld-link` lacks libxml2 to merge the game's manifest, so the game must keep finding the system's. The bootstrap then checks that the resulting compiler provides `<clang_reflection.hpp>` and compiles a WebAssembly module. With `--source`, the build directory defaults to `build` inside that LLVM checkout. Use `--build-dir` to select an existing build configured for the same source and absolute path. For a Windows cache configured with MSVC's `ml64`, run this from the x64 Native Tools prompt. Rerun the bootstrap after changing the fork. When replacing an installed compiler, use `cmake --build --preset reflection --clean-first` for the next game build to refresh its objects and precompiled headers.
 
 ### Serialization
 
@@ -45,14 +45,14 @@ The reflection compiler lists the enumerators of an enum, so any enum can be ser
 In VS Code, **Run Build Task** (`Ctrl+Shift+B`) uses `.vscode/tasks.json` to pass the reflection compiler paths to CMake. The `reflection` preset selects Ninja and the build directory. For a terminal build, pass the compiler paths at configure time. Use `--fresh` once if the build directory was previously configured with `cmake/reflection-toolchain.cmake` or a different compiler.
 
 ```sh
-cmake --preset reflection -DCMAKE_C_COMPILER="$PWD/llvm-reflection/build/bin/clang" -DCMAKE_CXX_COMPILER="$PWD/llvm-reflection/build/bin/clang++"
+cmake --preset reflection -DCMAKE_C_COMPILER="$PWD/llvm-reflection/build/toolchain/bin/clang" -DCMAKE_CXX_COMPILER="$PWD/llvm-reflection/build/toolchain/bin/clang++"
 cmake --build --preset reflection
 ```
 
 On Windows, use PowerShell with the `.exe` paths.
 
 ```powershell
-cmake --preset reflection "-DCMAKE_C_COMPILER=$PWD/llvm-reflection/build/bin/clang.exe" "-DCMAKE_CXX_COMPILER=$PWD/llvm-reflection/build/bin/clang++.exe"
+cmake --preset reflection "-DCMAKE_C_COMPILER=$PWD/llvm-reflection/build/toolchain/bin/clang.exe" "-DCMAKE_CXX_COMPILER=$PWD/llvm-reflection/build/toolchain/bin/clang++.exe"
 cmake --build --preset reflection
 ```
 
@@ -63,7 +63,7 @@ The preset writes its compilation database to `build/reflection-game`. Client, s
 | Directory | Contents |
 | --- | --- |
 | `llvm-reflection/build/` | LLVM's disposable Ninja tree. CMake records absolute paths here. Configure a fresh tree when changing its location. |
-| `llvm-reflection/build/bin/` | Reflection compiler, debugger, and language server used by the game and editor. |
+| `llvm-reflection/build/toolchain/` | Reflection compiler, `wasm-ld`, debugger, and language server used by the game and editor, copied from the Ninja tree. |
 | `build/reflection-game/` | Game preset build, configuration-specific executables, and release ZIPs. |
 
 Normal CMake configure runs `scripts/project.py`, which writes `project.json` (classified sources by executable and configuration) and `sources.cmake` (the corresponding CMake source and include lists) to `<binary directory>/generated/`.
@@ -94,7 +94,9 @@ Both executables embed `src/target-runtime/windows/retrodrive.manifest`, which s
 
 ## Internal release package
 
-Run `cmake --build --preset reflection --target retrodrive_package`. The ZIP in `build/reflection-game/releases/RelWithDebInfo/` contains the client, server, shader sources, font atlas, deposit models, data patches and DXC runtime. Windows packages also stage the installed Visual C++ runtime DLLs. Unpack into a writable directory and run the client or server.
+Run `cmake --build --preset reflection --target retrodrive_package`. The ZIP in `build/reflection-game/releases/RelWithDebInfo/` contains the client, server, shader sources, font atlas, deposit models, data patches and DXC runtime, the reflection compiler's `clang` and `wasm-ld` with clang's headers in `compiler/`, the WebAssembly SDK in `sdk/`, and the license of every shipped library in `licenses/` ([game_data.md](game_data.md#authoring)). Windows packages also stage the installed Visual C++ runtime DLLs, beside the executables and again in `compiler/bin`. Unpack into a writable directory and run the client or server.
+
+`RETRODRIVE_LICENSES` in `cmake/dependencies.cmake` names each shipped library's license files in the sources CMake fetched; DXC's, which the Vulkan SDK lacks, is downloaded from the DXC commit the SDK's `dxcompiler` reports, checked by SHA-256. Packaging fails when a listed file is missing. A new dependency needs its entry there.
 
 The `runtime_resources` target, a dependency of both client and server, copies only shared libraries (DXC and, on Windows, the Visual C++ runtime) into the configuration's artifact directory. The build copies no game content, so nothing edited at run time lands in a build directory. Development runs point `RETRODRIVE_PATH_DATA`, `RETRODRIVE_PATH_ASSETS` and `RETRODRIVE_PATH_SHADERS` at the checkout's `data`, `assets` and `src/target-client/graphics/shaders`; the generated VS Code launches do this. The release packager assembles the content from the checkout: `src/target-client/graphics/shaders/*.hlsl` to `shaders/`, `assets/Unifont_Full_Map.png` to `assets/`, `assets/deposits/*.gltf` to `assets/deposits/` and `data/<patch>/*.json` to `data/<patch>/`. The other textures and models in the source `assets/` directory stay in the checkout. To ship another asset, add it to `CONTENT` in `scripts/package_release.py`. A packaged executable finds these directories next to itself. The client requires a compatible Vulkan driver. Set `RETRODRIVE_RELEASE_NAME` at configure time to use a candidate name such as `retrodrive-internal-0.1-rc1`. The default includes the game ID. The manifest records the Git commit and working-tree status, game ID, toolchain provenance, OS, architecture, configuration and payload SHA-256 hashes. For a reflection build, packaging checks the installed reflection header against the pinned source. An older driver revision is accepted only when the intervening changes are confined to that header, Clang documentation and tests. The package command prints the ZIP hash and preserves any earlier candidate with the same name. Build each platform's archive in its own destination.
 

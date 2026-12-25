@@ -46,6 +46,34 @@ Rules carried over from [furniture.md](furniture.md#storage):
 
 Welding, building in place, dismantling and detaching are instant once their inputs and room are found. Construction time, half-built parts and characters doing the work come with the character action state machine and gameplay colony jobs (roadmap R13, [gameplay_colony_jobs.md](gameplay_colony_jobs.md)).
 
+## Parametric parts (plan)
+
+- **Parameters.** A part record may name a shape generator and list parameters, each with a name, a unit, a minimum and a maximum. A part in a structure stores one float per parameter, finite and in range, with −0 stored as 0. A record without a generator has the fixed shape written in its data, as every part has today.
+- **Generators** are WebAssembly modules ([game_data.md](game_data.md#kinds-of-script)): a pure function from parameters to convex pieces, mounts and sockets. The authority, replicas and the editor all run them, and results are cached by part kind and parameters. WebAssembly brings its own maths, so a shape is the same on every machine. Output is checked like a compiled part record; a part whose generator fails or traps is refused.
+- **Figures follow geometry:** mass is density times generated volume, and module figures such as a tank's capacity come from the shape ([Building fairly](#building-fairly-plan)).
+- **Fitting between two mounts.** To place a parametric part between two mounts, the client searches for parameters whose generated ends meet both: Levenberg–Marquardt with finite differences, from a few starting guesses, over each choice of which end meets which mount and of the quarter-turn roll. The preview shows the closest fit in red when an end misses by more than the weld tolerance. The command carries the parameters, and the authority checks both ends with one run of the generator, so the search never runs on the authority. Modders write only the generator, never its inverse. A generator reaches only as many alignments as its parameters allow: one angle and two lengths join only mounts in a common plane.
+
+## Joints (plan)
+
+- **Bodies.** A vessel is one or more rigid bodies, each a structure rigid group with its own pose and velocities, joined into a tree by joints.
+- **Joints.** A joint ties a part with a joint module in one body to its mate in the other and becomes a Jolt constraint. Its limits are where the two parts' pieces would touch, so they follow from geometry: a bellows is two nested shells that slide past each other, with a turntable floor.
+- **Connections** stay within one body. Across a joint they pass through the sockets of the joint parts, as through a pass-through.
+- **Saves** keep each constraint's accumulated impulses, so a reload continues exactly.
+- **Carriers.** A character or crate is carried by the body it stands on.
+
+## Building fairly (plan)
+
+A player who builds as an engineer would must never lose to one who exploits the rules; rewarding what breaks immersion punishes seeking it.
+
+- **Figures follow geometry.** A part's mass, capacity and every other gameplay figure follow from its shape. None can be set apart from it, so stretching a tank stretches its capacity and its mass together.
+- **Bounded parameters.** A part record whose shape has parameters bounds each of them, so no part is vanishingly small or absurdly large.
+- **No overlap.** Parts and connections can't overlap, as today.
+- **Keep-clear volumes.** A part record may declare space that other parts must leave empty, checked at welding like overlap:
+  - a station's operator space, larger than its collider;
+  - a door's swing;
+  - an engine's exhaust, which must clear its own vessel, even when aimed at a door wide enough. Later, engines also cast their exhaust each tick and push what it hits, which covers parts that move into it.
+- **Simulation before rules.** Where the simulation decides an outcome, no building rule is added. An intake inside a compartment draws the compartment's air once compartments have air, for better or worse.
+
 ## Order of work
 
 These steps are not on the [roadmap](roadmap.md) yet.
