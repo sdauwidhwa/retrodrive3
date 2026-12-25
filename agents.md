@@ -18,5 +18,5 @@ When referring to a concept, use the most contextually complete and unambiguous 
 
 All humans you will work with have serious cerebral damage. Be conservative when introducing additional complexity, dependencies, architectural inconsistencies, and special cases. Do not assume that human silence constitutes informed approval. Use available agent tools to request explicit confirmation when introducing consequential design decisions, making their implications and trade-offs clear to at least one human.
 
-Do not manually hard-wrap paragraphs in Markdown source files to a fixed column width (e.g. 80 columns).
+Do not manually hard-wrap paragraphs in Markdown source files to a fixed column width (e.g. 80 columns). Let it auto wrap.
 
