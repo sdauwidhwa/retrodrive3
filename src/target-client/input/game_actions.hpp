@@ -61,6 +61,7 @@ enum class act : int {
     perf_stop,
     perf_timeline,
     app_settings,
+    app_menu,
 
     window_close,
 
@@ -78,10 +79,6 @@ enum class act : int {
     game_lod,
     game_mesh,
 
-    game_save,
-    game_create_vessel,
-    game_pilot,
-    game_walker,
     view_look,
     camera_detach,
     camera_zoom,

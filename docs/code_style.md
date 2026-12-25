@@ -1,9 +1,6 @@
 # Styles
 
-These are preferred conventions for project-owned code, not a claim that every existing file
-conforms. Existing code mixes some naming styles: networking predicates such as `ready()`,
-`closed()` and `connected()` lack the `wz_` prefix, and third-party interface overrides follow
-their libraries.
+These are preferred conventions for project-owned code, not a claim that every existing file conforms. Existing code mixes some naming styles: networking predicates such as `ready()`, `closed()` and `connected()` lack the `wz_` prefix, and third-party interface overrides follow their libraries.
 
 ## Symbols
 snake case for member variable, member methods, local variables  
@@ -27,9 +24,7 @@ Compound names are semantic big-endian: the family first, then refinements.
 tick_game, tick_game_glide, group_sim_physics, pipeline_primary, shading_simple_pbr
 ```
 
-Each area gets its own namespace, so names inside it drop the area prefix
-(`graphics::asset_manager`, not `graphics_asset_manager`). Graphics code is in `graphics`;
-other areas move as they are touched.
+Each area gets its own namespace, so names inside it drop the area prefix (`graphics::asset_manager`, not `graphics_asset_manager`). Graphics code is in `graphics`; other areas move as they are touched.
 
 c++ functions uses auto and return type declared on the right  
 ```
@@ -43,14 +38,9 @@ auto clear() -> void;         // mutate it; no predicate prefix
 ```
 
 ## Implementation placement
-The current codebase puts substantive terrain generation, meshing, networking, task scheduling,
-diagnostics, and application implementations in `.cpp` files. Headers contain declarations,
-templates, and inline wrappers/helpers. Some large wrappers, including physics and rendering,
-remain implemented in headers; this guide does not imply they have been moved.
+The current codebase puts substantive terrain generation, meshing, networking, task scheduling, diagnostics, and application implementations in `.cpp` files. Headers contain declarations, templates, and inline wrappers/helpers. Some large wrappers, including physics and rendering, remain implemented in headers; this guide does not imply they have been moved.
 
-Prefer keeping heavyweight third-party implementation details behind `.cpp` boundaries where
-practical. The current PCH still includes Jolt and platform headers, plus Vulkan/GLFW in client
-builds. Reducing that exposure is a separate design change.
+Prefer keeping heavyweight third-party implementation details behind `.cpp` boundaries where practical. The current PCH still includes Jolt and platform headers, plus Vulkan/GLFW in client builds. Reducing that exposure is a separate design change.
 
 ## Aggregate struct initialization
 Use designated initializer syntax on aggregate structs, especially Vulkan create info structures.

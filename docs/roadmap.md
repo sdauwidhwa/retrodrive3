@@ -25,13 +25,13 @@ Status: agreed. The order of implementation across the design docs. Each stage l
 | R10 | **Power.** DC grids and batteries, then AC with frequency, motors and generators, transformers, converters. | [simulation.md](simulation.md#power-plan) |
 | R11 | **Controllers and signal network.** Signal connections, sensors, logic, timers and PID as data; actuators. WebAssembly controllers follow scripting. | [simulation.md](simulation.md#machine-stratum), [game_data.md](game_data.md#scripting-with-webassembly) |
 | R12 | **Wheels.** Jolt vehicle constraint with a controller fed by the shaft network. | [simulation.md](simulation.md#shafts-and-wheels-plan) |
-| R13 | **Characters at work.** The character action state machine, gameplay colony jobs, and commanding player faction characters. | [jobs.md](jobs.md), [inventory.md](inventory.md#requirements-not-built-yet) |
+| R13 | **Characters at work.** The character action state machine, gameplay colony jobs, and commanding player faction characters. | [gameplay_colony_jobs.md](gameplay_colony_jobs.md), [inventory.md](inventory.md#requirements-not-built-yet) |
 | R14 | **Loose, held and packed furniture**, and loose items. | [furniture.md](furniture.md#order-of-work), steps 3 to 5 |
-| R15 | **Buildings and long lines.** Structures fixed to terrain, furniture in houses, docking ports, high-voltage DC links between groups. | [pipes_and_cables.md](pipes_and_cables.md#scope), [simulation.md](simulation.md#high-voltage-dc-links-between-groups) |
+| R15 | **Buildings and long lines.** Structures fixed to terrain, furniture in houses, docking ports, high-voltage DC links between groups. | [pipes_and_cables.md](pipes_and_cables.md#scope), [simulation.md](simulation.md#power-plan) |
 | R16 | **Data patches and scripting.** Wasmtime patchers, server scripts. | [game_data.md](game_data.md#order-of-work), steps 3 to 6 |
 | R17 | **NPC factions at large, and PVP combat.** NPC behaviour on gameplay colony jobs and AI, and what fighting between factions needs. | [Factions](#factions) |
 
-Planned but not yet staged: crafting and the first material chains ([crafting.md](crafting.md)), construction from materials with dismantling and detaching ([construction.md](construction.md)), and trees ([resources.md](resources.md#planned-sources)). Biomes are built ([resources.md](resources.md#biomes)).
+Planned but not yet staged: crafting and the first material chains ([crafting.md](crafting.md)), construction from materials with dismantling and detaching ([construction.md](construction.md)), and trees ([natural_resources.md](natural_resources.md#planned-sources)). Biomes are built ([natural_resources.md](natural_resources.md#biomes)).
 
 Simulation phase 4 (lag and warp, [simulation.md](simulation.md#phases)) is needed once distant sites run unattended, at the latest with R15.
 
@@ -47,13 +47,14 @@ Simulation phase 4 (lag and warp, [simulation.md](simulation.md#phases)) is need
 
 Built and checked headless, not yet seen in the game (added 2026-12-24):
 
-- **Biome tree.** Red dunes and Rust crags as 1024 m patches inside Rust barrens up close; distant terrain beyond about 32 km shows Rust barrens instead ([resources.md](resources.md#biome-tree)).
-- **Biome climate.** Snow on warm peaks, snowy cold areas with bare valleys, next to no snow in hot places; every biome border zig-zags, climate borders as staircases of about 1 km roughened down to 64 m, with rare spills of a biome into the wrong climate ([resources.md](resources.md#regions-pick-and-colour)).
+- **Biome tree.** Red dunes and Rust crags as 1024 m patches inside Rust barrens up close; distant terrain beyond about 32 km shows Rust barrens instead ([natural_resources.md](natural_resources.md#biome-tree)).
+- **Biome climate.** Snow on warm peaks, snowy cold areas with bare valleys, next to no snow in hot places; every biome border zig-zags, climate borders as staircases of about 1 km roughened down to 64 m, with rare spills of a biome into the wrong climate ([natural_resources.md](natural_resources.md#regions-pick-and-colour)).
 - **One temperature in kelvin.** The air temperature on the HUD matches the biome climate row of the debug panel on the ground, and falls about 11.7 K per km as a vessel climbs.
 - **Debug panel as a spreadsheet.** Columns line up, numbers right-aligned, the panel width fits the noise band rows; the Biome climate row names the biome under the camera.
 - **Game data editor, Biomes catalog.** The `parent` picker (Add, Remove, Go to) and temperature ranges in kelvin; a broken tree shows its error at the field.
-- **Multiplayer window.**
-- **Standing trees.** Forests in Olive moor, firs in Slate fields and Snow, spires in Mauve wastes, thorn bushes in Rust crags; none on steep slopes, in caves or under overhangs. Blocks appear nearest first without hitches, and distant forested ground turns the crowns' colour with no gap between drawn trees and tinted ground ([resources.md](resources.md#trees)).
+- **Multiplayer page.**
+- **Full-screen menu.** The main menu and the in-game menu (F10) fill the screen with navigation on the left; Settings swaps the navigation for its sections with Back; the game data editor fills the screen once opened and returns with Menu or Esc; Pause while open stops a local world; Esc closes windows one at a time and never opens the menu; F8 to F11 do nothing.
+- **Standing trees.** Forests in Olive moor, firs in Slate fields and Snow, spires in Mauve wastes, thorn bushes in Rust crags; none on steep slopes, in caves or under overhangs. Blocks appear nearest first without hitches, and distant forested ground turns the crowns' colour with no gap between drawn trees and tinted ground ([natural_resources.md](natural_resources.md#trees)).
 - **Tree collision.** A character walks into a trunk and stops; a vessel flying low through a forest hits trunks, even where it is too high to wake terrain colliders; crowns do not collide.
 - **No terrain holes while digging.** Digging near chunk faces no longer opens holes into the void for a moment (confirmed); watch that streaming still keeps up while flying fast. Brief holes where chunks change LOD near the surface remain a known minor problem ([main.md](main.md#gameplay-world-and-terrain)).
 - **Game data editor, Tree species catalog.** Species fields, the biome `trees` list and `tree_density`, and their errors at the field.
@@ -74,7 +75,7 @@ A formal standard for inspecting any object in the game, in the manner of Oxygen
 Windows get a border, and informational windows can be turned into HUD. Not built: the floating windows lack what the modes need (see Prerequisites).
 
 - **Border.** A normal window has a border around its frame, so it stands apart from what is behind it.
-- **Three modes**, for informational windows such as the inspector, the pinned fields panel, vessel status and the profiler; windows for editing, like Settings and the Game Data Editor, stay normal.
+- **Three modes**, for informational windows such as the inspector, the pinned fields panel, vessel status and the profiler; Settings and the Game Data Editor are full-screen menu pages instead.
   - **Normal:** border, title bar with its buttons, background and resize grip, as today.
   - **Borderless:** no border, title bar or background; only the content shows, over the world. It can still be moved and stays clickable.
   - **Pinned:** borderless and locked in place. It becomes HUD: the pointer passes through it to whatever is behind, it never takes hover, clicks, the wheel or keys, and gameplay input works over it. Ctrl+Shift+left click on it unlocks it, back to borderless; that is a rebindable action, as every key is (docs/input.md).
@@ -105,11 +106,11 @@ The game is mostly cooperative against the environment and NPC factions, with pl
 **Identity**
 
 - **Key pairs (built).** A client generates an Ed25519 key once and keeps it in its config; it uses the same key on every server. Joining, it proves the key by signing a challenge from the server, so the private key never leaves the client.
-- **Profiles (built).** The client also names a profile, a string, per entry in the Multiplayer window or with `--player-profile`. The public key and the profile name together are a player profile in a server's saved world, so one key can hold several profiles on one server.
+- **Profiles (built).** The client also names a profile, a string, per entry on the Multiplayer page or with `--player-profile`. The public key and the profile name together are a player profile in a server's saved world, so one key can hold several profiles on one server.
 - **Library:** Monocypher, two portable C files with standard Ed25519, rather than the much larger libsodium.
 - **Later**, the key may be issued by Steam instead of generated.
 - **Later: encrypted hosts**, in the manner of HTTPS. A host may have a domain name and a certificate key. Its unencrypted endpoint tells joining clients whether it also offers an encrypted one; `host_status` is the natural place to say so. Clients use encryption when offered but do not require it, unless a client setting insists. Until then the transport is unencrypted, which suits trusted playtest networks.
-- **Fewer launch options (built).** Modes are subcommands, each accepting only its own options; paths are environment variables; players join from the Multiplayer window, a server list with saved remote hosts and their status.
+- **Fewer launch options (built).** Modes are subcommands, each accepting only its own options; paths are environment variables; players join from the Multiplayer page, a server list with saved remote hosts and their status.
 
 ## Damage
 

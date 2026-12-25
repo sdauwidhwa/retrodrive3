@@ -4,25 +4,22 @@
 #include "ui/dom_interaction.hpp"
 #include "ui/dom_scroll_view.hpp"
 #include "ui/dom_text_field.hpp"
-#include "ui/floating_window.hpp"
 #include <filesystem>
 
 // Saved remote hosts and direct connect, stored in <config>/saved_remote_hosts.json. Each host is
-// queried for its status when the window opens and on Refresh.
-class multiplayer_window {
+// queried for its status when the page opens and on Refresh.
+class multiplayer_menu_page {
 public:
     struct join_request {
         std::string address;
         std::string player_profile;
     };
-    bool open{};
 
     // Reads the saved remote hosts and queries them.
     auto show(const std::filesystem::path& config) -> void;
-    auto prepare(dom_tree& tree, handle_dom_node parent, glm::vec2 extent, const graphics::unifont_atlas& atlas, dom_interaction_state& interaction) -> void;
+    auto prepare(dom_tree& tree, handle_dom_node parent, const graphics::unifont_atlas& atlas, dom_interaction_state& interaction) -> void;
     // Writes the saved remote hosts if they changed.
     auto hide(dom_interaction_state& interaction) -> void;
-    auto window() const -> const floating_window& { return m_window; }
     auto take_request() -> std::optional<join_request> { return std::exchange(m_request, std::nullopt); }
     auto take_cancel() -> bool { return std::exchange(m_wz_cancel_requested, false); }
     // The address being joined, shown with Cancel; empty when not joining.
@@ -54,7 +51,7 @@ private:
     auto join() -> void;
     auto join_problem() -> std::string_view;
     auto status_summary(size_t index) -> std::pair<std::string, glm::vec4>;
-    auto rebuild(handle_dom_node parent, glm::vec2 extent, dom_interaction_state& interaction) -> void;
+    auto rebuild(handle_dom_node parent, dom_interaction_state& interaction) -> void;
     auto fill_list() -> void;
     auto fill_detail() -> void;
     auto fill_status() -> void;
@@ -66,10 +63,9 @@ private:
     bool                           m_wz_changed{};
     dom_tree*                      m_p_tree{};
     const graphics::unifont_atlas* m_p_atlas{};
-    floating_window                m_window;
     dom_scroll_view                m_list, m_detail_view;
     dom_text_field                 m_name, m_address, m_profile;
-    handle_dom_node                m_detail, m_status_block, m_footer_status, m_add, m_refresh, m_confirm;
+    handle_dom_node                m_root, m_detail, m_status_block, m_footer_status, m_add, m_refresh, m_confirm;
     bool                           m_wz_list_stale{}, m_wz_detail_stale{}, m_wz_status_stale{};
     std::optional<join_request>    m_request;
     bool                           m_wz_cancel_requested{};

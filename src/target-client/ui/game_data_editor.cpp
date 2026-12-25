@@ -166,7 +166,6 @@ auto type_label() -> std::string {
 }
 
 auto game_data_editor::show() -> void {
-    open = true;
     if (m_patches.empty())
         refresh_choices();
 }
@@ -474,24 +473,13 @@ auto game_data_editor::status() const -> std::pair<std::string, bool> {
     return {std::ranges::contains(m_v_dirty, true) ? "The data checks out." : "No edits.", false};
 }
 
-auto game_data_editor::prepare(dom_tree& tree, handle_dom_node parent, glm::vec2 extent, const graphics::unifont_atlas& atlas, dom_interaction_state& interaction) -> void {
+auto game_data_editor::prepare(dom_tree& tree, handle_dom_node parent, const graphics::unifont_atlas& atlas, dom_interaction_state& interaction) -> void {
     if (m_p_tree != &tree)
         hide(interaction);
     m_p_tree  = &tree;
     m_p_atlas = &atlas;
-    if (m_window.bounds.size == glm::vec2{}) {
-        m_window.bounds = {
-            {std::max(16.0f, (extent.x - 1100) / 2), 40            },
-            {1100,           std::min(680.0f,        extent.y - 80)}
-        };
-        m_window.minimum = {800, 400};
-    }
-    if (!interaction.wz_dragging())
-        m_window.cancel_drag();
-    if (!tree.get(m_window.frame()))
-        m_window.raise();
-    if (!tree.get(m_window.frame()) || std::exchange(m_wz_layout_stale, false))
-        rebuild(parent, extent, interaction);
+    if (!tree.get(m_root) || std::exchange(m_wz_layout_stale, false))
+        rebuild(parent, interaction);
     if (m_patches.empty()) {
         if (std::exchange(m_wz_list_stale, false))
             fill_picker();
@@ -515,24 +503,22 @@ auto game_data_editor::prepare(dom_tree& tree, handle_dom_node parent, glm::vec2
     dom_button_set(tree, m_close, {.label = U"Data patches", .on_click = [this] { close_patches(); }});
     dom_button_set(tree, m_save, {.label = U"Save", .on_click = [this] { save(); }, .wz_enabled = wz_savable});
     dom_button_set(tree, m_test, {.label = U"Test", .on_click = [this] { m_p_test = m_p_compiled; }, .wz_enabled = wz_testable});
-    m_window.layout(tree, extent);
 }
 
 auto game_data_editor::hide(dom_interaction_state& interaction) -> void {
-    if (!m_p_tree || !m_p_tree->get(m_window.frame()))
-        return;
-    interaction.reset(*m_p_tree);
-    m_p_tree->destroy(m_window.frame());
-    m_window.cancel_drag();
+    if (m_p_tree && m_p_tree->get(m_root)) {
+        interaction.reset(*m_p_tree);
+        m_p_tree->destroy(m_root);
+    }
+    m_root = {};
 }
 
-auto game_data_editor::rebuild(handle_dom_node parent, glm::vec2 extent, dom_interaction_state& interaction) -> void {
+auto game_data_editor::rebuild(handle_dom_node parent, dom_interaction_state& interaction) -> void {
     auto& tree = *m_p_tree;
     interaction.reset(tree);
-    tree.destroy(m_window.frame());
-    m_window.cancel_drag();
-    m_window.create(tree, parent, U"Game Data Editor", std::nullopt, {.on_close = [this] { open = false; }, .wz_maximizable = true});
-    const auto panel = dom_panel(tree, m_window.content(), {.flex_grow = 1});
+    tree.destroy(m_root);
+    m_root           = tree.create_box({.flex_grow = 1}, parent);
+    const auto panel = dom_panel(tree, m_root, {.flex_grow = 1});
     m_wz_detail_table.reset();
     if (m_patches.empty()) {
         m_grid_view.create(tree, panel, {.flex_grow = 1});
@@ -553,12 +539,12 @@ auto game_data_editor::rebuild(handle_dom_node parent, glm::vec2 extent, dom_int
     if (m_patches.empty())
         m_open = dom_button(tree, footer, {}, dom_fit());
     else {
+        m_leave = dom_button(tree, footer, {.label = U"Menu", .on_click = [this] { m_wz_leave_requested = true; }}, dom_fit());
         m_close = dom_button(tree, footer, {}, dom_fit());
         m_save  = dom_button(tree, footer, {}, dom_fit());
         m_test  = dom_button(tree, footer, {}, dom_fit());
     }
     m_wz_list_stale = m_wz_grid_stale = m_wz_fields_reset = true;
-    m_window.layout(tree, extent);
 }
 
 auto game_data_editor::fill_picker() -> void {

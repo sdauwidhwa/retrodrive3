@@ -30,7 +30,7 @@ Environments are modules, so a data patch adds one by adding a module to a recor
 
 ## First material chains (planned)
 
-The raw materials come from [resources.md](resources.md#planned-sources).
+The raw materials come from [natural_resources.md](natural_resources.md#planned-sources).
 
 - **Stone tools.** Loose stone gathered by hand. A stone shovel crafted by hand from stone.
 - **Ores.** A stone shovel digs gravel ores: coal and white metal gravel. White metal gravel is smelted into white metal at a furnace, burning coal.

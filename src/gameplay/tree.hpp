@@ -6,7 +6,7 @@
 #include <compare>
 #include <glm/ext/vector_double3.hpp>
 
-// See docs/resources.md#trees. Where trees stand follows from the seed, the biome and the unedited
+// See docs/natural_resources.md#trees. Where trees stand follows from the seed, the biome and the unedited
 // surface, so digging never moves one.
 
 struct tree_species_definition;

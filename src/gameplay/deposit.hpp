@@ -4,7 +4,7 @@
 #include <glm/ext/quaternion_float.hpp>
 #include <glm/ext/vector_double3.hpp>
 
-// See docs/resources.md. Deposits are not terrain: digging never changes them and extracting never
+// See docs/natural_resources.md. Deposits are not terrain: digging never changes them and extracting never
 // changes the terrain. Where a deposit lies follows from the seed and the unedited terrain, so it
 // never moves; only how much was taken is state.
 

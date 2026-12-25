@@ -15,7 +15,7 @@ namespace graphics {
 class renderer;
 class render_scene;
 
-// Trees near the camera (docs/resources.md#trees), one merged mesh per block of tree cells, placed
+// Trees near the camera (docs/natural_resources.md#trees), one merged mesh per block of tree cells, placed
 // and built in runtime jobs. Drawing is soft interest: a block shows when its runtime job finishes,
 // and nothing here reaches the simulation.
 class tree_render_manager {

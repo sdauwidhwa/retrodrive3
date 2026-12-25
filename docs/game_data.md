@@ -116,13 +116,11 @@ As in xEdit, a record's identity never names its data patch inside that patch's 
   - The choice and order are not remembered: each session starts by picking them again.
 - **Tree.** Toggles between two views:
   - by data patch: data patch, catalog, then the patch's records and overrides;
-  - by catalog: catalog, record, then each data patch that touches it.
-  An item with children has an arrow (▸ closed, ▾ open); clicking the arrow shows or hides them without selecting the item. Every record has the same icon (▤), whatever its catalog, so records stay apart from the items that group them, including the folders of in-game categories planned for the tree. Records are labelled by editor name; the filter also matches display names and IDs. Selecting a data patch shows its manifest: the display name, the earlier patches it depends on as toggles, aliases that differ from the patch ID, and the next record number.
+  - by catalog: catalog, record, then each data patch that touches it. An item with children has an arrow (▸ closed, ▾ open); clicking the arrow shows or hides them without selecting the item. Every record has the same icon (▤), whatever its catalog, so records stay apart from the items that group them, including the folders of in-game categories planned for the tree. Records are labelled by editor name; the filter also matches display names and IDs. Selecting a data patch shows its manifest: the display name, the earlier patches it depends on as toggles, aliases that differ from the patch ID, and the next record number.
 - **Record layer.** One data patch's view of a record: its definition with the overrides of the patches it depends on, directly or not, and its own entry. It also shows:
   - every data patch that touches the record, the last of which wins;
   - fields this layer changes marked, with Revert;
-  - fields of data patches not opened for editing as plain text.
-  The ID is fixed. The editor name is edited in definitions and fixed in overrides, and overrides' lists have no Add or Remove.
+  - fields of data patches not opened for editing as plain text. The ID is fixed. The editor name is edited in definitions and fixed in overrides, and overrides' lists have no Add or Remove.
 - **Records.** "Copy as new record into" and "Copy as override into" a data patch opened for editing. Both add the dependency the copy needs when that patch loads later in the order. "New record" from a catalog. A new record or copy takes the data patch's next record number, and its editor name gets a numeric suffix if the patch already uses it. "Delete record" or "Remove override" after a second click.
 - **Fields.** Built from the record type by reflection:
   - numbers and text as text boxes;

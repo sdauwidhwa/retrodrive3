@@ -68,7 +68,7 @@ struct dom_style {
 
     bool wz_focusable{false};                           // participates in Tab/Shift+Tab navigation (see dom_interaction.hpp)
     bool wz_clip{false};                                // Like a Unity RectMask2D: descendants draw only inside this box.
-    bool wz_pointer_transparent{false};                 // Hit testing passes through the node and its descendants.
+    bool wz_pointer_transparent{false};                 // Hit testing and Tab pass through the node and its descendants.
 
     // Fine-grained nudge on top of this node's tree-depth-derived stacking order (see
     // dom_node::computed_depth) — positive pulls a node in front of where its tree position alone

@@ -123,7 +123,8 @@ private:
 
     auto collect_focusable(dom_tree& tree, handle_dom_node handle) -> void {
         const dom_node* p_node = tree.get(handle);
-        if (!p_node)
+        // What the pointer cannot reach, Tab cannot reach either.
+        if (!p_node || p_node->style.wz_pointer_transparent)
             return;
 
         if (p_node->style.wz_focusable)

@@ -111,6 +111,7 @@ auto build() -> schema {
     action(act::perf_stop, "perf.stop", "app", once, "Stop", keys({"F7"}));
     action(act::perf_timeline, "perf.timeline", "app", once, "Profiler", keys({"Ctrl+F8"}));
     action(act::app_settings, "app.settings", "app", once, "Settings", keys({"F1"}));
+    action(act::app_menu, "app.menu", "app", once, "Menu", keys({"F10"}));
 
     action(act::window_close, "window.close", "window", once, "Close window", keys({"Esc"}), 10);
 
@@ -128,10 +129,6 @@ auto build() -> schema {
     action(act::game_lod, "game.lod", "game", once, "Terrain LOD colors", keys({"F4"}));
     action(act::game_mesh, "game.mesh", "game", once, "Terrain mesh", keys({"F5"}));
 
-    action(act::game_save, "game.save", "game.view", once, "Save game", keys({"F11"}), 1);
-    action(act::game_create_vessel, "game.create_vessel", "game.view", once, "Create vessel here", keys({"F9"}), 2);
-    action(act::game_pilot, "game.pilot", "game.view", once, "Pilot", keys({"F10"}), 3);
-    action(act::game_walker, "game.walker", "game.view", once, "Character", keys({"F8"}), 2);
     action(act::view_look, "view.look", "game.view", continuous, "Look", keys({"RMB"}), 20, "view.look");
     action(act::camera_detach, "camera.detach", "game.view", once, "Free camera", keys({"V"}), 4);
     action(act::camera_zoom, "camera.zoom", "game.view", axis, "Zoom", wheel(), 5);

@@ -244,8 +244,6 @@ auto update_client_gameplay(client_state& client, const game_state& state, net::
     client.displayed_character_walkers = state.sample_character_walkers(client.vessel_render_time, client.displayed_vessels);
     client.displayed_cargo_crates      = state.sample_cargo_crates(client.vessel_render_time, client.displayed_vessels);
     update_client_deposits(client, state);
-    const auto owned        = client.faction ? std::ranges::find(latest.vessels, client.faction, &vessel_state::faction) : latest.vessels.end();
-    const auto owned_walker = std::ranges::find(latest.character_walkers, client.player, &character_walker_state::player);
     if (!allows_focus(state.allowed_control_modes, client.player, client.faction, latest, client.focus))
         client.focus = default_gameplay_focus(state.allowed_control_modes);
     // IDs only grow, so the first owned asset above the baseline is the one just created.
@@ -257,20 +255,6 @@ auto update_client_gameplay(client_state& client, const game_state& state, net::
             client.walk_on_spawn.reset();
             select_gameplay_focus(client, state, {.mode = player_game_control_mode::walker, .character = created->id});
         }
-    if (input.fired(act::game_create_vessel))
-        request_vessel_creation(client, session, latest);
-    if (input.fired(act::game_pilot) && owned != latest.vessels.end()) {
-        const bool focused_owned = allows_focus(state.allowed_control_modes, client.player, client.faction, latest, {player_game_control_mode::pilot, client.focus.vessel});
-        const auto choice        = client.focus.mode == player_game_control_mode::pilot ? default_gameplay_focus(state.allowed_control_modes)
-                                                                                        : gameplay_focus{player_game_control_mode::pilot, focused_owned ? client.focus.vessel : owned->id};
-        select_gameplay_focus(client, state, choice);
-    }
-    if (input.fired(act::game_walker)) {
-        if (owned_walker == latest.character_walkers.end())
-            request_character_walker_creation(client, session, latest);
-        else
-            select_gameplay_focus(client, state, client.focus.mode == player_game_control_mode::walker ? default_gameplay_focus(state.allowed_control_modes) : gameplay_focus{.mode = player_game_control_mode::walker, .character = owned_walker->id});
-    }
     follow_focus(client);
     if (follows_asset(client.focus) && input.fired(act::camera_detach))
         client.wz_camera_detached = !client.wz_camera_detached;

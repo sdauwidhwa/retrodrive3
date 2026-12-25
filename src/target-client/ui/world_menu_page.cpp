@@ -1,4 +1,4 @@
-#include "ui/world_window.hpp"
+#include "ui/world_menu_page.hpp"
 #include "ui/dom_widgets.hpp"
 #include <charconv>
 #include <chrono>
@@ -96,7 +96,7 @@ constexpr std::array k_engine_fields{
     engine_field{"Merge margin", "Metres between actors that join one simulation group.", nullptr, &world_engine_settings::group_sim_merge_margin},
     engine_field{"Split margin", "Metres apart before a group splits; larger than the merge margin.", nullptr, &world_engine_settings::group_sim_split_margin},
 };
-static_assert(k_engine_fields.size() == world_window::k_engine_field_count);
+static_assert(k_engine_fields.size() == world_menu_page::k_engine_field_count);
 
 auto decimal_or_point(char32_t codepoint) -> char32_t {
     if (codepoint == U'.' || codepoint == U'\uFF0E')
@@ -114,8 +114,7 @@ auto trimmed(std::u32string_view text) -> std::u32string_view {
 }
 }
 
-auto world_window::show(page value, const std::filesystem::path& saves) -> void {
-    open               = true;
+auto world_menu_page::show(page value, const std::filesystem::path& saves) -> void {
     m_page             = value;
     m_name.placeholder = U"Untitled";
     m_name.max_length  = 48;
@@ -169,7 +168,7 @@ auto world_window::show(page value, const std::filesystem::path& saves) -> void 
     select(0);
 }
 
-auto world_window::check_data_patches() -> void {
+auto world_menu_page::check_data_patches() -> void {
     m_p_content.reset();
     m_data_problem = refresh_data_patch_choices(m_v_data_patch_choices);
     if (!m_data_problem.empty())
@@ -181,7 +180,7 @@ auto world_window::check_data_patches() -> void {
     }
 }
 
-auto world_window::select(size_t index) -> void {
+auto world_menu_page::select(size_t index) -> void {
     m_selected = index;
     if (m_selected < m_v_saved.size())
         m_options = m_v_saved[m_selected].summary.options.value_or(world_options{});
@@ -198,11 +197,11 @@ auto world_window::select(size_t index) -> void {
     m_wz_stale = true;
 }
 
-auto world_window::seed_problem() const -> std::string_view {
+auto world_menu_page::seed_problem() const -> std::string_view {
     return m_page == page::create && m_seed.text().empty() ? "Enter a terrain seed of 1 to 16 hexadecimal digits." : "";
 }
 
-auto world_window::typed_options_problem() const -> std::string_view {
+auto world_menu_page::typed_options_problem() const -> std::string_view {
     if (m_wz_character_limit_invalid)
         return "Enter the player characters per player as a number.";
     if (std::ranges::contains(m_engine_field_invalid, true))
@@ -210,7 +209,7 @@ auto world_window::typed_options_problem() const -> std::string_view {
     return world_engine_settings_problem(m_options.engine);
 }
 
-auto world_window::confirm() -> void {
+auto world_menu_page::confirm() -> void {
     m_options.name = to_utf8(trimmed(m_name.text()));
     if (!typed_options_problem().empty())
         return;
@@ -222,24 +221,13 @@ auto world_window::confirm() -> void {
         m_request = request{m_v_saved[m_selected].directory, m_options};
 }
 
-auto world_window::prepare(dom_tree& tree, handle_dom_node parent, glm::vec2 extent, const graphics::unifont_atlas& atlas, dom_interaction_state& interaction) -> void {
+auto world_menu_page::prepare(dom_tree& tree, handle_dom_node parent, const graphics::unifont_atlas& atlas, dom_interaction_state& interaction) -> void {
     if (m_p_tree != &tree)
         hide(interaction);
     m_p_tree  = &tree;
     m_p_atlas = &atlas;
-    if (m_window.bounds.size == glm::vec2{}) {
-        m_window.bounds = {
-            {std::max(16.0f, (extent.x - 820) / 2), 60             },
-            {820,            std::min(460.0f,       extent.y - 100)}
-        };
-        m_window.minimum = {600, 320};
-    }
-    if (!interaction.wz_dragging())
-        m_window.cancel_drag();
-    if (!tree.get(m_window.frame()))
-        m_window.raise();
-    if (!tree.get(m_window.frame()) || m_built != m_page)
-        rebuild(parent, extent, interaction);
+    if (!tree.get(m_root) || m_built != m_page)
+        rebuild(parent, interaction);
     if (std::exchange(m_wz_stale, false))
         fill();
     if (auto* p_status = tree.get(m_status))
@@ -253,24 +241,22 @@ auto world_window::prepare(dom_tree& tree, handle_dom_node parent, glm::vec2 ext
         const bool wz_loadable = m_selected < m_v_saved.size() && m_v_saved[m_selected].summary.options && typed_options_problem().empty();
         dom_button_set(tree, m_confirm, {.label = U"Load", .on_click = [this] { confirm(); }, .wz_enabled = wz_loadable});
     }
-    m_window.layout(tree, extent);
 }
 
-auto world_window::hide(dom_interaction_state& interaction) -> void {
-    if (!m_p_tree || !m_p_tree->get(m_window.frame()))
-        return;
-    interaction.reset(*m_p_tree);
-    m_p_tree->destroy(m_window.frame());
-    m_window.cancel_drag();
+auto world_menu_page::hide(dom_interaction_state& interaction) -> void {
+    if (m_p_tree && m_p_tree->get(m_root)) {
+        interaction.reset(*m_p_tree);
+        m_p_tree->destroy(m_root);
+    }
+    m_root = {};
 }
 
-auto world_window::rebuild(handle_dom_node parent, glm::vec2 extent, dom_interaction_state& interaction) -> void {
+auto world_menu_page::rebuild(handle_dom_node parent, dom_interaction_state& interaction) -> void {
     auto& tree = *m_p_tree;
     interaction.reset(tree);
-    tree.destroy(m_window.frame());
-    m_window.cancel_drag();
-    m_window.create(tree, parent, m_page == page::create ? U"New World" : U"Load World", std::nullopt, {.on_close = [this] { open = false; }, .wz_maximizable = true});
-    const auto panel = dom_panel(tree, m_window.content(), {.flex_grow = 1});
+    tree.destroy(m_root);
+    m_root           = tree.create_box({.flex_grow = 1}, parent);
+    const auto panel = dom_panel(tree, m_root, {.flex_grow = 1});
     const auto body  = dom_row(tree, panel, {.flex_grow = 1});
     if (m_page == page::load)
         m_list.create(tree, body, {.width_mode = dom_size_mode::fixed, .width = k_list_width, .flex_shrink = 0, .background_color = ui_theme::k_inset});
@@ -283,10 +269,9 @@ auto world_window::rebuild(handle_dom_node parent, glm::vec2 extent, dom_interac
     m_confirm                              = dom_button(tree, footer, {}, dom_fit());
     m_built                                = m_page;
     m_wz_stale                             = true;
-    m_window.layout(tree, extent);
 }
 
-auto world_window::fill() -> void {
+auto world_menu_page::fill() -> void {
     auto& tree = *m_p_tree;
     dom_clear_children(tree, m_detail);
     if (m_page == page::create) {
@@ -315,7 +300,7 @@ auto world_window::fill() -> void {
     add_options(m_detail, false);
 }
 
-auto world_window::add_options(handle_dom_node parent, bool wz_fixed_editable) -> void {
+auto world_menu_page::add_options(handle_dom_node parent, bool wz_fixed_editable) -> void {
     auto& tree = *m_p_tree;
     heading(tree, parent, "Fixed when the world is created");
     const auto seed = dom_row(tree, parent);

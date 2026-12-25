@@ -56,6 +56,7 @@ public:
     auto pump(thread_pool& workers) -> void;
     auto save_local(const std::filesystem::path& directory) const -> void;
     auto tick_local(thread_pool& workers) -> void;
+    auto wz_local() const noexcept -> bool;
     auto ready() const noexcept -> bool;
     auto player() const -> player_id;
     auto state() -> game_state&;

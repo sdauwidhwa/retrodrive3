@@ -552,6 +552,7 @@ auto client_session::tick_local(thread_pool& workers) -> void {
     if (m_impl->local_server)
         m_impl->local_server->tick(workers);
 }
+auto client_session::wz_local() const noexcept -> bool { return m_impl->local_server != nullptr; }
 auto client_session::submit(game_command command) -> void {
     if (!ready())
         throw std::logic_error("client handshake incomplete");

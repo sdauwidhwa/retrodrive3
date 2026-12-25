@@ -1,20 +1,15 @@
 # Keys
 
-Default key bindings, by scope. The defaults are declared in
-`src/target-client/input/game_actions.cpp`; this file must follow it. Players rebind keys in
-Settings (F1), which stores overrides in `keymap.json` under the config path. The HUD lists the
-bindings of the active scopes at the bottom left. How bindings, scopes and conflicts work is in
-[input.md](input.md).
+Default key bindings, by scope. The defaults are declared in `src/target-client/input/game_actions.cpp`; this file must follow it. Players rebind keys in Settings (F1), which stores overrides in `keymap.json` under the config path. The HUD lists the bindings of the active scopes at the bottom left. How bindings, scopes and conflicts work is in [input.md](input.md).
 
-`general.up`, `general.down`, `general.left` and `general.right` (W, S, A, D) are references:
-free camera movement, walking and main thrust all bind to them, so rebinding one moves all of
-them.
+`general.up`, `general.down`, `general.left` and `general.right` (W, S, A, D) are references: free camera movement, walking and main thrust all bind to them, so rebinding one moves all of them.
 
 ## Interface
 
 | Keys | Scope | Action |
 |---|---|---|
-| F1 | Application | Open Settings |
+| F1 | Application | Open Settings in the menu |
+| F10 | Application | Open or close the menu in game |
 | F6 | Application | Start a profiler capture |
 | F7 | Application | Stop the capture, write reports, open the timeline |
 | Ctrl+F8 | Application | Show or hide Profiler and Logs |
@@ -23,7 +18,7 @@ them.
 | Wheel | Interface | Scroll |
 | Tab / Shift+Tab | Interface | Next / previous focusable element |
 | Enter | Interface | Confirm |
-| Esc | Window | Close a window: Settings first while open, then the window under the pointer, then the focused one, then the one opened last. Settings first backs out of an open question or picker. |
+| Esc | Window | In the menu, back out of a question or picker in Settings first, then close the menu in game, or the page in the main menu. Otherwise close a window: the one under the pointer, then the focused one, then the one opened last. Esc never opens the menu, so pressing it repeatedly returns to the game. |
 
 ## Text fields
 
@@ -54,8 +49,7 @@ A click places the caret and a drag selects.
 | Shift | Profiler and logs, under the pointer | Wheel scrolls lanes instead of zooming |
 | Shift | Inventory, under the pointer | Drop half a stack, rounded up |
 
-Pointer use inside windows that is not rebindable: in the timeline, wheel zooms and drag pans; in
-the inventory, drag a stack or a container onto an inventory, and click a container to open it.
+Pointer use inside windows that is not rebindable: in the timeline, wheel zooms and drag pans; in the inventory, drag a stack or a container onto an inventory, and click a container to open it.
 
 ## Game
 
@@ -66,10 +60,6 @@ the inventory, drag a stack or a container onto an inventory, and click a contai
 | F3 | Game | Debug overlay: player, terrain revision, profiler status |
 | F4 | Game | Terrain LOD colors |
 | F5 | Game | Switch the terrain mesh between cubic and smooth |
-| F11 | View | Save the game |
-| F9 | View | Create a vessel here |
-| F10 | View | Pilot the vessel being built; from pilot mode, leave the seat |
-| F8 | View | Create a character, enter your first one, or leave the character view |
 | Hold RMB, move mouse | View | Look, or orbit the followed vessel |
 | V | View | Detach or reattach the camera |
 | Wheel | View | Orbit distance |
@@ -121,12 +111,11 @@ Pipes, cables and shafts are chosen in the Parts panel like parts, after them. W
 | Q / E | Roll left / right where gravity is weak; hidden where it holds the view level |
 | I | Open or close the inventory |
 | T | Get off the station you are on; otherwise get on the station you aim at, or open the inventory on the crate you aim at, within 3 m |
-| Hold H | Extract the deposit you aim at, within 2.5 m, with a hand extractor in the inventory ([resources.md](resources.md)) |
+| Hold H | Extract the deposit you aim at, within 2.5 m, with a hand extractor in the inventory ([natural_resources.md](natural_resources.md)) |
 
 ## Planned vessel commands
 
-Proposed in [flight.md](flight.md); not built. In vessel focus the keys command the vessel as a
-whole; only operated parts follow.
+Proposed in [flight.md](flight.md); not built. In vessel focus the keys command the vessel as a whole; only operated parts follow.
 
 | Keys | Action |
 |---|---|
@@ -139,9 +128,8 @@ whole; only operated parts follow.
 
 ## Changes to defaults
 
-- The profiler timeline moved from F8 to Ctrl+F8 (F8 is the character).
+- The profiler timeline moved from F8 to Ctrl+F8 (F8 was then the character).
+- F8 (character), F9 (create a vessel), F10 (pilot) and F11 (save) were removed: Gameplay assets (F2) offers the first three, and Save is in the menu, which F10 now opens. Keymap files naming `game.walker`, `game.create_vessel`, `game.pilot` or `game.save` are stale.
 - Centering a part on a face moved from Shift to LAlt (Shift sprints the free camera).
-- `build.slot_1` to `build.slot_9` (keys 1-9) replaced `build.frame` (1) and `build.engine` (2).
-  Keymap files naming those are stale.
-- One `window.close` (Esc) replaced the per-window close actions `explorer.close`,
-  `inventory.close`, `settings.close` and `diagnostics.close`. Keymap files naming those are stale.
+- `build.slot_1` to `build.slot_9` (keys 1-9) replaced `build.frame` (1) and `build.engine` (2). Keymap files naming those are stale.
+- One `window.close` (Esc) replaced the per-window close actions `explorer.close`, `inventory.close`, `settings.close` and `diagnostics.close`. Keymap files naming those are stale.

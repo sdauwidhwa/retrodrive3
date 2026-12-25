@@ -2,7 +2,7 @@
 #include "gameplay/deposit.hpp"
 #include "gameplay/tree.hpp"
 
-// See docs/resources.md#biomes. Which biome holds a point follows from the seed, the unedited
+// See docs/natural_resources.md#biomes. Which biome holds a point follows from the seed, the unedited
 // terrain and the biome records alone, so digging never changes it.
 
 struct biome_definition;
@@ -20,10 +20,10 @@ inline constexpr double k_biome_sky_altitude           = 60.0; // Metres above t
 inline constexpr double k_biome_underground_depth      = 40.0;
 inline constexpr double k_biome_deep_underground_depth = 200.0;
 
-// The climate of a point (docs/resources.md#biome-climate): temperature in kelvin from smooth noise
+// The climate of a point (docs/natural_resources.md#biome-climate): temperature in kelvin from smooth noise
 // lowered by the ground's elevation and the height above the ground; humidity from smooth noise,
 // 0 to 1; and depth. The temperature is the air's. A biome's ranges are tested against the climate
-// of a zoomed cell around the point and its layer against the point's depth (docs/resources.md#regions-pick-and-colour).
+// of a zoomed cell around the point and its layer against the point's depth (docs/natural_resources.md#regions-pick-and-colour).
 struct biome_climate {
     double temperature, humidity, depth;
 };
@@ -88,7 +88,7 @@ constexpr auto game_data_notes(const biome_tree*) {
 // down to 64 m cells.
 inline constexpr double k_biome_region_cell           = 4096.0;
 inline constexpr int    k_biome_zoom_levels           = 6;
-// Each depth of the biome tree (docs/resources.md#biome-tree) picks at a zoom level this much finer
+// Each depth of the biome tree (docs/natural_resources.md#biome-tree) picks at a zoom level this much finer
 // than its parent's: top-level biomes per region, then 1024 m, 256 m and 64 m cells.
 inline constexpr int    k_biome_zoom_levels_per_depth = 2;
 inline constexpr int    k_biome_tree_depth            = k_biome_zoom_levels / k_biome_zoom_levels_per_depth + 1;

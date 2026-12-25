@@ -6,7 +6,6 @@
 #include "ui/dom_scroll_view.hpp"
 #include "ui/dom_table.hpp"
 #include "ui/dom_text_field.hpp"
-#include "ui/floating_window.hpp"
 #include <map>
 #include <set>
 
@@ -14,17 +13,17 @@
 // load order, and which of them to edit. Then it shows their records in a tree, and the fields of a
 // record built from the record type: one data patch's layer, or every layer side by side in a
 // table. Every edit merges and compiles the data patches again. Edits stay in memory until saved,
-// across closing the window and testing them in a game.
+// across leaving the editor and testing them in a game.
 class game_data_editor {
 public:
-    bool open{};
-
     auto show() -> void;
-    auto prepare(dom_tree& tree, handle_dom_node parent, glm::vec2 extent, const graphics::unifont_atlas& atlas, dom_interaction_state& interaction) -> void;
+    auto prepare(dom_tree& tree, handle_dom_node parent, const graphics::unifont_atlas& atlas, dom_interaction_state& interaction) -> void;
     auto hide(dom_interaction_state& interaction) -> void;
-    auto window() const -> const floating_window& { return m_window; }
+    auto wz_patches_open() const noexcept -> bool { return !m_patches.empty(); }
     // The compiled data, once Test is clicked.
     auto take_test() -> std::shared_ptr<const compiled_game_content> { return std::exchange(m_p_test, nullptr); }
+    // Menu was clicked: back to the menu, the data patches staying open.
+    auto take_leave() -> bool { return std::exchange(m_wz_leave_requested, false); }
     // Shown in the footer, for a test that failed to start.
     auto set_problem(std::string text) -> void {
         m_notice          = std::move(text);
@@ -90,7 +89,7 @@ private:
     template <class Record>
     auto copy_as_override(size_t target) -> void;
 
-    auto rebuild(handle_dom_node parent, glm::vec2 extent, dom_interaction_state& interaction) -> void;
+    auto rebuild(handle_dom_node parent, dom_interaction_state& interaction) -> void;
     auto fill_picker() -> void;
     auto fill_tree() -> void;
     auto prepare_detail(bool wz_table) -> void;
@@ -140,18 +139,18 @@ private:
 
     dom_tree*                                    m_p_tree{};
     const graphics::unifont_atlas*               m_p_atlas{};
-    floating_window                              m_window;
     dom_scroll_view                              m_list, m_grid_view;
     dom_table                                    m_table;
     dom_text_field                               m_filter, m_new_patch, m_picker_filter;
     // m_grid holds the shown fields, or the heading above the table.
-    handle_dom_node                              m_top, m_detail, m_grid, m_status, m_open, m_close, m_save, m_test, m_picker_list;
+    handle_dom_node                              m_root, m_top, m_detail, m_grid, m_status, m_open, m_leave, m_close, m_save, m_test, m_picker_list;
     std::optional<bool>                          m_wz_detail_table; // How m_detail is built, if it is.
     std::vector<data_patch_choice>               m_choices;
     std::vector<data_patch>                      m_patches;         // In load order; empty while choosing them.
     std::vector<bool>                            m_v_editable, m_v_dirty;
     std::optional<compiled_game_content>         m_merged;
     std::shared_ptr<const compiled_game_content> m_p_compiled, m_p_test;
+    bool                                         m_wz_leave_requested{};
     // The shown record layer, and what it overrides.
     record_value                                 m_view, m_base;
     bool                                         m_wz_editable{}, m_wz_override{};

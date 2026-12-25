@@ -44,7 +44,7 @@ Rules carried over from [furniture.md](furniture.md#storage):
 
 ## Timing
 
-Welding, building in place, dismantling and detaching are instant once their inputs and room are found. Construction time, half-built parts and characters doing the work come with the character action state machine and gameplay colony jobs (roadmap R13, [jobs.md](jobs.md)).
+Welding, building in place, dismantling and detaching are instant once their inputs and room are found. Construction time, half-built parts and characters doing the work come with the character action state machine and gameplay colony jobs (roadmap R13, [gameplay_colony_jobs.md](gameplay_colony_jobs.md)).
 
 ## Order of work
 

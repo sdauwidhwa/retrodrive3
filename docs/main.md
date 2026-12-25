@@ -11,55 +11,21 @@ Game targeting Linux and Windows, built natively on each system.
 - WebAssembly scripting through Wasmtime (planned, see [game_data.md](game_data.md))
 - WebAssembly controllers for player vessels and buildings (planned, see [game_data.md](game_data.md))
 
-This file describes the current implementation, with future work labeled explicitly.
-[Styles](styles.md) contains coding preferences; it does not claim uniform
-conformance. [Narratives](narratives.md) is fictional worldbuilding, not a list of shipped gameplay
-systems.
+This file describes the current implementation, with future work labeled explicitly. [Styles](code_style.md) contains coding preferences; it does not claim uniform conformance. [Narratives](narratives.md) is fictional worldbuilding, not a list of shipped gameplay systems.
 
 ## Executable source tags
 
-The combined `client` includes simulation and presentation. The dedicated `server` uses the
-shared and headless sources. [Python build discovery](build.md) selects translation units by
-target, platform, and build type. Client code lives under `src/target-client`. Executable entry
-points live under `src/target-runtime`.
+The combined `client` includes simulation and presentation. The dedicated `server` uses the shared and headless sources. [Python build discovery](build_system.md) selects translation units by target, platform, and build type. Client code lives under `src/target-client`. Executable entry points live under `src/target-runtime`.
 
-Use **Run Build Task** in VS Code or the terminal commands in the [build guide](build.md).
+Use **Run Build Task** in VS Code or the terminal commands in the [build guide](build_system.md).
 
-Each CMake build writes binaries, symbols and shared libraries to its own
-`<binary directory>/artifacts/<configuration>` directory. With the reflection preset this is
-`build/reflection-game/artifacts/RelWithDebInfo`. The build copies no game content. By default the executable looks for shaders, assets and data patches beside itself, where only a release package puts them. Development runs point the environment variables `RETRODRIVE_PATH_SHADERS`, `RETRODRIVE_PATH_ASSETS` and `RETRODRIVE_PATH_DATA` at the checkout (see [Paths](#paths)), so the game data editor saves into the checkout. Relative paths use the caller's working directory.
+Each CMake build writes binaries, symbols and shared libraries to its own `<binary directory>/artifacts/<configuration>` directory. With the reflection preset this is `build/reflection-game/artifacts/RelWithDebInfo`. The build copies no game content. By default the executable looks for shaders, assets and data patches beside itself, where only a release package puts them. Development runs point the environment variables `RETRODRIVE_PATH_SHADERS`, `RETRODRIVE_PATH_ASSETS` and `RETRODRIVE_PATH_DATA` at the checkout (see [Paths](#paths)), so the game data editor saves into the checkout. Relative paths use the caller's working directory.
 
 The game build requires Python 3.10+, CMake 3.24+, a C++23 toolchain, Vulkan 1.4, and DXC.
 
-`client build-id` and `server build-id` print the same compatibility ID for the same source/configuration.
-The Python-generated SHA-256 ID normalizes CRLF line endings and hashes the fixed chunk layout,
-production source/header/`.inc`/HLSL files, Python build scripts, CMake scripts/templates, and
-`CMakeLists.txt`. All platform
-and build-type variants are included in the fingerprint, even when not compiled by this target.
-It is independent of executable bytes, OS, selected targets, build type, and compiler flags. It
-does not hash the actual compiler, SDK, or fetched dependency contents. Windows/Linux checkouts
-can therefore have the same project fingerprint; that alone does not verify bitwise identical
-floating-point generation across toolchains. The build ID is the only compatibility ID: there is no
-separate protocol, save-format, world-generation or chunk-size version. The TCP handshake and server
-player registration reject a mismatched build ID before assigning a player ID. Chunk size is a
-source constant, so changing it changes the build ID.
+`client build-id` and `server build-id` print the same compatibility ID for the same source/configuration. The Python-generated SHA-256 ID normalizes CRLF line endings and hashes the fixed chunk layout, production source/header/`.inc`/HLSL files, Python build scripts, CMake scripts/templates, and `CMakeLists.txt`. All platform and build-type variants are included in the fingerprint, even when not compiled by this target. It is independent of executable bytes, OS, selected targets, build type, and compiler flags. It does not hash the actual compiler, SDK, or fetched dependency contents. Windows/Linux checkouts can therefore have the same project fingerprint; that alone does not verify bitwise identical floating-point generation across toolchains. The build ID is the only compatibility ID: there is no separate protocol, save-format, world-generation or chunk-size version. The TCP handshake and server player registration reject a mismatched build ID before assigning a player ID. Chunk size is a source constant, so changing it changes the build ID.
 
-Both executables support `headless-simulate <ticks>` for a finite simulation smoke run without a
-window/device. It does not listen on a network socket or request terrain. Everything drifts at
-3 km/s, so the physics origin must follow. Vessel 1 thrusts and spins with a character walker and
-a cargo crate on its deck, and vessels 2 and 3 collide. The run prints a state hash, how far the
-walker and the crate slid on the deck, and save round trip checks, once per carry model (see
-[Carry models](simulation.md#carry-models)); the first block is the reference hash. It also prints an environment
-profile (gravity and air from about 1 km below a link surface to 5 km above it) and an airship
-check: a hull-and-propeller vessel built with the builder's snapping, 300 m above a surface, run
-for 2 s at full throttle unmanned and then with a character on a propeller's station. A faction
-check has two players' factions use that airship's station under each stance, invite, join and leave, hit the PVP rule and the player character limit, and round-trip the roster through a save; it also checks identity proofs and lists the seeded NPC factions' monoliths. A host status check queries a server listening on a loopback port, then a closed port. A carry check
-drops a character into a hangar, jumps it in place for 5 s, and walks it off a shuttle parked in the
-hangar and back on with the backpack, printing how fast the vessels move afterwards under each
-carry model. Equal tick
-counts must print equal hashes on every run and from both executables. Game executable examples below use
-`build/reflection-game/artifacts/RelWithDebInfo` as the shell working directory and read game data from the checkout; headless subcommands need only `RETRODRIVE_PATH_DATA`. Run CMake from the
-repository root:
+Both executables support `headless-simulate <ticks>` for a finite simulation smoke run without a window/device. It does not listen on a network socket or request terrain. Everything drifts at 3 km/s, so the physics origin must follow. Vessel 1 thrusts and spins with a character walker and a cargo crate on its deck, and vessels 2 and 3 collide. The run prints a state hash, how far the walker and the crate slid on the deck, and save round trip checks, once per carry model (see [Carry models](simulation.md#carry-models)); the first block is the reference hash. It also prints an environment profile (gravity and air from about 1 km below a link surface to 5 km above it) and an airship check: a hull-and-propeller vessel built with the builder's snapping, 300 m above a surface, run for 2 s at full throttle unmanned and then with a character on a propeller's station. A faction check has two players' factions use that airship's station under each stance, invite, join and leave, hit the PVP rule and the player character limit, and round-trip the roster through a save; it also checks identity proofs and lists the seeded NPC factions' monoliths. A host status check queries a server listening on a loopback port, then a closed port. A carry check drops a character into a hangar, jumps it in place for 5 s, and walks it off a shuttle parked in the hangar and back on with the backpack, printing how fast the vessels move afterwards under each carry model. Equal tick counts must print equal hashes on every run and from both executables. Game executable examples below use `build/reflection-game/artifacts/RelWithDebInfo` as the shell working directory and read game data from the checkout; headless subcommands need only `RETRODRIVE_PATH_DATA`. Run CMake from the repository root:
 
 ```sh
 export RETRODRIVE_PATH_DATA=../../../../data
@@ -105,8 +71,7 @@ Directories come from environment variables, not arguments: a packaged game need
 | `RETRODRIVE_PATH_SAVED_GAME` | Root for menu-created world slots. The default is `cwd/saved_game`. Subcommands take their own explicit save paths. |
 | `RETRODRIVE_PATH_CACHE` | The first directory keeps data patches downloaded when joining a game, by content hash. The default is `cwd/cache`. See [game_data.md](game_data.md#current-state). |
 
-The renderer reads HLSL sources and compiles them with DXC at startup. The release packager copies
-those sources to `shaders/`; the build does not. Headless subcommands read only the data directories.
+The renderer reads HLSL sources and compiles them with DXC at startup. The release packager copies those sources to `shaders/`; the build does not. Headless subcommands read only the data directories.
 
 ### Create a saved game
 
@@ -118,25 +83,18 @@ those sources to `shaders/`; the build does not. Headless subcommands read only 
 
 ### Join a server
 
-`multiplayer-join <host>:<port>` connects using IPv4 or a DNS name, validates the build/chunk handshake, proves the client key, and enters the game. `--player-profile` names the player profile to join as, 1 to 32 bytes of UTF-8 without control characters, `default` when left out. The client's [Multiplayer window](#menu) does the same from the menu.
-The headless executable performs the same handshake and stays connected as a console observer.
-DNS resolution is synchronous, outside the retry deadline, and a DNS error fails immediately.
-After resolution, transient initial TCP failures (such as refusal, timeout, or an unreachable host)
-are retried after a 250 ms delay, for up to 30 seconds, rotating through the resolved IPv4 addresses.
-Other socket/setup errors fail immediately. Each pending attempt has a three-second
-limit. Once TCP connects, a separate ten-second build-handshake timeout starts. Established-session
-disconnects are reported without automatic reconnect or command replay.
+`multiplayer-join <host>:<port>` connects using IPv4 or a DNS name, validates the build/chunk handshake, proves the client key, and enters the game. `--player-profile` names the player profile to join as, 1 to 32 bytes of UTF-8 without control characters, `default` when left out. The client's [Multiplayer window](#menu) does the same from the menu. The headless executable performs the same handshake and stays connected as a console observer. DNS resolution is synchronous, outside the retry deadline, and a DNS error fails immediately. After resolution, transient initial TCP failures (such as refusal, timeout, or an unreachable host) are retried after a 250 ms delay, for up to 30 seconds, rotating through the resolved IPv4 addresses. Other socket/setup errors fail immediately. Each pending attempt has a three-second limit. Once TCP connects, a separate ten-second build-handshake timeout starts. Established-session disconnects are reported without automatic reconnect or command replay.
 
 ### Host a server
 
-`headless-server <port> <save_path>` listens on all IPv4 interfaces at TCP port 1..65535 and runs authority ticks at the world's tick rate (60 per second by default).
-Both executables use the same server code and worker snapshot generation. Ctrl+C stops and saves.
+`headless-server <port> <save_path>` listens on all IPv4 interfaces at TCP port 1..65535 and runs authority ticks at the world's tick rate (60 per second by default). Both executables use the same server code and worker snapshot generation. Ctrl+C stops and saves.
 
 ## Application flow
 ### Menu
 
-**New World** and **Load World** open a window (`ui/world_window`) showing every world option
-(`world_options` in `world_checkpoint`):
+The menu fills the screen (`ui/menu_screen`): navigation on the left, the chosen page on the right. The main menu offers New World, Load World, Multiplayer, Game Data Editor, Settings and Quit. In game, **F10** or the HUD's **Menu** button opens it with Resume, Save (for a saved local world), Settings, Main menu and Quit, and a **Pause while open** toggle: while it is on, a local world stops ticking whenever the menu is open. A joined world never pauses. The world shows through the in-game menu, while the HUD and the game's windows are hidden until it closes; they come back as they were. Esc closes the menu in game and the page in the main menu. Settings replaces the navigation with its sections below Back. The game data editor fills the screen once its data patches are open; its Menu button and Esc return to the menu with them still open.
+
+**New World** and **Load World** show a page (`ui/world_menu_page`) with every world option (`world_options` in `world_checkpoint`):
 
 | Option | New World | Load World |
 |---|---|---|
@@ -153,50 +111,20 @@ Both executables use the same server code and worker snapshot generation. Ctrl+C
 
 Engine settings sit in their own section with a warning: they trade performance and simulation behaviour, not gameplay balance. Gameplay values such as character movement and reach, actor masses and work rates are game data instead ([game_data.md](game_data.md)).
 
-New World creates a slot named `world-<microseconds>` under the save root; the name is kept inside
-the checkpoint as UTF-8, never in a file name. Load World lists the `world-` slots there, newest
-first, by name (or creation time when unnamed) and play time. It reads each checkpoint for
-its options and contents (`server_session::inspect_world`). A slot this build cannot read, such
-as one saved by another build, shows why and cannot be loaded. The allowed modes and name chosen when
-loading are saved with the world. Enter in a field creates or loads. Use `load-game <directory>` to open any slot. The local authority
-autosaves every 15 seconds and on normal exit. **F11** saves immediately.
+New World creates a slot named `world-<microseconds>` under the save root; the name is kept inside the checkpoint as UTF-8, never in a file name. Load World lists the `world-` slots there, newest first, by name (or creation time when unnamed) and play time. It reads each checkpoint for its options and contents (`server_session::inspect_world`). A slot this build cannot read, such as one saved by another build, shows why and cannot be loaded. The allowed modes and name chosen when loading are saved with the world. Enter in a field creates or loads. Use `load-game <directory>` to open any slot. The local authority autosaves every 15 seconds and on normal exit. **F11** saves immediately.
 
 **Game Data Editor** opens the [game data editor](game_data.md#editor-built). It first asks which data patches to load, in which order, and which of them to edit. Its Test button starts an unsaved local world with the open data patches.
 
-**Multiplayer** opens a server list (`ui/multiplayer_window`): direct connect first, then the saved remote hosts. Each has an address and the player profile to join as (empty means `default`); a saved host also has a name. Add host, Delete host and edits, direct connect's included, are kept in `<config>/saved_remote_hosts.json`, written when the window closes or a join starts. When the window opens and on Refresh, every entry with a valid address is asked for its status (`network/host_status_query`): the list shows players online and latency, Different build, or No answer, and the selected entry shows the world name, players online, latency and whether the build matches. Join connects in the background while the menu keeps drawing; the footer shows the attempt with Cancel, and a refusal or failure stays there. Enter in a field joins. The host owns the save.
+**Multiplayer** shows a server list (`ui/multiplayer_menu_page`): direct connect first, then the saved remote hosts. Each has an address and the player profile to join as (empty means `default`); a saved host also has a name. Add host, Delete host and edits, direct connect's included, are kept in `<config>/saved_remote_hosts.json`, written when the page is left or a join starts. When the page opens and on Refresh, every entry with a valid address is asked for its status (`network/host_status_query`): the list shows players online and latency, Different build, or No answer, and the selected entry shows the world name, players online, latency and whether the build matches. Join connects in the background while the menu keeps drawing; the footer shows the attempt with Cancel, and a refusal or failure stays there. Enter in a field joins. The host owns the save.
 
-In game, **Main menu** under the window buttons saves a saved world, closes the session and returns to the menu.
+In game, **Main menu** in the menu saves a saved world, closes the session and returns to the main menu.
 
 ### In game
-The main thread pumps its session on every pass of its loop (see [Render thread](#render-thread)). A
-local world advances the local server on fixed ticks; a remote client never ticks an authority. Terrain loading generates the replica's unedited base from
-the agreed seed. Client mesh workers and GPU uploads consume the resulting cached terrain data.
-F3 displays the server-assigned player, latest received terrain revision and carry model, the gravity and air
-at the camera, and the terrain generation factors at the camera (see
-[Generation readout](#generation-readout)). The host sends
-`player_game_control_mode_allowed` in the welcome message. It specifies which modes
-players may use in the session. Each client stores its chosen `player_game_control_mode` and
-optional vessel ID in its gameplay focus. Vessel membership and ownership come
-from server snapshots. The server also checks ownership and piloting permission on control commands.
+The main thread pumps its session on every pass of its loop (see [Render thread](#render-thread)). A local world advances the local server on fixed ticks; a remote client never ticks an authority. Terrain loading generates the replica's unedited base from the agreed seed. Client mesh workers and GPU uploads consume the resulting cached terrain data. F3 displays the server-assigned player, latest received terrain revision and carry model, the gravity and air at the camera, and the terrain generation factors at the camera (see [Generation readout](#generation-readout)). The host sends `player_game_control_mode_allowed` in the welcome message. It specifies which modes players may use in the session. Each client stores its chosen `player_game_control_mode` and optional vessel ID in its gameplay focus. Vessel membership and ownership come from server snapshots. The server also checks ownership and piloting permission on control commands.
 
-The HUD shows the current view and its status at the top left and the active key bindings at the
-bottom left, one per line. Buttons that open windows (**Gameplay assets**, **Profiler**) are
-collected at the top right and look selected while their window is open. Windows float above the
-HUD, which stays visible.
+The HUD shows the current view and its status at the top left and the active key bindings at the bottom left, one per line. Buttons that open windows (**Gameplay assets**, **Profiler**) are collected at the top right and look selected while their window is open. Windows float above the HUD, which stays visible.
 
-Open **Gameplay assets** with its HUD button or **F2**. Choose **Free spectator** to fly with RMB
-and WASD. Below, one row per vessel
-and character has **Pilot** (or **Walk**), **Build** and **Observe** cells for the views available
-to you; piloting, building and walking require ownership. **Create vessel here** and **Create
-character here** work from any view: the camera returns to free spectator and the new asset
-appears at the camera position. A dimmed button means the world's limit is reached. **Simulation groups** lists each
-`group_sim_tick` with its lag and each `group_sim_physics` with its origin speed, member vessels and
-characters. `(in N)` after a member means vessel N carries it. The explorer supports mouse selection, Tab/Shift+Tab and Enter. Esc
-closes windows in the order given in [keys.md](keys.md#interface), as does **×** in a title. Drag the window by its title and resize it from the
-bottom-right grip; the asset list shows as many rows as fit and scrolls with the wheel or its
-scrollbar. Gameplay controls keep working while the explorer is open. If the
-focused vessel disappears, the camera falls back to free spectator or a fixed view according
-to session permissions. Terrain editing uses the free spectator view.
+Open **Gameplay assets** with its HUD button or **F2**. Choose **Free spectator** to fly with RMB and WASD. Below, one row per vessel and character has **Pilot** (or **Walk**), **Build** and **Observe** cells for the views available to you; piloting, building and walking require ownership. **Create vessel here** and **Create character here** work from any view: the camera returns to free spectator and the new asset appears at the camera position. A dimmed button means the world's limit is reached. **Simulation groups** lists each `group_sim_tick` with its lag and each `group_sim_physics` with its origin speed, member vessels and characters. `(in N)` after a member means vessel N carries it. The explorer supports mouse selection, Tab/Shift+Tab and Enter. Esc closes windows in the order given in [key_bindings.md](key_bindings.md#interface), as does **×** in a title. Drag the window by its title and resize it from the bottom-right grip; the asset list shows as many rows as fit and scrolls with the wheel or its scrollbar. Gameplay controls keep working while the explorer is open. If the focused vessel disappears, the camera falls back to free spectator or a fixed view according to session permissions. Terrain editing uses the free spectator view.
 
 ## Multiplayer
 `network/session.cpp` owns both local and TCP sessions. Terrain commands follow this route:
@@ -206,57 +134,19 @@ client intent -> connection-bound player -> server command queue -> fixed gamepl
              -> region with its edit + command result -> client generates -> client mesh
 ```
 
-The client never decides a brush, CSG edit, or extraction estimate. Each edit region carries the
-edit the server executed, and a replica adds it to its own list and generates edited chunks
-itself, exactly as the server does. A region without an edit covers baked terrain (see
-[Terrain](#terrain)): a replica rejects local generation for any chunk intersecting one and requests
-complete chunk snapshots (content, vertex SDF, density, server version, source revision) at each
-required LOD, which include every later edit too.
+The client never decides a brush, CSG edit, or extraction estimate. Each edit region carries the edit the server executed, and a replica adds it to its own list and generates edited chunks itself, exactly as the server does. A region without an edit covers baked terrain (see [Terrain](#gameplay-world-and-terrain)): a replica rejects local generation for any chunk intersecting one and requests complete chunk snapshots (content, vertex SDF, density, server version, source revision) at each required LOD, which include every later edit too.
 
-Initial join receives the seed, server player ID, and ordered historical regions before ready.
-Only then can local base loading start. Later notices invalidate intersecting data; old drawable
-terrain remains until replacements arrive. Stale snapshots cannot clear a newer invalidation.
-Server jobs whose edit watermark changed are retried. Reconnect receives the same metadata and
-requests current data again. A returning player proves the same key and profile and gets its player back. Receipts and extraction/command results travel
-separately from geometry. Client commands are sent serially through their receipt, preserving sequence
-semantics even when a command is rejected.
+Initial join receives the seed, server player ID, and ordered historical regions before ready. Only then can local base loading start. Later notices invalidate intersecting data; old drawable terrain remains until replacements arrive. Stale snapshots cannot clear a newer invalidation. Server runtime jobs whose edit watermark changed are retried. Reconnect receives the same metadata and requests current data again. A returning player proves the same key and profile and gets its player back. Receipts and extraction/command results travel separately from geometry. Client commands are sent serially through their receipt, preserving sequence semantics even when a command is rejected.
 
-The wire format uses explicit little-endian integers and IEEE double bits; no C++/GLM object layouts.
-Transport handles partial sends/receives, bounded framing/backlogs, and handshake timeouts. There are
-at most 16 connections, eight outstanding chunk requests per peer, two running snapshot jobs per peer,
-and 65,536 terrain edits per server session, plus a 4,096-command ingress queue. In the combined
-application pool, snapshot jobs use priority 14 and local base generation uses 13. The headless
-pool has one priority level and no camera-driven base loader.
-This first transport is IPv4 TCP, unencrypted; encryption, entity replication and compression/deltas
-are future work. Instead of `hello`, a server list sends `host_status_request`; the server answers with `host_status` (its build ID, world name and connected players) and the client closes. Like `hello` and `rejected`, both keep their message index and layout across builds, so a list shows a host of another build as such. After the build check a TCP client proves its client key (see [Identity and factions](#identity-and-factions)); the server then binds the connection to that profile's player.
+The wire format uses explicit little-endian integers and IEEE double bits; no C++/GLM object layouts. Transport handles partial sends/receives, bounded framing/backlogs, and handshake timeouts. There are at most 16 connections, eight outstanding chunk requests per peer, two running snapshot runtime jobs per peer, and 65,536 terrain edits per server session, plus a 4,096-command ingress queue. In the combined application pool, snapshot runtime jobs use priority 14 and local base generation uses 13. The headless pool has one priority level and no camera-driven base loader. This first transport is IPv4 TCP, unencrypted; encryption, entity replication and compression/deltas are future work. Instead of `hello`, a server list sends `host_status_request`; the server answers with `host_status` (its build ID, world name and connected players) and the client closes. Like `hello` and `rejected`, both keep their message index and layout across builds, so a list shows a host of another build as such. After the build check a TCP client proves its client key (see [Identity and factions](#identity-and-factions)); the server then binds the connection to that profile's player.
 
-The authority writes a world checkpoint to `<slot>/world.bin`. It contains the terrain seed,
-edits and next edit ID, the checksum of the baked terrain file, one completed simulation tick, physics origin and origin velocity, ID allocator
-positions, persistent vessels with their welded layouts, poses, and linear and angular velocities,
-character walkers with their pose, velocity and look, the units taken from deposits, and the players, player factions and faction invitations. Baked
-terrain is in `<slot>/terrain-<checksum>.bin`, written only when it changed; a save removes such
-files that neither `world.bin` nor `world.bin.bak` names. world.bin is limited to 4 MB, the
-volumes file to 1 GB. The writer rotates the preceding checkpoint to `world.bin.bak`. A missing primary can be recovered from that backup.
-By default, an incompatible or damaged primary is reported and left intact; the backup is not tried in its place.
+The authority writes a world checkpoint to `<slot>/world.bin`. It contains the terrain seed, edits and next edit ID, the checksum of the baked terrain file, one completed simulation tick, physics origin and origin velocity, ID allocator positions, persistent vessels with their welded layouts, poses, and linear and angular velocities, character walkers with their pose, velocity and look, the units taken from deposits, and the players, player factions and faction invitations. Baked terrain is in `<slot>/terrain-<checksum>.bin`, written only when it changed; a save removes such files that neither `world.bin` nor `world.bin.bak` names. world.bin is limited to 4 MB, the volumes file to 1 GB. The writer rotates the preceding checkpoint to `world.bin.bak`. A missing primary can be recovered from that backup. By default, an incompatible or damaged primary is reported and left intact; the backup is not tried in its place.
 
-**A save can only be loaded by the exact game version that wrote it.** The project build ID,
-shared by Windows and Linux, identifies that version. The loader rejects foreign IDs, older
-formats and unversioned files before restoring gameplay. Saves use explicit little-endian numbers,
-IEEE floating point, stable object, weld and terrain edit IDs, and a checksum. Runtime pointers
-and physics handles are reconstructed. There is no cross-version migration. This also
-refuses saves from builds that only changed unrelated code; that is accepted for now.
+**A save can only be loaded by the exact game version that wrote it.** The project build ID, shared by Windows and Linux, identifies that version. The loader rejects foreign IDs, older formats and unversioned files before restoring gameplay. Saves use explicit little-endian numbers, IEEE floating point, stable object, weld and terrain edit IDs, and a checksum. Runtime pointers and physics handles are reconstructed. There is no cross-version migration. This also refuses saves from builds that only changed unrelated code; that is accepted for now.
 
-A returning single-player user controls the local seat in the slot, the player profile `Host`, including after copying the
-slot to another platform. On a network host a player's key and profile get the same player back after disconnect or host restart.
-To play as the same player on another computer, copy `client_identity.key` from the config directory. The current TCP transport
-is intended for trusted playtest networks. Two simultaneous clients need distinct profiles.
-The host autosaves terrain changes, faction changes and vessel activity at most once per second and saves on
-normal shutdown. Stored throttle is reset on load.
+A returning single-player user controls the local seat in the slot, the player profile `Host`, including after copying the slot to another platform. On a network host a player's key and profile get the same player back after disconnect or host restart. To play as the same player on another computer, copy `client_identity.key` from the config directory. The current TCP transport is intended for trusted playtest networks. Two simultaneous clients need distinct profiles. The host autosaves terrain changes, faction changes and vessel activity at most once per second and saves on normal shutdown. Stored throttle is reset on load.
 
-For a disposable development save, add `--dev-wipe-incompatible-version-save` to
-`headless-server <port> <save_path>`. If the selected checkpoint has a valid checksum
-and a different build ID, the server deletes the slot's checkpoint and backup and starts a
-fresh world. Other files in the directory are preserved.
+For a disposable development save, add `--dev-wipe-incompatible-version-save` to `headless-server <port> <save_path>`. If the selected checkpoint has a valid checksum and a different build ID, the server deletes the slot's checkpoint and backup and starts a fresh world. Other files in the directory are preserved.
 
 ### Identity and factions
 
@@ -272,12 +162,7 @@ The rules are in [roadmap.md](roadmap.md#factions).
 
 ### Manual first multiplayer check
 
-In VS Code, select **multiplayer: 1 server + 2 clients** in Run and Debug and press F5.
-The compound builds both targets and launches the host on port 7777 alongside two joining clients.
-Clients retry until the listener starts; no Python launch helper is required. It uses the existing
-CodeLLDB debugger. Each process has its own `logs/vscode-*` directory; terrain saves to
-`saved_game/vscode-multiplayer`. All three use `build/reflection-game/artifacts/RelWithDebInfo` as cwd and receive path environment variables
-for resources, logs, and saves; each client has its own config directory, so its own client key. Stopping one compound debug session stops all three.
+In VS Code, select **multiplayer: 1 server + 2 clients** in Run and Debug and press F5. The compound builds both targets and launches the host on port 7777 alongside two joining clients. Clients retry until the listener starts; no Python launch helper is required. It uses the existing CodeLLDB debugger. Each process has its own `logs/vscode-*` directory; terrain saves to `saved_game/vscode-multiplayer`. All three use `build/reflection-game/artifacts/RelWithDebInfo` as cwd and receive path environment variables for resources, logs, and saves; each client has its own config directory, so its own client key. Stopping one compound debug session stops all three.
 
 Run these in separate terminals with `build/reflection-game/artifacts/RelWithDebInfo` as cwd:
 
@@ -288,169 +173,74 @@ RETRODRIVE_PATH_LOGS=./logs/client ./client.exe multiplayer-join 127.0.0.1:7777
 ```
 
 1. Use the same build ID. Fly to terrain (right mouse look, WASD/Space/Ctrl, wheel for speed).
-2. Left click extracts, middle click adds solid, eight metres ahead with a three metre radius. Check the
-   applied tick/extraction log and eventual mesh update; F3 should show an advancing terrain revision.
-3. Close and reconnect the client to the still-running server. Revisit the same coordinates: the edit
-   should remain. Optionally stop/restart the host with the same save path and check it again.
-4. Optional two-client manual check: launch a second client with another `--player-profile` and separate log directories, move both to
-   the same coordinates, edit from either client, and verify both converge. Close one during loading
-   and verify the other continues. This two-client integration check is deliberately not automated yet.
+2. Left click extracts, middle click adds solid, eight metres ahead with a three metre radius. Check the applied tick/extraction log and eventual mesh update; F3 should show an advancing terrain revision.
+3. Close and reconnect the client to the still-running server. Revisit the same coordinates: the edit should remain. Optionally stop/restart the host with the same save path and check it again.
+4. Optional two-client manual check: launch a second client with another `--player-profile` and separate log directories, move both to the same coordinates, edit from either client, and verify both converge. Close one during loading and verify the other continues. This two-client integration check is deliberately not automated yet.
 
-CTest's `authoritative_terrain_network` covers one peer at a time: codec/truncation, fragmented TCP,
-replica guards/stale revisions, local play, remote edits/extraction, cache invalidation, reconnect,
-build rejection, and terrain checkpoint restore. GUI mesh appearance and mixed Windows/Linux runtime
-behavior still require the manual check.
-`single_client_host_process` additionally launches the actual combined and dedicated hosts in turn,
-checks full surface snapshots and vessel spawn/control/despawn, waits for autosave, and verifies
-identical terrain data after restart.
+CTest's `authoritative_terrain_network` covers one peer at a time: codec/truncation, fragmented TCP, replica guards/stale revisions, local play, remote edits/extraction, cache invalidation, reconnect, build rejection, and terrain checkpoint restore. GUI mesh appearance and mixed Windows/Linux runtime behavior still require the manual check. `single_client_host_process` additionally launches the actual combined and dedicated hosts in turn, checks full surface snapshots and vessel spawn/control/despawn, waits for autosave, and verifies identical terrain data after restart.
 
 ## Simulation commands and session ownership
 
-`game_state` owns authoritative terrain and optional physics. Its terrain accessor is read-only to
-clients. Each displayed kind (vessel parts, character walkers, cargo crates, the build preview) has
-its own visual record holding its render objects in `gameplay_world_rendering`, which the render
-thread owns (`gameplay/vessel_presentation.cpp`). Every rendered frame poses them from the displayed
-states that the main thread copies into the frame packet. `game_state::sample_vessels` and its
-siblings interpolate those between snapshots at the render clock (`vessel_render_time`, advanced by
-frame time about 0.1 s behind the latest snapshot); there is no generic client object tree. Render
-handles are local presentation references, not server/network entity IDs.
+`game_state` owns authoritative terrain and optional physics. Its terrain accessor is read-only to clients. Each displayed kind (vessel parts, character walkers, cargo crates, the build preview) has its own visual record holding its render objects in `gameplay_world_rendering`, which the render thread owns (`gameplay/vessel_presentation.cpp`). Every rendered frame poses them from the displayed states that the main thread copies into the frame packet. `game_state::sample_vessels` and its siblings interpolate those between snapshots at the render clock (`vessel_render_time`, advanced by frame time about 0.1 s behind the latest snapshot); there is no generic client object tree. Render handles are local presentation references, not server/network entity IDs.
 
-The server designates player, vessel, accepted-command, and terrain-edit IDs. A client request contains its
-connection-local sequence and a typed payload, with no proposed world/command identity. The caller
-supplies the connection-bound server-assigned player identity separately. Local play uses the same
-message codec and server ingress through an in-process channel in the combined executable. Ingress validates membership, sequence, payload,
-and queue capacity without mutating the world. The next fixed simulation tick applies the accepted
-batch in server receipt order, before physics, and returns server IDs and the actual applied tick.
-Clients collect only their own results. Disconnect clears queued requests and results. Sequences restart on reconnect. A player profile keeps its player ID across reconnects and world loads.
+The server designates player, vessel, accepted-command, and terrain-edit IDs. A client request contains its connection-local sequence and a typed payload, with no proposed world/command identity. The caller supplies the connection-bound server-assigned player identity separately. Local play uses the same message codec and server ingress through an in-process channel in the combined executable. Ingress validates membership, sequence, payload, and queue capacity without mutating the world. The next fixed simulation tick applies the accepted batch in server receipt order, before physics, and returns server IDs and the actual applied tick. Clients collect only their own results. Disconnect clears queued requests and results. Sequences restart on reconnect. A player profile keeps its player ID across reconnects and world loads.
 
-`task_group` owns callback lifetimes on the shared application worker pool. Each terrain loader and
-client mesh manager has a group; dependent groups attach to their owning `game_state`'s parent group.
-Closing that state closes/joins its dependent groups before its world storage is destroyed. A local
-client session contains separate replica and authority states; closing the replica alone does not
-join the authority's groups. Closing releases unstarted callback captures immediately, signals running
-jobs, and waits for those callbacks/captures to finish. Pool shutdown drops queued tickets and rejects
-new submissions. Exceptions from scoped jobs are reported back to the owner instead of escaping a
-worker. The application no longer shuts down the whole pool when a session ends.
+`task_group` owns callback lifetimes on the shared application worker pool. Each terrain loader and client mesh manager has a group; dependent groups attach to their owning `game_state`'s parent group. Closing that state closes/joins its dependent groups before its world storage is destroyed. A local client session contains separate replica and authority states; closing the replica alone does not join the authority's groups. Closing releases unstarted callback captures immediately, signals running runtime jobs, and waits for those callbacks/captures to finish. Pool shutdown drops queued tickets and rejects new submissions. Exceptions from scoped runtime jobs are reported back to the owner instead of escaping a worker. The application no longer shuts down the whole pool when a session ends.
 
-The mesh manager's explicit close also cancels pending uploads, hides/removes render objects, and
-retires active/staged GPU meshes on the render thread. `render_thread::release_world` runs it before
-the game state is closed; RAII task-group cancellation remains the fallback on all destruction paths.
+The mesh manager's explicit close also cancels pending uploads, hides/removes render objects, and retires active/staged GPU meshes on the render thread. `render_thread::release_world` runs it before the game state is closed; RAII task-group cancellation remains the fallback on all destruction paths.
 
 ### Physics and origins
 
-The authority keeps actors in simulation groups (see [simulation.md](simulation.md#grouping)): actors that could touch share one `group_sim_tick` with one `group_sim_physics`, and groups merge and split as actors approach and separate, so actors may be anywhere in the world. Each group's Jolt world is created with the group; replicas reject this. Sessions that never spawn an actor have no groups and leave physics uninitialized. Groups step in parallel as runtime jobs on the session's thread pool; each Jolt world uses its own single-threaded job system. The wrapper uses zero gravity and zero body damping, local float Jolt coordinates, and a separate absolute double-precision world origin. The origin moves with the group's mean velocity and is rebased onto its centre, so fast fleets keep small Jolt coordinates. Vessels carry actors inside their influence and give them local gravity. Client render origins do not move that
-simulation origin. Terrain colliders and terrain gravity are described under Gravity and
-orientation; temperature simulation remains unimplemented.
+The authority keeps actors in simulation groups (see [simulation.md](simulation.md#grouping)): actors that could touch share one `group_sim_tick` with one `group_sim_physics`, and groups merge and split as actors approach and separate, so actors may be anywhere in the world. Each group's Jolt world is created with the group; replicas reject this. Sessions that never spawn an actor have no groups and leave physics uninitialized. Groups step in parallel as runtime jobs on the session's thread pool; each Jolt world uses its own single-threaded job system. The wrapper uses zero gravity and zero body damping, local float Jolt coordinates, and a separate absolute double-precision world origin. The origin moves with the group's mean velocity and is rebased onto its centre, so fast fleets keep small Jolt coordinates. Vessels carry actors inside their influence and give them local gravity. Client render origins do not move that simulation origin. Terrain colliders and terrain gravity are described under Gravity and orientation; temperature simulation remains unimplemented.
 
 ### Building and piloting a vessel
 
-Open **Gameplay assets (F2)** and select **Create vessel here**, or press **F9**. The server places
-a starter frame at the camera's world position. The build camera
-orbits it from behind and above. Vessels belong to the creator's faction, whose members may all pilot and build them, up to 64 per session. Construction is free and uses
-no inventory; building from materials and removing by dismantling or detaching are planned in [construction.md](construction.md). Build and piloting keys are listed in [keys.md](keys.md#build).
+Open **Gameplay assets (F2)** and select **Create vessel here**. The server places a starter frame at the camera's world position. The build camera orbits it from behind and above. Vessels belong to the creator's faction, whose members may all pilot and build them, up to 64 per session. Construction is free and uses no inventory; building from materials and removing by dismantling or detaching are planned in [construction.md](construction.md). Build and piloting keys are listed in [key_bindings.md](key_bindings.md#build).
 
 The **Parts** panel at the top right lists the part catalog (see [game_data.md](game_data.md)). Click a row or press its slot key to select it; below the list are its mass and description.
 
-Parts with mounts snap: aiming near a free hull end or port places the selected part on it,
-preferring the mount nearest the view ray and the orientation closest to the build rotation. Port
-parts can only be placed on a port ("Aim at a hull port."); a hull section snaps end to end or can be
-placed on any face like other parts. A quarter turn of a port part changes its direction: a
-propeller pushes along or across the hull, a control surface becomes a rudder or an elevator.
+Parts with mounts snap: aiming near a free hull end or port places the selected part on it, preferring the mount nearest the view ray and the orientation closest to the build rotation. Port parts can only be placed on a port ("Aim at a hull port."); a hull section snaps end to end or can be placed on any face like other parts. A quarter turn of a port part changes its direction: a propeller pushes along or across the hull, a control surface becomes a rudder or an elevator.
 
-Pipes, cables and shafts join sockets on parts, inside one vessel; nothing flows or turns through them yet. See
-[pipes_and_cables.md](pipes_and_cables.md) for the rules and [keys.md](keys.md#build) for laying them from the Parts panel.
+Pipes, cables and shafts join sockets on parts, inside one vessel; nothing flows or turns through them yet. See [pipes_and_cables.md](pipes_and_cables.md) for the rules and [key_bindings.md](key_bindings.md#build) for laying them from the Parts panel.
 
 Furniture such as crates, chairs and tables will be fixed to vessels and buildings, or loose, carried by hand and packed; see [furniture.md](furniture.md) (planned). The order of all planned work is in [roadmap.md](roadmap.md).
 
-For straight flight in open space, aim at the starter frame's rear face, hold **LAlt**, and weld the
-unrotated rocket engine. Enter **Pilot** and hold **W** for main thrust. For spin, remove the engine
-in Build and weld it off-center on the same face. Each thrusting part applies force along its
-thrust axis at its application point. Jolt computes the response around the compound body's
-mass-weighted center. Releasing W cuts thrust. Linear and angular momentum continue in open space.
-Pilot view says "No engine installed" when nothing on the vessel thrusts.
+For straight flight in open space, aim at the starter frame's rear face, hold **LAlt**, and weld the unrotated rocket engine. Enter **Pilot** and hold **W** for main thrust. For spin, remove the engine in Build and weld it off-center on the same face. Each thrusting part applies force along its thrust axis at its application point. Jolt computes the response around the compound body's mass-weighted center. Releasing W cuts thrust. Linear and angular momentum continue in open space. Pilot view says "No engine installed" when nothing on the vessel thrusts.
 
-A propeller engine pushes only while a character is on its station (see Character walkers) and
-there is air: its thrust is scaled by air density over 1.225 kg/m³, so it does nothing in open
-space. Terrain gravity pulls vessels, but buoyancy does not act yet, so an airship falls. Planned flight (stations, vessel commands,
-wires and automation) is in [flight.md](flight.md).
+A propeller engine pushes only while a character is on its station (see Character walkers) and there is air: its thrust is scaled by air density over 1.225 kg/m³, so it does nothing in open space. Terrain gravity pulls vessels, but buoyancy does not act yet, so an airship falls. Planned flight (stations, vessel commands, wires and automation) is in [flight.md](flight.md).
 
 ### Follow camera
 
-Piloting, building and observing orbit the vessel: RMB drag orbits and the wheel sets the
-distance. The orbit's offset is held in its own frame, whose up turns toward gravity's up where
-gravity holds and stays put in free space, so the camera travels with the vessel but doesn't spin
-with it. A new view starts behind and above the vessel. Walking looks through the
-character's eyes.
+Piloting, building and observing orbit the vessel: RMB drag orbits and the wheel sets the distance. The orbit's offset is held in its own frame, whose up turns toward gravity's up where gravity holds and stays put in free space, so the camera travels with the vessel but doesn't spin with it. A new view starts behind and above the vessel. Walking looks through the character's eyes.
 
-**V** detaches the camera in any of these views. It then flies like the free spectator (RMB look,
-WASD, Space/Ctrl, Shift, wheel for speed) and stays where it is while the asset moves. Once the
-asset is farther than the follow limit, max(50 m, 20 × the vessel's radius), the camera keeps its
-offset from the asset each frame, so a cruising vessel pulls it along. While detached, WASD moves
-the camera instead of the vessel or character, whose controls stop; your own character becomes
-visible. **V** again reattaches: the orbit starts from the camera's current direction and distance
-(within the limit), and walking returns to first person. Choosing another view reattaches.
+**V** detaches the camera in any of these views. It then flies like the free spectator (RMB look, WASD, Space/Ctrl, Shift, wheel for speed) and stays where it is while the asset moves. Once the asset is farther than the follow limit, max(50 m, 20 × the vessel's radius), the camera keeps its offset from the asset each frame, so a cruising vessel pulls it along. While detached, WASD moves the camera instead of the vessel or character, whose controls stop; your own character becomes visible. **V** again reattaches: the orbit starts from the camera's current direction and distance (within the limit), and walking returns to first person. Choosing another view reattaches.
 
-The part catalogue in `src/gameplay/structure.cpp` defines convex pieces, density, and engine
-thrust. Picking, rendering and physics use the same geometry. Each vessel currently has one
-`structure_rigid_group`. Welds reference stable part IDs and allow arbitrary position and rotation.
-The server checks ownership, layout revision, surface contact, and penetration on the fixed tick.
-A world allows as many vessels, characters and crates as its engine settings, 64 each by default, and vessels have as many parts as its parts-per-vessel setting, 64 by default. A limit only refuses creating more: a world loaded with a lower limit keeps what it has. Saves and the wire have no count limit of their own. The first vessel or
-character establishes the physics origin. Further spawns must lie within 32,768 metres of the
-current origin, which follows the group; this limit stays until there are several tick groups. Vessels collide with
-other vessels and with terrain. Vessels persist across owner disconnects and world saves.
+The part catalogue in `src/gameplay/structure.cpp` defines convex pieces, density, and engine thrust. Picking, rendering and physics use the same geometry. Each vessel currently has one `structure_rigid_group`. Welds reference stable part IDs and allow arbitrary position and rotation. The server checks ownership, layout revision, surface contact, and penetration on the fixed tick. A world allows as many vessels, characters and crates as its engine settings, 64 each by default, and vessels have as many parts as its parts-per-vessel setting, 64 by default. A limit only refuses creating more: a world loaded with a lower limit keeps what it has. Saves and the wire have no count limit of their own. The first vessel or character establishes the physics origin. Further spawns must lie within 32,768 metres of the current origin, which follows the group; this limit stays until there are several tick groups. Vessels collide with other vessels and with terrain. Vessels persist across owner disconnects and world saves.
 
-Protocol v5 sends the complete layout at join and on revision changes, before its matching motion
-snapshot. Motion normally publishes at 20 Hz with a 100 ms presentation delay. Throttle expires
-after 15 `tick_game` (0.25 s) without refresh.
+Protocol v5 sends the complete layout at join and on revision changes, before its matching motion snapshot. Motion normally publishes at 20 Hz with a 100 ms presentation delay. Throttle expires after 15 `tick_game` (0.25 s) without refresh.
 
 ### Character walkers
 
-Open **Gameplay assets (F2)** and select **Create character here**, or press **F8**. Each player may have up to the world's player character limit (3 by default), and up to 64 per session; only that player walks them. F8 creates a character
-when you have none, otherwise it enters your first character or leaves the character view. Keys
-are listed in [keys.md](keys.md#character). Look is relative to the carrying vessel, and detaching
-the camera stops the character.
+Open **Gameplay assets (F2)** and select **Create character here**. Each player may have up to the world's player character limit (3 by default), and up to 64 per session; only that player walks them. The same window enters a character and returns to another view. Keys are listed in [key_bindings.md](key_bindings.md#character). Look is relative to the carrying vessel, and detaching the camera stops the character.
 
-Inside a vessel's influence the character is carried: it follows the vessel's thrust and spin and
-falls toward the vessel's local -Y at 9.81 m/s². Outside, terrain gravity pulls it, and it stands
-on terrain where gravity holds it upright; elsewhere it floats. The EVA backpack pushes with 400 N
-along the look, so carried items slow it. The HUD shows the carrier.
-Characters are yellow humanoids of rigid pieces (body and two arms); the visor marks the front.
-Your own character is hidden in first person and shown while the camera is detached.
+Inside a vessel's influence the character is carried: it follows the vessel's thrust and spin and falls toward the vessel's local -Y at 9.81 m/s². Outside, terrain gravity pulls it, and it stands on terrain where gravity holds it upright; elsewhere it floats. The EVA backpack pushes with 400 N along the look, so carried items slow it. The HUD shows the carrier. Characters are yellow humanoids of rigid pieces (body and two arms); the visor marks the front. Your own character is hidden in first person and shown while the camera is detached.
 
-Parts with a lever (burner, propeller engine, control surface) have a station. Aim at the part
-within reach of its handle (1.6 m from the character's centre) and press **T** to get on; **T**
-again gets off. A station holds one character. On a station the character does not walk; its body
-turns to the handle and both arms reach for it. Walking away is not possible, but being pushed more
-than 2.1 m from the handle, or the part being removed, gets it off. The character stays on the
-station when focus moves elsewhere, and the station is saved with the world.
+Parts with a lever (burner, propeller engine, control surface) have a station. Aim at the part within reach of its handle (1.6 m from the character's centre) and press **T** to get on; **T** again gets off. A station holds one character. On a station the character does not walk; its body turns to the handle and both arms reach for it. Walking away is not possible, but being pushed more than 2.1 m from the handle, or the part being removed, gets it off. The character stays on the station when focus moves elsewhere, and the station is saved with the world.
 
 ### Gravity and orientation
 
-Uncarried vessels, characters and crates fall in the terrain's gravity (see Environment); sleeping
-bodies stay asleep. A vessel passes its share to what it carries, so passengers fall with it, except
-while it rests on terrain: the ground holds it then, and passengers feel only its local gravity.
-Inside a vessel the felt gravity is therefore always its own 9.81 m/s² along its -Y.
+Uncarried vessels, characters and crates fall in the terrain's gravity (see Environment); sleeping bodies stay asleep. A vessel passes its share to what it carries, so passengers fall with it, except while it rests on terrain: the ground holds it then, and passengers feel only its local gravity. Inside a vessel the felt gravity is therefore always its own 9.81 m/s² along its -Y.
 
-Gravity holds views and characters upright by an alignment of smoothstep(0.5, 2, |g|) with g in
-m/s² (`src/gameplay/orientation.hpp`): 1 below about 3.2 km over a flat link surface and inside any
-vessel, 0 above about 3.7 km. Views keep a full orientation, so nothing is locked to world Y.
+Gravity holds views and characters upright by an alignment of smoothstep(0.5, 2, |g|) with g in m/s² (`src/gameplay/orientation.hpp`): 1 below about 3.2 km over a flat link surface and inside any vessel, 0 above about 3.7 km. Views keep a full orientation, so nothing is locked to world Y.
 
-- Yaw turns about a blend of the view's up and gravity's up, so the horizon stays level where
-  gravity holds and the view turns about its own head in free space.
+- Yaw turns about a blend of the view's up and gravity's up, so the horizon stays level where gravity holds and the view turns about its own head in free space.
 - Pitch stops 86° from the horizon at full alignment. Roll (Q/E) fades out as the alignment grows.
-- Each frame the view rolls about its own forward axis toward gravity's up, with a time constant of
-  0.25 s at full alignment, and eases back inside the pitch limit. Where it looks never jumps; a
-  view arriving upside down rolls upright.
-- A character's body stands on gravity's up and faces its look across the ground; in free space it
-  takes the whole look. Characters walk only where gravity holds them. Floating, W/S/A/D, Space and
-  Ctrl thrust along the look.
-- Boarding or leaving a vessel re-expresses the look in the new frame without moving it; levelling
-  then eases it to the new up.
-- The free spectator camera uses the gravity at the camera, and the vessel orbit the gravity at the
-  vessel.
+- Each frame the view rolls about its own forward axis toward gravity's up, with a time constant of 0.25 s at full alignment, and eases back inside the pitch limit. Where it looks never jumps; a view arriving upside down rolls upright.
+- A character's body stands on gravity's up and faces its look across the ground; in free space it takes the whole look. Characters walk only where gravity holds them. Floating, W/S/A/D, Space and Ctrl thrust along the look.
+- Boarding or leaving a vessel re-expresses the look in the new frame without moving it; levelling then eases it to the new up.
+- The free spectator camera uses the gravity at the camera, and the vessel orbit the gravity at the vessel.
 
-Under the focus, the HUD shows speed against the carrier or the world, vertical speed where gravity
-holds, the gravity felt (Gravity, Weak gravity or Zero gravity) and the air density outside.
+Under the focus, the HUD shows speed against the carrier or the world, vertical speed where gravity holds, the gravity felt (Gravity, Weak gravity or Zero gravity) and the air density outside.
 
 ### Cargo crates
 
@@ -458,30 +248,19 @@ Cargo crates are loose 0.8 m, 60 kg boxes that nobody owns. `spawn_cargo_crate_c
 
 ### Inventory
 
-See docs/inventory.md. The inventory window (I, or T on a crate) lists your character and the
-crates within 3 m on the left, nested containers below the inventory holding them. The right side
-shows the selected inventory: its capacity, then each stack with quantity, volume and mass. Drag a
-stack onto any inventory in either pane, or onto a container row on the right; hold Shift while
-dropping to move half the stack. Click a container row to open it. Refusals show in the footer,
-next to the character's mass. Only your character moves items; carried mass counts in physics.
+See docs/inventory.md. The inventory window (I, or T on a crate) lists your character and the crates within 3 m on the left, nested containers below the inventory holding them. The right side shows the selected inventory: its capacity, then each stack with quantity, volume and mass. Drag a stack onto any inventory in either pane, or onto a container row on the right; hold Shift while dropping to move half the stack. Click a container row to open it. Refusals show in the footer, next to the character's mass. Only your character moves items; carried mass counts in physics.
 
 ### Planned simulation architecture
 
-Lagging simulation groups, fluid and heat circuits, gravity on the glide path and time warp are planned
-in [simulation.md](simulation.md). The current simulation uses one authority tick.
+Lagging simulation groups, fluid and heat circuits, gravity on the glide path and time warp are planned in [simulation.md](simulation.md). The current simulation uses one authority tick.
 
 ## Gameplay world and terrain
 The world is generated by a seed.  
-The topology is a web of capsule-shaped links (15 km radius) and spherical junctions (25 km
-radius), with one deterministic jittered junction per 150 km grid cell. Candidate links are
-limited to 220 km and selected by a seeded 0.5 spawn probability. Gravity and air come from the
-generated rock blurred over 4 km; see [Environment](#environment).
+The topology is a web of capsule-shaped links (15 km radius) and spherical junctions (25 km radius), with one deterministic jittered junction per 150 km grid cell. Candidate links are limited to 220 km and selected by a seeded 0.5 spawn probability. Gravity and air come from the generated rock blurred over 4 km; see [Environment](#environment).
 
 Current attempt is v4 direct cascade compute.
 
-The world has 16 LODs and a fixed chunk size of **32^3 cells**. The authoritative representation
-is a procedural signed field plus server-owned sparse edits; chunks cache sampled SDF and density
-data. There is no alternative chunk-size configuration. The current dimensions are:
+The world has 16 LODs and a fixed chunk size of **32^3 cells**. The authoritative representation is a procedural signed field plus server-owned sparse edits; chunks cache sampled SDF and density data. There is no alternative chunk-size configuration. The current dimensions are:
 
 **upward, coarse, large**   
 LOD15 **Root chunk** 8192m cell, 262144m chunk  
@@ -489,211 +268,72 @@ LOD15 **Root chunk** 8192m cell, 262144m chunk
 LOD0  **Leaf chunk, canonical** 0.25m cell, 8m chunk  
 **downward, detailed, precise, small**   
 
-On the authority, canonical terrain is a continuous, deterministic signed-distance field, baked
-volumes, and an ordered sparse set of terraform CSG commands. A replica receives the commands and
-generates the same chunks; where terrain is baked it uses received authoritative chunk snapshots.
+On the authority, canonical terrain is a continuous, deterministic signed-distance field, baked volumes, and an ordered sparse set of terraform CSG commands. A replica receives the commands and generates the same chunks; where terrain is baked it uses received authoritative chunk snapshots.
 
-Once 4,096 edits exist, the authority bakes them: for every chunk at every LOD they influence, it
-keeps the encoded lattice after those edits where it differs from the generated field, with the
-last baked edit ID as its watermark, and then drops the edits. With workers, two chunks bake at a
-time as runtime jobs. Generating a baked chunk starts from its baked lattice and applies only
-later edits. The int16 encoding and the CSG minimum and maximum are monotone, so this equals
-applying every edit to the generated field, bit for bit; the headless check compares both. A baked
-chunk is never classified empty or solid from its centre. Gameplay samples in a baked chunk
-interpolate its lattice, as a replica does with snapshots. Rock colour is a separate
-deterministic function of the seed, the position and the biome records (`terrain_color`, [resources.md](resources.md#biomes)) and is never stored. Generated chunks are
-disposable caches of that field, not canonical world state. A request for one LOD creates exactly
-that chunk and never materializes descendants.
+Once 4,096 edits exist, the authority bakes them: for every chunk at every LOD they influence, it keeps the encoded lattice after those edits where it differs from the generated field, with the last baked edit ID as its watermark, and then drops the edits. With workers, two chunks bake at a time as runtime jobs. Generating a baked chunk starts from its baked lattice and applies only later edits. The int16 encoding and the CSG minimum and maximum are monotone, so this equals applying every edit to the generated field, bit for bit; the headless check compares both. A baked chunk is never classified empty or solid from its centre. Gameplay samples in a baked chunk interpolate its lattice, as a replica does with snapshots. Rock colour is a separate deterministic function of the seed, the position and the biome records (`terrain_color`, [natural_resources.md](natural_resources.md#biomes)) and is never stored. Generated chunks are disposable caches of that field, not canonical world state. A request for one LOD creates exactly that chunk and never materializes descendants.
 
-LOD15 contains the topology field. LOD12 adds a bounded continuous noise band, LOD9 adds a smaller
-band on top of LOD12, then LOD6, LOD3, and LOD0 repeat the pattern. Each band is introduced linearly
-over the three LOD steps leading to its checkpoint: for example, LOD14 and LOD13 sample the LOD12
-band at one-third and two-thirds strength before LOD12 reaches full strength. Chunks evaluate these
-continuous bands directly at their own world-space lattice positions; intermediate chunks never
-depend on materialized checkpoint chunks. Each checkpoint uses two continuous noise octaves,
-visibly shaping the surface while retaining its large-scale silhouette.
+LOD15 contains the topology field. LOD12 adds a bounded continuous noise band, LOD9 adds a smaller band on top of LOD12, then LOD6, LOD3, and LOD0 repeat the pattern. Each band is introduced linearly over the three LOD steps leading to its checkpoint: for example, LOD14 and LOD13 sample the LOD12 band at one-third and two-thirds strength before LOD12 reaches full strength. Chunks evaluate these continuous bands directly at their own world-space lattice positions; intermediate chunks never depend on materialized checkpoint chunks. Each checkpoint uses two continuous noise octaves, visibly shaping the surface while retaining its large-scale silhouette.
 
-Each surface chunk stores an (N+1)^3 signed-distance vertex lattice for its N^3 mesh cells, where
-N is the fixed chunk size, 32. Gameplay density is separate: an N^3 cell-centred volume-fraction
-approximation derived from the eight surrounding signed samples. Chunks classified as uniformly
-open or solid store only that classification.
+Each surface chunk stores an (N+1)^3 signed-distance vertex lattice for its N^3 mesh cells, where N is the fixed chunk size, 32. Gameplay density is separate: an N^3 cell-centred volume-fraction approximation derived from the eight surrounding signed samples. Chunks classified as uniformly open or solid store only that classification.
 
-Two CPU mesh algorithms are available. The default is **smooth**; the **cubic** mesher lets surface-classified chunks
-emit axis-aligned faces from cell density without consulting neighbors, including walls at chunk
-edges. Uniform empty/solid chunks produce no mesh.
-**F5** switches between cubic and smooth algorithms and streams replacement meshes. In smooth
-mode, marching tetrahedra transforms signed-distance samples into a rendered mesh. Same-LOD borders
-share identical global lattice positions. At a mixed-LOD face, the fine mesh samples the coarse face's
-piecewise-linear field, so both sides agree on the boundary zero crossing. Edge and corner contacts
-choose the coarsest incident field canonically, removing the ambiguity where several LODs meet.
-Inside the fine chunk, its own field is shifted by the coarse-minus-fine difference measured at the face, and the shift fades out over half a chunk (16 cells). Same-LOD neighbors read that difference from the lattice line they share, so they agree where they meet. A sample of exactly zero is treated as just outside, so cut vertices never coincide on a lattice point and the surface stays closed. Vertex normals average the gradients of the tetrahedra that cut them, which stays correct for sliver triangles.
-Transition geometry stays inside its owning chunk; there are no overlapping face skirts.
+Two CPU mesh algorithms are available. The default is **smooth**; the **cubic** mesher lets surface-classified chunks emit axis-aligned faces from cell density without consulting neighbors, including walls at chunk edges. Uniform empty/solid chunks produce no mesh. **F5** switches between cubic and smooth algorithms and streams replacement meshes. In smooth mode, marching tetrahedra transforms signed-distance samples into a rendered mesh. Same-LOD borders share identical global lattice positions. At a mixed-LOD face, the fine mesh samples the coarse face's piecewise-linear field, so both sides agree on the boundary zero crossing. Edge and corner contacts choose the coarsest incident field canonically, removing the ambiguity where several LODs meet. Inside the fine chunk, its own field is shifted by the coarse-minus-fine difference measured at the face, and the shift fades out over half a chunk (16 cells). Same-LOD neighbors read that difference from the lattice line they share, so they agree where they meet. A sample of exactly zero is treated as just outside, so cut vertices never coincide on a lattice point and the surface stays closed. Vertex normals average the gradients of the tetrahedra that cut them, which stays correct for sliver triangles. Transition geometry stays inside its owning chunk; there are no overlapping face skirts.
 
-Each simulation group installs static LOD0 terrain colliders around its actors: every chunk within
-an actor's bounding sphere grown by 1 m and by what its speed covers in two ticks (up to 16 m), kept
-for a second after it was last needed. `world::surface_may_be_near` skips actors farther from any
-surface than the field's Lipschitz bound allows, counting edits and baked boxes. Collider chunks are
-built without entering the world's chunk cache and cut by the renderer's own marching tetrahedra
-(`src/gameplay/terrain_surface.hpp`); a shared cache keeps 1024 shapes by chunk and source revision.
-A collider is replaced only when its lattice content changes, so a bake finishing at any tick
-changes nothing. A group's frame rests while it has colliders (see
-[simulation.md](simulation.md#physics-world-and-origin)). Interiors have none. `sample_open_space` currently
-compares a signed-distance sample at the query center against the radius; it does not query cached
-coarse chunks or perform a full volume/collision test. Coarse-first gameplay space queries remain
-a design goal, not a wired simulation feature.
+Each simulation group installs static LOD0 terrain colliders around its actors: every chunk within an actor's bounding sphere grown by 1 m and by what its speed covers in two ticks (up to 16 m), kept for a second after it was last needed. `world::surface_may_be_near` skips actors farther from any surface than the field's Lipschitz bound allows, counting edits and baked boxes. Collider chunks are built without entering the world's chunk cache and cut by the renderer's own marching tetrahedra (`src/gameplay/terrain_surface.hpp`); a shared cache keeps 1024 shapes by chunk and source revision. A collider is replaced only when its lattice content changes, so a bake finishing at any tick changes nothing. A group's frame rests while it has colliders (see [simulation.md](simulation.md#physics-world-and-origin)). Interiors have none. `sample_open_space` currently compares a signed-distance sample at the query center against the radius; it does not query cached coarse chunks or perform a full volume/collision test. Coarse-first gameplay space queries remain a design goal, not a wired simulation feature.
 
-Trees within the same reach get static trunk cylinders ([resources.md](resources.md#trees)).
+Trees within the same reach get static trunk cylinders ([natural_resources.md](natural_resources.md#trees)).
 
-Interest is what brings unloaded terrain and other static objects alive, and it comes in two kinds. **Soft interest** is the `world_partition` interests: cameras and predictive loading. It feeds runtime jobs and caches and may change only how soon something is ready. **Hard interest** is what the simulation touches, today the collider reach of simulation groups. A tick builds what its hard interest needs within that tick when no cache holds it, so no result depends on when a runtime job finishes. Caches keyed by content serve both. Everything the simulation computes comes from hard interest.
+Interest is what brings unloaded terrain and other static objects alive, and it comes in two kinds. **Soft interest** is the `world_partition` interests: cameras and predictive loading. It feeds runtime jobs and caches and may change only how soon something is ready. **Hard interest** is what the simulation touches, today the collider reach of simulation groups; planned, only of groups where something ticks ([simulation.md](simulation.md#pausing-plan)). A tick builds what its hard interest needs within that tick when no cache holds it, so no result depends on when a runtime job finishes. Caches keyed by content serve both. Everything the simulation computes comes from hard interest.
 
-Sparse sphere CSG edits change canonical terrain on the authority. A CSG edit also changes field values outside its sphere, so chunk lattices apply an edit only within two cells of its sphere, and every edit lookup (chunk generation, cache freshness, LOD15 roots, replica edit bounds) widens the sphere by those same two cells of the chunk's LOD. Same-LOD neighbors therefore store identical samples on their shared faces; otherwise a hole dug near a chunk face cracked open. Cached
-old data remains available until replaced. `world::extract_sphere` runs on the server and returns
-an approximate pre-edit solid volume in cubic metres. It does not calculate extracted mass or
-update an inventory; a future material system could convert volume to mass using bulk density.
-In the spectator demo, left click requests extraction in a 3m-radius sphere eight metres ahead;
-middle click requests adding solid in the same sphere.
-F4 toggles terrain debug coloring through two complete rainbow cycles from LOD0 to LOD15; retained
-active-cover chunks are colored too, making any accidental overlap directly visible.
+Sparse sphere CSG edits change canonical terrain on the authority. A CSG edit also changes field values outside its sphere, so chunk lattices apply an edit only within two cells of its sphere, and every edit lookup (chunk generation, cache freshness, LOD15 roots, replica edit bounds) widens the sphere by those same two cells of the chunk's LOD. Same-LOD neighbors therefore store identical samples on their shared faces; otherwise a hole dug near a chunk face cracked open. Cached old data remains available until replaced. `world::extract_sphere` runs on the server and returns an approximate pre-edit solid volume in cubic metres. It does not calculate extracted mass or update an inventory; a future material system could convert volume to mass using bulk density. In the spectator demo, left click requests extraction in a 3m-radius sphere eight metres ahead; middle click requests adding solid in the same sphere. F4 toggles terrain debug coloring through two complete rainbow cycles from LOD0 to LOD15; retained active-cover chunks are colored too, making any accidental overlap directly visible.
 
 ### Environment
-`terrain_system::environment_at(seed, position)` (`src/gameplay/terrain.cpp`) gives gravity,
-pressure, temperature and air density from the generated terrain and the seed's climate alone. Terraform edits are ignored.
+`terrain_system::environment_at(seed, position)` (`src/gameplay/terrain.cpp`) gives gravity, pressure, temperature and air density from the generated terrain and the seed's climate alone. Terraform edits are ignored.
 
-- **Blur.** Occupancy is a soft 0-1 step of the LOD12 signed distance (800 m wide). It is averaged
-  over a sphere of radius w = 4096 m, four LOD12 cells and close to a quarter of the link radius.
-  The blurred value b is stored on the cell corners of LOD12 chunks, with one extra corner before and
-  two after on each axis, so a uniform cubic B-spline (smooth, with an exact gradient) reads one
-  chunk only.
-- **Generation.** The first reading in an LOD12 chunk generates it through a
-  `deterministic_generation_cache` keyed by seed and chunk, like root topology. Occupancy is sampled
-  every 512 m over the chunk plus the kernel reach, skipping 2 km blocks too far from the web to
-  hold a surface, and each corner averages the samples inside its sphere. Chunks that are all open or
-  all rock store only that. A chunk crossing a surface takes about 0.3 s; one far from any surface takes far
-  less. The cache is never evicted.
-- **Altitude.** Above a flat surface, b falls from 0.5 at the surface to 0 at height w. Inverting that
-  curve, h = w * 2cos(acos(2b - 1)/3 - 2π/3), turns b back into metres.
-- **Gravity** points down the gradient of b and is 9.81 m/s² from the surface to w/4, then fades
-  smoothly to zero at w. It depends only on b, so it is conservative. Uncarried actors fall in it
-  (see Gravity and orientation).
-- **Air.** Pressure is 101.3 kPa * exp(-h / (w/2)), faded to zero over the top 40 % of the kernel.
-  Temperature is the temperature of the biome climate ([resources.md](resources.md#biome-climate)): it
-  falls about 11.7 K per km of the ground's elevation plus height above the ground, so a peak and a vessel's
-  altitude cool alike, down to 200 K. Density follows the ideal gas law.
+- **Blur.** Occupancy is a soft 0-1 step of the LOD12 signed distance (800 m wide). It is averaged over a sphere of radius w = 4096 m, four LOD12 cells and close to a quarter of the link radius. The blurred value b is stored on the cell corners of LOD12 chunks, with one extra corner before and two after on each axis, so a uniform cubic B-spline (smooth, with an exact gradient) reads one chunk only.
+- **Generation.** The first reading in an LOD12 chunk generates it through a `deterministic_generation_cache` keyed by seed and chunk, like root topology. Occupancy is sampled every 512 m over the chunk plus the kernel reach, skipping 2 km blocks too far from the web to hold a surface, and each corner averages the samples inside its sphere. Chunks that are all open or all rock store only that. A chunk crossing a surface takes about 0.3 s; one far from any surface takes far less. The cache is never evicted.
+- **Altitude.** Above a flat surface, b falls from 0.5 at the surface to 0 at height w. Inverting that curve, h = w * 2cos(acos(2b - 1)/3 - 2π/3), turns b back into metres.
+- **Gravity** points down the gradient of b and is 9.81 m/s² from the surface to w/4, then fades smoothly to zero at w. It depends only on b, so it is conservative. Uncarried actors fall in it (see Gravity and orientation).
+- **Air.** Pressure is 101.3 kPa * exp(-h / (w/2)), faded to zero over the top 40 % of the kernel. Temperature is the temperature of the biome climate ([natural_resources.md](natural_resources.md#biome-climate)): it falls about 11.7 K per km of the ground's elevation plus height above the ground, so a peak and a vessel's altitude cool alike, down to 200 K. Density follows the ideal gas law.
 
-The atmosphere therefore ends exactly at w above a flat surface, because a sphere kernel has a hard
-edge. Curved surfaces read lower b (a link's surface reads about 200 m of altitude), and the LOD12
-mountains (up to 6 km) are blurred away, so summits get the same pressure as valleys; only temperature
-follows them. The headless profile
-on the default seed reads 9.5 m/s² and 90 kPa at the surface, 57 kPa at 1 km, 36 kPa at 2 km and
-18 kPa at 3 km.
+The atmosphere therefore ends exactly at w above a flat surface, because a sphere kernel has a hard edge. Curved surfaces read lower b (a link's surface reads about 200 m of altitude), and the LOD12 mountains (up to 6 km) are blurred away, so summits get the same pressure as valleys; only temperature follows them. The headless profile on the default seed reads 9.5 m/s² and 90 kPa at the surface, 57 kPa at 1 km, 36 kPa at 2 km and 18 kPa at 3 km.
 
 ### Generation readout
-F3 lists what generated the terrain at the camera: the LOD15 root with its junction and link
-counts; the nearest junction's cell, jitter and surface distance; the nearest links' cells, spawn
-roll against chance and surface distance; for each noise band (LOD12, 9, 6, 3, 0) its cell, primary
-and detail noise, contribution and the eight lattice values around the camera; and the signed
-distance seen by every LOD from 15 to 0 with the chunk index there. Coarse bands belong to parent
-chunks, so a leaf position shows all of them.
+F3 lists what generated the terrain at the camera: the LOD15 root with its junction and link counts; the nearest junction's cell, jitter and surface distance; the nearest links' cells, spawn roll against chance and surface distance; for each noise band (LOD12, 9, 6, 3, 0) its cell, primary and detail noise, contribution and the eight lattice values around the camera; and the signed distance seen by every LOD from 15 to 0 with the chunk index there. Coarse bands belong to parent chunks, so a leaf position shows all of them.
 
 ### Generation meta
-Generation metadata is immutable topology acceleration: deterministic junctions and links plus a
-BVH cached per LOD15 root. It can always be discarded and regenerated from the seed. Terraform
-commands are indexed by intersecting root but remain separate authority-owned persistent state.
-Replica edit bounds are indexed separately and gate local generation; they are not executable CSG.
-Chunk workers take immutable snapshots, compute outside world locks, and publish only if their
-edit revision remains current.
+Generation metadata is immutable topology acceleration: deterministic junctions and links plus a BVH cached per LOD15 root. It can always be discarded and regenerated from the seed. Terraform commands are indexed by intersecting root but remain separate authority-owned persistent state. Replica edit bounds are indexed separately and gate local generation; they are not executable CSG. Chunk workers take immutable snapshots, compute outside world locks, and publish only if their edit revision remains current.
 
-Deterministically generated terrain data use a common `generate_*` factory shape with immutable
-results. Keyed results use `deterministic_generation_cache`, which runs different keys concurrently
-but lets identical requests share one in-progress result. The reused data is:
+Deterministically generated terrain data use a common `generate_*` factory shape with immutable results. Keyed results use `deterministic_generation_cache`, which runs different keys concurrently but lets identical requests share one in-progress result. The reused data is:
 
 - root topology and its BVH, keyed by world seed and LOD15 root;
-- transient chunk builds, keyed by chunk id and captured edit revision, before publication to the
-  world's durable chunk cache;
-- chunk-local value-noise lattice blocks, generated once per active octave and reused across all
-  33x33x33 SDF samples without entering a global cache.
+- transient chunk builds, keyed by chunk id and captured edit revision, before publication to the world's durable chunk cache;
+- chunk-local value-noise lattice blocks, generated once per active octave and reused across all 33x33x33 SDF samples without entering a global cache.
 
-Terrain attention schedules cold LOD15 root topology as independent prerequisite jobs and admits a
-chunk only after observing that its root data is ready without blocking. Root and chunk work use
-separate bounded admission windows sized from the worker count (with a 64-job minimum), and their
-queued and running phases are tracked separately so obsolete queued work can be discarded while
-active work continues to count against admission. There is no fixed per-update submission throttle.
+Terrain attention schedules cold LOD15 root topology as independent prerequisite runtime jobs and admits a chunk only after observing that its root data is ready without blocking. Root and chunk work use separate bounded admission windows sized from the worker count (with a minimum of 64 runtime jobs), and their queued and running phases are tracked separately so obsolete queued work can be discarded while active work continues to count against admission. There is no fixed per-update submission throttle.
 
-Each `game_state` instance owns a terrain world, loading requests, scheduling, and a chunk cache
-(`gameplay/terrain.hpp`). Authority and client replica are separate instances, including in New Game.
-The running client registers its camera interest in its own replica's `world_partition`. That local
-partition generates only unedited chunks and selects covers; the session requests missing edited
-chunks from the authority. The host's network snapshot jobs calculate those requested chunks in its
-own world, sharing its cache across peers. Camera POIs and full interest covers are not replicated.
+Each `game_state` instance owns a terrain world, loading requests, scheduling, and a chunk cache (`gameplay/terrain.hpp`). Authority and client replica are separate instances, including in New Game. The running client registers its camera interest in its own replica's `world_partition`. That local partition generates only unedited chunks and selects covers; the session requests missing edited chunks from the authority. The host's network snapshot runtime jobs calculate those requested chunks in its own world, sharing its cache across peers. Camera POIs and full interest covers are not replicated.
 
-The `world_partition` API can maintain several independent interest handles, each with POIs, desired
-leaves, and a data-ready fallback cover. It unions requests within that one world/partition; the
-union is not a visual cover. Removing one interest preserves demand from the other interests in
-that partition. This is not one shared camera-interest union across remote clients. Registration,
-updates, release, and loader servicing run on the owning thread.
+The `world_partition` API can maintain several independent interest handles, each with POIs, desired leaves, and a data-ready fallback cover. It unions requests within that one world/partition; the union is not a visual cover. Removing one interest preserves demand from the other interests in that partition. This is not one shared camera-interest union across remote clients. Registration, updates, release, and loader servicing run on the owning thread.
 
-There is no automatic chunk/topology eviction policy. Published chunks stay in their owning world;
-root topology stays in a process-wide keyed cache. Transient in-progress chunk entries are removed
-after publication, and immutable snapshots can outlive their lookup entries.
+There is no automatic chunk/topology eviction policy. Published chunks stay in their owning world; root topology stays in a process-wide keyed cache. Transient in-progress chunk entries are removed after publication, and immutable snapshots can outlive their lookup entries.
 
-The client publishes its camera position through its interest handle before loading is serviced.
-Fixed gameplay ticks do not read the camera or run the loader. Loading runs once after catch-up ticks,
-including on iterations with no fixed tick. Unchanged POIs retain their selections and priority order;
-job completions, chunk publications, and edits wake loading without requiring camera movement. A
-settled loader returns without scanning the generated cache.
+The client publishes its camera position through its interest handle before loading is serviced. Fixed gameplay ticks do not read the camera or run the loader. Loading runs once after catch-up ticks, including on iterations with no fixed tick. Unchanged POIs retain their selections and priority order; runtime job completions, chunk publications, and edits wake loading without requiring camera movement. A settled loader returns without scanning the generated cache.
 
-Each interest selects octree leaves in axis-aligned cubic distance bands around its points of
-interest, keeping face-, edge-, and corner-touching leaves within one LOD. It also requests their
-small ancestor closure, coarsest first. A data-ready parent stays available until every child subtree
-can replace it; this says nothing about GPU readiness. `client_state` owns its terrain render manager,
-CPU mesh jobs, uploads, and visible cover. Mesh workers consume immutable versioned chunk snapshots
-and never generate or mutate gameplay terrain. The renderer keeps the old GPU-ready cover until every replacement mesh
-is ready, then switches parent/child geometry in small atomic octree transactions. It advances only
-one octree level per transaction, so fine terrain does not wait for an entire LOD15 root. Replacement
-meshes remain off-scene while staging. A transaction switches together with every transaction that
-replaces a face-, edge- or corner-touching chunk of the cover not yet shown as planned, so touching
-meshes on screen always come from plans that saw each other: same-LOD neighbours changed by one
-edit, neighbours splitting or merging side by side, and mixed-LOD meshes linked by a coarse-boundary
-dependency commit in the same frame. The price is larger transactions while streaming: a front of
-touching changes waits for its slowest mesh.
+Each interest selects octree leaves in axis-aligned cubic distance bands around its points of interest, keeping face-, edge-, and corner-touching leaves within one LOD. It also requests their small ancestor closure, coarsest first. A data-ready parent stays available until every child subtree can replace it; this says nothing about GPU readiness. `client_state` owns its terrain render manager, CPU mesh runtime jobs, uploads, and visible cover. Mesh workers consume immutable versioned chunk snapshots and never generate or mutate gameplay terrain. The renderer keeps the old GPU-ready cover until every replacement mesh is ready, then switches parent/child geometry in small atomic octree transactions. It advances only one octree level per transaction, so fine terrain does not wait for an entire LOD15 root. Replacement meshes remain off-scene while staging. A transaction switches together with every transaction that replaces a face-, edge- or corner-touching chunk of the cover not yet shown as planned, so touching meshes on screen always come from plans that saw each other: same-LOD neighbours changed by one edit, neighbours splitting or merging side by side, and mixed-LOD meshes linked by a coarse-boundary dependency commit in the same frame. The price is larger transactions while streaming: a front of touching changes waits for its slowest mesh.
 
-Known minor problem: moving near the surface can still open a hole into the void for a moment
-where chunks change LOD. A chunk that is uniformly air or rock keeps no samples, so it is neither
-meshed nor borrowed from. Beside a coarser chunk whose surface reaches their shared face, nothing
-closes the strip between the coarse surface's edge and the finer surface in another chunk; a finer
-chunk beside a uniform coarser one cannot adapt its face. The hole lasts as long as that
-arrangement of LODs. Fixing it would mean generating samples for uniform chunks that touch an LOD
-boundary and meshing and borrowing with them.
-Retired scene records are hidden immediately even though their destruction is deferred for
-frames-in-flight safety. Bounded in-flight work and retained generation results preserve useful
-progress across POI changes; they do not guarantee immediate fine terrain at every moving viewpoint.
+Known minor problem: moving near the surface can still open a hole into the void for a moment where chunks change LOD. A chunk that is uniformly air or rock keeps no samples, so it is neither meshed nor borrowed from. Beside a coarser chunk whose surface reaches their shared face, nothing closes the strip between the coarse surface's edge and the finer surface in another chunk; a finer chunk beside a uniform coarser one cannot adapt its face. The hole lasts as long as that arrangement of LODs. Fixing it would mean generating samples for uniform chunks that touch an LOD boundary and meshing and borrowing with them. Retired scene records are hidden immediately even though their destruction is deferred for frames-in-flight safety. Bounded in-flight work and retained generation results preserve useful progress across POI changes; they do not guarantee immediate fine terrain at every moving viewpoint.
 
-A single client preparation job builds cover/dependency transactions from immutable snapshots.
-Ancestor closures, unaffected mesh plans, and replacement groups are cached across preparations;
-unchanged frames do no cover reconstruction. Completed meshes wake only their affected connected
-transaction. Preparations from a slightly older camera revision remain useful for the same consumer,
-so moving every frame does not starve streaming. Old prepared maps are also released on workers.
-Session task groups finish callbacks before the client/game state is destroyed.
+A single client preparation runtime job builds cover/dependency transactions from immutable snapshots. Ancestor closures, unaffected mesh plans, and replacement groups are cached across preparations; unchanged frames do no cover reconstruction. Completed meshes wake only their affected connected transaction. Preparations from a slightly older camera revision remain useful for the same consumer, so moving every frame does not starve streaming. Old prepared maps are also released on workers. Session task groups finish callbacks before the client/game state is destroyed.
 
-`terrain_render_manager::set_work_limits` controls a cooperative main-thread deadline (2 ms by
-default), completions (16), mesh submissions (16), atomic commits (64), and uniform empty stages (256)
-per update. Uniform chunks stage immediately without mesh jobs or borrowed boundary plans. The old
-visible cover remains until all members and exact coarse dependencies of a connected replacement
-are ready. A connected commit is indivisible and may finish beyond the deadline; the next component
-waits until another frame. A zero time budget pauses streaming work.
+`terrain_render_manager::set_work_limits` controls a cooperative main-thread deadline (2 ms by default), completions (16), mesh submissions (16), atomic commits (64), and uniform empty stages (256) per update. Uniform chunks stage immediately without mesh runtime jobs or borrowed boundary plans. The old visible cover remains until all members and exact coarse dependencies of a connected replacement are ready. A connected commit is indivisible and may finish beyond the deadline; the next component waits until another frame. A zero time budget pauses streaming work.
 
-Smooth extraction emits indexed triangles directly, reusing the seven tetrahedral lattice edge
-types in two rolling planes and sharing exact-zero lattice vertices across incident edges. It
-avoids triangle soup, per-vertex hash allocations, and a separate weld pass.
+Smooth extraction emits indexed triangles directly, reusing the seven tetrahedral lattice edge types in two rolling planes and sharing exact-zero lattice vertices across incident edges. It avoids triangle soup, per-vertex hash allocations, and a separate weld pass.
 
-The world format uses exactly **32 cells per chunk axis**. At LOD0, cells are 0.25 metres
-and chunks span eight metres. LOD distances and interest-root coverage derive from that chunk
-size. There is no 16-cell build option or size-comparison pipeline. Changing chunk size is a
-source change, so it changes the build ID and makes existing saves and peers incompatible.
+The world format uses exactly **32 cells per chunk axis**. At LOD0, cells are 0.25 metres and chunks span eight metres. LOD distances and interest-root coverage derive from that chunk size. There is no 16-cell build option or size-comparison pipeline. Changing chunk size is a source change, so it changes the build ID and makes existing saves and peers incompatible.
 
 ## Rendering
 
-Static meshes only; skinning and the art asset pipeline are planned in [assets.md](assets.md).
+Static meshes only; skinning and the art asset pipeline are planned in [art_assets.md](art_assets.md).
 
 The primary deferred pipeline uses bindless material texture arrays with a shared sampler. Renderer handles and descriptor-array indices are process-local residency state, not persistent asset IDs.
 
@@ -701,93 +341,46 @@ The primary deferred pipeline uses bindless material texture arrays with a share
 Use HLSL, compile to SPIR-V in runtime. Ship the DXC library with the application.
 
 ### rendered_window
-A package of a window and a swapchain. GLFW answers size queries on the main thread only, so the
-main thread caches the framebuffer size for the render thread.
+A package of a window and a swapchain. GLFW answers size queries on the main thread only, so the main thread caches the framebuffer size for the render thread.
 
 ### Render thread
 
-After initialization only `render_thread` uses the renderer and `render_scene`, and it does all the
-waiting. Each frame it waits for a free frame slot and swapchain image, then for the frame rate
-limit, then asks the main thread for a frame and wakes it with `glfwPostEmptyEvent`. The main thread sleeps in `glfwWaitEventsTimeout`
-until input, a frame request or the next server tick, and never waits for rendering. Every pass runs
-due server ticks, the network and terrain loading. On a frame request it also reads input, updates
-the UI and camera, samples the displayed states and answers with one `render_frame_packet`:
+After initialization only `render_thread` uses the renderer and `render_scene`, and it does all the waiting. Each frame it waits for a free frame slot and swapchain image, then for the frame rate limit, then asks the main thread for a frame and wakes it with `glfwPostEmptyEvent`. The main thread sleeps in `glfwWaitEventsTimeout` until input, a frame request or the next server tick, and never waits for rendering. Every pass runs due server ticks, the network and terrain loading. On a frame request it also reads input, updates the UI and camera, samples the displayed states and answers with one `render_frame_packet`:
 
 - the UI geometry, collected by `dom_render::collect_frame` and uploaded by `dom_render::submit`;
-- in game, a `gameplay_world_frame`: view, displayed states, focus and build preview, terrain debug
-  modes, and the terrain cover, copied only when the interest's revision changes. Vessel layouts and
-  inventories are shared pointers, so copying the states is cheap;
+- in game, a `gameplay_world_frame`: view, displayed states, focus and build preview, terrain debug modes, and the terrain cover, copied only when the interest's revision changes. Vessel layouts and inventories are shared pointers, so copying the states is cheap;
 - once per session, the new `gameplay_world_rendering`, which the render thread owns from then on;
 - the applied graphics settings, which the render thread uses from that frame on.
 
-One request gets one packet, so packets can carry changes. Closing a session is the one place the
-main thread waits: `release_world` returns once the render thread has closed the world rendering.
-A minimized window gets no frames; the render thread checks again every 16 ms.
+One request gets one packet, so packets can carry changes. Closing a session is the one place the main thread waits: `release_world` returns once the render thread has closed the world rendering. A minimized window gets no frames; the render thread checks again every 16 ms.
 
 ### render_scene
 
-A GPU-free collection of CPU render-object records, separated by pipeline and referenced through
-generation-checked handles. The scene stores high-precision object anchors but has no single origin:
-each submission supplies its own `render_origin_world`, `render_to_clip`, and camera position in
-that render-local frame. Submit the same scene again to render a different view or origin.
+A GPU-free collection of CPU render-object records, separated by pipeline and referenced through generation-checked handles. The scene stores high-precision object anchors but has no single origin: each submission supplies its own `render_origin_world`, `render_to_clip`, and camera position in that render-local frame. Submit the same scene again to render a different view or origin.
 
 ### gpu_render_view
 
-Owns the intermediate shadow, G-buffer, and post-process images. For a window submission the
-renderer uses its per-slot view and UI depth image, and presents to the swapchain.
+Owns the intermediate shadow, G-buffer, and post-process images. For a window submission the renderer uses its per-slot view and UI depth image, and presents to the swapchain.
 
-For an offscreen submission, supply `p_view`, `color_target`, and `depth_target` in
-`render_submit_desc`. All three must have the same extent. Use the active window color format
-with color-attachment and sampled usage, the default view formats, and `D32_SFLOAT` with
-depth-attachment usage. Both target images are single-sample, single-mip, single-layer images
-with storage separate from the view's intermediate images. The caller owns the images.
-Each submission clears the color and UI
-depth before drawing. The 3D depth used for lighting lives in the view's G-buffer. To compose
-scenes, render them into separate color images and sample the results in a later pass.
+For an offscreen submission, supply `p_view`, `color_target`, and `depth_target` in `render_submit_desc`. All three must have the same extent. Use the active window color format with color-attachment and sampled usage, the default view formats, and `D32_SFLOAT` with depth-attachment usage. Both target images are single-sample, single-mip, single-layer images with storage separate from the view's intermediate images. The caller owns the images. Each submission clears the color and UI depth before drawing. The 3D depth used for lighting lives in the view's G-buffer. To compose scenes, render them into separate color images and sample the results in a later pass.
 
 #### Submission synchronization
 
 Submit and wait on the renderer thread. Each serial belongs to the renderer that returned it.
 
-1. Call `begin_frame_uploads()` for each submission. It waits on the previous use of that frame
-   slot before you write dynamic geometry or the renderer reuses its command buffer and descriptors.
-2. The renderer records attachment transitions and a color write-to-read barrier between the
-   lighting resolve and overlay pass. Offscreen submission skips swapchain acquire and present.
-   It leaves color in `SHADER_READ_ONLY_OPTIMAL` with shader reads ordered after the color writes.
-   The UI depth image stays in `DEPTH_ATTACHMENT_OPTIMAL`.
-3. `render_submit()` returns a queue serial. Call `wait_for_submission(serial)` before reusing,
-   resizing, or destroying the supplied view or images, and keep them alive through later GPU
-   consumers as well. A later draw on the same graphics queue can sample the offscreen color
-   directly after submission. Arrange any other queue's synchronization and queue-family ownership
-   outside this API. The caller must make earlier external accesses complete before submitting
-   their targets and keep each `gpu_image`'s recorded layout accurate.
+1. Call `begin_frame_uploads()` for each submission. It waits on the previous use of that frame slot before you write dynamic geometry or the renderer reuses its command buffer and descriptors.
+2. The renderer records attachment transitions and a color write-to-read barrier between the lighting resolve and overlay pass. Offscreen submission skips swapchain acquire and present. It leaves color in `SHADER_READ_ONLY_OPTIMAL` with shader reads ordered after the color writes. The UI depth image stays in `DEPTH_ATTACHMENT_OPTIMAL`.
+3. `render_submit()` returns a queue serial. Call `wait_for_submission(serial)` before reusing, resizing, or destroying the supplied view or images, and keep them alive through later GPU consumers as well. A later draw on the same graphics queue can sample the offscreen color directly after submission. Arrange any other queue's synchronization and queue-family ownership outside this API. The caller must make earlier external accesses complete before submitting their targets and keep each `gpu_image`'s recorded layout accurate.
 
 ### pipeline_primary
 
-The active deferred path renders cascaded shadow maps, a geometry G-buffer, and a fullscreen
-resolve combining material sampling, lighting, and fog. CPU terrain meshing is a separate subsystem.
-The G-buffer stores the shading kind
-and material slot plus interpolated surface attributes. Mesh-local AABBs are transformed and
-frustum-culled per view before drawing.
+The active deferred path renders cascaded shadow maps, a geometry G-buffer, and a fullscreen resolve combining material sampling, lighting, and fog. CPU terrain meshing is a separate subsystem. The G-buffer stores the shading kind and material slot plus interpolated surface attributes. Mesh-local AABBs are transformed and frustum-culled per view before drawing.
 
-Mesh upload can also go through a thread-safe producer queue (`renderer::queue_primary_mesh_upload`)
-instead of the blocking call: CPU mesh arrays are prepared off-thread and uploaded on a later render
-tick in priority order (larger priority first, FIFO among equal priorities). Vulkan work stays
-render-thread-only. A per-frame byte budget (8 MiB) and cooperative CPU time budget (1 ms) limit
-upload work per tick. `set_primary_mesh_upload_time_budget` changes the time allowance; zero pauses
-uploads. A first indivisible upload may exceed either budget so it cannot starve; a separate configurable backlog limit (256 MiB by default)
-rejects new work with an invalid ticket before queued CPU storage can grow unbounded. Tickets expose
-queued/uploading/ready/failed state and support cancellation; a replaced mesh's buffers stop being
-recorded immediately and are only actually freed once submission fences prove prior GPU use has
-completed.
+Mesh upload can also go through a thread-safe producer queue (`renderer::queue_primary_mesh_upload`) instead of the blocking call: CPU mesh arrays are prepared off-thread and uploaded on a later render tick in priority order (larger priority first, FIFO among equal priorities). Vulkan work stays render-thread-only. A per-frame byte budget (8 MiB) and cooperative CPU time budget (1 ms) limit upload work per tick. `set_primary_mesh_upload_time_budget` changes the time allowance; zero pauses uploads. A first indivisible upload may exceed either budget so it cannot starve; a separate configurable backlog limit (256 MiB by default) rejects new work with an invalid ticket before queued CPU storage can grow unbounded. Tickets expose queued/uploading/ready/failed state and support cancellation; a replaced mesh's buffers stop being recorded immediately and are only actually freed once submission fences prove prior GPU use has completed.
 
 #### mesh_simple
 
-Positions, normals, tangents, and texture coordinates remain float. Vertex tint is packed RGBA8;
-the categorical 16-bit material slot is flat across a triangle, with `0xffff` selecting the
-rendered object's fallback material. A renderer material slot is transient runtime state (bindless
-atlas residency), never a persistent asset identity — any system with its own material IDs (saved
-or otherwise) must resolve them to a currently-resident slot before mesh upload.
+Positions, normals, tangents, and texture coordinates remain float. Vertex tint is packed RGBA8; the categorical 16-bit material slot is flat across a triangle, with `0xffff` selecting the rendered object's fallback material. A renderer material slot is transient runtime state (bindless atlas residency), never a persistent asset identity — any system with its own material IDs (saved or otherwise) must resolve them to a currently-resident slot before mesh upload.
 
 #### shading_simple_pbr
 
@@ -796,29 +389,12 @@ Simple forward pipeline.
 
 ## Input
 
-See [input.md](input.md) for the design. GLFW callbacks queue timestamped key, mouse button,
-wheel, cursor motion and focus loss events. Once per frame `input::controls` hands them to the
-resolver with the active scopes, and gameplay and UI code read actions: `once` firings, `continuous`
-states and `axis` values. Nothing outside `input/` reads raw keys. Players override bindings in
-`keymap.json` under the config path. Default bindings are listed in [keys.md](keys.md).
+See [input.md](input.md) for the design. GLFW callbacks queue timestamped key, mouse button, wheel, cursor motion and focus loss events. Once per frame `input::controls` hands them to the resolver with the active scopes, and gameplay and UI code read actions: `once` firings, `continuous` states and `axis` values. Nothing outside `input/` reads raw keys. Players override bindings in `keymap.json` under the config path. Default bindings are listed in [key_bindings.md](key_bindings.md).
 
 ## Graphics settings
-`graphics::graphics_settings` (`graphics/graphics_settings.hpp`) is stored as `graphics_settings.json` beside
-`keymap.json`: the display mode (`graphics::display_mode`: windowed by default, or windowed fullscreen), VSync (`graphics::vertical_sync_mode`: on by default, mailbox or off), whether the frame rate is limited (off by default) and the
-limit (60 fps by default, 30 to 360, kept while the limit is off). The Settings window's graphics
-panel (`ui/graphics_settings_panel.hpp`) edits them on one page, a row per setting with its
-explanation below: the display mode with a button for each, VSync with a button per mode the device offers (plus the chosen one), the frame
-rate limit with an on/off button, and the limit with a slider
-over 30 to 360 fps, without override, recommending 30, 60, 120, 144, 240 and 360. A setting whose
-draft differs from the applied one has an accented label.
+`graphics::graphics_settings` (`graphics/graphics_settings.hpp`) is stored as `graphics_settings.json` beside `keymap.json`: the display mode (`graphics::display_mode`: windowed by default, or windowed fullscreen), VSync (`graphics::vertical_sync_mode`: on by default, mailbox or off), whether the frame rate is limited (off by default) and the limit (60 fps by default, 30 to 360, kept while the limit is off). The Settings page's graphics panel (`ui/graphics_settings_panel.hpp`) edits them on one page, a row per setting with its explanation below: the display mode with a button for each, VSync with a button per mode the device offers (plus the chosen one), the frame rate limit with an on/off button, and the limit with a slider over 30 to 360 fps, without override, recommending 30, 60, 120, 144, 240 and 360. A setting whose draft differs from the applied one has an accented label.
 
-Applied settings reach the render thread in each `render_frame_packet`. VSync picks the present mode:
-on is FIFO, mailbox is mailbox and off is immediate (which tears). A mode the device lacks falls back
-to FIFO; `rendered_window` records the modes offered each time it builds the swapchain. A change marks
-the swapchain for rebuilding after the next present. Vulkan has no portable way to present slower
-than the display, so the limit paces frame requests on the render thread, which busy-waits until each
-request is due because timed sleeps are too coarse on Windows. A frame late by less than one period
-keeps the schedule, so the average holds; a later one restarts it.
+Applied settings reach the render thread in each `render_frame_packet`. VSync picks the present mode: on is FIFO, mailbox is mailbox and off is immediate (which tears). A mode the device lacks falls back to FIFO; `rendered_window` records the modes offered each time it builds the swapchain. A change marks the swapchain for rebuilding after the next present. Vulkan has no portable way to present slower than the display, so the limit paces frame requests on the render thread, which busy-waits until each request is due because timed sleeps are too coarse on Windows. A frame late by less than one period keeps the schedule, so the average holds; a later one restarts it.
 
 The display mode is applied on the main thread, at start and when applied, by `rendered_window::set_display_mode`. Windowed fullscreen removes the border and covers the monitor the window overlaps most, at the monitor's current resolution, so no display mode changes; switching to another program leaves the game behind it. It uses only GLFW window calls, the same on every platform; on Linux, whether the desktop treats such a window as fullscreen (hiding its panels) is up to the window manager. Going back to windowed restores the earlier place and size, and maximizes the window again if it was. GLFW's own monitor-attached "windowed full screen" was not used because on Windows it keeps the window on top of others, so it must minimize when the player switches away.
 
@@ -827,24 +403,13 @@ The display mode is applied on the main thread, at start and when applied, by `r
 A DOM-style box-layout tree, screen-space, rendered through the existing simple/forward pipeline.
 
 ### dom_tree / dom_node
-Nodes are box or text. Hover/press/focus flags survive full layout recomputation while the same
-nodes exist. For click, hover and drag handlers, dispatch resolves one nearest eligible node or
-ancestor; it does not deliver an event to every ancestor like a full browser DOM propagation path.
-Drag keeps its resolved press-time target until release. Keys reach the UI only as actions: a node
-may declare an input scope and name an action, which makes it look pressed while the action's keys
-are held and triggers the action when clicked. Interaction drops cached handles
-when the tree pointer changes; callers clearing/rebuilding the same tree object must reset the
-interaction explicitly.
+Nodes are box or text. Hover/press/focus flags survive full layout recomputation while the same nodes exist. For click, hover and drag handlers, dispatch resolves one nearest eligible node or ancestor; it does not deliver an event to every ancestor like a full browser DOM propagation path. Drag keeps its resolved press-time target until release. Keys reach the UI only as actions: a node may declare an input scope and name an action, which makes it look pressed while the action's keys are held and triggers the action when clicked. Interaction drops cached handles when the tree pointer changes; callers clearing/rebuilding the same tree object must reset the interaction explicitly.
 
 ### dom_layout
 Two-pass layout: width flows top-down (fixed, fill-parent, or flex-grow/flex-shrink for row children), height flows bottom-up (text wraps against its resolved width; a box sums or maxes its children depending on stack direction). Always a full recompute, never incremental — not needed at this engine's UI scale.
 
 ### Bitmap text diagnostics
-Set `warn_fractional_glyphs` on a DOM text style or canvas label to diagnose that section's bitmap
-text alignment. The renderer checks the unclipped glyph origin and size in framebuffer pixels and
-logs the first fractional rectangle per text path. The property defaults to off.
-The Logs pane enables it and uses the atlas's native 16-pixel glyph height on integral
-framebuffer coordinates.
+Set `warn_fractional_glyphs` on a DOM text style or canvas label to diagnose that section's bitmap text alignment. The renderer checks the unclipped glyph origin and size in framebuffer pixels and logs the first fractional rectangle per text path. The property defaults to off. The Logs pane enables it and uses the atlas's native 16-pixel glyph height on integral framebuffer coordinates.
 
 ### UI conventions
 
@@ -852,11 +417,7 @@ framebuffer coordinates.
 - **Toggles** read on or off at a glance: selected is teal, unselected the plain button colour. Hover and focus lighten a control within its own hue (`ui_theme::highlight_of`), and a disabled toggle keeps a dimmed teal when on, so neither hides its state.
 
 ### dom_interaction
-Hit-tests the pointer once per update for hover/click/drag. Like CSS `:hover`, the hit node and its
-ancestors are hovered. The `ui.*` actions press, scroll, move focus (Tab/Shift+Tab) and confirm on
-the focused node. A press moves focus to the nearest focusable ancestor of the hit node, or clears
-it when there is none. Each update ends by calling the focused node's `on_focused_input`.
-A `wz_pointer_transparent` node and its descendants are skipped by hit testing.
+Hit-tests the pointer once per update for hover/click/drag. Like CSS `:hover`, the hit node and its ancestors are hovered. The `ui.*` actions press, scroll, move focus (Tab/Shift+Tab) and confirm on the focused node. A press moves focus to the nearest focusable ancestor of the hit node, or clears it when there is none. Each update ends by calling the focused node's `on_focused_input`. A `wz_pointer_transparent` node and its descendants are skipped by hit testing.
 
 ### Tooltips
 `dom_tooltip_host` (`ui/dom_tooltip_host.hpp`) shows tooltips for the active tree. A node's `tooltip` builds the content inside a box the host places by the pointer, kept inside the game's window. Any DOM content works. The world view offers a `dom_tooltip_source` for the vessel part, cargo crate or character under the pointer (`hovered_world_object_at`); the item and world contents are in `ui/gameplay_tooltips.cpp`.
@@ -870,57 +431,24 @@ The behaviour below is temporary: it is still being tried out in play and may ch
 - A layer closes when its element is gone, unless a rebuilt element with the same `key` replaced it; give rebuilt rows a key, as the inventory does. Content builders may capture only what outlives the tooltip, such as a shared pointer to the snapshot they show.
 
 ### UI components
-Screens and windows are built from shared parts; new UI should use them rather than styling boxes
-by hand:
+Screens and windows are built from shared parts; new UI should use them rather than styling boxes by hand:
 
-- `ui_theme` (`ui/ui_theme.hpp`): the colours (surfaces, button states, text, info/accent/error)
-  and metrics (glyph height, padding, gap, button padding and height, scroll bar width). DOM and
-  canvas text default to the theme's glyph height and text colour; use multiples of 16 pixels for
-  other text sizes so glyphs stay crisp.
-- `dom_panel` and `dom_row` (`ui/dom_widgets.hpp`): a padded column for window content and panels,
-  and a row, both with the standard gap.
-- `dom_size_mode::fit`: a width that fits the content's unwrapped width, such as a button sized to
-  its label. `max_width` caps it, wrapping the text inside, as tooltips do.
-- `dom_button` and `dom_button_set` (`ui/dom_widgets.hpp`): a button with normal, hover/focus,
-  pressed, selected, disabled and hidden looks, an optional click handler and an optional action.
-  Setting its state in place keeps its hover and focus.
+- `ui_theme` (`ui/ui_theme.hpp`): the colours (surfaces, button states, text, info/accent/error) and metrics (glyph height, padding, gap, button padding and height, scroll bar width). DOM and canvas text default to the theme's glyph height and text colour; use multiples of 16 pixels for other text sizes so glyphs stay crisp.
+- `dom_panel` and `dom_row` (`ui/dom_widgets.hpp`): a padded column for window content and panels, and a row, both with the standard gap.
+- `dom_size_mode::fit`: a width that fits the content's unwrapped width, such as a button sized to its label. `max_width` caps it, wrapping the text inside, as tooltips do.
+- `dom_button` and `dom_button_set` (`ui/dom_widgets.hpp`): a button with normal, hover/focus, pressed, selected, disabled and hidden looks, an optional click handler and an optional action. Setting its state in place keeps its hover and focus.
 - `dom_fold_arrow` (`ui/dom_widgets.hpp`): the clickable ▸/▾ mark for anything that folds.
 - `dom_root`: starts a tree with a root that declares the tree's input scope.
-- `floating_window` (`ui/floating_window.hpp`): a frame dragged by its title, resized from its
-  bottom-right grip and closed with **×**, with an optional **Split** button and a content box for
-  DOM children. Every closable window uses it: the asset explorer, the inventory, Settings,
-  Profiler, Logs, and the merged frame. Its frame declares the `window` scope, so Esc closes any
-  of them through one binding (see docs/input.md).
-  - Stacking: the game's windows (asset explorer, inventory, Settings, New/Load World, Game Data Editor) are stacked per tree. The one opened or pressed last is in front, each window `k_stack_step` (64) of depth above the one behind, from `k_stack_base` (100). The step is more than any window's content nests, so no window's text or backgrounds show through the window in front of it. The diagnostics windows keep fixed layers, because their canvases draw at fixed depths. Nodes that must cover every window, like the inventory's dragged item, use `k_above_stack`.
-  - Maximizing: windows created with `wz_maximizable` (Settings, New/Load World, Game Data Editor) have a □ title button that fills the game's window and ▣ that restores the earlier size and place. While maximized the grip is hidden and the title does not drag.
-- `settings_window` (`ui/settings_window.hpp`): the Settings window (F1, the main menu or the HUD):
-  a sidebar of sections, a footer with Reset all, Revert, Apply and their questions, and the
-  selected settings panel, which lays out its own columns. The graphics panel is one page; the
-  control panel (`ui/control_settings_panel.hpp`) has a command list and a detail column. Each panel
-  keeps its own draft; see docs/input.md. `ui/settings_window_widgets.hpp` holds the rows, captions
-  and headings they share. A list item's leading slot (`dom_leading_slot`), for a folder arrow or a mark, comes from `ui/dom_widgets.hpp`.
-- `dom_slider` (`ui/dom_slider.hpp`): a number dragged along a track, with a text field beside it
-  and a row of buttons below, one for each of `recommended_values`; the button of the current value
-  is selected. Dragging moves by `increment` within `range`. Typed values are clamped to `range`
-  unless `wz_allow_override_range`, meant for gameplay options a player may push past the recommended range (a negative starting fund, health that drains); a
-  value outside the track puts the thumb at its end. While typing, a usable value is reported at
-  once; submitting or leaving the field clamps it or puts the last value back. `decimals` sets the shown and typed precision. The
-  caller keeps the value and calls `sync` each frame, which also dims it.
-- `dom_scroll_view` (`ui/dom_scroll_view.hpp`): like a Unity ScrollRect, a clipped viewport
-  over a taller content box, with a scroll bar beside it. The wheel scrolls it while the pointer is
-  over the viewport, and the track can be pressed and dragged. It needs a known height: a fixed
-  height, or `flex_grow` in a column of known height. The explorer and Settings lists use it. All rows
-  are built; creating only the visible rows and reusing them is future work.
-- `scroll_bar` (`ui/scroll_bar.hpp`): the scroll position, wheel steps, track dragging and thumb
-  geometry behind `dom_scroll_view`, `dom_table`, the profiler lanes and the Logs pane.
+- `floating_window` (`ui/floating_window.hpp`): a frame dragged by its title, resized from its bottom-right grip and closed with **×**, with an optional **Split** button and a content box for DOM children. Every closable window uses it: the asset explorer, the inventory, Factions, Profiler, Logs, and the merged frame. Its frame declares the `window` scope, so Esc closes any of them through one binding (see docs/input.md).
+  - Stacking: the game's windows (asset explorer, inventory, Factions) are stacked per tree. The one opened or pressed last is in front, each window `k_stack_step` (64) of depth above the one behind, from `k_stack_base` (100). The step is more than any window's content nests, so no window's text or backgrounds show through the window in front of it. The diagnostics windows keep fixed layers, because their canvases draw at fixed depths. Nodes that must cover every window, like the inventory's dragged item, use `k_above_stack`.
+  - Maximizing: windows created with `wz_maximizable` (none since the menu pages replaced those windows) have a □ title button that fills the game's window and ▣ that restores the earlier size and place. While maximized the grip is hidden and the title does not drag.
+- `menu_screen` (`ui/menu_screen.hpp`): the full-screen menu, above every window, owning the menu pages: `world_menu_page`, `multiplayer_menu_page`, `settings_menu_page` and the game data editor. Each page builds into the menu's content area; Settings also builds its sections into the navigation column.
+- `settings_menu_page` (`ui/settings_menu_page.hpp`): Settings (F1, the menu or the HUD): its sections in the menu's navigation, a footer with Reset all, Revert, Apply and their questions, and the selected settings panel, which lays out its own columns. The graphics panel is one page; the control panel (`ui/control_settings_panel.hpp`) has a command list and a detail column. Each panel keeps its own draft; see docs/input.md. `ui/settings_window_widgets.hpp` holds the rows, captions and headings they share. A list item's leading slot (`dom_leading_slot`), for a folder arrow or a mark, comes from `ui/dom_widgets.hpp`.
+- `dom_slider` (`ui/dom_slider.hpp`): a number dragged along a track, with a text field beside it and a row of buttons below, one for each of `recommended_values`; the button of the current value is selected. Dragging moves by `increment` within `range`. Typed values are clamped to `range` unless `wz_allow_override_range`, meant for gameplay options a player may push past the recommended range (a negative starting fund, health that drains); a value outside the track puts the thumb at its end. While typing, a usable value is reported at once; submitting or leaving the field clamps it or puts the last value back. `decimals` sets the shown and typed precision. The caller keeps the value and calls `sync` each frame, which also dims it.
+- `dom_scroll_view` (`ui/dom_scroll_view.hpp`): like a Unity ScrollRect, a clipped viewport over a taller content box, with a scroll bar beside it. The wheel scrolls it while the pointer is over the viewport, and the track can be pressed and dragged. It needs a known height: a fixed height, or `flex_grow` in a column of known height. The explorer and Settings lists use it. All rows are built; creating only the visible rows and reusing them is future work.
+- `scroll_bar` (`ui/scroll_bar.hpp`): the scroll position, wheel steps, track dragging and thumb geometry behind `dom_scroll_view`, `dom_table`, the profiler lanes and the Logs pane.
 - `dom_table` (`ui/dom_table.hpp`): a spreadsheet of fixed-width columns. The header row stays at the top while the rows scroll, and the leading frozen columns stay at the left while the others scroll sideways, with a horizontal scroll bar below; the wheel scrolls sideways over the header or that bar. After layout, every cell of a row is stretched to the row's height, and one-pixel lines separate cells and rows, two-pixel ones the header and the frozen columns. A cell lays its content out in a row. A free row has one box across the frozen columns and one across the others, for content wider than a cell. Like `dom_scroll_view` it needs a known height. The game data editor's columns view uses it.
-- `dom_text_field` (`ui/dom_text_field.hpp`): a single-line text box like an HTML `<input>`. A click
-  places the caret and a drag selects. While focused it declares the `text` scope, whose actions
-  move the caret by character or word, extend the selection with Shift, delete, copy, cut, paste
-  and submit (see docs/keys.md). It takes typed text from `input::controls` and reports its
-  caret there for the input method windows, scrolls to keep the caret in view, and limits the length in code points. A `filter` maps or drops each typed or pasted
-  character, such as the seed field's hexadecimal digits. The text lives in the object, so
-  rebuilding the nodes keeps it; key the box to keep focus. It needs the font atlas to measure.
+- `dom_text_field` (`ui/dom_text_field.hpp`): a single-line text box like an HTML `<input>`. A click places the caret and a drag selects. While focused it declares the `text` scope, whose actions move the caret by character or word, extend the selection with Shift, delete, copy, cut, paste and submit (see docs/key_bindings.md). It takes typed text from `input::controls` and reports its caret there for the input method windows, scrolls to keep the caret in view, and limits the length in code points. A `filter` maps or drops each typed or pasted character, such as the seed field's hexadecimal digits. The text lives in the object, so rebuilding the nodes keeps it; key the box to keep focus. It needs the font atlas to measure.
 - Layout and node features behind these:
   - `dom_style::wz_clip` (like a Unity RectMask2D) keeps descendants drawn inside the box.
   - In a column of known height, `flex_grow` children share the height that is left.
@@ -929,146 +457,55 @@ by hand:
   - `on_press_within` runs on every ancestor of the pressed node when a press starts, before the click; a stacked window raises itself with it.
   - Hit testing (`ui/dom_hit_test.hpp`) returns the node drawn in front at the point: the largest `computed_depth`, as the depth test decides drawing, with the later-added of equal depths. A node is reached only through ancestors containing the point.
   - `on_layout` runs after each layout pass.
-  - `key` names a node across rebuilds: when the focused node is destroyed, focus moves to the new
-    node with the same key (`dom_key` hashes a name).
-  - `focus_scope` is requested by the focus chain only while the node holds focus, so hovering one
-    field does not take the keys of another.
+  - `key` names a node across rebuilds: when the focused node is destroyed, focus moves to the new node with the same key (`dom_key` hashes a name).
+  - `focus_scope` is requested by the focus chain only while the node holds focus, so hovering one field does not take the keys of another.
   - `on_focused_input` runs on every interaction update while the node holds focus.
-- `to_u32string`, `to_utf8`, `from_utf16` and `path_utf8` (`utils/utf8.hpp`): the text encodings.
-  Malformed input becomes U+FFFD instead of throwing. Use `path_utf8` for a path shown or compared
-  as text. The atlas covers the Basic Multilingual Plane; other code points draw as U+FFFD but are
-  kept.
+- `to_u32string`, `to_utf8`, `from_utf16` and `path_utf8` (`utils/utf8.hpp`): the text encodings. Malformed input becomes U+FFFD instead of throwing. Use `path_utf8` for a path shown or compared as text. The atlas covers the Basic Multilingual Plane; other code points draw as U+FFFD but are kept.
 
 ## Diagnostics
 
-Logging and profiling share a per-thread index but have different synchronization. Logging writes
-to each thread's own file. Profiling has per-thread scope/event buffers guarded by a mutex and a
-shared controller for registration and global capture controls. Marker entry/exit takes the buffer
-mutex even while recording is disabled, because the active marked stack is retained for a later
-start. Neither profiling nor first-use log setup is a lock-free/zero-allocation guarantee.
+Logging and profiling share a per-thread index but have different synchronization. Logging writes to each thread's own file. Profiling has per-thread scope/event buffers guarded by a mutex and a shared controller for registration and global capture controls. Marker entry/exit takes the buffer mutex even while recording is disabled, because the active marked stack is retained for a later start. Neither profiling nor first-use log setup is a lock-free/zero-allocation guarantee.
 
 ### Perf
 
-The profiler belongs to the executable. Pass `--perf-capture` to the client or server to start recording
-before world loading and worker startup. The executable stops an active capture and writes reports
-to the logs directory after destroying the session and joining its workers, on normal exit or exception
-unwinding. This includes the built-in server's final save and snapshot-job teardown.
+The profiler belongs to the executable. Pass `--perf-capture` to the client or server to start recording before world loading and worker startup. The executable stops an active capture and writes reports to the logs directory after destroying the session and joining its workers, on normal exit or exception unwinding. This includes the built-in server's final save and snapshot runtime job teardown.
 
-Without `--perf-capture`, recording starts disabled. In the graphical client, **F6** starts a capture
-in the menu or gameplay. **F7** stops it immediately, writes reports, and opens the native
-timeline. **Ctrl+F8** toggles the timeline, and **F3** shows recording status.
+Without `--perf-capture`, recording starts disabled. In the graphical client, **F6** starts a capture in the menu or gameplay. **F7** stops it immediately, writes reports, and opens the native timeline. **Ctrl+F8** toggles the timeline, and **F3** shows recording status.
 
-The native timeline (`perf/timeline.hpp`) displays an immutable snapshot of the last stopped capture
-inside the game/menu, using the existing batched UI renderer and font atlas. It does not parse the
-exported JSON or inspect live worker buffers. Old snapshots remain valid while a new capture reuses
-producer buffers; inspection also works when file export fails.
+The native timeline (`perf/timeline.hpp`) displays an immutable snapshot of the last stopped capture inside the game/menu, using the existing batched UI renderer and font atlas. It does not parse the exported JSON or inspect live worker buffers. Old snapshots remain valid while a new capture reuses producer buffers; inspection also works when file export fails.
 
-The Logs pane opens alongside the Profiler. Scroll within Logs, or drag its scrollbar, to see older
-items. **×** on Logs hides it until the panes are next opened. Hovering an item
-within the displayed capture moves the timeline to its timestamp and marks the originating CPU
-thread. If the item falls within a captured scope of the same task or execution unit, the marker
-highlights that row. Drag either pane by its title and resize it from the bottom-right grip.
-Drop one title onto the other to merge them into a shared frame. **Split** restores the two frames.
+The Logs pane opens alongside the Profiler. Scroll within Logs, or drag its scrollbar, to see older items. **×** on Logs hides it until the panes are next opened. Hovering an item within the displayed capture moves the timeline to its timestamp and marks the originating CPU thread. If the item falls within a captured scope of the same task or execution unit, the marker highlights that row. Drag either pane by its title and resize it from the bottom-right grip. Drop one title onto the other to merge them into a shared frame. **Split** restores the two frames.
 
 - Wheel over the graph zooms around the cursor's time. Drag pans horizontally and vertically.
 - Shift+wheel, wheel over thread labels, or the right scrollbar scrolls through thread lanes.
 - Click a bar to retain its source location, inclusive/self time, context/task ids, and chunk data.
-- **Depth − / + / All** changes the number of marked CPU stack levels displayed per thread, counting
-  the outermost scope as level one. The default is All. GPU/queue rows, captured events, exports, and
-  self times are unaffected; deeper CPU levels remain available by increasing the limit.
-- Click a thread label to collapse/expand its lane. **C**, **G**, and **Q** toggle CPU, GPU, and queue
-  lanes; queue lanes start hidden. GPU/async overlaps get separate rows, outside the CPU scope stack.
-- **Home** fits the capture. **Ctrl+F8** toggles the panes from anywhere and **Esc** closes them while
-  the pointer is over a pane, as does **×** in the Profiler title. The toolbar buttons (record,
-  stop, fit, lane filters) trigger the same actions as their keys and show those keys.
-  **F6** starts a new capture and hides the inspector.
+- **Depth − / + / All** changes the number of marked CPU stack levels displayed per thread, counting the outermost scope as level one. The default is All. GPU/queue rows, captured events, exports, and self times are unaffected; deeper CPU levels remain available by increasing the limit.
+- Click a thread label to collapse/expand its lane. **C**, **G**, and **Q** toggle CPU, GPU, and queue lanes; queue lanes start hidden. GPU/async overlaps get separate rows, outside the CPU scope stack.
+- **Home** fits the capture. **Ctrl+F8** toggles the panes from anywhere and **Esc** closes them while the pointer is over a pane, as does **×** in the Profiler title. The toolbar buttons (record, stop, fit, lane filters) trigger the same actions as their keys and show those keys. **F6** starts a new capture and hides the inspector.
 
-Profiler and Logs float above the game and menu. The pointer acts on the panes within their bounds
-and keeps an active mouse gesture through release. While hovered, the panes win only the keys they
-use (Esc, Home, C, G, Q, Shift); other gameplay keys keep working. Input callbacks convert the pointer to framebuffer pixels, and the timeline
-converts that position to coordinates within its pane.
-Events are indexed by nesting row and time. Drawing skips offscreen rows and scopes already covered
-by a pixel; it reuses lane geometry until the view, filters, or lane layout changes. The footer counts
-pixel-merged scopes. Zooming in reveals their individual intervals; capture data is unchanged.
-Visible bars and readable labels have no fixed count cap. The renderer retains CPU batch storage
-between frames and sizes each frame slot's upload buffer to fit all geometry, growing it only after
-that slot's GPU fence completes. Native 16-pixel font sizes
-preserve the bitmap atlas's one-pixel strokes. Small windows use a compact fallback.
-The renderer waits for a frame slot's fence before exposing its writable UI upload ring, so drawing
-the inspector cannot overwrite UI vertices still in use by the GPU's previous submission.
-To profile the inspector itself, start a new capture with **F6**, reopen the previous snapshot with
-**Ctrl+F8**, interact with it, and stop with **F7**. The marked paths `profiler:timeline_update`,
-`profiler:timeline_lanes`, and `ui:submit` separate timeline updates, lane rebuilds, and UI preparation/upload.
+Profiler and Logs float above the game and menu. The pointer acts on the panes within their bounds and keeps an active mouse gesture through release. While hovered, the panes win only the keys they use (Esc, Home, C, G, Q, Shift); other gameplay keys keep working. Input callbacks convert the pointer to framebuffer pixels, and the timeline converts that position to coordinates within its pane. Events are indexed by nesting row and time. Drawing skips offscreen rows and scopes already covered by a pixel; it reuses lane geometry until the view, filters, or lane layout changes. The footer counts pixel-merged scopes. Zooming in reveals their individual intervals; capture data is unchanged. Visible bars and readable labels have no fixed count cap. The renderer retains CPU batch storage between frames and sizes each frame slot's upload buffer to fit all geometry, growing it only after that slot's GPU fence completes. Native 16-pixel font sizes preserve the bitmap atlas's one-pixel strokes. Small windows use a compact fallback. The renderer waits for a frame slot's fence before exposing its writable UI upload ring, so drawing the inspector cannot overwrite UI vertices still in use by the GPU's previous submission. To profile the inspector itself, start a new capture with **F6**, reopen the previous snapshot with **Ctrl+F8**, interact with it, and stop with **F7**. The marked paths `profiler:timeline_update`, `profiler:timeline_lanes`, and `ui:submit` separate timeline updates, lane rebuilds, and UI preparation/upload.
 
-`perf/capture.hpp` exposes `start_perf_capture(options)`, `stop_perf_capture()`, and
-`active_perf_capture_id()` for other callers, including headless tools. Stop returns paths and
-success/loss counts. Report basenames are
-`<capture_time>_perf_capture_<id>_<launch_time>_process_<pid>`, with local times as
-`YYYYMMDD-HHMMSS`:
+`perf/capture.hpp` exposes `start_perf_capture(options)`, `stop_perf_capture()`, and `active_perf_capture_id()` for other callers, including headless tools. Stop returns paths and success/loss counts. Report basenames are `<capture_time>_perf_capture_<id>_<launch_time>_process_<pid>`, with local times as `YYYYMMDD-HHMMSS`:
 
 - `.json`: one combined Chrome Trace Event Format timeline, suitable for Perfetto UI.
 - `.csv`: accumulated marked paths across all threads, sorted by descending self time.
 - `.threads.csv`: the same measurements separated by thread.
 
-Tables contain kind, execution context, thread count, source location, calls, clipped calls,
-self/inclusive elapsed milliseconds, mean/max call duration, distinct execution units, and self
-milliseconds per unit. Paths are identified by the source location and label at **every** marked
-ancestor, so repeated labels do not collapse unrelated callers. CSV strings and trace metadata are
-escaped, including Windows paths, quotes, and control characters. Filter `kind=cpu` for computation
-paths, `wait` for marked blocking calls, and `task_queue` for submission-to-start latency. Durations
-are wall-clock elapsed time, including preemption, rather than measured CPU cycles. Worker totals
-can exceed capture duration because workers run concurrently. Parent inclusive totals overlap
-children; self time subtracts only direct marked children on that same thread.
+Tables contain kind, execution context, thread count, source location, calls, clipped calls, self/inclusive elapsed milliseconds, mean/max call duration, distinct execution units, and self milliseconds per unit. Paths are identified by the source location and label at **every** marked ancestor, so repeated labels do not collapse unrelated callers. CSV strings and trace metadata are escaped, including Windows paths, quotes, and control characters. Filter `kind=cpu` for computation paths, `wait` for marked blocking calls, and `task_queue` for submission-to-start latency. Durations are wall-clock elapsed time, including preemption, rather than measured CPU cycles. Worker totals can exceed capture duration because workers run concurrently. Parent inclusive totals overlap children; self time subtracts only direct marked children on that same thread.
 
-CPU markers use only `std::source_location` at the marking call site. `perf_zone_cpu zone;` uses
-the function name; `perf_zone_cpu zone("label");` supplies a stable literal label. The CPU stack
-contains only explicit markers. There is no native stack capture or symbol resolution; cpptrace
-remains confined to exception/termination diagnostics. Mark whole phases, not individual cells.
-Chunk coordinates, LOD, revision, and task metadata propagate to nested phases unless overridden.
+CPU markers use only `std::source_location` at the marking call site. `perf_zone_cpu zone;` uses the function name; `perf_zone_cpu zone("label");` supplies a stable literal label. The CPU stack contains only explicit markers. There is no native stack capture or symbol resolution; cpptrace remains confined to exception/termination diagnostics. Mark whole phases, not individual cells. Chunk coordinates, LOD, revision, and task metadata propagate to nested phases unless overridden.
 
-`perf_execution_scope` maintains a scoped thread-local context (`frame`, `tick`, `async_task`, or
-`other`) and restores the previous context on exit, including exceptions. Worker submissions carry
-stable task names, source sites, unique task ids, priority, submission time/thread, and originating
-execution context. The worker records queue latency on separate async tracks and task execution on
-its CPU track. Queue spans are emitted when a task starts; pending tasks that never start during the
-capture have no queue span. Cross-thread task flow links preserve causality without inventing synchronous stack
-frames. Tick work keeps its enclosing frame id; async work keeps its originating frame/tick ids.
+`perf_execution_scope` maintains a scoped thread-local context (`frame`, `tick`, `async_task`, or `other`) and restores the previous context on exit, including exceptions. Worker submissions carry stable task names, source sites, unique task ids, priority, submission time/thread, and originating execution context. The worker records queue latency on separate async tracks and task execution on its CPU track. Queue spans are emitted when a task starts; pending tasks that never start during the capture have no queue span. Cross-thread task flow links preserve causality without inventing synchronous stack frames. Tick work keeps its enclosing frame id; async work keeps its originating frame/tick ids.
 
-A short per-thread mutex protects the active marked stack and event buffer. Only first thread
-registration and global controls use the controller lock; thread naming also takes its buffer lock.
-Start adopts scopes already running on other threads; stop snapshots open scopes immediately
-without waiting for them to finish. Boundary
-scopes are clipped and labeled, and mean/max values for them describe only the observed interval.
-A restart adopts still-running scopes into the new session without carrying previous events over.
-Worker buffers survive thread exit until their current session is exported. The default capacity is
-16,384 events per thread, configurable through `perf_capture_options`. Once full, new events are
-dropped while existing events still close correctly. Reports expose dropped counts and mark partial
-aggregate rows `truncated`; missing children can inflate a partial row's reported self time.
+A short per-thread mutex protects the active marked stack and event buffer. Only first thread registration and global controls use the controller lock; thread naming also takes its buffer lock. Start adopts scopes already running on other threads; stop snapshots open scopes immediately without waiting for them to finish. Boundary scopes are clipped and labeled, and mean/max values for them describe only the observed interval. A restart adopts still-running scopes into the new session without carrying previous events over. Worker buffers survive thread exit until their current session is exported. The default capacity is 16,384 events per thread, configurable through `perf_capture_options`. Once full, new events are dropped while existing events still close correctly. Reports expose dropped counts and mark partial aggregate rows `truncated`; missing children can inflate a partial row's reported self time.
 
-GPU timestamp queries record only for captured frames. Results carry their submitting session and
-frame context, are exported on separate GPU lanes, and cannot leak into a later capture. GPU/CPU
-alignment remains an approximation based on readback time. GPU submissions whose results have not
-been read back at stop are absent; stopping does not introduce a device-idle wait to collect them.
+GPU timestamp queries record only for captured frames. Results carry their submitting session and frame context, are exported on separate GPU lanes, and cannot leak into a later capture. GPU/CPU alignment remains an approximation based on readback time. GPU submissions whose results have not been read back at stop are absent; stopping does not introduce a device-idle wait to collect them.
 
-Smooth markers separate `mesh_sample_field`, `mesh_polygonize`, `mesh_finalize`, and `mesh_pack`.
-`prepare_task`/`prepare_streaming` contain worker cover selection, plan invalidation, and graph assembly;
-main-thread markers show snapshot admission, completions, and commits separately.
+Smooth markers separate `mesh_sample_field`, `mesh_polygonize`, `mesh_finalize`, and `mesh_pack`. `prepare_task`/`prepare_streaming` contain worker cover selection, plan invalidation, and graph assembly; main-thread markers show snapshot admission, completions, and commits separately.
 
 ### Log
-Each record carries its severity, domain, thread ID, execution context and timestamp. Severity
-includes `fatal_error` for terminating failures, `error` for failed operations, `warning`,
-`message`, `debug` and `trace`. Domain is `engine` or `gameplay`. Gameplay command results are
-recorded by the authority while applying commands. Producing and reading logs both prune the
-process-local history to five minutes and at most 2,048 items. The profiler and logger use the same
-monotonic clock, so correlation uses the recorded time even if the wall clock changes.
+Each record carries its severity, domain, thread ID, execution context and timestamp. Severity includes `fatal_error` for terminating failures, `error` for failed operations, `warning`, `message`, `debug` and `trace`. Domain is `engine` or `gameplay`. Gameplay command results are recorded by the authority while applying commands. Producing and reading logs both prune the process-local history to five minutes and at most 2,048 items. The profiler and logger use the same monotonic clock, so correlation uses the recorded time even if the wall clock changes.
 
-Messages use a fixed 8,192-byte stack buffer, truncating overlong lines, and each write calls
-`fflush`. Sink/path/run-ID initialization can allocate or fail; failed logging becomes a no-op.
-This aims to preserve messages across an ordinary process crash, not to provide power-loss durability
-or an OS-level `fsync` guarantee.
+Messages use a fixed 8,192-byte stack buffer, truncating overlong lines, and each write calls `fflush`. Sink/path/run-ID initialization can allocate or fail; failed logging becomes a no-op. This aims to preserve messages across an ordinary process crash, not to provide power-loss durability or an OS-level `fsync` guarantee.
 
-Log files use `<launch_time>_process_<pid>_thread_<n>.log`, with launch local time as
-`YYYYMMDD-HHMMSS`. Profiler filenames start with the capture time and carry the same
-`<launch_time>_process_<pid>` identifier, so names in a shared directory sort by time. Processes
-can share a log directory without overwriting one another; separate `RETRODRIVE_PATH_LOGS` directories still
-make server/client roles easier to browse.
+Log files use `<launch_time>_process_<pid>_thread_<n>.log`, with launch local time as `YYYYMMDD-HHMMSS`. Profiler filenames start with the capture time and carry the same `<launch_time>_process_<pid>` identifier, so names in a shared directory sort by time. Processes can share a log directory without overwriting one another; separate `RETRODRIVE_PATH_LOGS` directories still make server/client roles easier to browse.

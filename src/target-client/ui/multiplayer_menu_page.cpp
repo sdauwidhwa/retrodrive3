@@ -1,4 +1,4 @@
-#include "ui/multiplayer_window.hpp"
+#include "ui/multiplayer_menu_page.hpp"
 #include "gameplay/player_identity.hpp"
 #include "log/log.hpp"
 #include "runtime/build_compatibility.hpp"
@@ -19,13 +19,12 @@ auto text(dom_tree& tree, handle_dom_node parent, std::string_view value, glm::v
 auto no_space(char32_t codepoint) -> char32_t { return codepoint > U' ' && codepoint != U'\x7F' && codepoint != U'\u3000' ? codepoint : 0; }
 auto no_control(char32_t codepoint) -> char32_t { return codepoint >= U' ' && codepoint != U'\x7F' ? codepoint : 0; }
 
-auto profile_or_default(const multiplayer_window::saved_remote_host& host) -> std::string {
+auto profile_or_default(const multiplayer_menu_page::saved_remote_host& host) -> std::string {
     return host.player_profile.empty() ? std::string{k_default_player_profile} : host.player_profile;
 }
 }
 
-auto multiplayer_window::show(const std::filesystem::path& config) -> void {
-    open         = true;
+auto multiplayer_menu_page::show(const std::filesystem::path& config) -> void {
     m_file       = config / "saved_remote_hosts.json";
     m_hosts      = {};
     m_wz_changed = false;
@@ -66,7 +65,7 @@ auto multiplayer_window::show(const std::filesystem::path& config) -> void {
     select(m_hosts.hosts.empty() ? 0 : 1);
 }
 
-auto multiplayer_window::refresh() -> void {
+auto multiplayer_menu_page::refresh() -> void {
     m_v_status.resize(entry_count());
     for (size_t i = 0; i < entry_count(); ++i) {
         auto& status   = m_v_status[i];
@@ -79,7 +78,7 @@ auto multiplayer_window::refresh() -> void {
     m_wz_list_stale = m_wz_status_stale = true;
 }
 
-auto multiplayer_window::save() -> void {
+auto multiplayer_menu_page::save() -> void {
     if (!std::exchange(m_wz_changed, false))
         return;
     try {
@@ -97,7 +96,7 @@ auto multiplayer_window::save() -> void {
     }
 }
 
-auto multiplayer_window::select(size_t index) -> void {
+auto multiplayer_menu_page::select(size_t index) -> void {
     m_selected        = std::min(index, entry_count() - 1);
     const auto& shown = entry(m_selected);
     m_name.set_text(to_u32string(shown.name));
@@ -106,7 +105,7 @@ auto multiplayer_window::select(size_t index) -> void {
     m_wz_list_stale = m_wz_detail_stale = true;
 }
 
-auto multiplayer_window::join_problem() -> std::string_view {
+auto multiplayer_menu_page::join_problem() -> std::string_view {
     const auto& shown = entry(m_selected);
     if (shown.address.empty())
         return "Enter the host's address as host:port.";
@@ -117,7 +116,7 @@ auto multiplayer_window::join_problem() -> std::string_view {
     return {};
 }
 
-auto multiplayer_window::join() -> void {
+auto multiplayer_menu_page::join() -> void {
     if (!m_joining.empty() || !join_problem().empty())
         return;
     save();
@@ -125,7 +124,7 @@ auto multiplayer_window::join() -> void {
     m_request = join_request{entry(m_selected).address, profile_or_default(entry(m_selected))};
 }
 
-auto multiplayer_window::status_summary(size_t index) -> std::pair<std::string, glm::vec4> {
+auto multiplayer_menu_page::status_summary(size_t index) -> std::pair<std::string, glm::vec4> {
     const auto& address = entry(index).address;
     const auto& status  = m_v_status[index];
     if (address.empty())
@@ -144,24 +143,13 @@ auto multiplayer_window::status_summary(size_t index) -> std::pair<std::string, 
     return {fmt::format("{} online, {} ms", answer->status->players_connected, answer->latency.count()), ui_theme::k_text_muted};
 }
 
-auto multiplayer_window::prepare(dom_tree& tree, handle_dom_node parent, glm::vec2 extent, const graphics::unifont_atlas& atlas, dom_interaction_state& interaction) -> void {
+auto multiplayer_menu_page::prepare(dom_tree& tree, handle_dom_node parent, const graphics::unifont_atlas& atlas, dom_interaction_state& interaction) -> void {
     if (m_p_tree != &tree)
         hide(interaction);
     m_p_tree  = &tree;
     m_p_atlas = &atlas;
-    if (m_window.bounds.size == glm::vec2{}) {
-        m_window.bounds = {
-            {std::max(16.0f, (extent.x - 760) / 2), 60             },
-            {760,            std::min(420.0f,       extent.y - 100)}
-        };
-        m_window.minimum = {560, 300};
-    }
-    if (!interaction.wz_dragging())
-        m_window.cancel_drag();
-    if (!tree.get(m_window.frame())) {
-        m_window.raise();
-        rebuild(parent, extent, interaction);
-    }
+    if (!tree.get(m_root))
+        rebuild(parent, interaction);
     for (auto& status : m_v_status)
         if (status.query && status.query->answer() && !std::exchange(status.wz_answer_shown, true))
             m_wz_list_stale = m_wz_status_stale = true;
@@ -190,23 +178,22 @@ auto multiplayer_window::prepare(dom_tree& tree, handle_dom_node parent, glm::ve
         dom_button_set(tree, m_confirm, {.label = U"Join", .on_click = [this] { join(); }, .wz_enabled = join_problem().empty()});
     else
         dom_button_set(tree, m_confirm, {.label = U"Cancel", .on_click = [this] { m_wz_cancel_requested = true; }});
-    m_window.layout(tree, extent);
 }
 
-auto multiplayer_window::hide(dom_interaction_state& interaction) -> void {
+auto multiplayer_menu_page::hide(dom_interaction_state& interaction) -> void {
     save();
-    if (!m_p_tree || !m_p_tree->get(m_window.frame()))
-        return;
-    interaction.reset(*m_p_tree);
-    m_p_tree->destroy(m_window.frame());
-    m_window.cancel_drag();
+    if (m_p_tree && m_p_tree->get(m_root)) {
+        interaction.reset(*m_p_tree);
+        m_p_tree->destroy(m_root);
+    }
+    m_root = {};
 }
 
-auto multiplayer_window::rebuild(handle_dom_node parent, glm::vec2 extent, dom_interaction_state& interaction) -> void {
+auto multiplayer_menu_page::rebuild(handle_dom_node parent, dom_interaction_state& interaction) -> void {
     auto& tree = *m_p_tree;
     interaction.reset(tree);
-    m_window.create(tree, parent, U"Multiplayer", std::nullopt, {.on_close = [this] { open = false; }, .wz_maximizable = true});
-    const auto panel = dom_panel(tree, m_window.content(), {.flex_grow = 1});
+    m_root           = tree.create_box({.flex_grow = 1}, parent);
+    const auto panel = dom_panel(tree, m_root, {.flex_grow = 1});
     const auto body  = dom_row(tree, panel, {.flex_grow = 1});
     m_list.create(tree, body, {.width_mode = dom_size_mode::fixed, .width = k_list_width, .flex_shrink = 0, .background_color = ui_theme::k_inset});
     m_detail_view.create(tree, body, {.flex_grow = 1});
@@ -219,10 +206,9 @@ auto multiplayer_window::rebuild(handle_dom_node parent, glm::vec2 extent, dom_i
     m_refresh                              = dom_button(tree, footer, {}, dom_fit());
     m_confirm                              = dom_button(tree, footer, {}, dom_fit());
     m_wz_list_stale = m_wz_detail_stale = true;
-    m_window.layout(tree, extent);
 }
 
-auto multiplayer_window::fill_list() -> void {
+auto multiplayer_menu_page::fill_list() -> void {
     auto& tree = *m_p_tree;
     dom_clear_children(tree, m_list.content());
     for (size_t i = 0; i < entry_count(); ++i) {
@@ -233,7 +219,7 @@ auto multiplayer_window::fill_list() -> void {
     }
 }
 
-auto multiplayer_window::fill_detail() -> void {
+auto multiplayer_menu_page::fill_detail() -> void {
     auto& tree = *m_p_tree;
     dom_clear_children(tree, m_detail);
     const auto field = [&](std::string_view label, dom_text_field& value, std::string_view key, std::string_view detail) {
@@ -263,7 +249,7 @@ auto multiplayer_window::fill_detail() -> void {
     }
 }
 
-auto multiplayer_window::fill_status() -> void {
+auto multiplayer_menu_page::fill_status() -> void {
     auto& tree = *m_p_tree;
     if (!tree.get(m_status_block))
         return;
