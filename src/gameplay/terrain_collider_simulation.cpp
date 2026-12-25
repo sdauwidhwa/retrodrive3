@@ -79,7 +79,7 @@ auto game_state::update_terrain_colliders(group_sim_physics& physics, uint64_t t
             if (!collider.wz_built || shape.content != collider.content) {
                 if (collider.handle)
                     world.destroy(collider.handle);
-                collider.handle   = shape.shape ? world.create_static_triangle_mesh_collision(physics_world::prepare_static_collision(shape.shape, terrain_system::chunk_origin_in_meters(id))) : handle_static_triangle_mesh_collision{};
+                collider.handle   = shape.shape ? world.create_static_collision(physics_world::prepare_static_collision(shape.shape, terrain_system::chunk_origin_in_meters(id))) : handle_static_collision{};
                 collider.wz_built = true;
                 collider.content  = shape.content;
             }
@@ -111,7 +111,7 @@ auto game_state::update_monolith_colliders(group_sim_physics& physics, std::span
     });
     for (const auto& monolith : faction_monoliths())
         if (needed.contains(monolith.faction) && !physics.monolith_colliders.contains(monolith.faction))
-            physics.monolith_colliders[monolith.faction] = world.create_static_triangle_mesh_collision(physics_world::prepare_static_box_collision(k_faction_monolith_half_extent, monolith.center, monolith.rotation));
+            physics.monolith_colliders[monolith.faction] = world.create_static_collision(physics_world::prepare_static_box_collision(k_faction_monolith_half_extent, monolith.center, monolith.rotation));
 }
 
 auto game_state::trees_in_cell(tree_cell_id cell) const -> std::shared_ptr<const std::vector<tree>> {
@@ -164,7 +164,7 @@ auto game_state::update_tree_colliders(group_sim_physics& physics, std::span<con
             const auto  turn   = glm::cross(glm::vec3{0, 1, 0}, up);
             const auto  upward = up.y < -0.9999f ? glm::angleAxis(glm::pi<float>(), glm::vec3{1, 0, 0}) : glm::normalize(glm::quat{1 + up.y, turn.x, turn.y, turn.z});
             const auto  center = value.base + glm::dvec3{value.up} * (0.5 * value.height);
-            collider.handle    = world.create_static_triangle_mesh_collision(physics_world::prepare_static_cylinder_collision(value.trunk_radius, 0.5f * value.height, center, upward));
+            collider.handle    = world.create_static_collision(physics_world::prepare_static_cylinder_collision(value.trunk_radius, 0.5f * value.height, center, upward));
             collider.wz_built  = true;
         }
         ++it;

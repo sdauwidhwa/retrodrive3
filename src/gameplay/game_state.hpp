@@ -158,15 +158,15 @@ private:
         }
     };
     struct tree_collider {
-        handle_static_triangle_mesh_collision handle;
-        bool                                  wz_built{};
-        uint64_t                              needed_until{}; // Exclusive tick_game.
+        handle_static_collision handle;
+        bool                    wz_built{};
+        uint64_t                needed_until{}; // Exclusive tick_game.
     };
     struct terrain_collider {
-        handle_static_triangle_mesh_collision handle; // Invalid for a chunk without surface.
-        bool                                  wz_built{};
-        uint64_t                              content{};
-        uint64_t                              needed_until{}; // Exclusive tick_game.
+        handle_static_collision handle; // Invalid for a chunk without surface.
+        bool                    wz_built{};
+        uint64_t                content{};
+        uint64_t                needed_until{}; // Exclusive tick_game.
     };
     // content hashes the lattice: a bake changes revisions but not the terrain, and must not
     // reinstall colliders at whatever tick its runtime jobs finish.
@@ -196,7 +196,7 @@ private:
         // LOD0 terrain near the actors. A static collider cannot follow a moving frame, so the frame
         // rests while any exist.
         std::map<terrain_system::chunk_id, terrain_collider, chunk_order> terrain_colliders;
-        std::map<faction_id, handle_static_triangle_mesh_collision>       monolith_colliders; // Near the actors, like terrain colliders.
+        std::map<faction_id, handle_static_collision>                     monolith_colliders; // Near the actors, like terrain colliders.
         std::map<tree_id, tree_collider>                                  tree_colliders;     // Near the actors, like terrain colliders.
         std::pair<uint64_t, uint64_t>                                     terrain_revisions;  // Edit and volumes revisions last checked.
 

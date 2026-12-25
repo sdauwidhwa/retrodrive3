@@ -295,10 +295,10 @@ auto terrain_render_manager::material_for(renderer& engine, int lod) -> handle_p
 
 auto terrain_render_manager::prepare_streaming(preparation_input input, const terrain_system::world& world) -> std::unique_ptr<prepared_cover> {
     perf_zone_cpu                                                 zone("terrain:prepare_streaming");
-    const auto                                                    m_algorithm = input.algorithm;
+    const auto                                                    algorithm = input.algorithm;
     terrain_system::chunk_distance_map                            final_cover(input.final_cover.begin(), input.final_cover.end());
-    std::unordered_map<chunk_id, tracked_chunk, chunk_id::hasher> m_tracked(input.tracked.begin(), input.tracked.end());
-    terrain_system::chunk_id_set                                  m_in_flight(input.in_flight.begin(), input.in_flight.end());
+    std::unordered_map<chunk_id, tracked_chunk, chunk_id::hasher> tracked_chunks(input.tracked.begin(), input.tracked.end());
+    terrain_system::chunk_id_set                                  in_flight(input.in_flight.begin(), input.in_flight.end());
     // Converge toward the partition's ready cover one octree level at a time. If generation gets
     // far ahead of meshing, jumping directly from an active LOD15 parent to thousands of final
     // descendants would make the atomic handoff wait for the whole root. Immediate children keep
@@ -313,7 +313,7 @@ auto terrain_render_manager::prepare_streaming(preparation_input input, const te
 
     terrain_system::chunk_distance_map should_render;
     should_render.reserve(final_cover.size());
-    for (const auto& [id, tracked] : m_tracked) {
+    for (const auto& [id, tracked] : tracked_chunks) {
         if (!tracked.active)
             continue;
         if (const auto final = final_cover.find(id); final != final_cover.end()) {
@@ -341,8 +341,8 @@ auto terrain_render_manager::prepare_streaming(preparation_input input, const te
     // An in-flight or uploaded initial fallback is also an anchor. Without this, a faster density
     // selector can advance from a root to its descendants before the root mesh finishes, causing
     // each completed fallback to be rejected while the renderer chases a moving cover.
-    terrain_system::chunk_id_set pending_anchors = m_in_flight;
-    for (const auto& [id, tracked] : m_tracked)
+    terrain_system::chunk_id_set pending_anchors = in_flight;
+    for (const auto& [id, tracked] : tracked_chunks)
         if (!tracked.active && tracked.staged_ready)
             pending_anchors.insert(id);
 
@@ -350,7 +350,7 @@ auto terrain_render_manager::prepare_streaming(preparation_input input, const te
     // when movement reverses while a coarsening mesh is still uploading: the old logic anchored
     // that coarse result on top of its active descendants and could commit both covers.
     terrain_system::chunk_id_set active_ancestors;
-    for (const auto& [id, tracked] : m_tracked) {
+    for (const auto& [id, tracked] : tracked_chunks) {
         if (!tracked.active)
             continue;
         chunk_id ancestor = id;
@@ -364,8 +364,8 @@ auto terrain_render_manager::prepare_streaming(preparation_input input, const te
         bool     overlaps_active = active_ancestors.contains(id);
         chunk_id ancestor        = id;
         for (;;) {
-            if (const auto tracked = m_tracked.find(ancestor);
-                tracked != m_tracked.end() && tracked->second.active) {
+            if (const auto tracked = tracked_chunks.find(ancestor);
+                tracked != tracked_chunks.end() && tracked->second.active) {
                 overlaps_active = true;
                 break;
             }
@@ -447,7 +447,7 @@ auto terrain_render_manager::prepare_streaming(preparation_input input, const te
         }
 
         if (const auto cached = m_mesh_plan_cache.find(id); cached != m_mesh_plan_cache.end()) {
-            bool current_inputs = cached->second.algorithm == m_algorithm &&
+            bool current_inputs = cached->second.algorithm == algorithm &&
                                   cached->second.self_version == current->m_version;
             for (const terrain_render::smooth_boundary_neighbor& neighbor : cached->second.plan.boundary_neighbors) {
                 const std::optional<terrain_system::chunk> neighbor_current  = world.try_get_chunk(neighbor.id);
@@ -460,7 +460,7 @@ auto terrain_render_manager::prepare_streaming(preparation_input input, const te
             m_mesh_plan_cache.erase(cached);
         }
 
-        mesh_build_plan plan = plan_mesh_build(id, *current, m_algorithm, should_render, world);
+        mesh_build_plan plan = plan_mesh_build(id, *current, algorithm, should_render, world);
         if (!plan.inputs_available) {
             unavailable_plans.insert(id);
             return nullptr;
@@ -468,7 +468,7 @@ auto terrain_render_manager::prepare_streaming(preparation_input input, const te
         const auto [cached, inserted] = m_mesh_plan_cache.emplace(
             id,
             cached_mesh_build_plan{.plan         = std::move(plan),
-                                   .algorithm    = m_algorithm,
+                                   .algorithm    = algorithm,
                                    .self_version = current->m_version,
                                    .source       = *current});
         return &cached->second.plan;
@@ -482,8 +482,8 @@ auto terrain_render_manager::prepare_streaming(preparation_input input, const te
         const auto active_ancestor_of = [&](chunk_id id) -> std::optional<chunk_id> {
             chunk_id ancestor = id;
             for (;;) {
-                if (const auto tracked = m_tracked.find(ancestor);
-                    tracked != m_tracked.end() && tracked->second.active)
+                if (const auto tracked = tracked_chunks.find(ancestor);
+                    tracked != tracked_chunks.end() && tracked->second.active)
                     return ancestor;
                 if (ancestor.lod == 15)
                     return std::nullopt;
@@ -498,7 +498,7 @@ auto terrain_render_manager::prepare_streaming(preparation_input input, const te
 
         m_cached_retire.clear();
         auto& retire_immediately = m_cached_retire;
-        for (const auto& [id, tracked] : m_tracked) {
+        for (const auto& [id, tracked] : tracked_chunks) {
             if (!tracked.active || should_render.contains(id))
                 continue;
             if (auto group = groups.find(id); group != groups.end()) {
@@ -524,7 +524,7 @@ auto terrain_render_manager::prepare_streaming(preparation_input input, const te
                 retire_immediately.push_back(id);
             }
         }
-        for (const auto& [id, tracked] : m_tracked)
+        for (const auto& [id, tracked] : tracked_chunks)
             if (!tracked.active && !should_render.contains(id))
                 m_cached_retire.push_back(id);
         m_groups_active_revision = input.active_revision;
@@ -559,10 +559,10 @@ auto terrain_render_manager::prepare_streaming(preparation_input input, const te
                 transaction.ready        = false;
                 continue;
             }
-            const auto tracked        = m_tracked.find(id);
-            const bool active_ready   = tracked != m_tracked.end() && tracked->second.active &&
+            const auto tracked        = tracked_chunks.find(id);
+            const bool active_ready   = tracked != tracked_chunks.end() && tracked->second.active &&
                                         tracked->second.active_signature == plan->signature;
-            const bool staged_ready   = tracked != m_tracked.end() && tracked->second.staged_ready &&
+            const bool staged_ready   = tracked != tracked_chunks.end() && tracked->second.staged_ready &&
                                         tracked->second.staged_signature == plan->signature;
             transaction.needs_change |= !active_ready;
             transaction.ready        &= active_ready || staged_ready;
@@ -614,8 +614,8 @@ auto terrain_render_manager::prepare_streaming(preparation_input input, const te
             }
             for (const terrain_render::smooth_boundary_neighbor& neighbor : plan->boundary_neighbors) {
                 const mesh_build_plan* neighbor_plan  = get_plan(neighbor.id);
-                const auto             tracked        = m_tracked.find(neighbor.id);
-                const bool             active_current = neighbor_plan && tracked != m_tracked.end() &&
+                const auto             tracked        = tracked_chunks.find(neighbor.id);
+                const bool             active_current = neighbor_plan && tracked != tracked_chunks.end() &&
                                                         tracked->second.active &&
                                                         tracked->second.active_signature == neighbor_plan->signature;
                 if (active_current)
@@ -674,8 +674,8 @@ auto terrain_render_manager::prepare_streaming(preparation_input input, const te
         result->targets.push_back({.id = id, .distance = distance, .plan = plan ? *plan : mesh_build_plan{.inputs_available = false}, .source = plan ? std::optional<terrain_system::chunk>{m_mesh_plan_cache.at(id).source} : std::nullopt});
         if (!plan)
             continue;
-        const auto tracked = m_tracked.find(id);
-        if (tracked == m_tracked.end() || ((!tracked->second.active || tracked->second.active_signature != plan->signature) && (!tracked->second.staged_ready || tracked->second.staged_signature != plan->signature)))
+        const auto tracked = tracked_chunks.find(id);
+        if (tracked == tracked_chunks.end() || ((!tracked->second.active || tracked->second.active_signature != plan->signature) && (!tracked->second.staged_ready || tracked->second.staged_signature != plan->signature)))
             result->jobs.push_back(index);
     }
     std::sort(result->jobs.begin(), result->jobs.end(), [&](size_t a, size_t b) { return result->targets[a].distance < result->targets[b].distance; });

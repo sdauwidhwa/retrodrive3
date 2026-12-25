@@ -20,7 +20,7 @@
 
 // One-time, process-lifetime Jolt setup (allocator hook, Factory, type registration). Every entry
 // point that can construct a Jolt object without going through physics_world::initialize() first
-// (the free shape-making functions below, and the static prepare_static_triangle_mesh_collision)
+// (the free shape-making functions below, and the static prepare_static_*_collision functions)
 // must call this before touching Jolt. Being an ordinary inline function (not inside an anonymous
 // namespace) is what makes its function-local static shared across every translation unit that
 // includes this header, rather than each TU racing to register Jolt a second time.
@@ -98,8 +98,8 @@ private:
     JPH::CollisionGroup m_group;
 };
 
-struct tag_static_triangle_mesh_collision {};
-using handle_static_triangle_mesh_collision = compact_handle<tag_static_triangle_mesh_collision>;
+struct tag_static_collision {};
+using handle_static_collision = compact_handle<tag_static_collision>;
 
 // Static meshes use local float vertices but an absolute double-precision placement. The
 // spans are consumed synchronously: physics_world copies both arrays before this call returns, so
@@ -113,24 +113,22 @@ struct static_triangle_mesh_collision_desc {
 
 class physics_world;
 
-// The expensive, world-independent half of a static mesh collider: building a Jolt mesh shape
-// from raw vertex/index data. Jolt's MeshShapeSettings::Create() copies and re-encodes the input
-// into the shape's own compact BVH storage, so (unlike the vertex/index arrays a Bullet BVH shape
-// used to keep pointers into) the resulting shape is entirely self-contained. It stays move-only
-// so a prepared collider is installed exactly once. Preparing one does not touch a
-// JPH::PhysicsSystem and may therefore run on a worker thread; move it into physics_world
-// only for the short install/replacement phase on the physics thread.
-class prepared_static_triangle_mesh_collision {
+// The expensive, world-independent half of a static collider (triangle mesh, box or cylinder) and its
+// placement. A mesh shape copies its input into its own BVH storage, so every prepared shape is
+// self-contained. It stays move-only so a prepared collider is installed exactly once. Preparing one
+// does not touch a JPH::PhysicsSystem and may therefore run on a worker thread; move it into
+// physics_world only for the short install/replacement phase on the physics thread.
+class prepared_static_collision {
 public:
-    prepared_static_triangle_mesh_collision()  = default;
-    ~prepared_static_triangle_mesh_collision() = default;
+    prepared_static_collision()  = default;
+    ~prepared_static_collision() = default;
 
-    prepared_static_triangle_mesh_collision(const prepared_static_triangle_mesh_collision&) = delete;
-    auto operator=(const prepared_static_triangle_mesh_collision&)
-        -> prepared_static_triangle_mesh_collision&                                             = delete;
-    prepared_static_triangle_mesh_collision(prepared_static_triangle_mesh_collision&&) noexcept = default;
-    auto operator=(prepared_static_triangle_mesh_collision&&) noexcept
-        -> prepared_static_triangle_mesh_collision& = default;
+    prepared_static_collision(const prepared_static_collision&) = delete;
+    auto operator=(const prepared_static_collision&)
+        -> prepared_static_collision&                               = delete;
+    prepared_static_collision(prepared_static_collision&&) noexcept = default;
+    auto operator=(prepared_static_collision&&) noexcept
+        -> prepared_static_collision& = default;
 
     explicit operator bool() const noexcept {
         return static_cast<bool>(m_storage);
@@ -272,7 +270,7 @@ public:
             return false;
         if (velocity == m_origin_velocity)
             return true;
-        if (!m_static_triangle_mesh_collisions.items().empty() || std::ranges::any_of(m_bodies.items(), [](const auto& entry) { return !entry.dynamic; }))
+        if (!m_static_collisions.items().empty() || std::ranges::any_of(m_bodies.items(), [](const auto& entry) { return !entry.dynamic; }))
             return false;
         const JPH::Vec3 shift = to_jolt(m_origin_velocity - velocity);
         for (const rigid_body_entry& entry : m_bodies.items())
@@ -729,7 +727,7 @@ public:
     // touching this or any other physics system. This function is safe to run on a worker
     // provided each worker owns its input spans for the duration of the call.
     static auto prepare_static_triangle_mesh_collision(const static_triangle_mesh_collision_desc& desc)
-        -> prepared_static_triangle_mesh_collision {
+        -> prepared_static_collision {
         if (!wz_valid_rotation(desc.rotation))
             return {};
         auto result = prepare_static_collision(make_static_triangle_mesh_shape(desc.vertices, desc.indices), desc.world_position);
@@ -783,7 +781,7 @@ public:
     }
 
     static auto prepare_static_box_collision(glm::vec3 half_extent, glm::dvec3 world_position, glm::quat rotation)
-        -> prepared_static_triangle_mesh_collision {
+        -> prepared_static_collision {
         if (!wz_valid_rotation(rotation) || !wz_finite(half_extent))
             return {};
         ensure_jolt_initialized();
@@ -795,7 +793,7 @@ public:
 
     // Its axis runs along the rotation's +Y through world_position, its centre.
     static auto prepare_static_cylinder_collision(float radius, float half_height, glm::dvec3 world_position, glm::quat rotation)
-        -> prepared_static_triangle_mesh_collision {
+        -> prepared_static_collision {
         if (!wz_valid_rotation(rotation) || !(radius > 0.0f) || !(half_height > 0.0f) || !std::isfinite(radius) || !std::isfinite(half_height))
             return {};
         ensure_jolt_initialized();
@@ -807,11 +805,11 @@ public:
     }
 
     static auto prepare_static_collision(JPH::RefConst<JPH::Shape> shape, glm::dvec3 world_position)
-        -> prepared_static_triangle_mesh_collision {
-        prepared_static_triangle_mesh_collision result;
+        -> prepared_static_collision {
+        prepared_static_collision result;
         if (!shape || !wz_finite(world_position))
             return result;
-        auto storage            = std::make_unique<prepared_static_triangle_mesh_collision::storage>();
+        auto storage            = std::make_unique<prepared_static_collision::storage>();
         storage->world_position = world_position;
         storage->shape          = std::move(shape);
         result.m_storage        = std::move(storage);
@@ -820,36 +818,36 @@ public:
 
     // Physics-thread install of an already-prepared collider. Ownership is consumed even when its
     // absolute placement is not representable relative to the current Jolt origin.
-    auto create_static_triangle_mesh_collision(prepared_static_triangle_mesh_collision prepared)
-        -> handle_static_triangle_mesh_collision {
+    auto create_static_collision(prepared_static_collision prepared)
+        -> handle_static_collision {
         if (!m_physics_system)
             return {};
-        auto resource = install_static_triangle_mesh_collision(std::move(prepared));
+        auto resource = install_static_collision(std::move(prepared));
         if (!resource)
             return {};
 
-        const JPH::AABox                            affected_bounds = m_body_interface->GetShape(resource->id)->GetWorldSpaceBounds(m_body_interface->GetWorldTransform(resource->id), JPH::Vec3::sOne());
-        const handle_static_triangle_mesh_collision handle =
-            m_static_triangle_mesh_collisions.create({.resource = std::move(resource)});
-        m_body_interface->AddBody(m_static_triangle_mesh_collisions.get(handle)->resource->id, JPH::EActivation::DontActivate);
+        const JPH::AABox              affected_bounds = m_body_interface->GetShape(resource->id)->GetWorldSpaceBounds(m_body_interface->GetWorldTransform(resource->id), JPH::Vec3::sOne());
+        const handle_static_collision handle =
+            m_static_collisions.create({.resource = std::move(resource)});
+        m_body_interface->AddBody(m_static_collisions.get(handle)->resource->id, JPH::EActivation::DontActivate);
         wake_dynamic_bodies_overlapping(affected_bounds);
         return handle;
     }
 
     // Convenience path for callers that do not need off-thread preparation.
-    auto create_static_triangle_mesh_collision(const static_triangle_mesh_collision_desc& desc)
-        -> handle_static_triangle_mesh_collision {
-        return create_static_triangle_mesh_collision(prepare_static_triangle_mesh_collision(desc));
+    auto create_static_collision(const static_triangle_mesh_collision_desc& desc)
+        -> handle_static_collision {
+        return create_static_collision(prepare_static_triangle_mesh_collision(desc));
     }
 
     // Physics-thread replacement consumes a prepared shape. Failure leaves the old collider and
     // stable handle intact; success wakes bodies overlapping either the retired or new AABB.
-    auto replace_static_triangle_mesh_collision(handle_static_triangle_mesh_collision   handle,
-                                                prepared_static_triangle_mesh_collision prepared) -> bool {
-        static_triangle_mesh_collision_entry* entry = m_static_triangle_mesh_collisions.get(handle);
+    auto replace_static_collision(handle_static_collision   handle,
+                                  prepared_static_collision prepared) -> bool {
+        static_collision_entry* entry = m_static_collisions.get(handle);
         if (!entry || !m_physics_system)
             return false;
-        auto replacement = install_static_triangle_mesh_collision(std::move(prepared));
+        auto replacement = install_static_collision(std::move(prepared));
         if (!replacement)
             return false;
 
@@ -869,21 +867,21 @@ public:
     }
 
     // Convenience replacement preserves the old API while doing preparation synchronously.
-    auto replace_static_triangle_mesh_collision(handle_static_triangle_mesh_collision      handle,
-                                                const static_triangle_mesh_collision_desc& desc) -> bool {
-        if (!m_static_triangle_mesh_collisions.get(handle) || !m_physics_system)
+    auto replace_static_collision(handle_static_collision                    handle,
+                                  const static_triangle_mesh_collision_desc& desc) -> bool {
+        if (!m_static_collisions.get(handle) || !m_physics_system)
             return false;
-        return replace_static_triangle_mesh_collision(handle, prepare_static_triangle_mesh_collision(desc));
+        return replace_static_collision(handle, prepare_static_triangle_mesh_collision(desc));
     }
 
-    auto destroy(handle_static_triangle_mesh_collision handle) noexcept -> void {
-        if (static_triangle_mesh_collision_entry* entry = m_static_triangle_mesh_collisions.get(handle); entry && m_body_interface) {
+    auto destroy(handle_static_collision handle) noexcept -> void {
+        if (static_collision_entry* entry = m_static_collisions.get(handle); entry && m_body_interface) {
             const JPH::AABox affected_bounds = m_body_interface->GetShape(entry->resource->id)->GetWorldSpaceBounds(m_body_interface->GetWorldTransform(entry->resource->id), JPH::Vec3::sOne());
             m_body_interface->RemoveBody(entry->resource->id);
             m_body_interface->DestroyBody(entry->resource->id);
             wake_dynamic_bodies_overlapping(affected_bounds);
         }
-        m_static_triangle_mesh_collisions.destroy(handle);
+        m_static_collisions.destroy(handle);
     }
 
     // Returns a default (origin, identity) transform for a dead handle, matching this codebase's
@@ -923,7 +921,7 @@ public:
                 m_body_interface->RemoveBody(entry.id);
                 m_body_interface->DestroyBody(entry.id);
             }
-            for (static_triangle_mesh_collision_entry& entry : m_static_triangle_mesh_collisions.items()) {
+            for (static_collision_entry& entry : m_static_collisions.items()) {
                 if (entry.resource) {
                     m_body_interface->RemoveBody(entry.resource->id);
                     m_body_interface->DestroyBody(entry.resource->id);
@@ -931,7 +929,7 @@ public:
             }
         }
         m_bodies.clear();
-        m_static_triangle_mesh_collisions.clear();
+        m_static_collisions.clear();
         m_body_interface = nullptr;
         m_physics_system.reset();
         m_object_layer_pair_filter.reset();
@@ -949,15 +947,15 @@ private:
         bool        dynamic{false};
     };
 
-    struct static_triangle_mesh_collision_resource {
+    struct static_collision_resource {
         // prepared keeps the ref-counted shape (and, through it, its Jolt-owned BVH storage)
         // alive for as long as this resource exists.
-        prepared_static_triangle_mesh_collision prepared;
-        JPH::BodyID                             id;
+        prepared_static_collision prepared;
+        JPH::BodyID               id;
     };
 
-    struct static_triangle_mesh_collision_entry {
-        std::unique_ptr<static_triangle_mesh_collision_resource> resource;
+    struct static_collision_entry {
+        std::unique_ptr<static_collision_resource> resource;
     };
 
     static auto to_jolt(const glm::dvec3& value) noexcept -> JPH::Vec3 {
@@ -1052,8 +1050,8 @@ private:
             JPH::SpecifiedObjectLayerFilter{physics_layers::moving});
     }
 
-    auto install_static_triangle_mesh_collision(prepared_static_triangle_mesh_collision prepared)
-        -> std::unique_ptr<static_triangle_mesh_collision_resource> {
+    auto install_static_collision(prepared_static_collision prepared)
+        -> std::unique_ptr<static_collision_resource> {
         if (!prepared.m_storage || !prepared.m_storage->shape || !m_physics_system)
             return {};
 
@@ -1080,7 +1078,7 @@ private:
         if (!body)
             return {};
 
-        auto resource      = std::make_unique<static_triangle_mesh_collision_resource>();
+        auto resource      = std::make_unique<static_collision_resource>();
         resource->prepared = std::move(prepared);
         resource->id       = body->GetID();
         return resource;
@@ -1094,8 +1092,8 @@ private:
     std::unique_ptr<JPH::PhysicsSystem>                         m_physics_system;
     JPH::BodyInterface*                                         m_body_interface{nullptr};
     object_pool<rigid_body_entry, handle_rigid_body>            m_bodies;
-    object_pool<static_triangle_mesh_collision_entry, handle_static_triangle_mesh_collision>
-               m_static_triangle_mesh_collisions;
+    object_pool<static_collision_entry, handle_static_collision>
+               m_static_collisions;
     glm::dvec3 m_world_origin{0.0};
     glm::dvec3 m_origin_velocity{0.0};
 };
