@@ -1,4 +1,5 @@
 {
+    "files.eol": "\n",
     "retrodrive.llvmBin": "llvm-reflection/build/toolchain/bin",
     "clangd.path": "${workspaceFolder}/${config:retrodrive.llvmBin}/clangd",
     "clangd.arguments": ["--compile-commands-dir=${workspaceFolder}/build/reflection-game"],
