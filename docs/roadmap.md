@@ -43,6 +43,17 @@ Simulation phase 4 (lag and warp, [simulation.md](simulation.md#phases)) is need
   - **Build settings.** Optimization flags and standard library debug checks of the Windows build against the Linux build.
   - **Method:** capture the same scenario on both platforms with `--perf-capture` and compare the profiler zones.
 
+## Pending in-game testing
+
+Built and checked headless, not yet seen in the game (added 2026-12-24):
+
+- **Biome tree.** Red dunes and Rust crags as 1024 m patches inside Rust barrens up close; distant terrain beyond about 32 km shows Rust barrens instead ([resources.md](resources.md#biome-tree)).
+- **Biome climate.** Snow on warm peaks, snowy cold areas with bare valleys, no snow in hot places; borders between climates smooth, borders between same-climate biomes ragged ([resources.md](resources.md#biome-climate)).
+- **One temperature in kelvin.** The air temperature on the HUD matches the biome climate row of the debug panel on the ground, and falls about 11.7 K per km as a vessel climbs.
+- **Debug panel as a spreadsheet.** Columns line up, numbers right-aligned, the panel width fits the noise band rows; the Biome climate row names the biome under the camera.
+- **Game data editor, Biomes catalog.** The `parent` picker (Add, Remove, Go to) and temperature ranges in kelvin; a broken tree shows its error at the field.
+- **Multiplayer window.**
+
 ## Object inspector
 
 A formal standard for inspecting any object in the game, in the manner of Oxygen Not Included.

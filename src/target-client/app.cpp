@@ -1,5 +1,6 @@
 #include "app.hpp"
 #include "exception.hpp"
+#include "gameplay/biome.hpp"
 #include "gameplay/client_state.hpp"
 #include "gameplay/game_content.hpp"
 #include "gameplay/game_state.hpp"
@@ -91,56 +92,87 @@ auto unit_readout(glm::vec3 velocity, glm::vec3 gravity, double air_density) -> 
     return text + fmt::format(" | Air {:.2f} kg/m3", air_density);
 }
 
-// Lightweight client-local debug readout.
-auto build_debug_text(const client_state& client, const game_state& state, float frame_time, const input::controls& keys) -> std::u32string {
+auto build_debug_rows(const client_state& client, const game_state& state, float frame_time, const input::controls& keys) -> std::vector<debug_table_row> {
     using input::act;
-    const glm::dvec3 position    = client.camera.position;
-    const auto       seed        = state.terrain_world().seed();
-    const auto       environment = terrain_system::environment_at(seed, position);
-    const auto       down        = glm::length(environment.gravity) > 0 ? glm::normalize(environment.gravity) : glm::dvec3{};
-    const auto       forward     = client.camera_view * glm::vec3{0, 0, 1};
-    return to_u32string(fmt::format(
-        "RetroDrive Debug ({})\n"
-        "FPS: {:.0f} ({:.1f} ms)\n"
-        "XYZ: {:.2f} / {:.2f} / {:.2f}\n"
-        "Facing: yaw {:.1f}  pitch {:.1f}\n"
-        "Spectator speed: {:.2f} m/s\n"
-        "Terrain chunks: {} cells per axis\n"
-        "Server player: {}  Terrain revision: {}  Carry: {}\n"
-        "Profiling: {} ({} start / {} stop / {} timeline)\n"
-        "Gravity: {:.2f} m/s2 toward {:+.2f} {:+.2f} {:+.2f}\n"
-        "Air: altitude {:+.0f} m, {:.2f} kPa, {:.1f} C, {:.3f} kg/m3, blurred density {:.3f}\n"
-        "{}\n"
-        "{}",
-        keys.keys_text(act::game_debug),
-        frame_time > 0.0f ? 1.0f / frame_time : 0.0f,
-        frame_time * 1000.0f,
-        position.x,
-        position.y,
-        position.z,
-        glm::degrees(std::atan2(forward.x, forward.z)),
-        glm::degrees(std::asin(std::clamp(forward.y, -1.0f, 1.0f))),
-        client.spectator_move_speed,
-        terrain_system::k_chunk_size_in_cells,
-        client.player,
-        state.terrain_world().edit_revision(),
-        std::array{"deferred reaction", "resting reaction", "interior copies"}[std::to_underlying(state.carry)],
-        active_perf_capture_id() ? "recording" : "off",
-        keys.keys_text(act::perf_record),
-        keys.keys_text(act::perf_stop),
-        keys.keys_text(act::perf_timeline),
-        glm::length(environment.gravity),
-        down.x,
-        down.y,
-        down.z,
-        environment.altitude,
-        environment.pressure / 1000,
-        environment.temperature - 273.15,
-        environment.air_density,
-        environment.blurred_density,
-        terrain_system::describe_generation(seed, position),
-        describe_nearby_deposits(client)));
+    const glm::dvec3             position      = client.camera.position;
+    const auto                   seed          = state.terrain_world().seed();
+    const auto                   environment   = terrain_system::environment_at(seed, position);
+    const auto                   down          = glm::length(environment.gravity) > 0 ? glm::normalize(environment.gravity) : glm::dvec3{};
+    const auto                   forward       = client.camera_view * glm::vec3{0, 0, 1};
+    const double                 depth         = biome_depth(seed, position);
+    const auto                   climate       = biome_climate_at(seed, position, depth);
+    const auto                   number        = [](double value, int decimals) { return fmt::format("{:.{}f}", value, decimals); };
+    const auto                   signed_number = [](double value, int decimals) { return fmt::format("{:+.{}f}", value, decimals); };
+    std::vector<debug_table_row> rows{
+        {.label = "RetroDrive debug", .note = fmt::format("{} hides", keys.keys_text(act::game_debug)), .wz_header = true},
+        {.label = "Frame", .values = {number(frame_time > 0.0f ? 1.0f / frame_time : 0.0f, 0), number(frame_time * 1000.0f, 1)}, .note = "fps, ms"},
+        {.label = "Spectator speed", .values = {number(client.spectator_move_speed, 2)}, .note = "m/s"},
+        {.label = "Server player", .values = {fmt::format("{}", client.player)}},
+        {.label = "Terrain revision", .values = {fmt::format("{}", state.terrain_world().edit_revision())}, .note = fmt::format("{}-cell chunks", terrain_system::k_chunk_size_in_cells)},
+        {.label = "Carry", .note = std::array{"deferred reaction", "resting reaction", "interior copies"}[std::to_underlying(state.carry)]},
+        {.label = "Profiling", .note = fmt::format("{} ({} start, {} stop, {} timeline)", active_perf_capture_id() ? "recording" : "off", keys.keys_text(act::perf_record), keys.keys_text(act::perf_stop), keys.keys_text(act::perf_timeline))},
+        {.label = "Camera", .values = {"x", "y", "z", "yaw", "pitch"}, .wz_header = true},
+        {.label = "Position m", .values = {number(position.x, 2), number(position.y, 2), number(position.z, 2)}},
+        {.label = "Facing deg", .values = {"", "", "", number(glm::degrees(std::atan2(forward.x, forward.z)), 1), number(glm::degrees(std::asin(std::clamp(forward.y, -1.0f, 1.0f))), 1)}},
+        {.label = "Gravity toward", .values = {signed_number(down.x, 2), signed_number(down.y, 2), signed_number(down.z, 2)}, .note = fmt::format("{:.2f} m/s2", glm::length(environment.gravity))},
+        {.label = "Environment", .values = {"alt m", "kPa", "C", "kg/m3", "blurred"}, .wz_header = true},
+        {.label = "Air", .values = {signed_number(environment.altitude, 0), number(environment.pressure / 1000, 2), number(environment.temperature - 273.15, 1), number(environment.air_density, 3), number(environment.blurred_density, 3)}},
+        {.label = "Biome climate", .values = {"K", "C", "humidity", "depth m", "elev m"}, .wz_header = true},
+        {.label = "Here", .values = {number(climate.temperature, 2), number(climate.temperature - 273.15, 1), number(climate.humidity, 3), signed_number(depth, 0), signed_number(biome_elevation(seed, position), 0)}, .note = biome_of(biome_at(seed, position, depth)).name},
+    };
+    std::ranges::move(terrain_system::describe_generation(seed, position), std::back_inserter(rows));
+    std::ranges::move(describe_nearby_deposits(client), std::back_inserter(rows));
+    return rows;
 }
+
+// The debug panel as a spreadsheet: a label column, value columns with numbers right-aligned so
+// their decimals line up, then a note. Cells are rebuilt only when the shape of the rows changes.
+class debug_table_view {
+public:
+    static constexpr float k_label_width = 136, k_value_width = 72;
+
+    auto show(dom_tree& tree, handle_dom_node table, const std::vector<debug_table_row>& rows) -> void {
+        std::vector<std::tuple<size_t, bool, bool>> shape;
+        for (const auto& row : rows)
+            shape.emplace_back(row.values.size(), !row.note.empty(), row.wz_header);
+        if (shape != m_shape) {
+            dom_clear_children(tree, table);
+            m_texts.clear();
+            for (size_t r = 0; r < rows.size(); ++r)
+                build_row(tree, table, rows[r], r > 0);
+            m_shape = std::move(shape);
+        }
+        size_t     next = 0;
+        const auto set  = [&](const std::string& value) {
+            if (dom_node* p_text = tree.get(m_texts[next++]))
+                p_text->text = to_u32string(value);
+        };
+        for (const auto& row : rows) {
+            set(row.label);
+            for (const auto& value : row.values)
+                set(value);
+            if (!row.note.empty())
+                set(row.note);
+        }
+    }
+
+private:
+    auto build_row(dom_tree& tree, handle_dom_node table, const debug_table_row& row, bool wz_spaced) -> void {
+        const auto color = row.wz_header ? ui_theme::k_text_muted : ui_theme::k_text;
+        const auto line  = dom_row(tree, table, {.padding_top = row.wz_header && wz_spaced ? ui_theme::k_gap : 0.0f});
+        m_texts.push_back(tree.create_text(U"", {.color = color}, {}, tree.create_box({.width_mode = dom_size_mode::fixed, .width = k_label_width, .flex_shrink = 0}, line)));
+        for (size_t i = 0; i < row.values.size(); ++i) {
+            const auto cell = tree.create_box({.width_mode = dom_size_mode::fixed, .width = k_value_width, .stack_direction = dom_stack_direction::row, .flex_shrink = 0}, line);
+            tree.create_box({.flex_grow = 1}, cell);
+            m_texts.push_back(tree.create_text(U"", {.color = color}, {}, tree.create_box(dom_fit(), cell)));
+        }
+        if (!row.note.empty())
+            m_texts.push_back(tree.create_text(U"", {.color = ui_theme::k_text_muted}, {}, tree.create_box(dom_fit(), line)));
+    }
+
+    std::vector<std::tuple<size_t, bool, bool>> m_shape;
+    std::vector<handle_dom_node>                m_texts;
+};
 
 auto wz_camera_detached(const client_state& client) -> bool {
     return client.wz_camera_detached && (client.focus.vessel || client.focus.mode == player_game_control_mode::walker);
@@ -292,15 +324,16 @@ void application::run() {
     // windows such as the asset explorer float above them.
     constexpr float    k_hud_margin = 20;
     dom_root(ui_tree, static_cast<int>(input::scope_id::hud), {.height_mode = dom_size_mode::fixed});
-    const auto      hud_info              = ui_tree.create_box({.padding_left = k_hud_margin, .padding_top = k_hud_margin, .gap = ui_theme::k_gap}, ui_tree.root());
+    const auto       hud_info    = ui_tree.create_box({.padding_left = k_hud_margin, .padding_top = k_hud_margin, .gap = ui_theme::k_gap}, ui_tree.root());
     // Toggled by clearing its text and background rather than removing it, so interaction handles stay valid.
-    const auto      debug_panel           = dom_panel(ui_tree, hud_info, {.width_mode = dom_size_mode::fixed, .width = 600});
-    const auto      debug_text            = ui_tree.create_text(U"", {}, {}, debug_panel);
-    const auto      focus_help            = ui_tree.create_text(U"", {}, {}, hud_info);
-    const auto      hud_keys              = ui_tree.create_box({.position = glm::vec2{}}, ui_tree.root());
-    const auto      key_hints             = ui_tree.create_text(U"", {}, {}, hud_keys);
-    constexpr float k_window_button_width = 220;
-    const auto      window_buttons        = ui_tree.create_box({.position = glm::vec2{}, .width_mode = dom_size_mode::fixed, .width = k_window_button_width, .gap = ui_theme::k_gap}, ui_tree.root());
+    const auto       debug_panel = dom_panel(ui_tree, hud_info, dom_fit());
+    const auto       debug_table = ui_tree.create_box({}, debug_panel);
+    debug_table_view debug_table_cells;
+    const auto       focus_help            = ui_tree.create_text(U"", {}, {}, hud_info);
+    const auto       hud_keys              = ui_tree.create_box({.position = glm::vec2{}}, ui_tree.root());
+    const auto       key_hints             = ui_tree.create_text(U"", {}, {}, hud_keys);
+    constexpr float  k_window_button_width = 220;
+    const auto       window_buttons        = ui_tree.create_box({.position = glm::vec2{}, .width_mode = dom_size_mode::fixed, .width = k_window_button_width, .gap = ui_theme::k_gap}, ui_tree.root());
     struct window_button {
         handle_dom_node button;
         std::string     title;
@@ -681,8 +714,7 @@ void application::run() {
             }
             if (dom_node* p_debug_panel = ui_tree.get(debug_panel))
                 p_debug_panel->style.background_color = wz_debug_overlay_visible ? ui_theme::k_overlay : glm::vec4{0.0f};
-            if (dom_node* p_debug_text = ui_tree.get(debug_text))
-                p_debug_text->text = wz_debug_overlay_visible ? build_debug_text(*client, *state, frame_time, player_input) : U"";
+            debug_table_cells.show(ui_tree, debug_table, wz_debug_overlay_visible ? build_debug_rows(*client, *state, frame_time, player_input) : std::vector<debug_table_row>{});
         }
 
         layout_tree(active_tree, active_tree.root(), {window_extent.width, window_extent.height}, ui_renderer.atlas());

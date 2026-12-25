@@ -78,18 +78,24 @@ auto aimed_deposit(const client_state& client) -> const displayed_deposit* {
     return p_aimed;
 }
 
-auto describe_nearby_deposits(const client_state& client) -> std::string {
+auto describe_nearby_deposits(const client_state& client) -> std::vector<debug_table_row> {
     std::vector<const displayed_deposit*> sorted;
     for (const auto& shown : client.displayed_deposits)
         sorted.push_back(&shown);
     const auto here = client.camera.position;
     std::ranges::sort(sorted, {}, [&](const displayed_deposit* p_shown) { return glm::distance(p_shown->value.center, here) - p_shown->value.radius; });
-    std::string text = fmt::format("Deposits: {} shown, {} cells to scan", client.displayed_deposits.size(), client.deposit_scan.size());
+    std::vector<debug_table_row> rows{
+        {.label = "Deposits", .values = {"at m", "left", "of"}, .note = fmt::format("{} shown, {} cells to scan", client.displayed_deposits.size(), client.deposit_scan.size()), .wz_header = true}
+    };
     for (size_t i = 0; i < std::min<size_t>(sorted.size(), 4); ++i) {
-        const auto& shown  = *sorted[i];
-        text              += fmt::format("\n  {} at {:.0f} m", deposit_name(shown.value), glm::distance(shown.value.center, here) - shown.value.radius);
-        if (shown.value.id.kind == deposit_class::finite)
-            text += fmt::format(", {} {} of {} left", shown.remaining, item_definition_of(shown.value.content.kind).name, shown.value.content.count);
+        const auto&     shown = *sorted[i];
+        debug_table_row row{.label = std::string{deposit_name(shown.value)}, .values = {fmt::format("{:.0f}", glm::distance(shown.value.center, here) - shown.value.radius)}};
+        if (shown.value.id.kind == deposit_class::finite) {
+            row.values.push_back(fmt::format("{}", shown.remaining));
+            row.values.push_back(fmt::format("{}", shown.value.content.count));
+            row.note = item_definition_of(shown.value.content.kind).name;
+        }
+        rows.push_back(std::move(row));
     }
-    return text;
+    return rows;
 }

@@ -2,6 +2,7 @@
 
 #include "core/deterministic_generation_cache.hpp"
 #include "core/task_group.hpp"
+#include "utils/debug_table.hpp"
 
 #include <algorithm>
 #include <array>
@@ -185,21 +186,20 @@ struct lod15_meta_list_links {
 // Smooth noise from -1 to 1 over a lattice of the wavelength.
 [[nodiscard]] auto value_noise(uint64_t seed, glm::dvec3 position, double wavelength, uint64_t salt) noexcept -> double;
 // The random values behind the generated field at a position, from the root down to LOD0.
-[[nodiscard]] auto describe_generation(uint64_t seed, glm::dvec3 position) -> std::string;
+[[nodiscard]] auto describe_generation(uint64_t seed, glm::dvec3 position) -> std::vector<debug_table_row>;
 
 // Gravity and air come from the generated rock blurred by a sphere of k_environment_kernel_radius,
 // stored per LOD12 chunk on its cell corners. Terraform edits do not change them.
-inline constexpr int    k_environment_lod                 = 12;
-inline constexpr double k_environment_node_spacing        = cell_size_in_meters(k_environment_lod);
-inline constexpr double k_environment_kernel_radius       = 4 * k_environment_node_spacing;
-inline constexpr double k_environment_surface_gravity     = 9.81;
-inline constexpr double k_environment_gravity_plateau     = 0.25; // Fraction of the radius with full gravity.
-inline constexpr double k_environment_surface_pressure    = 101325.0;
-inline constexpr double k_environment_surface_temperature = 288.15;
-inline constexpr double k_environment_edge_temperature    = 200.0;
-inline constexpr double k_environment_scale_height        = k_environment_kernel_radius / 2;
-inline constexpr double k_environment_air_molar_mass      = 0.02897;
-inline constexpr double k_sea_level_air_density           = 1.225;
+inline constexpr int    k_environment_lod              = 12;
+inline constexpr double k_environment_node_spacing     = cell_size_in_meters(k_environment_lod);
+inline constexpr double k_environment_kernel_radius    = 4 * k_environment_node_spacing;
+inline constexpr double k_environment_surface_gravity  = 9.81;
+inline constexpr double k_environment_gravity_plateau  = 0.25; // Fraction of the radius with full gravity.
+inline constexpr double k_environment_surface_pressure = 101325.0;
+inline constexpr double k_environment_edge_temperature = 200.0;
+inline constexpr double k_environment_scale_height     = k_environment_kernel_radius / 2;
+inline constexpr double k_environment_air_molar_mass   = 0.02897;
+inline constexpr double k_sea_level_air_density        = 1.225;
 
 struct environment_reading {
     glm::dvec3 gravity{};         // Metres per second squared.

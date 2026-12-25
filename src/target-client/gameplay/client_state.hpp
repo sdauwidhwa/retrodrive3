@@ -6,6 +6,7 @@
 #include "gameplay/gameplay_focus.hpp"
 #include "gameplay/gameplay_world_rendering.hpp"
 #include "graphics/camera_info.hpp"
+#include "utils/debug_table.hpp"
 
 #include <glm/ext/vector_float2.hpp>
 #include <variant>
@@ -115,7 +116,7 @@ auto aimed_station(const client_state& client) -> std::optional<std::pair<vessel
 auto update_client_deposits(client_state& client, const game_state& state) -> void;
 // The finite deposit on the view ray whose surface the focused character can reach.
 auto aimed_deposit(const client_state& client) -> const displayed_deposit*;
-auto describe_nearby_deposits(const client_state& client) -> std::string;
+auto describe_nearby_deposits(const client_state& client) -> std::vector<debug_table_row>;
 // The displayed vessel and part of a character's station, if both are shown.
 auto displayed_station(const client_state& client, const character_walker_state& walker) -> std::optional<std::pair<const vessel_state*, const structure_part*>>;
 auto update_vessel_builder(client_state& client, net::client_session& session, const input::controls& input, glm::vec2 viewport, float dt) -> void;

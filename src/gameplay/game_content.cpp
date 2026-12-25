@@ -101,10 +101,12 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
     });
     compile_catalog(content.biomes, patches, "biome", [&](auto& record) {
         compile_biome_definition(record);
+        if (record.parent)
+            resolve(content, *record.parent, "parent");
         for (size_t d = 0; d < record.deposits.size(); ++d)
             resolve(content, record.deposits[d].resource, fmt::format("deposits/{}/resource", d));
     });
-    check_biome_coverage(content.biomes);
+    check_biome_catalog(content.biomes);
     content.root_part        = required<structure_part_definition>(content, engine_records::frame);
     content.character_walker = required<actor_definition>(content, engine_records::character_walker);
     content.cargo_crate      = required<actor_definition>(content, engine_records::cargo_crate);

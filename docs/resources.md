@@ -41,8 +41,22 @@ Design only. These feed the first material chains in [crafting.md](crafting.md#f
 - **Loose stone.** A finite deposit resource that a character takes by hand, with no tool. It gives the first stone, for stone tools.
 - **Gravel ores.** Coal and white metal also come as gravel deposits. Gravel is dug with a shovel, and white metal gravel is smelted into white metal.
 - **Tools match deposits.** The `hand_extractor` module will say which deposit resources it works on, so a shovel digs gravel and not crystal bodies. Today any hand extractor works on any finite deposit.
-- **Trees.** Placed like finite deposits, from the seed and the unedited terrain, so only how much was chopped is state. An axe chops a tree into logs; a chopped tree disappears.
-- **Trees in biomes.** Biome records get a field for the trees that grow in them.
+- **Trees.** See [Trees](#trees) below.
+
+### Trees
+
+- **Placement.** Biome records get a field for the trees that grow in them. Trees are placed per 32 m tree cell from the seed, the biome and the unedited surface, so digging never moves a tree and only felling is state.
+- **Felling.** Felled trees are saved as felled spheres, like terrain edits: a tree whose base lies inside one is gone. An axe chops a tree into logs and fells it with a small sphere at its base; a blast fells every tree in its sphere, so a barrage stays a few records.
+- **Detaching.** When an edit leaves a tree's base in open space, the tree is felled and becomes a loose body that falls. The loose body is not saved: once unloaded, it is gone.
+- **Simulation.** Trees wake with the terrain under hard interest ([main.md](main.md#gameplay-world-and-terrain)): when a simulation group installs a terrain collider chunk, it installs a static cylinder for each tree whose base is in that chunk, as part of the chunk's static body, and removes them with it. The body is rebuilt when the chunk's terrain or its felled spheres change.
+- **Projectiles.** A shell tests the segment it covers each tick against the terrain and tree cylinders of the chunks that segment crosses, woken like collider chunks in the same tick. Only trunks stop shells; canopies do not. Firing queues the chunks along the predicted path under soft interest, which can only make them ready sooner. Chunks far from the surface are classified as empty from one sample, so a shell in the open costs little.
+- **Drawing.** Per viewer, by distance:
+  - Very far: no trees. Where its biome grows trees, the terrain takes the trees' colour instead of the rock's.
+  - Far: a blanket, a canopy shell with thickness over forested ground, built with the terrain mesh.
+  - Mid: individual trees, without collision.
+  - Near: the trees the simulation has awake.
+
+  Mid and near hide felled trees. Very far and far ignore felling.
 
 ## Biomes
 
@@ -50,27 +64,41 @@ A biome is a game data record (`biomes.json`, `gameplay/biome.hpp`): a name, a l
 
 ### Biome climate
 
-The biome climate of a point (`biome_climate`, `biome_climate_at` in `gameplay/biome.hpp`) is what the biome records are tested against. It has three measures:
+The biome climate of a point (`biome_climate`, `biome_climate_at` in `gameplay/biome.hpp`) is what the biome records are tested against. It is a smooth field of the point, not of its region, so the air and the biome always agree. It has three measures:
 
-- **Temperature** and **humidity**, each 0 to 1, belong to the point's region (below). They come from smooth noise at the region's centre with a wavelength of four regions, so neighbouring regions have similar climates. Values near 0.5 are commoner than the extremes; a range of 0 to 0.25 covers about a quarter of the world. A biome's `temperature` and `humidity` ranges must hold them.
+- **Humidity**, 0 to 1, comes from smooth noise at the point with a wavelength of 16 km. Values near 0.5 are commoner than the extremes; a range of 0 to 0.25 covers about a quarter of the world.
+- **Temperature** is in kelvin. It starts from smooth noise like humidity, spread from 253.15 K (-20 °C) to 323.15 K (50 °C) and called the datum climate, then falls about 11.7 K for every km of the point's height (`k_biome_lapse_rate`), clamped between 200 K and 323.15 K. Height is the ground's elevation plus the point's height above the generated surface; underground points take the ground's elevation alone. Elevation (`biome_elevation`) is how far the two broadest noise bands (32 km and 4 km) raise the ground above the bare web, the generated surface before noise: it measures mountains and basins, not height above the ground, and is the same function at every LOD. Across link surfaces it runs from about -3 km to +3 km (5th to 95th percentile). So warm places get snow on their peaks, cold places are snowy except in deep valleys, and hot places stay bare; borders between climates follow contour lines. A biome's `temperature` and `humidity` ranges must hold the values.
 - **Depth** is the point's distance below the generated surface, negative above it. It picks one of four layers, and a biome's `layer` must match: sky from 60 m above the surface, surface down to 40 m below, underground to 200 m, deep underground below that. Terrain piled above the generated surface stays in the surface layer up to 60 m. Meshes coarser than LOD3 (beyond about 128 m) show the surface layer everywhere: their vertices lie off the full-detail surface by up to a cell, and their fields leave out finer noise (about 10 m off at LOD9, 100 m at LOD12), so measured depth there would be noise. Dug pits and tunnels therefore show their layers only up close.
 
 Compiling the game data refuses biomes that leave a biome climate without a biome, naming the layer, temperature and humidity.
 
+The air temperature ([main.md](main.md#environment)) is this temperature; there is no other. Because height counts altitude above the ground, flying 3 km above a valley floor is as cold as standing on a 3 km peak, about 35 K colder than the datum. Caves have the climate of the ground above them. Across link surfaces the ground air runs from about -34 °C to 50 °C (5th to 95th percentile).
+
+### Biome tree
+
+A biome may name a `parent`, a biome it subdivides, as Red dunes and Rust crags subdivide Rust barrens. Biomes without a parent are top-level. The child names the parent, so a data patch adds children under another patch's biome without editing it. A child must have its parent's layer, and the tree is at most four levels deep (`k_biome_tree_depth`); compiling the game data refuses anything else, as well as parents that loop.
+
+The pick descends the tree: first among the top-level biomes, then among the children of the winner, and so on. Siblings compete only by weight, unless a child narrows the temperature or humidity ranges; then it competes only where the climate fits it. A biome whose children all fail to fit, or that has none, is the result. Each depth picks in cells of its own zoom level: top-level biomes in whole regions, their children in 1024 m cells, then 256 m and 64 m (`k_biome_zoom_levels_per_depth`). The cells nest, so a child's patches always lie inside its parent. Coverage is checked for top-level biomes only.
+
+Since every biome on the way down is a full record, a parent needs its own palette: distant terrain shows the parent where its children's patches are finer than the mesh can show (see Colour), so its palette should sit between its children's. Children carry their own deposits.
+
 ### Regions, pick and colour
 
-- **Regions.** The world is split into cubes of 4096 m. Six zoom steps down to 64 m cells roughen their edges: at each step a cell takes the region of the neighbouring parent on its side instead of its own with a chance of 0.2. A point's region is found by walking up from its 64 m cell, one hash per step, with no neighbours to evaluate. The random picks of the three axes drift apart between neighbouring cells, so borders are ragged and speckled rather than smooth: on a link surface a biome runs about 1 km on average. Smooth noise bending the region grid would give coherent winding borders instead, should the speckle look wrong.
-- **Pick.** Among the biomes that fit the biome climate, each draws a number from the region and its own record ID and scores it raised to one over its weight; the highest wins. The whole region at one layer takes the same biome, so biomes that fit the same climate take whole regions each instead of mixing, and a biome a data patch adds takes only the regions it wins.
-- **Colour.** `terrain_color` blends the palettes of the biomes at the eight 64 m cells around a vertex, so borders fade over a cell. A distant mesh stops the zoom steps at cells of at least two vertex spacings, so its borders are the smoother outline of the near ones instead of aliased speckle. Within a biome, noise at 1500 and 600 m moves along its palette; finer shading is the same for every biome.
-- **Vanilla.** Four surface biomes split temperature and humidity at 0.5, plus one biome in each other layer. Their colours are far apart so that biomes are easy to tell apart while tuning; Open sky is white. Finite deposits lie in the surface layer and cores, 40 to 85 m deep, underground.
+- **Regions.** The world is split into cubes of 4096 m. Six zoom steps down to 64 m cells roughen their edges: at each step a cell takes the region of the neighbouring parent on its side instead of its own with a chance of 0.2. A point's region is found by walking up from its 64 m cell, one hash per step, with no neighbours to evaluate. The random picks of the three axes drift apart between neighbouring cells, so region borders are ragged and speckled rather than smooth. They show only between biomes that fit the same climate; borders between climates are smooth.
+- **Pick.** At each depth of the [biome tree](#biome-tree), among the candidates that fit the biome climate of the point, each draws a number from the cell of that depth and its own record ID and scores it raised to one over its weight; the highest wins. Biomes that fit the same climate therefore take whole cells each instead of mixing, and a biome a data patch adds takes only the cells it wins.
+- **Colour.** `terrain_color` blends the palettes of the biomes picked in the regions of the eight 64 m cells around a vertex, so region borders fade over a cell. A distant mesh stops the zoom steps at cells of at least two vertex spacings, so its borders are the smoother outline of the near ones instead of aliased speckle, and the pick stops at the depth whose cells it still reaches: meshes stop showing 64 m patches beyond about 2 km, 256 m patches beyond about 8 km and 1024 m patches beyond about 32 km, where only top-level biomes remain. Within a biome, noise at 1500 and 600 m moves along its palette; finer shading is the same for every biome.
+- **Vanilla.** Snow takes the coldest surface temperatures, up to 263.65 K (-9.5 °C); four surface biomes split the rest at 288.15 K (15 °C) and humidity 0.5; Rust barrens splits into Red dunes and Rust crags as an example of the tree; one biome fills each other layer. Their colours are far apart so that biomes are easy to tell apart while tuning. On 980 sampled link surface points Snow covers 20 %, the other top-level biomes 15 to 25 % each, and Red dunes and Rust crags 13 % and 11 %. By datum temperature: hot places (35 °C and up) have no snow; warm ones 10 %, more than half of the ground above 2 km and none below -1 km; cold ones (under 5 °C) 42 %, but only 2 % below -1 km. Finite deposits lie in the surface layer and cores, 40 to 85 m deep, underground.
 
 | Biome | Layer | Temperature | Humidity | Colour |
 |---|---|---|---|---|
-| Rust barrens | surface | 0.5 to 1 | 0 to 0.5 | red-orange |
-| Olive moor | surface | 0.5 to 1 | 0.5 to 1 | green |
-| Slate fields | surface | 0 to 0.5 | 0.5 to 1 | blue |
-| Mauve wastes | surface | 0 to 0.5 | 0 to 0.5 | purple |
-| Open sky | sky | any | any | white |
+| Rust barrens | surface | 288.15 K and up | 0 to 0.5 | red-orange |
+| └ Red dunes | surface | any | any | light orange |
+| └ Rust crags | surface | any | any | dark red-brown |
+| Olive moor | surface | 288.15 K and up | 0.5 to 1 | green |
+| Slate fields | surface | 263.65 to 288.15 K | 0.5 to 1 | blue |
+| Mauve wastes | surface | 263.65 to 288.15 K | 0 to 0.5 | purple |
+| Snow | surface | up to 263.65 K | any | white |
+| Open sky | sky | any | any | cyan |
 | Bedrock strata | underground | any | any | yellow |
 | Deep crust | deep underground | any | any | near black |
 

@@ -14,10 +14,14 @@ constexpr double   k_climate_wavelength   = 4 * k_biome_region_cell;
 constexpr double   k_climate_spread       = 1.8;
 
 using cell_coordinates = glm::i64vec3;
+using region_chain     = std::array<cell_coordinates, k_biome_zoom_levels + 1>;
 
-// Walks up from the cell of the position at zoom level levels; fewer levels leave edges smoother.
-auto region_of(uint64_t seed, glm::dvec3 position, int levels) -> cell_coordinates {
-    auto cell = cell_coordinates{glm::floor(position / (k_biome_region_cell / static_cast<double>(1 << levels)))};
+// The cells holding the position at each zoom level up to levels, walking up from the finest; fewer
+// levels leave edges smoother.
+auto region_chain_of(uint64_t seed, glm::dvec3 position, int levels) -> region_chain {
+    region_chain chain{};
+    auto         cell                  = cell_coordinates{glm::floor(position / (k_biome_region_cell / static_cast<double>(1 << levels)))};
+    chain[static_cast<size_t>(levels)] = cell;
     for (int level = levels; level > 0; --level) {
         const uint64_t bits = terrain_system::lattice_hash(seed, cell.x, cell.y, cell.z, k_salt_zoom + static_cast<uint64_t>(level));
         for (int axis = 0; axis < 3; ++axis) {
@@ -26,17 +30,40 @@ auto region_of(uint64_t seed, glm::dvec3 position, int levels) -> cell_coordinat
             const double  draw   = static_cast<double>(bits >> (axis * 16) & 0xffff) / 65536.0;
             cell[axis]           = draw < k_zoom_neighbor_chance ? parent + ((child & 1) ? 1 : -1) : parent;
         }
+        chain[static_cast<size_t>(level - 1)] = cell;
     }
-    return cell;
+    return chain;
 }
 
-auto climate_of(uint64_t seed, cell_coordinates region, double depth) -> biome_climate {
-    const auto center = (glm::dvec3{region} + 0.5) * k_biome_region_cell;
-    const auto value  = [&](uint64_t salt) {
-        const double noise = 0.75 * terrain_system::value_noise(seed, center, k_climate_wavelength, salt) + 0.25 * terrain_system::value_noise(seed, center, k_climate_wavelength / 3, salt + 1);
-        return std::clamp(0.5 + 0.5 * k_climate_spread * noise, 0.0, 1.0);
-    };
-    return {value(k_salt_temperature), value(k_salt_humidity), depth};
+// Unclamped: height cools temperature before clamping.
+auto climate_value(uint64_t seed, glm::dvec3 position, uint64_t salt) -> double {
+    const double noise = 0.75 * terrain_system::value_noise(seed, position, k_climate_wavelength, salt) + 0.25 * terrain_system::value_noise(seed, position, k_climate_wavelength / 3, salt + 1);
+    return 0.5 + 0.5 * k_climate_spread * noise;
+}
+
+auto climate_of_point(uint64_t seed, glm::dvec3 position, double depth, double elevation) -> biome_climate {
+    const double height = elevation + std::max(-depth, 0.0);
+    const double datum  = k_biome_datum_coldest + (k_biome_datum_hottest - k_biome_datum_coldest) * climate_value(seed, position, k_salt_temperature);
+    return {std::clamp(datum - height * k_biome_lapse_rate, terrain_system::k_environment_edge_temperature, k_biome_datum_hottest), std::clamp(climate_value(seed, position, k_salt_humidity), 0.0, 1.0), depth};
+}
+
+struct corner_region {
+    region_chain chain;
+    double       weight;
+};
+// The regions of the eight zoom cells around the position, weighted by smoothstep distance.
+auto corner_regions(uint64_t seed, glm::dvec3 position, int levels) -> std::array<corner_region, 8> {
+    const double zoom_cell = k_biome_region_cell / static_cast<double>(1 << levels);
+    const auto   scaled    = position / zoom_cell - 0.5;
+    const auto   corner    = glm::floor(scaled);
+    auto         f         = scaled - corner;
+    f                      = f * f * (3.0 - 2.0 * f);
+    std::array<corner_region, 8> out;
+    for (int i = 0; i < 8; ++i) {
+        const cell_coordinates offset{i & 1, i >> 1 & 1, i >> 2};
+        out[static_cast<size_t>(i)] = {region_chain_of(seed, (glm::dvec3{cell_coordinates{corner} + offset} + 0.5) * zoom_cell, levels), (offset.x ? f.x : 1 - f.x) * (offset.y ? f.y : 1 - f.y) * (offset.z ? f.z : 1 - f.z)};
+    }
+    return out;
 }
 
 auto within(const biome_range& range, double value) -> bool {
@@ -53,26 +80,38 @@ auto id_hash(std::string_view id) -> uint64_t {
     return hash;
 }
 
-// Weighted choice among the biomes that fit: each draws u from the region and its own record ID
-// and scores u^(1/weight), so a biome added by a data patch takes only the regions it wins.
-auto pick(uint64_t seed, cell_coordinates region, double depth) -> biome {
-    const auto& biomes  = game_content().biomes;
-    const auto  climate = climate_of(seed, region, depth);
-    const auto  base    = terrain_system::lattice_hash(seed, region.x, region.y, region.z, k_salt_pick);
-    size_t      best    = biomes.size();
-    double      score   = -std::numeric_limits<double>::infinity();
-    for (size_t i = 0; i < biomes.size(); ++i) {
-        if (!fits(biomes[i], climate))
-            continue;
-        const double u = (static_cast<double>(terrain_system::lattice_hash(base, 0, 0, 0, id_hash(biomes[i].id)) >> 11) + 0.5) * 0x1.0p-53;
-        if (const double s = std::log(u) / biomes[i].weight; s > score) {
-            score = s;
-            best  = i;
+auto parent_of(const biome_definition& definition) -> std::optional<size_t> {
+    return definition.parent ? std::optional<size_t>{definition.parent->index.value} : std::nullopt;
+}
+
+// Descends the biome tree from the top-level biomes, each depth choosing by weight among the
+// children that fit: each draws u from the cell of its depth's zoom level and its own record ID and
+// scores u^(1/weight), so a biome added by a data patch takes only the cells it wins. Stops at a
+// biome without fitting children, or where the depth's zoom level is finer than levels.
+auto pick(uint64_t seed, const region_chain& chain, int levels, const biome_climate& climate) -> biome {
+    const auto&           biomes = game_content().biomes;
+    std::optional<size_t> chosen;
+    for (int level = 0; level <= levels; level += k_biome_zoom_levels_per_depth) {
+        const auto& cell  = chain[static_cast<size_t>(level)];
+        const auto  base  = terrain_system::lattice_hash(seed, cell.x, cell.y, cell.z, k_salt_pick + static_cast<uint64_t>(level));
+        size_t      best  = biomes.size();
+        double      score = -std::numeric_limits<double>::infinity();
+        for (size_t i = 0; i < biomes.size(); ++i) {
+            if (parent_of(biomes[i]) != chosen || !fits(biomes[i], climate))
+                continue;
+            const double u = (static_cast<double>(terrain_system::lattice_hash(base, 0, 0, 0, id_hash(biomes[i].id)) >> 11) + 0.5) * 0x1.0p-53;
+            if (const double s = std::log(u) / biomes[i].weight; s > score) {
+                score = s;
+                best  = i;
+            }
         }
+        if (best == biomes.size())
+            break;
+        chosen = best;
     }
-    if (best == biomes.size())
+    if (!chosen)
         throw std::logic_error("no biome fits; compiling the game data checks coverage");
-    return {static_cast<uint16_t>(best)};
+    return {static_cast<uint16_t>(*chosen)};
 }
 
 auto palette_color(const biome_definition& definition, uint64_t seed, glm::dvec3 position, double cell) -> glm::vec3 {
@@ -114,12 +153,21 @@ auto compile_biome_definition(const biome_definition& definition) -> void {
 
 // The bounds split each axis into intervals that a biome covers wholly or not at all, so testing
 // every bound and a point inside every interval tests everything.
-auto check_biome_coverage(std::span<const biome_definition> biomes) -> void {
-    const auto probes = [&](biome_range biome_definition::* member) {
-        std::vector<double> bounds{0, 1};
+auto check_biome_catalog(std::span<const biome_definition> biomes) -> void {
+    for (const auto& definition : biomes) {
+        const auto fail = [&](std::string_view problem) { return game_data_error(definition.id, "parent", std::string{problem}, fmt::format("biome {} {}", definition.id, problem)); };
+        if (definition.parent && biomes[definition.parent->index.value].layer != definition.layer)
+            throw fail("needs the layer of its parent");
+        int depth = 0;
+        for (auto parent = parent_of(definition); parent; parent = parent_of(biomes[*parent]))
+            if (++depth >= k_biome_tree_depth)
+                throw fail(fmt::format("is nested deeper than {} levels, or its parents loop", k_biome_tree_depth));
+    }
+    const auto probes = [&](biome_range biome_definition::* member, double lowest, double highest) {
+        std::vector<double> bounds{lowest, highest};
         for (const auto& definition : biomes)
             for (const auto bound : {(definition.*member).minimum, (definition.*member).maximum})
-                if (bound && *bound > 0 && *bound < 1)
+                if (bound && *bound > lowest && *bound < highest)
                     bounds.push_back(*bound);
         std::ranges::sort(bounds);
         bounds.erase(std::ranges::unique(bounds).begin(), bounds.end());
@@ -133,16 +181,18 @@ auto check_biome_coverage(std::span<const biome_definition> biomes) -> void {
     };
     constexpr std::array<std::string_view, 4> k_layer_names{"sky", "surface", "underground", "deep underground"};
     constexpr std::array                      k_layer_depths{-k_biome_sky_altitude - 1, 0.0, k_biome_underground_depth, k_biome_deep_underground_depth};
-    const auto                                temperatures = probes(&biome_definition::temperature);
-    const auto                                humidities   = probes(&biome_definition::humidity);
+    const auto                                temperatures = probes(&biome_definition::temperature, terrain_system::k_environment_edge_temperature, k_biome_datum_hottest);
+    const auto                                humidities   = probes(&biome_definition::humidity, 0.0, 1.0);
     for (size_t layer = 0; layer < k_layer_names.size(); ++layer)
         for (const double temperature : temperatures)
             for (const double humidity : humidities)
-                if (std::ranges::none_of(biomes, [&](const biome_definition& definition) { return fits(definition, {temperature, humidity, k_layer_depths[layer]}); }))
-                    throw std::runtime_error(fmt::format("no {} biome covers temperature {:.3g}, humidity {:.3g}", k_layer_names[layer], temperature, humidity));
+                if (std::ranges::none_of(biomes, [&](const biome_definition& definition) { return !definition.parent && fits(definition, {temperature, humidity, k_layer_depths[layer]}); }))
+                    throw std::runtime_error(fmt::format("no {} biome covers temperature {:.2f} K, humidity {:.3g}", k_layer_names[layer], temperature, humidity));
 }
 
 auto biome_depth(uint64_t seed, glm::dvec3 position) -> double { return -terrain_system::generated_signed_distance(seed, position, 0); }
+
+auto biome_elevation(uint64_t seed, glm::dvec3 position) -> double { return terrain_system::generated_signed_distance(seed, position, 15) - terrain_system::generated_signed_distance(seed, position, k_biome_elevation_lod); }
 
 auto biome_mesh_depth(uint64_t seed, glm::dvec3 position, int lod) -> double { return lod > k_biome_layered_mesh_lod ? 0.0 : biome_depth(seed, position); }
 
@@ -154,42 +204,29 @@ auto biome_layer_at(double depth) -> biome_layer {
     return depth < k_biome_deep_underground_depth ? biome_layer::underground : biome_layer::deep_underground;
 }
 
-auto biome_climate_at(uint64_t seed, glm::dvec3 position, double depth) -> biome_climate { return climate_of(seed, region_of(seed, position, k_biome_zoom_levels), depth); }
+auto biome_climate_at(uint64_t seed, glm::dvec3 position, double depth) -> biome_climate { return climate_of_point(seed, position, depth, biome_elevation(seed, position)); }
 
-auto biome_at(uint64_t seed, glm::dvec3 position, double depth) -> biome { return pick(seed, region_of(seed, position, k_biome_zoom_levels), depth); }
+auto biome_at(uint64_t seed, glm::dvec3 position, double depth) -> biome { return pick(seed, region_chain_of(seed, position, k_biome_zoom_levels), k_biome_zoom_levels, biome_climate_at(seed, position, depth)); }
 
 auto biome_of(biome value) -> const biome_definition& { return game_content().biomes.at(value.value); }
 
 auto terrain_color(uint64_t seed, glm::dvec3 position, int lod) -> glm::vec3 {
-    const auto&  biomes = game_content().biomes;
-    const auto   depth  = biome_mesh_depth(seed, position, lod);
-    const double cell   = terrain_system::cell_size_in_meters(lod);
+    const auto&  biomes  = game_content().biomes;
+    const auto   climate = climate_of_point(seed, position, biome_mesh_depth(seed, position, lod), biome_elevation(seed, position));
+    const double cell    = terrain_system::cell_size_in_meters(lod);
     // Region edges stop at cells of at least two vertex spacings; finer ones would alias into noise.
-    int          levels = k_biome_zoom_levels;
+    int          levels  = k_biome_zoom_levels;
     while (levels > 0 && k_biome_region_cell / static_cast<double>(1 << levels) < 2.0 * cell)
         --levels;
-    const double zoom_cell = k_biome_region_cell / static_cast<double>(1 << levels);
-    const auto   scaled    = position / zoom_cell - 0.5;
-    const auto   corner    = glm::floor(scaled);
-    auto         f         = scaled - corner;
-    f                      = f * f * (3.0 - 2.0 * f);
-
-    std::array<std::pair<cell_coordinates, biome>, 8> picks;
-    size_t                                            pick_count = 0;
-    std::array<std::pair<biome, double>, 8>           weights;
-    size_t                                            weight_count = 0;
-    for (int i = 0; i < 8; ++i) {
-        const cell_coordinates offset{i & 1, i >> 1 & 1, i >> 2};
-        const auto             region = region_of(seed, (glm::dvec3{cell_coordinates{corner} + offset} + 0.5) * zoom_cell, levels);
-        auto                   found  = std::find_if(picks.begin(), picks.begin() + pick_count, [&](const auto& entry) { return entry.first == region; });
-        if (found == picks.begin() + pick_count)
-            picks[pick_count++] = {region, pick(seed, region, depth)};
-        const double weight = (offset.x ? f.x : 1 - f.x) * (offset.y ? f.y : 1 - f.y) * (offset.z ? f.z : 1 - f.z);
-        auto         entry  = std::find_if(weights.begin(), weights.begin() + weight_count, [&](const auto& w) { return w.first == found->second; });
+    std::array<std::pair<biome, double>, 8> weights;
+    size_t                                  weight_count = 0;
+    for (const auto& corner : corner_regions(seed, position, levels)) {
+        const auto picked = pick(seed, corner.chain, levels, climate);
+        auto       entry  = std::find_if(weights.begin(), weights.begin() + weight_count, [&](const auto& w) { return w.first == picked; });
         if (entry == weights.begin() + weight_count)
-            weights[weight_count++] = {found->second, weight};
+            weights[weight_count++] = {picked, corner.weight};
         else
-            entry->second += weight;
+            entry->second += corner.weight;
     }
 
     glm::vec3 albedo{};

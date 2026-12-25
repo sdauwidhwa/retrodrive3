@@ -19,11 +19,17 @@ inline constexpr double k_biome_sky_altitude           = 60.0; // Metres above t
 inline constexpr double k_biome_underground_depth      = 40.0;
 inline constexpr double k_biome_deep_underground_depth = 200.0;
 
-// What a biome's ranges and layer are tested against (docs/resources.md#biome-climate): temperature
-// and humidity of the region, 0 to 1, and depth of the point.
+// What a biome's ranges and layer are tested against (docs/resources.md#biome-climate), all of the
+// point: temperature in kelvin from smooth noise lowered by the ground's elevation and the height
+// above the ground; humidity from smooth noise, 0 to 1; and depth. The temperature is also the
+// air's. Regions only decide among the biomes that fit.
 struct biome_climate {
     double temperature, humidity, depth;
 };
+// Kelvin the smooth noise spans before height cools it; no air is hotter.
+inline constexpr double k_biome_datum_coldest = 253.15;
+inline constexpr double k_biome_datum_hottest = 323.15;
+inline constexpr double k_biome_lapse_rate    = (k_biome_datum_hottest - k_biome_datum_coldest) / 6000.0; // Kelvin per metre of height, about 11.7 K/km.
 
 // Both bounds inclusive; an absent bound is open.
 struct biome_range {
@@ -34,24 +40,26 @@ struct biome_deposit {
     double                                         weight{};
 };
 struct biome_definition {
-    std::string                id;                          // "<data patch>:<number>", permanent (docs/game_data.md#record-ids).
-    std::string                editor_name;                 // Renamable; never referenced.
-    std::string                engine_hardcoded_referenced; // Empty unless engine code names the record by ID; then says where and why (docs/game_data.md#engine-references).
-    std::string                name;
-    biome_layer                layer{biome_layer::surface};
-    double                     weight{};
-    biome_range                temperature, humidity;
-    std::vector<glm::vec3>     palette;
-    std::vector<biome_deposit> deposits;
+    std::string                                        id;                          // "<data patch>:<number>", permanent (docs/game_data.md#record-ids).
+    std::string                                        editor_name;                 // Renamable; never referenced.
+    std::string                                        engine_hardcoded_referenced; // Empty unless engine code names the record by ID; then says where and why (docs/game_data.md#engine-references).
+    std::string                                        name;
+    std::optional<catalog_reference<biome_definition>> parent;
+    biome_layer                                        layer{biome_layer::surface};
+    double                                             weight{};
+    biome_range                                        temperature, humidity;
+    std::vector<glm::vec3>                             palette;
+    std::vector<biome_deposit>                         deposits;
 };
 constexpr auto game_data_notes(const biome_definition*) {
     return std::array{
-        game_data_note{"layer",       "", "Sky from 60 m above the generated surface, surface down to 40 m, underground to 200 m, deep underground below."},
-        game_data_note{"weight",      "", "Relative chance of winning a region where other biomes of the layer fit as well."                              },
-        game_data_note{"temperature", "", "Range of the region's temperature, 0 to 1."                                                                    },
-        game_data_note{"humidity",    "", "Range of the region's humidity, 0 to 1."                                                                       },
-        game_data_note{"palette",     "", "Rock colours, red, green and blue 0 to 1, blended across the biome by noise."                                  },
-        game_data_note{"deposits",    "", "Deposit resources found in the biome, by relative weight; empty for none."                                     },
+        game_data_note{"parent",      "", "The biome this one subdivides; none for a top-level biome. Picked by weight among the siblings that fit, in patches a quarter the size of the parent's; distant terrain shows the parent."},
+        game_data_note{"layer",       "", "Sky from 60 m above the generated surface, surface down to 40 m, underground to 200 m, deep underground below."                                                                           },
+        game_data_note{"weight",      "", "Relative chance of winning a region where other biomes of the layer fit as well."                                                                                                         },
+        game_data_note{"temperature", "", "Range of the temperature in kelvin (273.15 is 0 C): smooth noise from 253.15 to 323.15, about 11.7 lower per km of elevation."                                                            },
+        game_data_note{"humidity",    "", "Range of the region's humidity, 0 to 1."                                                                                                                                                  },
+        game_data_note{"palette",     "", "Rock colours, red, green and blue 0 to 1, blended across the biome by noise."                                                                                                             },
+        game_data_note{"deposits",    "", "Deposit resources found in the biome, by relative weight; empty for none."                                                                                                                },
     };
 }
 constexpr auto game_data_notes(const biome_deposit*) {
@@ -63,14 +71,23 @@ constexpr auto game_data_notes(const biome_deposit*) {
 
 // Regions start as cubes of this size; zooming in with random neighbour picks roughens their edges
 // down to 64 m cells.
-inline constexpr double k_biome_region_cell = 4096.0;
-inline constexpr int    k_biome_zoom_levels = 6;
+inline constexpr double k_biome_region_cell           = 4096.0;
+inline constexpr int    k_biome_zoom_levels           = 6;
+// Each depth of the biome tree (docs/resources.md#biome-tree) picks at a zoom level this much finer
+// than its parent's: top-level biomes per region, then 1024 m, 256 m and 64 m cells.
+inline constexpr int    k_biome_zoom_levels_per_depth = 2;
+inline constexpr int    k_biome_tree_depth            = k_biome_zoom_levels / k_biome_zoom_levels_per_depth + 1;
 
 auto                 compile_biome_definition(const biome_definition& definition) -> void;
-// Throws unless every layer has a biome for every temperature and humidity.
-auto                 check_biome_coverage(std::span<const biome_definition> biomes) -> void;
+// Throws unless every layer has a top-level biome for every temperature and humidity, and every
+// parent is of the same layer and within k_biome_tree_depth levels of the top.
+auto                 check_biome_catalog(std::span<const biome_definition> biomes) -> void;
 // Below the generated surface; negative above it.
 [[nodiscard]] auto   biome_depth(uint64_t seed, glm::dvec3 position) -> double;
+// How far the noise bands down to this LOD (32 km and 4 km) raise the ground at the position above
+// the bare web; negative where they lower it. Height above the ground does not change it.
+inline constexpr int k_biome_elevation_lod = 9;
+[[nodiscard]] auto   biome_elevation(uint64_t seed, glm::dvec3 position) -> double;
 // Meshes coarser than this show the surface layer everywhere: their vertices can lie further off the
 // generated surface than the layers are deep.
 inline constexpr int k_biome_layered_mesh_lod = 3;

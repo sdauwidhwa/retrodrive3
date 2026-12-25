@@ -1,5 +1,6 @@
 #include "gameplay/terrain.hpp"
 #include "core/thread_pool.hpp"
+#include "gameplay/biome.hpp"
 #include "gameplay/terrain_cover.hpp"
 #include "log/log.hpp"
 #include "perf/zone_marker.hpp"
@@ -1300,34 +1301,66 @@ auto project_to_generated_surface(uint64_t seed, glm::dvec3 position, double ste
     return position;
 }
 
-auto describe_generation(uint64_t seed, glm::dvec3 position) -> std::string {
-    const auto  root = locate(position, 15).id;
-    const auto& web  = *gather_web_for_root(seed, root);
-    std::string out  = fmt::format("Root L15 {} {} {}, {} junctions, {} links\n", root.x >> 15, root.y >> 15, root.z >> 15, web.junctions.junction_centers.size(), web.links.links.size());
+auto describe_generation(uint64_t seed, glm::dvec3 position) -> std::vector<debug_table_row> {
+    const auto                   root      = locate(position, 15).id;
+    const auto&                  web       = *gather_web_for_root(seed, root);
+    const auto                   cell_text = [](auto value) { return fmt::format("{}", value); };
+    std::vector<debug_table_row> out{
+        {.label = "Web", .values = {"x", "y", "z", "surface m"}, .wz_header = true},
+        {.label = "Root L15", .values = {cell_text(root.x >> 15), cell_text(root.y >> 15), cell_text(root.z >> 15)}, .note = fmt::format("{} junctions, {} links", web.junctions.junction_centers.size(), web.links.links.size())},
+    };
     if (!web.junctions.junction_centers.empty()) {
-        const auto nearest  = *std::ranges::min_element(web.junctions.junction_centers, {}, [&](glm::dvec3 c) { return glm::distance(c, position); });
-        const auto cell     = junction_cell_of(nearest);
-        const auto jitter   = nearest / k_junction_grid_cell_size - glm::dvec3{cell};
-        out                += fmt::format("Junction {} {} {} jitter {:.3f} {:.3f} {:.3f}, surface {:+.0f} m\n", cell.x, cell.y, cell.z, jitter.x, jitter.y, jitter.z, glm::distance(nearest, position) - k_junction_radius);
+        const auto nearest = *std::ranges::min_element(web.junctions.junction_centers, {}, [&](glm::dvec3 c) { return glm::distance(c, position); });
+        const auto cell    = junction_cell_of(nearest);
+        const auto jitter  = nearest / k_junction_grid_cell_size - glm::dvec3{cell};
+        out.push_back({
+            .label  = "Junction",
+            .values = {cell_text(cell.x), cell_text(cell.y), cell_text(cell.z), fmt::format("{:+.0f}", glm::distance(nearest, position) - k_junction_radius)},
+            .note   = fmt::format("jitter {:.3f} {:.3f} {:.3f}", jitter.x, jitter.y, jitter.z)
+        });
     }
     if (!web.links.links.empty()) {
         const auto& link = *std::ranges::min_element(web.links.links, {}, [&](const auto& l) { return distance_to_link_surface(position, l[0], l[1]); });
         const auto  a = junction_cell_of(link[0]), b = junction_cell_of(link[1]);
-        out += fmt::format("Link {} {} {} to {} {} {} roll {:.3f} < {:.2f}, surface {:+.0f} m\n", a.x, a.y, a.z, b.x, b.y, b.z, link_spawn_roll(seed, link[0], link[1]), k_link_spawn_chance, distance_to_link_surface(position, link[0], link[1]));
+        out.push_back({
+            .label  = "Link from",
+            .values = {cell_text(a.x), cell_text(a.y), cell_text(a.z), fmt::format("{:+.0f}", distance_to_link_surface(position, link[0], link[1]))},
+            .note   = fmt::format("spawn roll {:.3f} < {:.2f}", link_spawn_roll(seed, link[0], link[1]), k_link_spawn_chance)
+        });
+        out.push_back({
+            .label  = "Link to",
+            .values = {cell_text(b.x), cell_text(b.y), cell_text(b.z)}
+        });
     }
+    out.push_back({
+        .label     = "Noise band",
+        .values    = {"wave m", "amp m", "cell x", "y", "z", "noise", "detail", "offset m"},
+        .wz_header = true
+    });
     for (const auto& layer : k_terrain_noise_layers) {
-        const auto cell     = glm::floor(position / layer.wavelength_meters);
-        const auto primary  = value_noise(seed, position, layer.wavelength_meters, layer.salt);
-        const auto detail   = value_noise(seed, position, layer.wavelength_meters * 0.5, layer.salt ^ 0x9e3779b97f4a7c15ULL);
-        out                += fmt::format("Band L{} {:.0f} m, amplitude {:.0f} m: cell {:.0f} {:.0f} {:.0f}, noise {:+.3f} {:+.3f}, {:+.1f} m\n  corners", layer.lod, layer.wavelength_meters, layer.amplitude_meters, cell.x, cell.y, cell.z, primary, detail, layer.amplitude_meters * (0.75 * primary + 0.25 * detail));
+        const auto cell    = glm::floor(position / layer.wavelength_meters);
+        const auto primary = value_noise(seed, position, layer.wavelength_meters, layer.salt);
+        const auto detail  = value_noise(seed, position, layer.wavelength_meters * 0.5, layer.salt ^ 0x9e3779b97f4a7c15ULL);
+        out.push_back({
+            .label  = fmt::format("L{}", layer.lod),
+            .values = {fmt::format("{:.0f}", layer.wavelength_meters), fmt::format("{:.2f}", layer.amplitude_meters), fmt::format("{:.0f}", cell.x), fmt::format("{:.0f}", cell.y), fmt::format("{:.0f}", cell.z), fmt::format("{:+.3f}", primary), fmt::format("{:+.3f}", detail), fmt::format("{:+.1f}", layer.amplitude_meters * (0.75 * primary + 0.25 * detail))}
+        });
+        debug_table_row corners{.label = "  corners"};
         for (int i = 0; i < 8; ++i)
-            out += fmt::format(" {:+.2f}", lattice_value(seed, static_cast<int64_t>(cell.x) + (i & 1), static_cast<int64_t>(cell.y) + (i >> 1 & 1), static_cast<int64_t>(cell.z) + (i >> 2), layer.salt));
-        out += '\n';
+            corners.values.push_back(fmt::format("{:+.2f}", lattice_value(seed, static_cast<int64_t>(cell.x) + (i & 1), static_cast<int64_t>(cell.y) + (i >> 1 & 1), static_cast<int64_t>(cell.z) + (i >> 2), layer.salt)));
+        out.push_back(std::move(corners));
     }
-    out += "Signed distance by LOD (chunk index):";
+    out.push_back({
+        .label     = "Signed distance",
+        .values    = {"chunk x", "y", "z", "m"},
+        .wz_header = true
+    });
     for (int lod = 15; lod >= 0; --lod) {
-        const auto id  = locate(position, lod).id;
-        out           += fmt::format("{}L{} {} {} {} {:+.1f}", lod % 2 ? "\n" : "  ", lod, id.x >> lod, id.y >> lod, id.z >> lod, sample_cascade_sdf(seed, position, lod, web, {}));
+        const auto id = locate(position, lod).id;
+        out.push_back({
+            .label  = fmt::format("L{}", lod),
+            .values = {cell_text(id.x >> lod), cell_text(id.y >> lod), cell_text(id.z >> lod), fmt::format("{:+.1f}", sample_cascade_sdf(seed, position, lod, web, {}))}
+        });
     }
     return out;
 }
@@ -1490,8 +1523,7 @@ auto environment_at(uint64_t seed, glm::dvec3 position) -> environment_reading {
     }
     const double air_altitude = std::max(out.altitude, -w / 4);
     out.pressure              = k_environment_surface_pressure * std::exp(-air_altitude / k_environment_scale_height) * (1 - smoothstep(0.6, 1, u));
-    out.temperature           = out.altitude >= 0 ? k_environment_surface_temperature + (k_environment_edge_temperature - k_environment_surface_temperature) * u
-                                                  : k_environment_surface_temperature - 0.025 * out.altitude;
+    out.temperature           = biome_climate_at(seed, position, biome_depth(seed, position)).temperature;
     out.air_density           = out.pressure * k_environment_air_molar_mass / (8.314462618 * out.temperature);
     return out;
 }

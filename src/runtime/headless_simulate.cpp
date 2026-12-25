@@ -679,6 +679,8 @@ auto run_biome_check(uint64_t seed) -> void {
     std::vector<size_t>                                 counts(biomes.size());
     size_t                                              samples = 0, changes = 0, neighbours = 0, repeated = 0;
     std::vector<glm::dvec3>                             points;
+    std::vector<std::pair<double, double>>              elevations;
+    std::vector<size_t>                                 link_counts(game_content().biomes.size());
     constexpr int                                       k_steps = 101;
     constexpr double                                    k_step  = 160.0;
     std::vector<std::optional<biome>>                   grid(k_steps * k_steps);
@@ -742,6 +744,61 @@ auto run_biome_check(uint64_t seed) -> void {
                mean.x,
                mean.y,
                mean.z);
+    // Snow by the climate a point would have at the datum: [hot, warm, cold][all, low, high] as snow and total.
+    const auto                                        snow = std::ranges::find(biomes, std::string_view{"snow"}, &biome_definition::editor_name);
+    std::array<std::array<std::pair<int, int>, 3>, 3> snow_by_climate{};
+    for (size_t l = 0; l < std::min<size_t>(links.links.size(), 300); ++l)
+        for (int k = 0; k < 8; ++k) {
+            const auto& ends      = links.links[l];
+            const auto  direction = glm::normalize(ends[1] - ends[0]);
+            const auto  normal    = glm::normalize(glm::cross(direction, glm::dvec3{std::sin(l * 2.4 + k * 0.8), std::cos(l * 2.4 + k * 0.8), std::sin(l * 1.3 + k)}));
+            const auto  surface   = terrain_system::project_to_generated_surface(seed, glm::mix(ends[0], ends[1], 0.3 + 0.05 * k) + normal * radius, 2.0, 24);
+            if (!surface)
+                continue;
+            const double elevation           = biome_elevation(seed, *surface);
+            const auto   found               = biome_at(seed, *surface, biome_depth(seed, *surface));
+            const double surface_temperature = biome_climate_at(seed, *surface, biome_depth(seed, *surface)).temperature;
+            elevations.push_back({elevation, surface_temperature - 273.15});
+            ++link_counts[found.value];
+            const double datum   = surface_temperature + elevation * k_biome_lapse_rate - 273.15;
+            const int    climate = datum >= 35 ? 0 : datum >= 5 ? 1
+                                                                : 2;
+            const bool   snowy   = snow != biomes.end() && found.value == static_cast<size_t>(snow - biomes.begin());
+            for (const int band : {0, elevation < -1000 ? 1 : elevation > 2000 ? 2
+                                                                               : -1})
+                if (band >= 0) {
+                    snow_by_climate[climate][band].first  += snowy;
+                    snow_by_climate[climate][band].second += 1;
+                }
+        }
+    const auto share = [](std::pair<int, int> counts) { return counts.second ? fmt::format("{:.0f}% of {}", 100.0 * counts.first / counts.second, counts.second) : std::string{"none"}; };
+    fmt::print("  Snow by datum climate: hot (35 C and up) {}, above 2 km {}; warm {}, below -1 km {}, above 2 km {}; cold (under 5 C) {}, below -1 km {}\n",
+               share(snow_by_climate[0][0]),
+               share(snow_by_climate[0][2]),
+               share(snow_by_climate[1][0]),
+               share(snow_by_climate[1][1]),
+               share(snow_by_climate[1][2]),
+               share(snow_by_climate[2][0]),
+               share(snow_by_climate[2][1]));
+    std::string link_shares;
+    for (size_t b = 0; b < biomes.size(); ++b)
+        if (link_counts[b])
+            link_shares += fmt::format(", {} {:.0f}%", biomes[b].name, 100.0 * static_cast<double>(link_counts[b]) / static_cast<double>(elevations.size()));
+    if (!elevations.empty()) {
+        const auto percentiles = [&](auto member, std::string_view unit) {
+            std::vector<double> values;
+            for (const auto& entry : elevations)
+                values.push_back(entry.*member);
+            std::ranges::sort(values);
+            const auto at = [&](double fraction) { return values[static_cast<size_t>(fraction * static_cast<double>(values.size() - 1))]; };
+            return fmt::format("{:.0f}, {:.0f}, {:.0f}, {:.0f}, {:.0f} {}", at(0), at(0.05), at(0.5), at(0.95), at(1), unit);
+        };
+        fmt::print("  At {} link surface points (lowest, 5%, median, 95%, highest): surface elevation {}, air temperature {}{}\n",
+                   elevations.size(),
+                   percentiles(&std::pair<double, double>::first, "m"),
+                   percentiles(&std::pair<double, double>::second, "C"),
+                   link_shares);
+    }
     for (size_t l = 0; l < k_mesh_lods.size(); ++l) {
         auto& offsets = lod_offsets[l];
         std::ranges::sort(offsets);

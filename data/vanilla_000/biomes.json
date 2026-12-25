@@ -7,7 +7,7 @@
     "layer": "surface",
     "weight": 1,
     "temperature": {
-      "minimum": 0.5
+      "minimum": 288.15
     },
     "humidity": {
       "maximum": 0.5
@@ -35,7 +35,7 @@
     "layer": "surface",
     "weight": 1,
     "temperature": {
-      "minimum": 0.5
+      "minimum": 288.15
     },
     "humidity": {
       "minimum": 0.5
@@ -63,7 +63,8 @@
     "layer": "surface",
     "weight": 1,
     "temperature": {
-      "maximum": 0.5
+      "minimum": 263.65,
+      "maximum": 288.15
     },
     "humidity": {
       "minimum": 0.5
@@ -91,7 +92,8 @@
     "layer": "surface",
     "weight": 1,
     "temperature": {
-      "maximum": 0.5
+      "minimum": 263.65,
+      "maximum": 288.15
     },
     "humidity": {
       "maximum": 0.5
@@ -145,7 +147,7 @@
     "temperature": {},
     "humidity": {},
     "palette": [
-      [1, 1, 1]
+      [0.3, 0.9, 0.95]
     ],
     "deposits": []
   },
@@ -169,6 +171,82 @@
       },
       {
         "resource": 39,
+        "weight": 0.4
+      }
+    ]
+  },
+  {
+    "id": 47,
+    "editor_name": "snow",
+    "engine_hardcoded_referenced": "",
+    "name": "Snow",
+    "layer": "surface",
+    "weight": 1,
+    "temperature": {
+      "maximum": 263.65
+    },
+    "humidity": {},
+    "palette": [
+      [0.96, 0.97, 1],
+      [0.86, 0.89, 0.94]
+    ],
+    "deposits": [
+      {
+        "resource": 39,
+        "weight": 0.7
+      },
+      {
+        "resource": 38,
+        "weight": 0.3
+      }
+    ]
+  },
+  {
+    "id": 48,
+    "editor_name": "red_dunes",
+    "engine_hardcoded_referenced": "",
+    "name": "Red dunes",
+    "parent": 40,
+    "layer": "surface",
+    "weight": 1,
+    "temperature": {},
+    "humidity": {},
+    "palette": [
+      [0.92, 0.5, 0.24],
+      [0.84, 0.42, 0.2]
+    ],
+    "deposits": [
+      {
+        "resource": 39,
+        "weight": 0.6
+      },
+      {
+        "resource": 38,
+        "weight": 0.4
+      }
+    ]
+  },
+  {
+    "id": 49,
+    "editor_name": "rust_crags",
+    "engine_hardcoded_referenced": "",
+    "name": "Rust crags",
+    "parent": 40,
+    "layer": "surface",
+    "weight": 1,
+    "temperature": {},
+    "humidity": {},
+    "palette": [
+      [0.54, 0.2, 0.1],
+      [0.44, 0.16, 0.08]
+    ],
+    "deposits": [
+      {
+        "resource": 39,
+        "weight": 0.6
+      },
+      {
+        "resource": 38,
         "weight": 0.4
       }
     ]

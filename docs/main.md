@@ -542,6 +542,8 @@ compares a signed-distance sample at the query center against the radius; it doe
 coarse chunks or perform a full volume/collision test. Coarse-first gameplay space queries remain
 a design goal, not a wired simulation feature.
 
+Interest is what brings unloaded terrain and other static objects alive, and it comes in two kinds. **Soft interest** is the `world_partition` interests: cameras and predictive loading. It feeds runtime jobs and caches and may change only how soon something is ready. **Hard interest** is what the simulation touches, today the collider reach of simulation groups. A tick builds what its hard interest needs within that tick when no cache holds it, so no result depends on when a runtime job finishes. Caches keyed by content serve both. Everything the simulation computes comes from hard interest.
+
 Sparse sphere CSG edits change canonical terrain on the authority. A CSG edit also changes field values outside its sphere, so chunk lattices apply an edit only within two cells of its sphere, and every edit lookup (chunk generation, cache freshness, LOD15 roots, replica edit bounds) widens the sphere by those same two cells of the chunk's LOD. Same-LOD neighbors therefore store identical samples on their shared faces; otherwise a hole dug near a chunk face cracked open. Cached
 old data remains available until replaced. `world::extract_sphere` runs on the server and returns
 an approximate pre-edit solid volume in cubic metres. It does not calculate extracted mass or
@@ -553,7 +555,7 @@ active-cover chunks are colored too, making any accidental overlap directly visi
 
 ### Environment
 `terrain_system::environment_at(seed, position)` (`src/gameplay/terrain.cpp`) gives gravity,
-pressure, temperature and air density from the generated terrain alone. Terraform edits are ignored.
+pressure, temperature and air density from the generated terrain and the seed's climate alone. Terraform edits are ignored.
 
 - **Blur.** Occupancy is a soft 0-1 step of the LOD12 signed distance (800 m wide). It is averaged
   over a sphere of radius w = 4096 m, four LOD12 cells and close to a quarter of the link radius.
@@ -572,12 +574,14 @@ pressure, temperature and air density from the generated terrain alone. Terrafor
   smoothly to zero at w. It depends only on b, so it is conservative. Uncarried actors fall in it
   (see Gravity and orientation).
 - **Air.** Pressure is 101.3 kPa * exp(-h / (w/2)), faded to zero over the top 40 % of the kernel.
-  Temperature falls linearly from 288 K at the surface to 200 K at w and rises 25 K/km below the
-  surface. Density follows the ideal gas law.
+  Temperature is the temperature of the biome climate ([resources.md](resources.md#biome-climate)): it
+  falls about 11.7 K per km of the ground's elevation plus height above the ground, so a peak and a vessel's
+  altitude cool alike, down to 200 K. Density follows the ideal gas law.
 
 The atmosphere therefore ends exactly at w above a flat surface, because a sphere kernel has a hard
 edge. Curved surfaces read lower b (a link's surface reads about 200 m of altitude), and the LOD12
-mountains (up to 6 km) are blurred away, so summits get the same air as valleys. The headless profile
+mountains (up to 6 km) are blurred away, so summits get the same pressure as valleys; only temperature
+follows them. The headless profile
 on the default seed reads 9.5 m/s² and 90 kPa at the surface, 57 kPa at 1 km, 36 kPa at 2 km and
 18 kPa at 3 km.
 
