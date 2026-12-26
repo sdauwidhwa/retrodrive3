@@ -2,6 +2,9 @@
 #include "gameplay/game_content.hpp"
 #include "gameplay/game_data_error.hpp"
 #include "utils/deterministic_math.hpp"
+#include <bit>
+#include <map>
+#include <mutex>
 #include <set>
 
 namespace {
@@ -85,18 +88,96 @@ auto segment_box(glm::vec3 p, glm::vec3 q, float radius) -> world_piece {
     }
     return box;
 }
-auto part_radius(part_kind kind) -> float { return part_definition(kind).radius; }
+auto part_radius(const structure_part& part) -> float { return part_geometry_of(part)->radius; }
 auto part_gap(const structure_part& a, const structure_part& b) -> float {
-    const float bound = glm::distance(a.position, b.position) - part_radius(a.kind) - part_radius(b.kind);
+    const auto  a_geometry = part_geometry_of(a), b_geometry = part_geometry_of(b);
+    const float bound = glm::distance(a.position, b.position) - a_geometry->radius - b_geometry->radius;
     if (bound > weld_tolerance)
         return bound;
     float gap = INFINITY;
-    for (const auto& p : part_definition(a.kind).shape.pieces) {
+    for (const auto& p : a_geometry->pieces) {
         const auto ap = transformed(p, a);
-        for (const auto& q : part_definition(b.kind).shape.pieces)
+        for (const auto& q : b_geometry->pieces)
             gap = std::min(gap, separation(ap, transformed(q, b)));
     }
     return gap;
+}
+
+auto measure(part_geometry& geometry) -> void {
+    geometry.radius = 0;
+    geometry.volume = 0;
+    for (const auto& piece : geometry.pieces) {
+        for (const auto vertex : piece.vertices)
+            geometry.radius = std::max(geometry.radius, glm::length(vertex));
+        for (const auto& face : piece.faces)
+            for (size_t i = 2; i < face.size(); ++i)
+                geometry.volume += glm::dot(piece.vertices[face[0]], glm::cross(piece.vertices[face[i - 1]], piece.vertices[face[i]])) / 6;
+    }
+}
+// Corners indexed by their x, y and z bits, in a right-handed arrangement.
+auto hexahedron(const auto& corner) -> convex_piece {
+    constexpr std::array<std::array<int, 3>, 8> k_corners{
+        {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}, {0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}}
+    };
+    convex_piece piece;
+    for (const auto [x, y, z] : k_corners)
+        piece.vertices.push_back(corner(x, y, z));
+    piece.faces = {
+        {3, 2, 1, 0},
+        {4, 5, 6, 7},
+        {0, 1, 5, 4},
+        {1, 2, 6, 5},
+        {2, 3, 7, 6},
+        {3, 0, 4, 7}
+    };
+    return piece;
+}
+// Floor, ceiling and both walls as the low and high corners of each across (x) and up (y).
+auto section_slabs(const corridor_section& section) -> std::array<std::array<glm::vec2, 2>, 4> {
+    const float w = section.width / 2, h = section.height / 2, t = section.wall_thickness;
+    return {
+        {{glm::vec2{-w, -h}, glm::vec2{w, -h + t}},
+         {glm::vec2{-w, h - t}, glm::vec2{w, h}},
+         {glm::vec2{-w, -h + t}, glm::vec2{-w + t, h - t}},
+         {glm::vec2{w - t, -h + t}, glm::vec2{w, h - t}}}
+    };
+}
+auto corridor_end(glm::vec3 position, glm::vec3 normal) -> part_mount {
+    return {
+        .kind     = part_mount_kind::hull_end,
+        .position = position,
+        .normal   = normal,
+        .up       = {0, 1, 0}
+    };
+}
+auto straight_corridor(const straight_corridor_shape& shape, float length) -> part_geometry {
+    part_geometry geometry;
+    for (const auto slab : section_slabs(shape.section))
+        geometry.pieces.push_back(hexahedron([&](int x, int y, int z) { return glm::vec3{slab[x].x, slab[y].y, (z - 0.5f) * length}; }));
+    geometry.mounts = {corridor_end({0, 0, length / 2}, {0, 0, 1}), corridor_end({0, 0, -length / 2}, {0, 0, -1})};
+    return geometry;
+}
+// Segments of at most 15° approximate the arc with flat faces that meet at its ends.
+auto bent_corridor(const bent_corridor_shape& shape, float degrees) -> part_geometry {
+    const auto         segments = static_cast<int>(std::ceil(degrees / 15));
+    const float        angle    = glm::radians(degrees);
+    std::vector<float> v_cosines, v_sines;
+    for (int i = 0; i <= segments; ++i) {
+        const float turn = angle * (static_cast<float>(i) / static_cast<float>(segments) - 0.5f);
+        v_cosines.push_back(deterministic_math::cos(turn));
+        v_sines.push_back(deterministic_math::sin(turn));
+    }
+    const float   r = shape.bend_radius;
+    part_geometry geometry;
+    for (int i = 0; i < segments; ++i)
+        for (const auto slab : section_slabs(shape.section))
+            geometry.pieces.push_back(hexahedron([&](int x, int y, int z) {
+                const float out = r + slab[x].x;
+                return glm::vec3{out * v_cosines[i + z] - r, slab[y].y, out * v_sines[i + z]};
+            }));
+    const auto end  = [&](size_t i, float side) { return corridor_end({r * v_cosines[i] - r, 0, r * v_sines[i]}, side * glm::vec3{-v_sines[i], 0, v_cosines[i]}); };
+    geometry.mounts = {end(v_cosines.size() - 1, 1), end(0, -1)};
+    return geometry;
 }
 }
 
@@ -130,9 +211,35 @@ auto compile_connection_kind_definition(const connection_kind_definition& defini
 }
 
 auto compile_part_definition(structure_part_definition& definition) -> void {
-    if (definition.shape.pieces.empty())
+    const auto positive = [](float value) { return value > 0 && std::isfinite(value); };
+    if (const auto& kind = definition.shape.kind) {
+        if (!definition.shape.pieces.empty())
+            throw game_data_field_error("shape/pieces", "has pieces besides a shape kind");
+        if (!definition.mounts.empty())
+            throw game_data_field_error("mounts", "has mounts besides a shape kind, which places them");
+        const auto check_section = [&](const corridor_section& section) {
+            if (!positive(section.wall_thickness))
+                throw game_data_field_error("shape/kind/section/wall_thickness", "needs a positive wall thickness");
+            if (!positive(section.width) || !(section.width > 2 * section.wall_thickness))
+                throw game_data_field_error("shape/kind/section/width", "needs a width of more than two walls");
+            if (!positive(section.height) || !(section.height > 2 * section.wall_thickness))
+                throw game_data_field_error("shape/kind/section/height", "needs a height of more than floor and ceiling");
+        };
+        if (const auto* p_straight = std::get_if<straight_corridor_shape>(&*kind)) {
+            check_section(p_straight->section);
+            if (!positive(p_straight->length_minimum) || !(p_straight->length_maximum >= p_straight->length_minimum) || !std::isfinite(p_straight->length_maximum))
+                throw game_data_field_error("shape/kind/length_maximum", "needs a positive minimum length no greater than a finite maximum");
+        }
+        if (const auto* p_bent = std::get_if<bent_corridor_shape>(&*kind)) {
+            check_section(p_bent->section);
+            if (!positive(p_bent->bend_radius) || !(p_bent->bend_radius > p_bent->section.width / 2))
+                throw game_data_field_error("shape/kind/bend_radius", "needs a bend radius of more than half the width");
+            if (!positive(p_bent->angle_minimum) || !(p_bent->angle_maximum >= p_bent->angle_minimum) || !(p_bent->angle_maximum <= 180))
+                throw game_data_field_error("shape/kind/angle_maximum", "needs a positive minimum angle no greater than a maximum of at most 180 degrees");
+        }
+        definition.geometry.reset();
+    } else if (definition.shape.pieces.empty())
         throw game_data_field_error("shape/pieces", "has no pieces");
-    definition.radius = 0;
     for (size_t p = 0; p < definition.shape.pieces.size(); ++p) {
         const auto& piece = definition.shape.pieces[p];
         if (piece.vertices.size() < 4)
@@ -146,10 +253,14 @@ auto compile_part_definition(structure_part_definition& definition) -> void {
             const auto vertex = piece.vertices[v];
             if (!std::isfinite(vertex.x) || !std::isfinite(vertex.y) || !std::isfinite(vertex.z))
                 throw game_data_field_error(fmt::format("shape/pieces/{}/vertices/{}", p, v), "has a vertex that is not finite");
-            definition.radius = std::max(definition.radius, glm::length(vertex));
         }
     }
-    if (!(definition.density > 0) || !std::isfinite(definition.density))
+    if (!definition.shape.kind) {
+        part_geometry geometry{.pieces = definition.shape.pieces, .mounts = definition.mounts};
+        measure(geometry);
+        definition.geometry = std::make_shared<const part_geometry>(std::move(geometry));
+    }
+    if (!positive(definition.density))
         throw game_data_field_error("density", "needs a positive density");
     for (size_t s = 0; s < definition.sockets.size(); ++s) {
         auto& socket = definition.sockets[s];
@@ -181,19 +292,77 @@ auto compile_part_definition(structure_part_definition& definition) -> void {
     }
 }
 
-auto part_mass(part_kind kind) -> float {
-    const auto& definition = part_definition(kind);
-    float       volume{};
-    for (const auto& piece : definition.shape.pieces)
-        for (const auto& face : piece.faces)
-            for (size_t i = 2; i < face.size(); ++i)
-                volume += glm::dot(piece.vertices[face[0]], glm::cross(piece.vertices[face[i - 1]], piece.vertices[face[i]])) / 6;
-    return volume * definition.density;
+auto part_parameters(part_kind kind) -> std::vector<part_parameter> {
+    const auto& shape = part_definition(kind).shape.kind;
+    if (!shape)
+        return {};
+    if (const auto* p_straight = std::get_if<straight_corridor_shape>(&*shape))
+        return {
+            {.name = "Length", .unit = "m", .minimum = p_straight->length_minimum, .maximum = p_straight->length_maximum, .increment = 0.1f}
+        };
+    const auto& bent = std::get<bent_corridor_shape>(*shape);
+    return {
+        {.name = "Angle", .unit = "°", .minimum = bent.angle_minimum, .maximum = bent.angle_maximum, .increment = 1}
+    };
 }
+auto minimum_part_parameters(part_kind kind) -> std::vector<float> {
+    std::vector<float> values;
+    for (const auto& parameter : part_parameters(kind))
+        values.push_back(parameter.minimum);
+    return values;
+}
+namespace {
+auto valid_part_parameters(part_kind kind, std::span<const float> values) -> bool {
+    const auto ranges = part_parameters(kind);
+    if (values.size() != ranges.size())
+        return false;
+    for (size_t i = 0; i < values.size(); ++i)
+        if (!(values[i] >= ranges[i].minimum && values[i] <= ranges[i].maximum) || (values[i] == 0 && std::signbit(values[i])))
+            return false;
+    return true;
+}
+}
+
+// Geometry for parameters is made on first use; the cache is emptied rather than left to grow
+// with every value a player tries, and callers keep what they hold.
+auto part_geometry_of(part_kind kind, std::span<const float> parameters) -> std::shared_ptr<const part_geometry> {
+    const auto& definition = part_definition(kind);
+    if (!definition.shape.kind)
+        return definition.geometry;
+    if (!valid_part_parameters(kind, parameters))
+        throw std::invalid_argument(fmt::format("invalid parameters for {}", definition.editor_name));
+    using geometry_key = std::pair<const structure_part_definition*, std::vector<uint32_t>>;
+    static std::mutex                                                   mutex;
+    static std::map<geometry_key, std::shared_ptr<const part_geometry>> v_by_parameters;
+    geometry_key                                                        key{&definition, {}};
+    for (const float value : parameters)
+        key.second.push_back(std::bit_cast<uint32_t>(value));
+    {
+        std::scoped_lock lock(mutex);
+        if (const auto found = v_by_parameters.find(key); found != v_by_parameters.end())
+            return found->second;
+    }
+    auto geometry = std::visit([&](const auto& shape) {
+        if constexpr (std::is_same_v<std::decay_t<decltype(shape)>, straight_corridor_shape>)
+            return straight_corridor(shape, parameters[0]);
+        else
+            return bent_corridor(shape, parameters[0]);
+    },
+                               *definition.shape.kind);
+    measure(geometry);
+    auto             made = std::make_shared<const part_geometry>(std::move(geometry));
+    std::scoped_lock lock(mutex);
+    if (v_by_parameters.size() >= 4096)
+        v_by_parameters.clear();
+    v_by_parameters.emplace(std::move(key), made);
+    return made;
+}
+auto part_geometry_of(const structure_part& part) -> std::shared_ptr<const part_geometry> { return part_geometry_of(part.kind, part.parameters); }
+auto part_mass(const structure_part& part) -> float { return part_geometry_of(part)->volume * part_definition(part.kind).density; }
 
 auto valid_part_pose(const structure_part& p) -> bool {
     return serial_valid(p.kind) && std::abs(glm::dot(p.rotation, p.rotation) - 1.f) < 0.0001f &&
-           glm::dot(p.position, p.position) <= 256.f * 256.f;
+           glm::dot(p.position, p.position) <= 256.f * 256.f && valid_part_parameters(p.kind, p.parameters);
 }
 auto valid_structure(const structure_rigid_group& group) -> bool {
     if (!group.revision || group.parts.empty())
@@ -222,7 +391,7 @@ auto valid_structure(const structure_rigid_group& group) -> bool {
 auto structure_radius(const structure_rigid_group& group) -> float {
     float radius{};
     for (const auto& p : group.parts)
-        radius = std::max(radius, glm::length(p.position) + part_radius(p.kind));
+        radius = std::max(radius, glm::length(p.position) + part_radius(p));
     for (const auto& connection : group.connections) {
         const float thickness = connection_kind_definition_of(connection_kind_of(group, connection)).radius;
         for (const auto point : connection_curve(group, connection))
@@ -233,7 +402,7 @@ auto structure_radius(const structure_rigid_group& group) -> float {
 auto structure_bounds(const structure_rigid_group& group) -> std::pair<glm::vec3, glm::vec3> {
     glm::vec3 lo{std::numeric_limits<float>::max()}, hi{std::numeric_limits<float>::lowest()};
     for (const auto& part : group.parts)
-        for (const auto& piece : part_definition(part.kind).shape.pieces)
+        for (const auto& piece : part_geometry_of(part)->pieces)
             for (const auto& vertex : piece.vertices) {
                 const auto point = part.position + part.rotation * vertex;
                 lo               = glm::min(lo, point);
@@ -250,7 +419,7 @@ auto structure_bounds(const structure_rigid_group& group) -> std::pair<glm::vec3
 }
 auto overlaps_structure(const structure_part& part, glm::dvec3 origin, glm::quat rotation, const structure_rigid_group& other, glm::dvec3 other_origin, glm::quat other_rotation) -> bool {
     const auto delta = (origin - other_origin) + glm::dvec3{rotation * part.position};
-    if (glm::length(delta) > structure_radius(other) + part_radius(part.kind))
+    if (glm::length(delta) > structure_radius(other) + part_radius(part))
         return false;
     const auto inverse = glm::conjugate(other_rotation);
     auto       local   = part;
@@ -272,14 +441,15 @@ auto can_weld(const structure_rigid_group& group, const structure_part& candidat
     if (!attached || group.connections.empty())
         return attached;
     std::vector<world_piece> pieces;
-    for (const auto& piece : part_definition(candidate.kind).shape.pieces)
+    const auto               geometry = part_geometry_of(candidate);
+    for (const auto& piece : geometry->pieces)
         pieces.push_back(transformed(piece, candidate));
     for (const auto& connection : group.connections) {
         const auto  points = connection_curve(group, connection);
         const float radius = connection_kind_definition_of(connection_kind_of(group, connection)).radius + k_connection_margin;
         for (size_t i = 1; i < points.size(); ++i) {
             const float reach = glm::distance(points[i - 1], points[i]) * 0.5f + radius;
-            if (glm::distance((points[i - 1] + points[i]) * 0.5f, candidate.position) > reach + part_radius(candidate.kind))
+            if (glm::distance((points[i - 1] + points[i]) * 0.5f, candidate.position) > reach + geometry->radius)
                 continue;
             const auto box = segment_box(points[i - 1], points[i], radius);
             if (std::ranges::any_of(pieces, [&](const auto& piece) { return separation(box, piece) < 0; }))
@@ -294,7 +464,7 @@ auto pick_structure(const structure_rigid_group& group, glm::vec3 origin, glm::v
     for (const auto& part : group.parts) {
         const auto inverse = glm::conjugate(part.rotation);
         const auto o = inverse * (origin - part.position), d = inverse * direction;
-        for (const auto& piece : part_definition(part.kind).shape.pieces) {
+        for (const auto& piece : part_geometry_of(part)->pieces) {
             float                        entry = 0, exit = reach;
             const std::vector<unsigned>* surface = nullptr;
             glm::vec3                    normal{};
@@ -329,12 +499,16 @@ auto pick_structure(const structure_rigid_group& group, glm::vec3 origin, glm::v
     }
     return hit;
 }
-auto place_on_surface(const structure_hit& hit, part_kind kind, glm::quat rotation, bool center) -> structure_part {
+auto place_on_surface(const structure_hit& hit, const structure_part& candidate, bool center) -> structure_part {
     float support = INFINITY;
-    for (const auto& piece : part_definition(kind).shape.pieces)
+    for (const auto& piece : part_geometry_of(candidate)->pieces)
         for (auto p : piece.vertices)
-            support = std::min(support, glm::dot(rotation * p, hit.normal));
-    return {.welded_to = hit.part, .kind = kind, .position = (center ? hit.face_center : hit.point) - hit.normal * support, .rotation = rotation};
+            support = std::min(support, glm::dot(candidate.rotation * p, hit.normal));
+    auto placed      = candidate;
+    placed.id        = 0;
+    placed.welded_to = hit.part;
+    placed.position  = (center ? hit.face_center : hit.point) - hit.normal * support;
+    return placed;
 }
 
 auto part_definition(part_kind kind) -> const structure_part_definition& { return game_content().parts.at(kind.value); }
@@ -343,24 +517,28 @@ auto wz_requires_mount(part_kind kind) -> bool {
     return std::ranges::any_of(part_definition(kind).mounts, [](const auto& mount) { return mount.kind == part_mount_kind::plug; });
 }
 
-auto snap_to_mount(const structure_rigid_group& group, glm::vec3 origin, glm::vec3 direction, float reach, part_kind kind, glm::quat rotation) -> std::optional<structure_part> {
-    constexpr float        k_snap_distance = 1.2f;
-    const auto             hit             = pick_structure(group, origin, direction, reach);
-    const float            limit           = hit ? hit->distance + 1.5f : reach;
-    const auto             basis           = [](glm::vec3 normal, glm::vec3 up) { return glm::mat3{glm::cross(up, normal), up, normal}; };
+auto snap_to_mount(const structure_rigid_group& group, glm::vec3 origin, glm::vec3 direction, float reach, const structure_part& candidate) -> std::optional<structure_part> {
+    constexpr float                                   k_snap_distance = 1.2f;
+    const auto                                        hit             = pick_structure(group, origin, direction, reach);
+    const float                                       limit           = hit ? hit->distance + 1.5f : reach;
+    const auto                                        basis           = [](glm::vec3 normal, glm::vec3 up) { return glm::mat3{glm::cross(up, normal), up, normal}; };
     // A mount another part already sits on is taken.
-    std::vector<glm::vec3> used;
-    for (const auto& part : group.parts)
-        for (const auto& mount : part_definition(part.kind).mounts)
+    std::vector<glm::vec3>                            used;
+    std::vector<std::shared_ptr<const part_geometry>> v_geometries;
+    for (const auto& part : group.parts) {
+        v_geometries.push_back(part_geometry_of(part));
+        for (const auto& mount : v_geometries.back()->mounts)
             used.push_back(part.position + part.rotation * mount.position);
+    }
     const auto                    taken = [&](glm::vec3 position) { return std::ranges::count_if(used, [&](glm::vec3 other) { return glm::distance(other, position) < 0.01f; }) > 1; };
     std::optional<structure_part> best;
     float                         best_score = INFINITY;
-    for (const auto& mine : part_definition(kind).mounts) {
+    const auto                    rotation   = candidate.rotation;
+    for (const auto& mine : part_geometry_of(candidate)->mounts) {
         const float along = glm::dot(glm::vec3{rotation.x, rotation.y, rotation.z}, mine.normal);
         const int   turns = static_cast<int>(std::lround(2 * deterministic_math::atan2(along, rotation.w) / glm::half_pi<float>())) & 3;
-        for (const auto& target : group.parts)
-            for (const auto& theirs : part_definition(target.kind).mounts) {
+        for (size_t target_index = 0; target_index < group.parts.size(); ++target_index)
+            for (const auto& target = group.parts[target_index]; const auto& theirs : v_geometries[target_index]->mounts) {
                 const bool face = mine.kind == part_mount_kind::hull_end && theirs.kind == part_mount_kind::hull_end;
                 const bool plug = mine.kind == part_mount_kind::plug && theirs.kind == part_mount_kind::port;
                 if (!face && !plug)
@@ -379,7 +557,7 @@ auto snap_to_mount(const structure_rigid_group& group, glm::vec3 origin, glm::ve
                 const float score = distance + 0.1f * t + 0.01f * (1 - std::abs(glm::dot(q, rotation)));
                 if (score >= best_score)
                     continue;
-                best       = structure_part{.welded_to = target.id, .kind = kind, .position = position - q * mine.position, .rotation = q};
+                best       = structure_part{.welded_to = target.id, .kind = candidate.kind, .position = position - q * mine.position, .rotation = q, .parameters = candidate.parameters};
                 best_score = score;
             }
     }
@@ -553,11 +731,14 @@ auto tube_hits_parts(const structure_rigid_group& group, const connection_tube& 
         const float                reach  = glm::distance(tube.points[i], tube.points[i + 1]) * 0.5f + grown;
         std::optional<world_piece> box;
         for (const auto& part : group.parts) {
-            if (glm::distance(center, part.position) > reach + part_radius(part.kind) || (part.id == tube.parts[0] && tube.exempt(i, 0)) || (part.id == tube.parts[1] && tube.exempt(i, 1)))
+            if ((part.id == tube.parts[0] && tube.exempt(i, 0)) || (part.id == tube.parts[1] && tube.exempt(i, 1)))
+                continue;
+            const auto geometry = part_geometry_of(part);
+            if (glm::distance(center, part.position) > reach + geometry->radius)
                 continue;
             if (!box)
                 box = segment_box(tube.points[i], tube.points[i + 1], grown);
-            for (const auto& piece : part_definition(part.kind).shape.pieces)
+            for (const auto& piece : geometry->pieces)
                 if (separation(*box, transformed(piece, part)) < 0)
                     return true;
         }

@@ -9,37 +9,44 @@
 #include <set>
 
 namespace {
-// Built once per game data; game data stays alive for the whole process.
-auto part_shapes(part_kind kind) -> const std::vector<JPH::RefConst<JPH::Shape>>& {
+auto hull_shapes(const part_geometry& geometry, float density) -> std::vector<JPH::RefConst<JPH::Shape>> {
+    std::vector<JPH::RefConst<JPH::Shape>> shapes;
+    for (const auto& piece : geometry.pieces) {
+        JPH::Array<JPH::Vec3> points;
+        for (auto p : piece.vertices)
+            points.emplace_back(p.x, p.y, p.z);
+        JPH::ConvexHullShapeSettings hull(points, 0.01f);
+        hull.mDensity    = density;
+        const auto child = hull.Create();
+        if (child.HasError())
+            throw std::logic_error(child.GetError().c_str());
+        shapes.push_back(child.Get());
+    }
+    return shapes;
+}
+// Fixed parts are built once per game data, which stays alive for the whole process; parts with
+// parameters are built with their vessel.
+auto part_shapes(const structure_part& part) -> std::vector<JPH::RefConst<JPH::Shape>> {
+    const auto& definition = part_definition(part.kind);
+    if (definition.shape.kind)
+        return hull_shapes(*part_geometry_of(part), definition.density);
     static std::mutex                                                                                  mutex;
     static std::map<const compiled_game_content*, std::vector<std::vector<JPH::RefConst<JPH::Shape>>>> v_by_content;
     const auto&                                                                                        content = game_content();
     std::scoped_lock                                                                                   lock(mutex);
     auto [found, wz_new] = v_by_content.try_emplace(&content);
     if (wz_new) {
-        std::vector<std::vector<JPH::RefConst<JPH::Shape>>> result(content.parts.size());
-        for (size_t i = 0; i < result.size(); ++i) {
-            const auto& def = content.parts[i];
-            for (const auto& piece : def.shape.pieces) {
-                JPH::Array<JPH::Vec3> points;
-                for (auto p : piece.vertices)
-                    points.emplace_back(p.x, p.y, p.z);
-                JPH::ConvexHullShapeSettings hull(points, 0.01f);
-                hull.mDensity    = def.density;
-                const auto child = hull.Create();
-                if (child.HasError())
-                    throw std::logic_error(child.GetError().c_str());
-                result[i].push_back(child.Get());
-            }
-        }
-        found->second = std::move(result);
+        found->second.resize(content.parts.size());
+        for (size_t i = 0; i < content.parts.size(); ++i)
+            if (const auto& fixed = content.parts[i]; !fixed.shape.kind)
+                found->second[i] = hull_shapes(*fixed.geometry, fixed.density);
     }
-    return found->second.at(kind.value);
+    return found->second.at(part.kind.value);
 }
 auto group_shape(const structure_rigid_group& group) -> JPH::RefConst<JPH::Shape> {
     JPH::StaticCompoundShapeSettings compound;
     for (const auto& part : group.parts) {
-        for (const auto& child : part_shapes(part.kind)) {
+        for (const auto& child : part_shapes(part)) {
             const auto p = part.position;
             const auto q = part.rotation;
             compound.AddShape({p.x, p.y, p.z}, {q.x, q.y, q.z, q.w}, child.GetPtr(), part.id);

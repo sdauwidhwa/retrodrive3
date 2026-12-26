@@ -167,6 +167,9 @@ auto destroy_vessel_visual(graphics::renderer& engine, graphics::render_scene& s
     for (const auto mesh : visual.connection_meshes)
         engine.destroy_primary_mesh(mesh);
     visual.connection_meshes.clear();
+    for (const auto mesh : visual.part_meshes)
+        engine.destroy_primary_mesh(mesh);
+    visual.part_meshes.clear();
 }
 
 auto destroy_preview_connection(graphics::renderer& engine, graphics::render_scene& scene, gameplay_world_rendering& rendering) -> void {
@@ -347,7 +350,7 @@ auto sync_vessel_visuals(gameplay_world_rendering& rendering, const gameplay_wor
     if (!frame.vessels.empty() && rendering.part_meshes.empty()) {
         graphics::asset_manager assets(engine);
         for (const auto& definition : game_content().parts) {
-            rendering.part_meshes.push_back(assets.upload_mesh(pieces_mesh(definition.shape.pieces)));
+            rendering.part_meshes.push_back(definition.geometry ? assets.upload_mesh(pieces_mesh(definition.geometry->pieces)) : handle_mesh_asset{});
             rendering.part_materials.push_back(assets.upload_solid_material(definition.appearance.color, definition.appearance.metalness, definition.appearance.roughness));
         }
         for (const auto& definition : game_content().connection_kinds)
@@ -375,8 +378,13 @@ auto sync_vessel_visuals(gameplay_world_rendering& rendering, const gameplay_wor
             }
             for (const auto& part : vessel.group->parts) {
                 const auto kind = part.kind.value;
+                auto       mesh = rendering.part_meshes[kind];
+                if (!mesh) {
+                    mesh = assets.upload_mesh(pieces_mesh(part_geometry_of(part)->pieces));
+                    visual.part_meshes.push_back(mesh);
+                }
                 visual.parts.push_back({
-                    .render         = create_rendered(scene, rendering.part_meshes[kind], rendering.part_materials[kind]),
+                    .render         = create_rendered(scene, mesh, rendering.part_materials[kind]),
                     .part_to_vessel = pose_matrix(part.position, part.rotation),
                 });
             }
@@ -407,12 +415,22 @@ auto sync_vessel_visuals(gameplay_world_rendering& rendering, const gameplay_wor
         if (frame.focus.vessel == vessel.id && frame.preview) {
             wz_show_preview  = true;
             const auto& part = *frame.preview;
-            const auto  kind = part.kind.value;
             const auto  look = frame.wz_preview_valid ? rendering.valid_preview_material : rendering.invalid_preview_material;
+            auto        mesh = rendering.part_meshes[part.kind.value];
+            if (!mesh) {
+                if (!rendering.preview_part_mesh || rendering.preview_part_mesh_shape != std::pair{part.kind, part.parameters}) {
+                    destroy_rendered(scene, rendering.preview_render);
+                    if (rendering.preview_part_mesh)
+                        engine.destroy_primary_mesh(rendering.preview_part_mesh);
+                    rendering.preview_part_mesh       = graphics::asset_manager(engine).upload_mesh(pieces_mesh(part_geometry_of(part)->pieces));
+                    rendering.preview_part_mesh_shape = {part.kind, part.parameters};
+                }
+                mesh = rendering.preview_part_mesh;
+            }
             if (!rendering.preview_render)
-                rendering.preview_render = create_rendered(scene, rendering.part_meshes[kind], look);
+                rendering.preview_render = create_rendered(scene, mesh, look);
             if (auto* p_object = scene.get(rendering.preview_render)) {
-                p_object->simple_mesh.mesh           = rendering.part_meshes[kind];
+                p_object->simple_mesh.mesh           = mesh;
                 p_object->simple_pbr.material.handle = look;
             }
             place_rendered(scene, rendering.preview_render, vessel.position, vessel_to_anchor * pose_matrix(part.position, part.rotation));
@@ -448,6 +466,9 @@ auto close_gameplay_world_rendering(gameplay_world_rendering& rendering, graphic
     rendering.terrain_renderer.close(engine, scene);
     rendering.tree_renderer.close(engine, scene);
     destroy_rendered(scene, rendering.preview_render);
+    if (rendering.preview_part_mesh)
+        engine.destroy_primary_mesh(rendering.preview_part_mesh);
+    rendering.preview_part_mesh = {};
     destroy_preview_connection(engine, scene, rendering);
     for (auto& render : rendering.socket_markers)
         destroy_rendered(scene, render);

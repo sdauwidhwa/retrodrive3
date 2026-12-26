@@ -115,10 +115,10 @@ auto world_object_tooltip(const client_state& client, const hovered_world_object
         const auto part = std::ranges::find(vessel->group->parts, p_part->part, &structure_part::id);
         if (part == vessel->group->parts.end())
             return {};
-        source.build = [kind = part->kind, vessel_id = vessel->id, parts = vessel->group->parts.size(), relation = relation_of(client, vessel->faction)](dom_tree& tree, handle_dom_node box) {
-            const auto& definition = part_definition(kind);
+        source.build = [part = *part, vessel_id = vessel->id, parts = vessel->group->parts.size(), relation = relation_of(client, vessel->faction)](dom_tree& tree, handle_dom_node box) {
+            const auto& definition = part_definition(part.kind);
             line(tree, box, definition.name, ui_theme::k_text);
-            line(tree, box, fmt::format("{} · {}", definition.category, kilograms(part_mass(kind))));
+            line(tree, box, fmt::format("{} · {}", definition.category, kilograms(part_mass(part))));
             if (!definition.description.empty())
                 line(tree, box, definition.description);
             line(tree, box, fmt::format("Vessel {} · {} part{}", vessel_id, parts, parts == 1 ? "" : "s"));

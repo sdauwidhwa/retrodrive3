@@ -1,6 +1,6 @@
 # Construction
 
-Status: design only. Today construction is free: welding creates a part from nothing and removing one destroys it (see [main.md](main.md#building-and-piloting-a-vessel)).
+Status: design only, except the straight and bent corridors of [Parametric parts](#parametric-parts). Today construction is free: welding creates a part from nothing and removing one destroys it (see [main.md](main.md#building-and-piloting-a-vessel)).
 
 Construction is how parts join and leave structures: vessels now, buildings later ([furniture.md](furniture.md#order-of-work), step 7).
 
@@ -46,14 +46,17 @@ Rules carried over from [furniture.md](furniture.md#storage):
 
 Welding, building in place, dismantling and detaching are instant once their inputs and room are found. Construction time, half-built parts and characters doing the work come with the character action state machine and gameplay colony jobs (roadmap R13, [gameplay_colony_jobs.md](gameplay_colony_jobs.md)).
 
-## Parametric parts (plan)
+## Parametric parts
 
-- **Native shape kinds.** A part record may name a shape kind built into the engine instead of writing out its pieces, and bound each of the kind's parameters with a minimum and a maximum. A part in a structure stores one float per parameter, finite and in range, with −0 stored as 0. A record without a shape kind keeps the fixed pieces written in its data, as every part has today. Modders make new corridors in JSON from these kinds; a new kind of shape needs an engine update.
-- **First kinds**, each with its cross-section, wall thickness and ports from the record:
-  - straight corridor: its length;
-  - bent corridor: its angle, fixed when built;
-  - hinged corridor: two halves on a hinge, the second starting a new body ([Joints](#joints-plan)).
-- **Figures follow geometry:** mass is density times the shape's volume, and module figures such as a tank's capacity come from the shape ([Building fairly](#building-fairly-plan)).
+- **Native shape kinds (built).** A part record may name a shape kind built into the engine instead of writing out its pieces and mounts, and bound each of the kind's parameters with a minimum and a maximum. A part in a structure stores one float per parameter, finite, in range and never −0; a structure breaking this is invalid, on the wire and in saves. Records without a shape kind keep the pieces and mounts written in their data. Modders make new corridors in JSON from these kinds; a new kind of shape needs an engine update.
+- **Geometry per part (built).** Everything that reads pieces or mounts (welding, picking, snapping, physics, mass and drawing) resolves them for the part, so a kind's parameters change all of these together.
+- **Kinds.** Each takes its cross-section (width, height, wall thickness) from the record, with the floor and ceiling spanning the full width and hull-end mounts at both ends:
+  - straight corridor (built): its length;
+  - bent corridor (built): its angle about a bend radius from the record, as segments of at most 15°;
+  - hinged corridor (plan): two halves on a hinge, the second starting a new body ([Joints](#joints-plan)).
+  - Ports in corridor walls are planned.
+- **Choosing parameters (built).** The Parts panel has a slider for each parameter of the selected part; the builder keeps the chosen values per part kind. A parameter is fixed once its part is welded.
+- **Figures follow geometry:** mass is density times the shape's volume (built), and module figures such as a tank's capacity will come from the shape ([Building fairly](#building-fairly-plan)).
 - **Fitting between two mounts.** Placing a corridor between two mounts solves directly for the length and angle that make its ends meet both. The preview shows the closest fit in red when an end misses by more than the weld tolerance. The command carries the parameters, and the authority checks both ends.
 - **Not WebAssembly.** Shapes are data; scripts are for behaviour that data cannot express ([game_data.md](game_data.md#kinds-of-script)).
 
@@ -68,7 +71,7 @@ Welding, building in place, dismantling and detaching are instant once their inp
 
 ## Order of work for corridors and joints
 
-1. **Parameters and corridors.** Parameters on parts, shapes per part instead of per kind, the straight and bent corridors.
+1. **Parameters and corridors (built).** Parameters on parts, shapes per part instead of per kind, the straight and bent corridors.
 2. **Bodies and joints.** Vessels of several bodies, carriers as bodies, the hinged corridor with its motor and station.
 3. **Fitting** between two mounts.
 

@@ -25,9 +25,12 @@ auto append_by_category(std::vector<build_palette_entry>& entries, const std::ve
                 entries.push_back(Kind{static_cast<uint16_t>(i)});
 }
 
-auto entry_details(build_palette_entry entry) -> std::string {
+auto entry_details(build_palette_entry entry, std::span<const float> parameters) -> std::string {
     if (const auto* p_part = std::get_if<part_kind>(&entry))
-        return fmt::format("{}, {:.0f} kg", part_definition(*p_part).name, part_mass(*p_part));
+        return fmt::format("{}, {:.0f} kg", part_definition(*p_part).name, part_mass({
+                                                                               .kind       = *p_part,
+                                                                               .parameters = {parameters.begin(), parameters.end()}
+        }));
     const auto& definition = connection_kind_definition_of(std::get<connection_kind>(entry));
     auto        details    = fmt::format("{}, {:g} kg/m, up to {:g} m", definition.name, definition.linear_density, definition.length_maximum);
     if (const auto& power = definition.power)
@@ -52,14 +55,22 @@ auto build_palette_entry_name(build_palette_entry entry) -> std::string_view {
     return std::visit([](auto kind) -> std::string_view { return definition_of(kind).name; }, entry);
 }
 
-auto build_palette::prepare(dom_tree& tree, handle_dom_node parent, build_palette_entry selected, std::span<const std::string> slot_keys, glm::vec2 position) -> void {
+auto build_palette::prepare(dom_tree& tree, handle_dom_node parent, const graphics::unifont_atlas& atlas, build_palette_entry selected, std::span<const float> parameters, std::span<const std::string> slot_keys, glm::vec2 position) -> void {
     if (auto* p_panel = tree.get(m_panel); p_panel && m_shown == selected && std::ranges::equal(m_keys, slot_keys)) {
         p_panel->style.position = position;
+        if (!std::ranges::equal(m_parameters, parameters)) {
+            m_parameters.assign(parameters.begin(), parameters.end());
+            tree.get(m_details)->text = to_u32string(entry_details(selected, parameters));
+        }
+        for (size_t i = 0; i < m_v_sliders.size() && i < parameters.size(); ++i)
+            m_v_sliders[i].sync(parameters[i], false);
         return;
     }
     tree.destroy(m_panel);
+    m_v_sliders.clear();
     m_shown = selected;
     m_keys.assign(slot_keys.begin(), slot_keys.end());
+    m_parameters.assign(parameters.begin(), parameters.end());
     m_panel = dom_panel(tree, parent, {.position = position, .width_mode = dom_size_mode::fixed, .width = k_palette_width, .background_color = ui_theme::k_panel});
     tree.create_text(U"Parts", {}, {}, m_panel);
     std::string_view category;
@@ -74,8 +85,28 @@ auto build_palette::prepare(dom_tree& tree, handle_dom_node parent, build_palett
         const auto key = slot < m_keys.size() && !m_keys[slot].empty() ? m_keys[slot] : std::string{"-"};
         dom_button(tree, m_panel, {.label = to_u32string(fmt::format("{}  {}", key, build_palette_entry_name(entry))), .on_click = [this, entry] { chosen = entry; }, .wz_selected = entry == selected});
     }
-    tree.create_text(to_u32string(entry_details(selected)), {}, {}, m_panel);
+    m_details = tree.create_text(to_u32string(entry_details(selected, parameters)), {}, {}, m_panel);
     tree.create_text(to_u32string(std::visit([](auto kind) -> std::string_view { return definition_of(kind).description; }, selected)), {.color = ui_theme::k_text_muted}, {}, m_panel);
+    const auto* p_part = std::get_if<part_kind>(&selected);
+    if (!p_part)
+        return;
+    const auto ranges = part_parameters(*p_part);
+    m_v_sliders.resize(ranges.size());
+    for (size_t i = 0; i < ranges.size() && i < parameters.size(); ++i) {
+        const auto& range = ranges[i];
+        tree.create_text(to_u32string(fmt::format("{} ({})", range.name, range.unit)), {.color = ui_theme::k_text_muted}, {}, m_panel);
+        auto& slider     = m_v_sliders[i];
+        slider.range     = {range.minimum, range.maximum};
+        slider.increment = range.increment;
+        slider.decimals  = range.increment < 1 ? 1 : 0;
+        slider.on_change = [this, i](float value) {
+            auto values       = chosen_parameters.value_or(m_parameters);
+            values[i]         = value == 0 ? 0.f : value;
+            chosen_parameters = std::move(values);
+        };
+        slider.create(tree, m_panel, atlas);
+        slider.sync(parameters[i], false);
+    }
 }
 
 auto build_palette::hide(dom_tree& tree, dom_interaction_state& interaction) -> void {

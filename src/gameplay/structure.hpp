@@ -32,10 +32,62 @@ constexpr auto game_data_notes(const part_mount*) {
         game_data_note{"normal",   "",  "Points out of the part."}
     };
 }
-// Where a part's convex pieces come from. Only pieces written out in the data exist so far; pieces
-// taken from glTF meshes are planned, and every consumer reads the resolved pieces.
+// Floor and ceiling span the full width; the side walls stand between them.
+struct corridor_section {
+    float width{}, height{}, wall_thickness{};
+};
+constexpr auto game_data_notes(const corridor_section*) {
+    return std::array{
+        game_data_note{"width",          "m", ""},
+        game_data_note{"height",         "m", ""},
+        game_data_note{"wall_thickness", "m", ""},
+    };
+}
+// Runs along z, centred on the part origin, open at both ends.
+struct straight_corridor_shape {
+    corridor_section section;
+    float            length_minimum{}, length_maximum{};
+};
+constexpr auto game_data_notes(const straight_corridor_shape*) {
+    return std::array{
+        game_data_note{"length_minimum", "m", ""},
+        game_data_note{"length_maximum", "m", ""},
+    };
+}
+// Turns about the vertical axis; the part origin lies midway along the centre line.
+struct bent_corridor_shape {
+    corridor_section section;
+    float            bend_radius{};
+    float            angle_minimum{}, angle_maximum{};
+};
+constexpr auto game_data_notes(const bent_corridor_shape*) {
+    return std::array{
+        game_data_note{"bend_radius",   "m", "Of the centre line."},
+        game_data_note{"angle_minimum", "°", ""                   },
+        game_data_note{"angle_maximum", "°", ""                   },
+    };
+}
+constexpr auto serial_tag(const straight_corridor_shape*) -> std::string_view { return "straight_corridor"; }
+constexpr auto serial_tag(const bent_corridor_shape*) -> std::string_view { return "bent_corridor"; }
+using part_shape_kind = std::variant<straight_corridor_shape, bent_corridor_shape>;
+// A part either writes out its pieces or names a shape kind built into the engine, whose pieces and
+// mounts follow the part's parameters (docs/construction.md#parametric-parts). Pieces taken from
+// glTF meshes are planned; every consumer reads the resolved geometry.
 struct part_shape {
+    std::vector<convex_piece>      pieces;
+    std::optional<part_shape_kind> kind;
+};
+constexpr auto game_data_notes(const part_shape*) {
+    return std::array{
+        game_data_note{"kind", "", "Leaves pieces and mounts to the engine."}
+    };
+}
+// A part's resolved pieces and mounts.
+struct part_geometry {
     std::vector<convex_piece> pieces;
+    std::vector<part_mount>   mounts;
+    float                     radius{}; // The farthest vertex from the part origin.
+    float                     volume{};
 };
 
 // How a part is drawn until parts come with glTF materials.
@@ -170,19 +222,19 @@ constexpr auto serial_tag(const gearbox_module*) -> std::string_view { return "g
 using part_module = std::variant<thruster_module, station_module, core_drill_module, gearbox_module>;
 
 struct structure_part_definition {
-    std::string              id;                          // "<data patch>:<number>", permanent (docs/game_data.md#record-ids).
-    std::string              editor_name;                 // Renamable; never referenced.
-    std::string              engine_hardcoded_referenced; // Empty unless engine code names the record by ID; then says where and why (docs/game_data.md#engine-references).
-    std::string              name, category, description;
-    float                    density{};
-    part_shape               shape;
-    part_appearance          appearance;
-    std::vector<part_mount>  mounts;
-    std::vector<part_socket> sockets;
-    std::vector<part_module> modules;
-    float                    radius{}; // Compiled: the farthest vertex from the part origin.
+    std::string                          id;                          // "<data patch>:<number>", permanent (docs/game_data.md#record-ids).
+    std::string                          editor_name;                 // Renamable; never referenced.
+    std::string                          engine_hardcoded_referenced; // Empty unless engine code names the record by ID; then says where and why (docs/game_data.md#engine-references).
+    std::string                          name, category, description;
+    float                                density{};
+    part_shape                           shape;
+    part_appearance                      appearance;
+    std::vector<part_mount>              mounts;
+    std::vector<part_socket>             sockets;
+    std::vector<part_module>             modules;
+    std::shared_ptr<const part_geometry> geometry; // Compiled, for records without a shape kind.
 };
-constexpr auto serial_skip(const structure_part_definition*) { return std::array<std::string_view, 1>{"radius"}; }
+constexpr auto serial_skip(const structure_part_definition*) { return std::array<std::string_view, 1>{"geometry"}; }
 constexpr auto game_data_notes(const structure_part_definition*) {
     return std::array{
         game_data_note{"category", "",      "Groups the part in the Parts panel."},
@@ -199,14 +251,26 @@ auto find_module(const structure_part_definition& definition) -> const Module* {
 // Checks the record and fills its compiled fields; throws std::runtime_error naming the problem.
 auto compile_part_definition(structure_part_definition& definition) -> void;
 auto part_definition(part_kind kind) -> const structure_part_definition&;
-auto part_mass(part_kind kind) -> float;
+
+// One float per parameter of the part's shape kind, in this order.
+struct part_parameter {
+    std::string_view name, unit;
+    float            minimum{}, maximum{}, increment{};
+};
+auto part_parameters(part_kind kind) -> std::vector<part_parameter>;
+auto minimum_part_parameters(part_kind kind) -> std::vector<float>;
 
 struct structure_part {
-    structure_part_id id{}, welded_to{};
-    part_kind         kind{};
-    glm::vec3         position{};
-    glm::quat         rotation{1, 0, 0, 0};
+    structure_part_id  id{}, welded_to{};
+    part_kind          kind{};
+    glm::vec3          position{};
+    glm::quat          rotation{1, 0, 0, 0};
+    std::vector<float> parameters; // Finite, within the kind's ranges, never −0.
 };
+
+auto part_geometry_of(part_kind kind, std::span<const float> parameters) -> std::shared_ptr<const part_geometry>;
+auto part_geometry_of(const structure_part& part) -> std::shared_ptr<const part_geometry>;
+auto part_mass(const structure_part& part) -> float;
 struct structure_socket {
     structure_part_id part{};
     uint16_t          socket{}; // Index into the part's sockets.
@@ -236,10 +300,11 @@ struct structure_hit {
     glm::vec3         point{}, normal{}, face_center{};
 };
 auto pick_structure(const structure_rigid_group& group, glm::vec3 origin, glm::vec3 unit_direction, float reach) -> std::optional<structure_hit>;
-auto place_on_surface(const structure_hit& hit, part_kind kind, glm::quat rotation, bool center) -> structure_part;
+// The candidate's kind, parameters and rotation are kept.
+auto place_on_surface(const structure_hit& hit, const structure_part& candidate, bool center) -> structure_part;
 // Snaps a part to the compatible mount nearest the view ray, up to just behind the first surface
-// hit. The twist of rotation about the part's own mount normal picks one of four quarter turns.
-auto snap_to_mount(const structure_rigid_group& group, glm::vec3 origin, glm::vec3 unit_direction, float reach, part_kind kind, glm::quat rotation) -> std::optional<structure_part>;
+// hit. The twist of the candidate's rotation about its own mount normal picks one of four quarter turns.
+auto snap_to_mount(const structure_rigid_group& group, glm::vec3 origin, glm::vec3 unit_direction, float reach, const structure_part& candidate) -> std::optional<structure_part>;
 auto wz_requires_mount(part_kind kind) -> bool;
 
 struct structure_socket_pose {

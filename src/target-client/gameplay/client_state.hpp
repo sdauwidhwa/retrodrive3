@@ -86,6 +86,7 @@ struct client_state {
     bool                                         preview_valid{};
     build_palette_entry                          build_choice{find_record<structure_part_definition>(engine_records::main_engine).value_or(part_kind{})};
     glm::quat                                    build_rotation{1, 0, 0, 0};
+    std::map<part_kind, std::vector<float>>      build_parameters; // Set in the Parts panel; minimums until then.
     std::string                                  build_status;
     // A connection starts at a clicked socket and is laid when a second one is clicked.
     std::optional<structure_socket>              connection_start, aimed_socket;
@@ -120,6 +121,7 @@ auto describe_nearby_deposits(const client_state& client) -> std::vector<debug_t
 // The displayed vessel and part of a character's station, if both are shown.
 auto displayed_station(const client_state& client, const character_walker_state& walker) -> std::optional<std::pair<const vessel_state*, const structure_part*>>;
 auto update_vessel_builder(client_state& client, net::client_session& session, const input::controls& input, glm::vec2 viewport, float dt) -> void;
+auto chosen_part_parameters(const client_state& client, part_kind kind) -> std::vector<float>;
 // The unit view ray through a viewport point, in world axes from the camera; none outside the viewport.
 auto cursor_ray(const client_state& client, glm::vec2 viewport, glm::vec2 point) -> std::optional<glm::vec3>;
 struct hovered_vessel_part {

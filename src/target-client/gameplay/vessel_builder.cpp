@@ -101,6 +101,11 @@ auto update_connection_builder(client_state& client, net::client_session& sessio
 }
 }
 
+auto chosen_part_parameters(const client_state& client, part_kind kind) -> std::vector<float> {
+    const auto found = client.build_parameters.find(kind);
+    return found != client.build_parameters.end() ? found->second : minimum_part_parameters(kind);
+}
+
 auto update_vessel_builder(client_state& client, net::client_session& session, const input::controls& input, glm::vec2 viewport, float dt) -> void {
     using input::act;
     client.preview.reset();
@@ -155,9 +160,10 @@ auto update_vessel_builder(client_state& client, net::client_session& session, c
     }
     if (!nearest || nearest->id != client.focus.vessel)
         return;
-    const auto snapped   = snap_to_mount(*nearest->group, local_origin, local_ray, reach, build_part, client.build_rotation);
-    client.preview       = snapped ? *snapped : place_on_surface(*hit, build_part, client.build_rotation, input.active(act::build_center));
-    client.preview_valid = (snapped || !wz_requires_mount(build_part)) && nearest->group->parts.size() < session.state().engine.parts_per_vessel && can_weld(*nearest->group, *client.preview) && std::ranges::none_of(client.displayed_vessels, [&](const auto& v) { return v.id != nearest->id && overlaps_structure(*client.preview, nearest->position, nearest->rotation, *v.group, v.position, v.rotation); });
+    const structure_part candidate{.kind = build_part, .rotation = client.build_rotation, .parameters = chosen_part_parameters(client, build_part)};
+    const auto           snapped = snap_to_mount(*nearest->group, local_origin, local_ray, reach, candidate);
+    client.preview               = snapped ? *snapped : place_on_surface(*hit, candidate, input.active(act::build_center));
+    client.preview_valid         = (snapped || !wz_requires_mount(build_part)) && nearest->group->parts.size() < session.state().engine.parts_per_vessel && can_weld(*nearest->group, *client.preview) && std::ranges::none_of(client.displayed_vessels, [&](const auto& v) { return v.id != nearest->id && overlaps_structure(*client.preview, nearest->position, nearest->rotation, *v.group, v.position, v.rotation); });
     if (input.fired(act::build_remove)) {
         session.submit(remove_part_command{nearest->id, nearest->layout_revision, hit->part});
         client.build_status.clear();

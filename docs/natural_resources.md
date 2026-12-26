@@ -109,7 +109,7 @@ Rust barrens and Red dunes are bare.
 ### Planned
 
 - **Felled records.** Felled trees are saved as records, like terrain edits, and a felled tree never stands again.
-- **Trees as structures.** The first axe hit on a standing tree records it felled and puts a structure anchored to the terrain in its place: a trunk part and a canopy part welded to it, of the species' parametric part kinds with the tree's height and trunk radius ([construction.md](construction.md#parametric-parts-plan)). Drawn trees come from the same generators, so nothing changes visibly.
+- **Trees as structures.** The first axe hit on a standing tree records it felled and puts a structure anchored to the terrain in its place: a trunk part and a canopy part welded to it, of the species' parametric part kinds with the tree's height and trunk radius ([construction.md](construction.md#parametric-parts)). Drawn trees come from the same generators, so nothing changes visibly.
 - **Axe.** Each action fills a progress bar, kept as the part's condition and saved with it:
   - on a standing trunk, it detaches the tree from the ground, and the tree falls as a loose structure;
   - on a felled trunk, it destroys the trunk into wood chunks;

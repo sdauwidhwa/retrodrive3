@@ -691,8 +691,12 @@ void application::run() {
                 std::vector<std::string> slot_keys(build_palette_entries().size());
                 for (size_t slot = 0; slot < k_build_slot_keys && slot < slot_keys.size(); ++slot)
                     slot_keys[slot] = player_input.keys_text(static_cast<act>(std::to_underlying(act::build_slot_1) + slot));
-                const auto& buttons = *ui_tree.get(window_buttons);
-                palette.prepare(ui_tree, hud_layer, client->build_choice, slot_keys, {extent.x - k_hud_margin - 300, k_hud_margin + buttons.computed_size.y + 2 * ui_theme::k_gap});
+                const auto& buttons    = *ui_tree.get(window_buttons);
+                const auto* p_part     = std::get_if<part_kind>(&client->build_choice);
+                const auto  parameters = p_part ? chosen_part_parameters(*client, *p_part) : std::vector<float>{};
+                palette.prepare(ui_tree, hud_layer, ui_renderer.atlas(), client->build_choice, parameters, slot_keys, {extent.x - k_hud_margin - 300, k_hud_margin + buttons.computed_size.y + 2 * ui_theme::k_gap});
+                if (auto changed = std::exchange(palette.chosen_parameters, std::nullopt); changed && p_part)
+                    client->build_parameters[*p_part] = std::move(*changed);
                 if (palette.chosen)
                     client->build_choice = *std::exchange(palette.chosen, std::nullopt);
             } else

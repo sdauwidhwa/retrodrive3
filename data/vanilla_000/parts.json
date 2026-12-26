@@ -2332,5 +2332,66 @@
         ]
       }
     ]
+  },
+  {
+    "id": 54,
+    "editor_name": "straight_corridor",
+    "engine_hardcoded_referenced": "",
+    "name": "Corridor",
+    "category": "Structure",
+    "description": "Hollow, 3 x 2.5 m like a hull section, 1 to 12 m long. Open ends join hull sections and other corridors.",
+    "density": 180,
+    "shape": {
+      "pieces": [],
+      "kind": {
+        "type": "straight_corridor",
+        "section": {
+          "width": 3,
+          "height": 2.5,
+          "wall_thickness": 0.08
+        },
+        "length_minimum": 1,
+        "length_maximum": 12
+      }
+    },
+    "appearance": {
+      "color": [0.7, 0.68, 0.62, 1],
+      "metalness": 0.1,
+      "roughness": 0.7
+    },
+    "mounts": [],
+    "sockets": [],
+    "modules": []
+  },
+  {
+    "id": 55,
+    "editor_name": "bent_corridor",
+    "engine_hardcoded_referenced": "",
+    "name": "Bent corridor",
+    "category": "Structure",
+    "description": "Hollow, 3 x 2.5 m like a hull section, turning by 5 to 180 degrees about a 3 m radius. Open ends join hull sections and other corridors.",
+    "density": 180,
+    "shape": {
+      "pieces": [],
+      "kind": {
+        "type": "bent_corridor",
+        "section": {
+          "width": 3,
+          "height": 2.5,
+          "wall_thickness": 0.08
+        },
+        "bend_radius": 3,
+        "angle_minimum": 5,
+        "angle_maximum": 180
+      }
+    },
+    "appearance": {
+      "color": [0.7, 0.68, 0.62, 1],
+      "metalness": 0.1,
+      "roughness": 0.7
+    },
+    "mounts": [],
+    "sockets": [],
+    "modules": []
   }
 ]

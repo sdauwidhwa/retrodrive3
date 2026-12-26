@@ -149,7 +149,7 @@ auto item_named(std::string_view editor_name) -> item_kind { return vanilla_name
 auto run_carry_check(carry_model model, std::string_view label) -> void {
     structure_rigid_group hangar;
     const auto            weld = [&](structure_part_id on, glm::vec3 face, glm::vec3 normal) {
-        auto part = place_on_surface({.part = on, .point = face, .normal = normal, .face_center = face}, part_named("frame"), {1, 0, 0, 0}, true);
+        auto part = place_on_surface({.part = on, .point = face, .normal = normal, .face_center = face}, {.kind = part_named("frame")}, true);
         part.id   = hangar.revision + 1;
         if (!can_weld(hangar, part))
             throw std::logic_error("the hangar layout refuses a frame");
@@ -257,13 +257,13 @@ struct layout_welder {
         ++group.revision;
         return part.id;
     }
-    auto snap(part_kind kind, structure_part_id target, size_t mount, int turns) -> structure_part_id {
+    auto snap(part_kind kind, structure_part_id target, size_t mount, int turns, std::vector<float> parameters = {}) -> structure_part_id {
         const auto& owner    = *std::ranges::find(group.parts, target, &structure_part::id);
-        const auto& theirs   = part_definition(owner.kind).mounts.at(mount);
+        const auto& theirs   = part_geometry_of(owner)->mounts.at(mount);
         const auto  position = owner.position + owner.rotation * theirs.position;
         const auto  normal   = owner.rotation * theirs.normal;
-        const auto  mine     = part_definition(kind).mounts.front().normal;
-        const auto  part     = snap_to_mount(group, position + normal * 3.f, -normal, 20, kind, deterministic_math::angle_axis(turns * glm::half_pi<float>(), mine));
+        const auto  mine     = part_geometry_of(kind, parameters)->mounts.front().normal;
+        const auto  part     = snap_to_mount(group, position + normal * 3.f, -normal, 20, {.kind = kind, .rotation = deterministic_math::angle_axis(turns * glm::half_pi<float>(), mine), .parameters = std::move(parameters)});
         if (!part || part->welded_to != target)
             throw std::logic_error(fmt::format("{} does not snap to part {} at {} {} {}: got part {} at {} {} {}", part_definition(kind).name, target, position.x, position.y, position.z, part ? part->welded_to : 0, part ? part->position.x : 0, part ? part->position.y : 0, part ? part->position.z : 0));
         return weld(*part);
@@ -275,8 +275,7 @@ struct layout_welder {
                                          .normal      = {0, 0, 1},
                                          .face_center = {0, 0, 1}
         },
-                                     part_named("hull_section"),
-                                     {1, 0, 0, 0},
+                                     {.kind = part_named("hull_section")},
                                      true));
     }
 };
@@ -303,14 +302,44 @@ auto airship_layout() -> structure_rigid_group {
                               .normal      = {0, 1, 0},
                               .face_center = top
     },
-                          part_named("gas_envelope"),
-                          {1, 0, 0, 0},
+                          {.kind = part_named("gas_envelope")},
                           true));
     return group;
 }
 
-// Pipes and cables inside a hull: the building rules, the commands, removal with a part, and a
-// save round trip.
+// A 5 m corridor and a right-angle bend snapped onto a hull section, and a hull section on the far
+// end: the corridor's mass against its walls' volume, lengths out of range refused, and the
+// parameters through a save round trip.
+auto run_corridor_check() -> void {
+    layout_welder layout;
+    const auto    hull     = layout.hull_on_frame();
+    const auto    straight = layout.snap(part_named("straight_corridor"), hull, 0, 0, {5});
+    const auto    bend     = layout.snap(part_named("bent_corridor"), straight, 0, 0, {90});
+    const auto    far_hull = layout.snap(part_named("hull_section"), bend, 0, 0);
+    const auto&   group    = layout.group;
+    const auto    find     = [&](structure_part_id id) -> const structure_part& { return *std::ranges::find(group.parts, id, &structure_part::id); };
+    const auto&   corridor = find(straight);
+    const auto    turn     = glm::degrees(deterministic_math::acos(std::clamp(glm::dot(find(hull).rotation * glm::vec3{0, 0, 1}, find(far_hull).rotation * glm::vec3{0, 0, 1}), -1.f, 1.f)));
+    const auto    expected = part_definition(corridor.kind).density * 5 * (2 * 3 * 0.08f + 2 * 0.08f * (2.5f - 2 * 0.08f));
+    const auto    refused  = [&](std::vector<float> parameters) {
+        auto part       = corridor;
+        part.id         = group.revision + 1;
+        part.parameters = std::move(parameters);
+        return !can_weld(group, part);
+    };
+    const auto restored = serial::from_binary<structure_rigid_group>(serial::to_binary(group));
+    fmt::print("Corridors: {:.0f} kg for 5 m ({:.0f} expected); far hull section turned {:.1f}°, at {:.2f} {:.2f} {:.2f}; 20 m refused {}, no length refused {}; parameters after a save {}\n",
+               part_mass(corridor),
+               expected,
+               turn,
+               find(far_hull).position.x,
+               find(far_hull).position.y,
+               find(far_hull).position.z,
+               refused({20}),
+               refused({}),
+               std::ranges::equal(restored.parts, group.parts, {}, &structure_part::parameters, &structure_part::parameters) ? "kept" : "changed");
+}
+
 auto run_host_status_check(uint64_t seed, thread_pool& workers) -> void {
     net::server_session server(seed);
     server.name = "Status check";
@@ -329,6 +358,8 @@ auto run_host_status_check(uint64_t seed, thread_pool& workers) -> void {
     fmt::print("Host status: {}; same build {}, world \"{}\", {} players; closed port: {}\n", answer ? answer->status ? "answered" : answer->problem : "no answer in 10 s", answer && answer->status && same_build(answer->status->build), answer && answer->status ? answer->status->world_name : "", answer && answer->status ? answer->status->players_connected : 0, refused.answer()->problem);
 }
 
+// Pipes and cables inside a hull: the building rules, the commands, removal with a part, and a
+// save round trip.
 auto run_connection_check(uint64_t seed) -> void {
     layout_welder layout;
     const auto    hull     = layout.hull_on_frame();
@@ -342,8 +373,7 @@ auto run_connection_check(uint64_t seed) -> void {
                                                 .normal      = {0, 1, 0},
                                                 .face_center = point
         },
-                                            part_named(id),
-                                            {1, 0, 0, 0},
+                                            {.kind = part_named(id)},
                                             false));
     };
     const auto tank     = on_floor("small_tank", {-0.6f, 0, 0});
@@ -369,8 +399,7 @@ auto run_connection_check(uint64_t seed) -> void {
                                              .normal      = {0, 1, 0},
                                              .face_center = {}
     },
-                                         part_named("small_tank"),
-                                         {1, 0, 0, 0},
+                                         {.kind = part_named("small_tank")},
                                          false);
     const auto weld   = [&](const structure_rigid_group& g) {
         auto part = under;
@@ -446,8 +475,7 @@ auto run_connection_check(uint64_t seed) -> void {
                                                  .normal      = {0, 1, 0},
                                                  .face_center = point
         },
-                                             part_named("transfer_gearbox"),
-                                             {1, 0, 0, 0},
+                                             {.kind = part_named("transfer_gearbox")},
                                              false));
     };
     const auto                 driving = gearbox_at({-1.0f, 0, 0}), facing = gearbox_at({1.0f, 0, 0}), offset = gearbox_at({1.0f, 0, 0.6f}), aside = gearbox_at({0.2f, 0, 1.0f}), feeding = gearbox_at({-1.0f, 0, 0.9f});
@@ -503,7 +531,7 @@ auto run_airship_check(uint64_t seed) -> void {
     const auto      propeller = std::ranges::find(layout.parts, part_named("propeller_engine"), &structure_part::kind)->id;
     float           mass{};
     for (const auto& part : layout.parts)
-        mass += part_mass(part.kind);
+        mass += part_mass(part);
     const auto run = [&](bool manned) {
         game_state        state(seed);
         vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 2, .next_cargo_crate = 1, .next_item = 1};
@@ -1448,6 +1476,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     print_environment_profile(0xC0FFEE1234ULL);
     run_orientation_check();
     run_airship_check(0xC0FFEE1234ULL);
+    run_corridor_check();
     run_faction_check(0xC0FFEE1234ULL);
     run_connection_check(0xC0FFEE1234ULL);
     run_biome_check(0xC0FFEE1234ULL);

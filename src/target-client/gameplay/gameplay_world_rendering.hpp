@@ -67,6 +67,7 @@ struct gameplay_world_rendering {
         std::vector<vessel_part_visual>             parts;
         std::vector<handle_rendered_object_primary> connections;
         std::vector<handle_mesh_asset>              connection_meshes; // One per connection, built from its curve.
+        std::vector<handle_mesh_asset>              part_meshes;       // One per part with parameters.
         uint32_t                                    layout_revision{};
     };
     std::unordered_map<character_walker_id, character_walker_visual>     character_walker_visuals;
@@ -76,7 +77,7 @@ struct gameplay_world_rendering {
     handle_mesh_asset                                                    cargo_crate_mesh;
     handle_primary_pbr_material                                          cargo_crate_material;
     std::unordered_map<vessel_id, vessel_visual>                         vessel_visuals;
-    std::vector<handle_mesh_asset>                                       part_meshes;          // By part kind.
+    std::vector<handle_mesh_asset>                                       part_meshes;          // By part kind; empty for kinds with parameters.
     std::vector<handle_primary_pbr_material>                             part_materials;       // By part kind.
     handle_primary_pbr_material                                          valid_preview_material, invalid_preview_material;
     std::vector<handle_primary_pbr_material>                             connection_materials; // By connection kind.
@@ -97,6 +98,8 @@ struct gameplay_world_rendering {
     handle_primary_pbr_material                                         monolith_material;
     std::map<faction_id, handle_rendered_object_primary>                monolith_visuals;
     handle_rendered_object_primary                                      preview_render;
+    handle_mesh_asset                                                   preview_part_mesh; // For a preview part with parameters.
+    std::pair<part_kind, std::vector<float>>                            preview_part_mesh_shape;
     graphics::terrain_render_manager                                    terrain_renderer;
     graphics::tree_render_manager                                       tree_renderer;
 };
