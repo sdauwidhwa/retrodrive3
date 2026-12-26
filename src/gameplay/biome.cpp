@@ -2,6 +2,7 @@
 #include "gameplay/game_content.hpp"
 #include "gameplay/game_data_error.hpp"
 #include "gameplay/terrain.hpp"
+#include "utils/deterministic_math.hpp"
 #include <fmt/format.h>
 #include <glm/ext/vector_int3_sized.hpp>
 
@@ -149,7 +150,7 @@ auto pick(uint64_t seed, const region_chain& chain, int levels, cell_climates& c
                     continue;
             }
             const double u = (static_cast<double>(terrain_system::lattice_hash(base, 0, 0, 0, id_hash(biomes[i].id)) >> 11) + 0.5) * 0x1.0p-53;
-            if (const double s = std::log(u) / biomes[i].weight; s > score) {
+            if (const double s = deterministic_math::log(u) / biomes[i].weight; s > score) {
                 score = s;
                 best  = i;
             }
@@ -190,7 +191,7 @@ auto canopy_of(const biome_definition& definition) -> std::pair<glm::vec3, float
     }
     if (!(total > 0))
         return {};
-    return {color / static_cast<float>(total), static_cast<float>(1.0 - std::exp(-definition.tree_density / 10000.0 * area / total))};
+    return {color / static_cast<float>(total), static_cast<float>(1.0 - deterministic_math::exp(-definition.tree_density / 10000.0 * area / total))};
 }
 }
 

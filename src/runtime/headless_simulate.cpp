@@ -10,6 +10,7 @@
 #include "network/session.hpp"
 #include "runtime/build_compatibility.hpp"
 #include "utils/defer.hpp"
+#include "utils/deterministic_math.hpp"
 #include "utils/platform_specific.hpp"
 #include "utils/serial/binary.hpp"
 #include <charconv>
@@ -37,10 +38,10 @@ auto run_orientation_check() -> void {
     constexpr glm::vec3 forward_axis{0, 0, 1}, up_axis{0, 1, 0};
     const glm::vec3     gravity{0.6f, -9.7f, 0.4f};
     const auto          up        = -glm::normalize(gravity);
-    const auto          degrees   = [](glm::vec3 a, glm::vec3 b) { return glm::degrees(std::atan2(glm::length(glm::cross(a, b)), glm::dot(a, b))); };
-    const auto          elevation = [&](glm::quat view) { return glm::degrees(std::asin(std::clamp(glm::dot(view * forward_axis, up), -1.0f, 1.0f))); };
+    const auto          degrees   = [](glm::vec3 a, glm::vec3 b) { return glm::degrees(deterministic_math::atan2(glm::length(glm::cross(a, b)), glm::dot(a, b))); };
+    const auto          elevation = [&](glm::quat view) { return glm::degrees(deterministic_math::asin(std::clamp(glm::dot(view * forward_axis, up), -1.0f, 1.0f))); };
     const auto          direction = glm::normalize(glm::vec3{0.3f, 0.35f, 1});
-    auto                view      = glm::angleAxis(glm::radians(150.0f), direction) * view_toward(direction, up);
+    auto                view      = deterministic_math::angle_axis(glm::radians(150.0f), direction) * view_toward(direction, up);
     for (int frame = 0; frame < 120; ++frame)
         view = level_view(view, gravity, world_engine_settings{}.tick_seconds());
     const auto  across = up - direction * glm::dot(up, direction);
@@ -262,7 +263,7 @@ struct layout_welder {
         const auto  position = owner.position + owner.rotation * theirs.position;
         const auto  normal   = owner.rotation * theirs.normal;
         const auto  mine     = part_definition(kind).mounts.front().normal;
-        const auto  part     = snap_to_mount(group, position + normal * 3.f, -normal, 20, kind, glm::angleAxis(turns * glm::half_pi<float>(), mine));
+        const auto  part     = snap_to_mount(group, position + normal * 3.f, -normal, 20, kind, deterministic_math::angle_axis(turns * glm::half_pi<float>(), mine));
         if (!part || part->welded_to != target)
             throw std::logic_error(fmt::format("{} does not snap to part {} at {} {} {}: got part {} at {} {} {}", part_definition(kind).name, target, position.x, position.y, position.z, part ? part->welded_to : 0, part ? part->position.x : 0, part ? part->position.y : 0, part ? part->position.z : 0));
         return weld(*part);
@@ -690,7 +691,7 @@ auto run_biome_check(uint64_t seed) -> void {
     for (int i = 0; i < k_steps; ++i)
         for (int j = 0; j < k_steps; ++j) {
             const double angle   = (j - k_steps / 2) * k_step / radius;
-            const auto   start   = axis + along * ((i - k_steps / 2) * k_step) + (out * std::cos(angle) + side * std::sin(angle)) * radius;
+            const auto   start   = axis + along * ((i - k_steps / 2) * k_step) + (out * deterministic_math::cos(angle) + side * deterministic_math::sin(angle)) * radius;
             const auto   surface = terrain_system::project_to_generated_surface(seed, start, 0.5, 16);
             if (!surface)
                 continue;
@@ -751,7 +752,7 @@ auto run_biome_check(uint64_t seed) -> void {
         for (int k = 0; k < 8; ++k) {
             const auto& ends      = links.links[l];
             const auto  direction = glm::normalize(ends[1] - ends[0]);
-            const auto  normal    = glm::normalize(glm::cross(direction, glm::dvec3{std::sin(l * 2.4 + k * 0.8), std::cos(l * 2.4 + k * 0.8), std::sin(l * 1.3 + k)}));
+            const auto  normal    = glm::normalize(glm::cross(direction, glm::dvec3{deterministic_math::sin(l * 2.4 + k * 0.8), deterministic_math::cos(l * 2.4 + k * 0.8), deterministic_math::sin(l * 1.3 + k)}));
             const auto  surface   = terrain_system::project_to_generated_surface(seed, glm::mix(ends[0], ends[1], 0.3 + 0.05 * k) + normal * radius, 2.0, 24);
             if (!surface)
                 continue;
@@ -827,7 +828,7 @@ auto run_tree_check(uint64_t seed) -> void {
         for (int k = 0; k < 8; ++k) {
             const auto& ends      = links.links[l];
             const auto  direction = glm::normalize(ends[1] - ends[0]);
-            const auto  normal    = glm::normalize(glm::cross(direction, glm::dvec3{std::sin(l * 2.4 + k * 0.8), std::cos(l * 2.4 + k * 0.8), std::sin(l * 1.3 + k)}));
+            const auto  normal    = glm::normalize(glm::cross(direction, glm::dvec3{deterministic_math::sin(l * 2.4 + k * 0.8), deterministic_math::cos(l * 2.4 + k * 0.8), deterministic_math::sin(l * 1.3 + k)}));
             double      radius    = 0;
             const auto  axis      = glm::mix(ends[0], ends[1], 0.3 + 0.05 * k);
             while (radius < 40000 && terrain_system::generated_signed_distance(seed, axis + normal * radius, 0) < 0)

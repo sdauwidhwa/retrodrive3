@@ -2,6 +2,7 @@
 #include "gameplay/biome.hpp"
 #include "gameplay/game_content.hpp"
 #include "gameplay/terrain.hpp"
+#include "utils/deterministic_math.hpp"
 #include "utils/seeded_random.hpp"
 
 namespace {
@@ -11,7 +12,7 @@ auto align_up(glm::dvec3 normal) -> glm::quat {
     const glm::vec3 to{normal};
     const float     d = to.y;
     if (d < -0.9999f)
-        return glm::angleAxis(glm::pi<float>(), glm::vec3{1, 0, 0});
+        return deterministic_math::angle_axis(glm::pi<float>(), glm::vec3{1, 0, 0});
     const auto c = glm::cross(glm::vec3{0, 1, 0}, to);
     return glm::normalize(glm::quat{1 + d, c.x, c.y, c.z});
 }
@@ -47,7 +48,7 @@ auto deposit_at(uint64_t seed, deposit_id id) -> std::optional<deposit> {
     deposit      result{.id = id};
     const double size = random.next();
     const float  yaw  = static_cast<float>(random.next() * glm::two_pi<double>());
-    result.rotation   = align_up(normal) * glm::angleAxis(yaw, glm::vec3{0, 1, 0});
+    result.rotation   = align_up(normal) * deterministic_math::angle_axis(yaw, glm::vec3{0, 1, 0});
     const auto [u, v] = tangent_basis(normal);
     if (wz_core) {
         result.radius = static_cast<float>(25.0 + 20.0 * size);
@@ -70,7 +71,7 @@ auto deposit_at(uint64_t seed, deposit_id id) -> std::optional<deposit> {
         // Never in the air: the ring around its buried base is rock.
         for (int i = 0; i < 8; ++i) {
             const double angle = glm::two_pi<double>() * i / 8;
-            const auto   point = *surface - normal * (0.25 * result.radius) + (u * std::cos(angle) + v * std::sin(angle)) * (0.85 * result.radius);
+            const auto   point = *surface - normal * (0.25 * result.radius) + (u * deterministic_math::cos(angle) + v * deterministic_math::sin(angle)) * (0.85 * result.radius);
             if (field(seed, point) >= 0.0)
                 return std::nullopt;
         }

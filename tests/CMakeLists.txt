@@ -21,3 +21,7 @@ add_executable(crash_report_test crash_report_test.cpp "${PROJECT_SOURCE_DIR}/sr
 target_include_directories(crash_report_test PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(crash_report_test PRIVATE fmt::fmt cpptrace::cpptrace)
 add_test(NAME crash_report COMMAND crash_report_test)
+add_executable(deterministic_math_test deterministic_math_test.cpp)
+target_include_directories(deterministic_math_test PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(deterministic_math_test PRIVATE glm::glm musl_math)
+add_test(NAME deterministic_math COMMAND deterministic_math_test)

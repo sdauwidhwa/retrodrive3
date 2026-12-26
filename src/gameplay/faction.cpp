@@ -1,5 +1,6 @@
 #include "gameplay/faction.hpp"
 #include "gameplay/terrain.hpp"
+#include "utils/deterministic_math.hpp"
 #include "utils/seeded_random.hpp"
 #include <algorithm>
 #include <array>
@@ -16,7 +17,7 @@ constexpr std::array k_name_kinds{"Combine", "Concord", "Assembly", "Directorate
 auto align_up(glm::dvec3 up) -> glm::quat {
     const glm::vec3 to{up};
     if (to.y < -0.9999f)
-        return glm::angleAxis(glm::pi<float>(), glm::vec3{1, 0, 0});
+        return deterministic_math::angle_axis(glm::pi<float>(), glm::vec3{1, 0, 0});
     const auto c = glm::cross(glm::vec3{0, 1, 0}, to);
     return glm::normalize(glm::quat{1 + to.y, c.x, c.y, c.z});
 }
@@ -68,8 +69,13 @@ auto generate_npc_factions(uint64_t seed) -> std::vector<faction_state> {
     for (size_t i = 0; i < count; ++i) {
         std::string name;
         do {
-            name = std::string{k_name_onsets[random.pick(k_name_onsets.size())]} + k_name_middles[random.pick(k_name_middles.size())] + k_name_endings[random.pick(k_name_endings.size())] + " " +
-                   k_name_kinds[random.pick(k_name_kinds.size())];
+            // One draw per statement: operands of one expression are evaluated in no fixed order, and
+            // the Windows and Linux builds differ.
+            const auto onset  = random.pick(k_name_onsets.size());
+            const auto middle = random.pick(k_name_middles.size());
+            const auto ending = random.pick(k_name_endings.size());
+            const auto kind   = random.pick(k_name_kinds.size());
+            name              = std::string{k_name_onsets[onset]} + k_name_middles[middle] + k_name_endings[ending] + " " + k_name_kinds[kind];
         } while (std::ranges::contains(result, name, &faction_state::name));
         result.push_back({.id = i + 1, .name = std::move(name), .wz_npc = true});
     }
@@ -107,9 +113,9 @@ auto generate_faction_monoliths(uint64_t seed) -> std::vector<faction_monolith> 
         for (int attempt = 0; attempt < 24; ++attempt) {
             const auto   center = start_point + axis * std::clamp(closest + (random.next() - 0.5) * 4000.0, 0.0, length);
             const auto   toward = -center - axis * glm::dot(-center, axis);
-            const double facing = glm::length(toward) > 1.0 ? std::atan2(glm::dot(toward, other_side), glm::dot(toward, side)) : 0.0;
+            const double facing = glm::length(toward) > 1.0 ? deterministic_math::atan2(glm::dot(toward, other_side), glm::dot(toward, side)) : 0.0;
             const double angle  = facing + (random.next() - 0.5) * 0.3;
-            const auto   out    = side * std::cos(angle) + other_side * std::sin(angle);
+            const auto   out    = side * deterministic_math::cos(angle) + other_side * deterministic_math::sin(angle);
             double       radius = 0;
             while (radius < 40000 && terrain_system::generated_signed_distance(seed, center + out * radius, 0) < 0)
                 radius += 10;
@@ -121,7 +127,7 @@ auto generate_faction_monoliths(uint64_t seed) -> std::vector<faction_monolith> 
             const auto gravity = terrain_system::environment_at(seed, *surface).gravity;
             const auto up      = glm::length(gravity) > 0.5 ? -glm::normalize(gravity) : glm::normalize(terrain_system::generated_gradient(seed, *surface, 2.0));
             const auto yaw     = static_cast<float>(random.next() * glm::two_pi<double>());
-            result.push_back({.faction = faction.id, .center = *surface + up * (static_cast<double>(k_faction_monolith_half_extent.y) - 1.0), .rotation = align_up(up) * glm::angleAxis(yaw, glm::vec3{0, 1, 0})});
+            result.push_back({.faction = faction.id, .center = *surface + up * (static_cast<double>(k_faction_monolith_half_extent.y) - 1.0), .rotation = align_up(up) * deterministic_math::angle_axis(yaw, glm::vec3{0, 1, 0})});
             break;
         }
     }

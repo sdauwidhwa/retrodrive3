@@ -1,4 +1,5 @@
 #include "gameplay/vessel.hpp"
+#include "utils/deterministic_math.hpp"
 
 auto valid_vessel_snapshot(const vessel_snapshot& value) noexcept -> bool {
     group_sim_tick_id last_tick{};
@@ -69,11 +70,11 @@ auto interpolate_character_walkers(const vessel_snapshot& previous, const vessel
             walker.linear_velocity  = glm::mix(old->linear_velocity, walker.linear_velocity, alpha);
             walker.carrier_position = glm::mix(old->carrier_position, walker.carrier_position, alpha);
             if (old->reference_epoch == walker.reference_epoch) {
-                walker.look   = glm::normalize(glm::slerp(old->look, walker.look, alpha));
-                walker.stance = glm::normalize(glm::slerp(old->stance, walker.stance, alpha));
+                walker.look   = glm::normalize(deterministic_math::slerp(old->look, walker.look, alpha));
+                walker.stance = glm::normalize(deterministic_math::slerp(old->stance, walker.stance, alpha));
             }
             if (!walker.carrier)
-                walker.reference = glm::normalize(glm::slerp(old->reference, walker.reference, alpha));
+                walker.reference = glm::normalize(deterministic_math::slerp(old->reference, walker.reference, alpha));
         }
         if (const auto carrier = std::ranges::find(vessels, walker.carrier, &vessel_state::id); walker.carrier && carrier != vessels.end()) {
             walker.position  = carrier->position + glm::dvec3{carrier->rotation * walker.carrier_position};
@@ -91,9 +92,9 @@ auto interpolate_cargo_crates(const vessel_snapshot& previous, const vessel_snap
         const auto old = std::ranges::lower_bound(previous.cargo_crates, crate.id, {}, &cargo_crate_state::id);
         if (old != previous.cargo_crates.end() && old->id == crate.id && old->carrier == crate.carrier) {
             crate.position         = glm::mix(old->position, crate.position, static_cast<double>(alpha));
-            crate.rotation         = glm::normalize(glm::slerp(old->rotation, crate.rotation, alpha));
+            crate.rotation         = glm::normalize(deterministic_math::slerp(old->rotation, crate.rotation, alpha));
             crate.carrier_position = glm::mix(old->carrier_position, crate.carrier_position, alpha);
-            crate.carrier_rotation = glm::normalize(glm::slerp(old->carrier_rotation, crate.carrier_rotation, alpha));
+            crate.carrier_rotation = glm::normalize(deterministic_math::slerp(old->carrier_rotation, crate.carrier_rotation, alpha));
         }
         if (const auto carrier = std::ranges::find(vessels, crate.carrier, &vessel_state::id); crate.carrier && carrier != vessels.end()) {
             crate.position = carrier->position + glm::dvec3{carrier->rotation * crate.carrier_position};
@@ -118,7 +119,7 @@ auto interpolate_vessels(const vessel_snapshot& previous, const vessel_snapshot&
         if (old.layout_revision != vessel.layout_revision)
             continue;
         vessel.position         = glm::mix(old.position, vessel.position, static_cast<double>(alpha));
-        vessel.rotation         = glm::normalize(glm::slerp(old.rotation, vessel.rotation, alpha));
+        vessel.rotation         = glm::normalize(deterministic_math::slerp(old.rotation, vessel.rotation, alpha));
         vessel.linear_velocity  = glm::mix(old.linear_velocity, vessel.linear_velocity, alpha);
         vessel.angular_velocity = glm::mix(old.angular_velocity, vessel.angular_velocity, alpha);
     }

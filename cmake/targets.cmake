@@ -1,5 +1,10 @@
 # Standard CMake compiler/dependency wiring. Python supplies all project source/include lists
 # and profile capabilities; no source classification or identity calculation happens here.
+# musl's math functions, the same bits on every platform (docs/simulation.md#deterministic-math).
+file(GLOB musl_math_sources CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/src/third-party/musl/*.c")
+add_library(musl_math STATIC ${musl_math_sources})
+target_compile_options(musl_math PRIVATE "SHELL:-include ${PROJECT_SOURCE_DIR}/src/third-party/musl/retrodrive_musl.h" -ffp-contract=off -w)
+
 function(retrodrive_add_executable target)
   set(target_sources ${RETRODRIVE_SOURCES_${target}})
   list(FILTER target_sources EXCLUDE REGEX "/target-client/audio/.*\\.cpp$")
@@ -11,7 +16,7 @@ function(retrodrive_add_executable target)
     RETRODRIVE_CLIENT=${has_client}
     GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
   target_precompile_headers(${target} PRIVATE "${PROJECT_SOURCE_DIR}/src/pch.hpp")
-  target_link_libraries(${target} PRIVATE glm::glm fmt::fmt cpptrace::cpptrace Jolt monocypher wasmtime Threads::Threads)
+  target_link_libraries(${target} PRIVATE glm::glm fmt::fmt cpptrace::cpptrace Jolt monocypher musl_math wasmtime Threads::Threads)
   if(WIN32)
     target_link_libraries(${target} PRIVATE ws2_32)
     # Merged into the embedded manifest: the UTF-8 code page.

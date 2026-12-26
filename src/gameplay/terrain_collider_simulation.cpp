@@ -1,6 +1,7 @@
 #include "gameplay/game_state.hpp"
 #include "gameplay/terrain_surface.hpp"
 #include "perf/zone_marker.hpp"
+#include "utils/deterministic_math.hpp"
 #include <set>
 
 auto game_state::terrain_collider_shape(terrain_system::chunk_id id, uint64_t tick) -> const terrain_shape {
@@ -162,7 +163,7 @@ auto game_state::update_tree_colliders(group_sim_physics& physics, std::span<con
             const auto& value  = needed.at(id);
             const auto  up     = glm::normalize(value.up);
             const auto  turn   = glm::cross(glm::vec3{0, 1, 0}, up);
-            const auto  upward = up.y < -0.9999f ? glm::angleAxis(glm::pi<float>(), glm::vec3{1, 0, 0}) : glm::normalize(glm::quat{1 + up.y, turn.x, turn.y, turn.z});
+            const auto  upward = up.y < -0.9999f ? deterministic_math::angle_axis(glm::pi<float>(), glm::vec3{1, 0, 0}) : glm::normalize(glm::quat{1 + up.y, turn.x, turn.y, turn.z});
             const auto  center = value.base + glm::dvec3{value.up} * (0.5 * value.height);
             collider.handle    = world.create_static_collision(physics_world::prepare_static_cylinder_collision(value.trunk_radius, 0.5f * value.height, center, upward));
             collider.wz_built  = true;

@@ -4,6 +4,7 @@
 #include "gameplay/terrain_cover.hpp"
 #include "log/log.hpp"
 #include "perf/zone_marker.hpp"
+#include "utils/deterministic_math.hpp"
 #include <map>
 #include <numbers>
 #include <source_location>
@@ -1453,7 +1454,7 @@ deterministic_generation_cache<seeded_chunk_key, environment_chunk, seeded_chunk
 auto environment_altitude(double blurred_density) -> double {
     // A plane at depth h inside a sphere of radius w leaves b = (2 - 3u + u³) / 4 below it, u = h / w.
     const double b = std::clamp(blurred_density, 0.0, 1.0);
-    return k_environment_kernel_radius * 2 * std::cos(std::acos(2 * b - 1) / 3 - 2 * std::numbers::pi / 3);
+    return k_environment_kernel_radius * 2 * deterministic_math::cos(deterministic_math::acos(2 * b - 1) / 3 - 2 * std::numbers::pi / 3);
 }
 
 auto environment_at(uint64_t seed, glm::dvec3 position) -> environment_reading {
@@ -1504,7 +1505,7 @@ auto environment_at(uint64_t seed, glm::dvec3 position) -> environment_reading {
         out.gravity            = gradient * (magnitude * 4 * w / (3 * rim));
     }
     const double air_altitude = std::max(out.altitude, -w / 4);
-    out.pressure              = k_environment_surface_pressure * std::exp(-air_altitude / k_environment_scale_height) * (1 - smoothstep(0.6, 1, u));
+    out.pressure              = k_environment_surface_pressure * deterministic_math::exp(-air_altitude / k_environment_scale_height) * (1 - smoothstep(0.6, 1, u));
     out.temperature           = biome_climate_at(seed, position, biome_depth(seed, position)).temperature;
     out.air_density           = out.pressure * k_environment_air_molar_mass / (8.314462618 * out.temperature);
     return out;

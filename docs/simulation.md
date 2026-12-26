@@ -7,7 +7,7 @@ Status: phase 0 and the phase 1 smoke prototype are implemented.
 - `character_walker` walks and uses an EVA backpack.
 - `cargo_crate` is a loose box, carried like a vessel but never a carrier.
 - Characters and crates hold inventories (docs/inventory.md); their contents add to body mass.
-- `game_state::hash_state()` digests the simulation, and `headless-simulate` prints it.
+- `game_state::hash_state()` digests the simulation, and `headless-simulate` prints it. Windows and Linux builds of the same sources print the same hashes ([Deterministic math](#deterministic-math)).
 - There is still one physics origin per tick group and one tick group, hence the 32,768 m spawn limit around the origin.
 - Snapshots carry group membership, carriers, walkers and crates. The F2 explorer shows them.
 
@@ -71,6 +71,17 @@ Each `group_sim_tick` has exactly one `group_sim_physics`. Interiors are not sep
 3. Batching is unobservable. Membership is a pure function of state: merges are decided from the state at the start of each tick and splits from the state at each `tick_game_grouping`. Variable advances are chosen from state alone, never from frame time or warp speed. Lockstep and sprinted runs of the same input, and serial and parallel stepping, produce the same state hash.
 4. Every `group_sim_tick` is at or before the head tick. Attended ones reach the head every server tick.
 5. Membership, each group's origin and origin velocity, and the next group ID are saved, so a reload continues the same run. Carriers are not saved; they are recomputed from saved state. Saving summons everything to the head.
+
+## Deterministic math
+
+Windows and Linux builds of the same sources compute the same bits, so state hashes agree across platforms and replicas on either platform generate the same terrain.
+
+Terrain, generator shapes and seeded content reach replicas only as their inputs, so they must match exactly. Simulated state may rely on this to need fewer corrections, to check a client's local authority by replaying its inputs, and to skip sending what a client computes itself. No protocol may depend on it for correctness: everything a client simulates stays correctable by authority state, so a broken guarantee costs corrections, not a broken game.
+
+- **Math functions.** Code outside `target-client` calls `deterministic_math` (`utils/deterministic_math.hpp`) instead of `<cmath>`'s and glm's `sin`, `cos`, `asin`, `acos`, `atan2`, `exp` and `log`, with `angle_axis` and `slerp` in place of `glm::angleAxis` and `glm::slerp`. The platforms' math libraries round some results differently, and each picks its code path by CPU. The functions are musl 1.2.5's, vendored in `src/third-party/musl` and compiled with `-ffp-contract=off`. Exact operations such as `sqrt`, `floor`, `fma` and `ldexp` stay in `<cmath>`. Another function needs its musl file added.
+- **Contraction.** Jolt is compiled with `-ffp-contract=on` on every platform: `fast` fuses across inlined calls, and inlining differs between the Windows and Linux calling conventions. Game code keeps clang's default, `on`.
+- **One draw per statement.** Operands of one expression and arguments of one call are evaluated in no fixed order, and clang evaluates call arguments right to left on Windows. Calls whose order matters, such as random draws, go in separate statements. Braced initializer lists are evaluated left to right.
+- **Test.** CTest's `deterministic_math` hashes every function's result bits over fixed inputs against a constant and checks each result within 2 units in the last place of the platform's.
 
 ## Physics world and origin
 

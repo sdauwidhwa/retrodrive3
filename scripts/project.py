@@ -11,7 +11,7 @@ from pathlib import Path, PurePosixPath
 PLATFORMS = frozenset({"windows", "linux", "macos"})
 BUILD_TYPES = frozenset({"debug", "release", "relwithdebinfo", "minsizerel"})
 SOURCE_SUFFIXES = frozenset({".cpp", ".cc", ".cxx"})
-IDENTITY_SUFFIXES = SOURCE_SUFFIXES | {".h", ".hpp", ".hh", ".hxx", ".inc", ".hlsl"}
+IDENTITY_SUFFIXES = SOURCE_SUFFIXES | {".c", ".h", ".hpp", ".hh", ".hxx", ".inc", ".hlsl"}
 
 # Tags are capabilities, not exclusive binary names: the combined client contains headless logic.
 PROFILES = {

@@ -134,6 +134,10 @@ FetchContent_Declare(dr_libs
 
 # GLFW skips its uninstall target if RtAudio has already registered one.
 FetchContent_MakeAvailable(rtaudio kissfft dr_libs glm fmt cpptrace JoltPhysics glfw stb cgltf VulkanMemoryAllocator monocypher)
+# Jolt picks -ffp-contract by matching CMAKE_SYSTEM_PROCESSOR against ^x86, which Windows' AMD64
+# misses. fast would fuse across inlined calls, and inlining differs between the Windows and Linux
+# calling conventions; on fuses only within a source expression, so both builds compute the same bits.
+target_compile_options(Jolt PRIVATE -ffp-contract=on)
 add_library(monocypher STATIC "${monocypher_SOURCE_DIR}/src/monocypher.c" "${monocypher_SOURCE_DIR}/src/optional/monocypher-ed25519.c")
 target_include_directories(monocypher PUBLIC "${monocypher_SOURCE_DIR}/src" "${monocypher_SOURCE_DIR}/src/optional")
 add_library(stb_headers INTERFACE)
@@ -263,6 +267,7 @@ foreach(file_and_hash IN LISTS dxc_license_files)
 endforeach()
 list(APPEND RETRODRIVE_LICENSES
   "cgltf=${cgltf_SOURCE_DIR}/LICENSE"
+  "musl=${PROJECT_SOURCE_DIR}/src/third-party/musl/COPYRIGHT"
   "cpptrace=${cpptrace_SOURCE_DIR}/LICENSE"
   "dr_libs=${dr_libs_SOURCE_DIR}/LICENSE"
   "fmt=${fmt_SOURCE_DIR}/LICENSE"

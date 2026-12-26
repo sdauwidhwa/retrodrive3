@@ -1,6 +1,7 @@
 #include "gameplay/structure.hpp"
 #include "gameplay/game_content.hpp"
 #include "gameplay/game_data_error.hpp"
+#include "utils/deterministic_math.hpp"
 #include <set>
 
 namespace {
@@ -357,7 +358,7 @@ auto snap_to_mount(const structure_rigid_group& group, glm::vec3 origin, glm::ve
     float                         best_score = INFINITY;
     for (const auto& mine : part_definition(kind).mounts) {
         const float along = glm::dot(glm::vec3{rotation.x, rotation.y, rotation.z}, mine.normal);
-        const int   turns = static_cast<int>(std::lround(2 * std::atan2(along, rotation.w) / glm::half_pi<float>())) & 3;
+        const int   turns = static_cast<int>(std::lround(2 * deterministic_math::atan2(along, rotation.w) / glm::half_pi<float>())) & 3;
         for (const auto& target : group.parts)
             for (const auto& theirs : part_definition(target.kind).mounts) {
                 const bool face = mine.kind == part_mount_kind::hull_end && theirs.kind == part_mount_kind::hull_end;
@@ -373,7 +374,7 @@ auto snap_to_mount(const structure_rigid_group& group, glm::vec3 origin, glm::ve
                 if (t < 0 || t > limit || distance >= k_snap_distance || (face && glm::dot(normal, direction) > -0.2f) || taken(position))
                     continue;
                 const auto  n     = face ? -normal : normal;
-                const auto  up    = glm::angleAxis(static_cast<float>(turns) * glm::half_pi<float>(), n) * (target.rotation * theirs.up);
+                const auto  up    = deterministic_math::angle_axis(static_cast<float>(turns) * glm::half_pi<float>(), n) * (target.rotation * theirs.up);
                 const auto  q     = glm::normalize(glm::quat_cast(basis(n, up) * glm::transpose(basis(mine.normal, mine.up))));
                 const float score = distance + 0.1f * t + 0.01f * (1 - std::abs(glm::dot(q, rotation)));
                 if (score >= best_score)
@@ -458,7 +459,7 @@ auto shaft_joints(const structure_socket_pose& a, const structure_socket_pose& b
     return std::array{a.position + a.direction * offset, b.position + b.direction * offset};
 }
 auto degrees_between(glm::vec3 u, glm::vec3 v) -> float {
-    return glm::degrees(std::atan2(glm::length(glm::cross(u, v)), glm::dot(u, v)));
+    return glm::degrees(deterministic_math::atan2(glm::length(glm::cross(u, v)), glm::dot(u, v)));
 }
 // The steeper of the two joints' angles; zero for a straight shaft.
 auto shaft_joint_angle(const structure_socket_pose& a, const structure_socket_pose& b, float radius) -> float {
