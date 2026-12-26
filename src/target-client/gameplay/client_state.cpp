@@ -301,7 +301,7 @@ auto update_client_gameplay(client_state& client, const game_state& state, net::
         followed = walker_shown->position;
     else if (shown != client.displayed_vessels.end()) {
         followed = shown->position;
-        radius   = structure_radius(*shown->group);
+        radius   = structure_radius(*shown->posed);
     }
     const bool toggled = follows_asset(client.focus) && input.fired(act::camera_detach);
     if (followed && !detached && !wz_walker && (client.orbit_distance <= 0 || toggled)) {
@@ -426,10 +426,10 @@ auto hovered_world_object_at(const client_state& client, glm::vec2 viewport, glm
     std::optional<hovered_world_object> hovered;
     for (const auto& v : client.displayed_vessels) {
         const auto delta = glm::vec3{client.camera.position - v.position};
-        if (!v.group || glm::length(delta) > nearest + structure_radius(*v.group))
+        if (!v.posed || glm::length(delta) > nearest + structure_radius(*v.posed))
             continue;
         const auto inverse = glm::conjugate(v.rotation);
-        if (const auto hit = pick_structure(*v.group, inverse * delta, inverse * *ray, nearest)) {
+        if (const auto hit = pick_structure(*v.posed, inverse * delta, inverse * *ray, nearest)) {
             nearest = hit->distance;
             hovered = hovered_vessel_part{v.id, hit->part};
         }
@@ -489,14 +489,14 @@ auto aimed_station(const client_state& client) -> std::optional<std::pair<vessel
     float                                                  nearest = k_reach;
     for (const auto& v : client.displayed_vessels) {
         const auto delta = client.camera.position - v.position;
-        if (!v.group || glm::length(delta) > k_reach + structure_radius(*v.group))
+        if (!v.posed || glm::length(delta) > k_reach + structure_radius(*v.posed))
             continue;
         const auto inverse = glm::conjugate(v.rotation);
-        const auto hit     = pick_structure(*v.group, inverse * glm::vec3{delta}, inverse * direction, nearest);
+        const auto hit     = pick_structure(*v.posed, inverse * glm::vec3{delta}, inverse * direction, nearest);
         if (!hit)
             continue;
-        const auto part   = std::ranges::find(v.group->parts, hit->part, &structure_part::id);
-        const auto handle = part != v.group->parts.end() ? station_position(*part) : std::nullopt;
+        const auto part   = std::ranges::find(v.posed->parts, hit->part, &structure_part::id);
+        const auto handle = part != v.posed->parts.end() ? station_position(*part) : std::nullopt;
         if (!handle || glm::distance(walker->position, v.position + glm::dvec3{v.rotation * *handle}) > character_walker_capabilities_of().station_reach + 0.2f)
             continue;
         nearest = hit->distance;

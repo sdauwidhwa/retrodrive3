@@ -641,7 +641,7 @@ void application::run() {
             if (client->focus.mode == player_game_control_mode::pilot) {
                 const auto shown = std::ranges::find(client->displayed_vessels, client->focus.vessel, &vessel_state::id);
                 if (shown != client->displayed_vessels.end()) {
-                    const auto engines = std::ranges::count_if(shown->group->parts, [](const auto& part) { return find_module<thruster_module>(part_definition(part.kind)) != nullptr; });
+                    const auto engines = std::ranges::count_if(shown->layout->parts, [](const auto& part) { return find_module<thruster_module>(part_definition(part.kind)) != nullptr; });
                     const auto motion  = unit_motion(*client, *state, shown->position, shown->linear_velocity, shown->carrier);
                     status             = fmt::format("{}{} | {:.1f} deg/s spin",
                                                      engines ? "" : fmt::format("No engine installed. Open {} and select Build. ", player_input.keys_text(act::game_explorer)),
@@ -694,9 +694,15 @@ void application::run() {
                 const auto& buttons    = *ui_tree.get(window_buttons);
                 const auto* p_part     = std::get_if<part_kind>(&client->build_choice);
                 const auto  parameters = p_part ? chosen_part_parameters(*client, *p_part) : std::vector<float>{};
-                palette.prepare(ui_tree, hud_layer, ui_renderer.atlas(), client->build_choice, parameters, slot_keys, {extent.x - k_hud_margin - 300, k_hud_margin + buttons.computed_size.y + 2 * ui_theme::k_gap});
+                palette.prepare(ui_tree, hud_layer, ui_renderer.atlas(), client->build_choice, parameters, p_part && client->build_rigid.contains(*p_part), slot_keys, {extent.x - k_hud_margin - 300, k_hud_margin + buttons.computed_size.y + 2 * ui_theme::k_gap});
                 if (auto changed = std::exchange(palette.chosen_parameters, std::nullopt); changed && p_part)
                     client->build_parameters[*p_part] = std::move(*changed);
+                if (const auto rigid = std::exchange(palette.chosen_rigid, std::nullopt); rigid && p_part) {
+                    if (*rigid)
+                        client->build_rigid.insert(*p_part);
+                    else
+                        client->build_rigid.erase(*p_part);
+                }
                 if (palette.chosen)
                     client->build_choice = *std::exchange(palette.chosen, std::nullopt);
             } else

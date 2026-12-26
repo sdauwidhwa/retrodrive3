@@ -376,7 +376,7 @@ Already used with other meanings; do not reuse in this design:
 - Terrain: chunk, cell, region, world_partition, interest, root, junction
 - Perf: zone, timeline, event
 - Jolt: layer, island, step, phase, kinematic, active, sleep
-- Tasks and parts: `task_group`, `structure_rigid_group` (suffix `_group`, outside the `group_` family)
+- Tasks: `task_group` (suffix `_group`, outside the `group_` family)
 - Rendering and UI: frame, snapshot, bubble, present, sample
 - Other: world (`physics_world`, `terrain_world`, `world_anchor`), control (`control_until`, `player_game_control_mode`), clock (`std::chrono`), network (`src/network`), burst and catch-up (client frame loop), anchor, host
 

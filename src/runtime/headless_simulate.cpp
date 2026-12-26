@@ -147,13 +147,15 @@ auto item_named(std::string_view editor_name) -> item_kind { return vanilla_name
 // the deck, still inside the shuttle's influence, and jumping back up with the backpack. Only
 // momentum the character arrives with may move the vessels once it rests.
 auto run_carry_check(carry_model model, std::string_view label) -> void {
-    structure_rigid_group hangar;
-    const auto            weld = [&](structure_part_id on, glm::vec3 face, glm::vec3 normal) {
-        auto part = place_on_surface({.part = on, .point = face, .normal = normal, .face_center = face}, {.kind = part_named("frame")}, true);
-        part.id   = hangar.revision + 1;
-        if (!can_weld(hangar, part))
+    structure_layout hangar;
+    const auto       weld = [&](structure_part_id on, glm::vec3 face, glm::vec3 normal) {
+        auto part        = place_on_surface({.part = on, .point = face, .normal = normal, .face_center = face}, {.kind = part_named("frame")}, true);
+        part.id          = hangar.revision + 1;
+        const auto welds = weld_contacts(hangar, part);
+        if (welds.empty())
             throw std::logic_error("the hangar layout refuses a frame");
         hangar.parts.push_back(part);
+        hangar.welds.insert(hangar.welds.end(), welds.begin(), welds.end());
         ++hangar.revision;
         return part.id;
     };
@@ -178,7 +180,7 @@ auto run_carry_check(carry_model model, std::string_view label) -> void {
         vessel_checkpoint scenario{.next_vessel = 3, .next_player = 3, .next_character_walker = 2, .next_cargo_crate = 1, .next_item = 1};
         scenario.vessels.push_back({.id      = 1,
                                     .faction = test_faction(1),
-                                    .group   = hangar});
+                                    .layout  = hangar});
         scenario.vessels.push_back({
             .id       = 2,
             .faction  = test_faction(2),
@@ -248,25 +250,28 @@ auto run_carry_check(carry_model model, std::string_view label) -> void {
 // bulkhead, propellers, control surfaces, a burner, a port cover and an envelope.
 // Welds parts the way the builder snaps them.
 struct layout_welder {
-    structure_rigid_group group;
-    auto                  weld(structure_part part) -> structure_part_id {
-        part.id = group.revision + 1;
-        if (!can_weld(group, part))
+    structure_layout layout;
+    auto             weld(structure_part part) -> structure_part_id {
+        part.id          = layout.revision + 1;
+        const auto welds = weld_contacts(layout, part);
+        if (welds.empty())
             throw std::logic_error(fmt::format("the layout refuses {}", part_definition(part.kind).name));
-        group.parts.push_back(part);
-        ++group.revision;
+        layout.parts.push_back(part);
+        layout.welds.insert(layout.welds.end(), welds.begin(), welds.end());
+        ++layout.revision;
         return part.id;
     }
     auto snap(part_kind kind, structure_part_id target, size_t mount, int turns, std::vector<float> parameters = {}) -> structure_part_id {
-        const auto& owner    = *std::ranges::find(group.parts, target, &structure_part::id);
+        const auto& owner    = *std::ranges::find(layout.parts, target, &structure_part::id);
         const auto& theirs   = part_geometry_of(owner)->mounts.at(mount);
         const auto  position = owner.position + owner.rotation * theirs.position;
         const auto  normal   = owner.rotation * theirs.normal;
         const auto  mine     = part_geometry_of(kind, parameters)->mounts.front().normal;
-        const auto  part     = snap_to_mount(group, position + normal * 3.f, -normal, 20, {.kind = kind, .rotation = deterministic_math::angle_axis(turns * glm::half_pi<float>(), mine), .parameters = std::move(parameters)});
-        if (!part || part->welded_to != target)
-            throw std::logic_error(fmt::format("{} does not snap to part {} at {} {} {}: got part {} at {} {} {}", part_definition(kind).name, target, position.x, position.y, position.z, part ? part->welded_to : 0, part ? part->position.x : 0, part ? part->position.y : 0, part ? part->position.z : 0));
-        return weld(*part);
+        const auto  part     = snap_to_mount(layout, position + normal * 3.f, -normal, 20, {.kind = kind, .rotation = deterministic_math::angle_axis(turns * glm::half_pi<float>(), mine), .parameters = std::move(parameters)});
+        const auto  id       = part ? weld(*part) : 0;
+        if (!id || std::ranges::none_of(layout.welds, [&](const auto& w) { return w.ends[0].part == id && w.ends[1].part == target; }))
+            throw std::logic_error(fmt::format("{} does not snap to part {} at {} {} {}", part_definition(kind).name, target, position.x, position.y, position.z));
+        return id;
     }
     auto hull_on_frame() -> structure_part_id {
         return weld(place_on_surface({
@@ -280,13 +285,13 @@ struct layout_welder {
     }
 };
 
-auto airship_layout() -> structure_rigid_group {
+auto airship_layout() -> structure_layout {
     layout_welder layout;
-    const auto    weld  = [&](structure_part part) { return layout.weld(part); };
-    const auto    snap  = [&](part_kind kind, structure_part_id target, size_t mount, int turns) { return layout.snap(kind, target, mount, turns); };
-    auto&         group = layout.group;
-    const auto    front = layout.hull_on_frame();
-    const auto    back  = snap(part_named("hull_section"), front, 0, 0);
+    const auto    weld   = [&](structure_part part) { return layout.weld(part); };
+    const auto    snap   = [&](part_kind kind, structure_part_id target, size_t mount, int turns) { return layout.snap(kind, target, mount, turns); };
+    auto&         welded = layout.layout;
+    const auto    front  = layout.hull_on_frame();
+    const auto    back   = snap(part_named("hull_section"), front, 0, 0);
     snap(part_named("hull_bulkhead"), back, 0, 0);
     snap(part_named("propeller_engine"), front, 2, 0);
     snap(part_named("propeller_engine"), front, 3, 0);
@@ -294,7 +299,7 @@ auto airship_layout() -> structure_rigid_group {
     snap(part_named("control_surface"), back, 3, 0);
     const auto burner = snap(part_named("burner"), front, 4, 0);
     snap(part_named("port_cover"), back, 4, 0);
-    const auto& lit = *std::ranges::find(group.parts, burner, &structure_part::id);
+    const auto& lit = *std::ranges::find(welded.parts, burner, &structure_part::id);
     const auto  top = lit.position + lit.rotation * glm::vec3{0, 0, 0.64f};
     weld(place_on_surface({
                               .part        = burner,
@@ -304,7 +309,7 @@ auto airship_layout() -> structure_rigid_group {
     },
                           {.kind = part_named("gas_envelope")},
                           true));
-    return group;
+    return welded;
 }
 
 // A 5 m corridor and a right-angle bend snapped onto a hull section, and a hull section on the far
@@ -316,18 +321,18 @@ auto run_corridor_check() -> void {
     const auto    straight = layout.snap(part_named("straight_corridor"), hull, 0, 0, {5});
     const auto    bend     = layout.snap(part_named("bent_corridor"), straight, 0, 0, {90});
     const auto    far_hull = layout.snap(part_named("hull_section"), bend, 0, 0);
-    const auto&   group    = layout.group;
-    const auto    find     = [&](structure_part_id id) -> const structure_part& { return *std::ranges::find(group.parts, id, &structure_part::id); };
+    const auto&   welded   = layout.layout;
+    const auto    find     = [&](structure_part_id id) -> const structure_part& { return *std::ranges::find(welded.parts, id, &structure_part::id); };
     const auto&   corridor = find(straight);
     const auto    turn     = glm::degrees(deterministic_math::acos(std::clamp(glm::dot(find(hull).rotation * glm::vec3{0, 0, 1}, find(far_hull).rotation * glm::vec3{0, 0, 1}), -1.f, 1.f)));
     const auto    expected = part_definition(corridor.kind).density * 5 * (2 * 3 * 0.08f + 2 * 0.08f * (2.5f - 2 * 0.08f));
     const auto    refused  = [&](std::vector<float> parameters) {
         auto part       = corridor;
-        part.id         = group.revision + 1;
+        part.id         = welded.revision + 1;
         part.parameters = std::move(parameters);
-        return !can_weld(group, part);
+        return !can_weld(welded, part);
     };
-    const auto restored = serial::from_binary<structure_rigid_group>(serial::to_binary(group));
+    const auto restored = serial::from_binary<structure_layout>(serial::to_binary(welded));
     fmt::print("Corridors: {:.0f} kg for 5 m ({:.0f} expected); far hull section turned {:.1f}°, at {:.2f} {:.2f} {:.2f}; 20 m refused {}, no length refused {}; parameters after a save {}\n",
                part_mass(corridor),
                expected,
@@ -337,7 +342,80 @@ auto run_corridor_check() -> void {
                find(far_hull).position.z,
                refused({20}),
                refused({}),
-               std::ranges::equal(restored.parts, group.parts, {}, &structure_part::parameters, &structure_part::parameters) ? "kept" : "changed");
+               std::ranges::equal(restored.parts, welded.parts, {}, &structure_part::parameters, &structure_part::parameters) ? "kept" : "changed");
+}
+
+// A hull section on a hinged corridor on a hull: two bodies, or one when built rigid. The motor
+// turns the far body to a saved target of 45 degrees; a hull section welded onto the turned body
+// by its pose as it stands is stored as built; removing the hinge is refused while the far body
+// hangs from it; and the bodies and target survive a save round trip.
+auto run_hinge_check() -> void {
+    layout_welder layout;
+    const auto    hull                                                   = layout.hull_on_frame();
+    const auto    hinge                                                  = layout.snap(part_named("hinged_corridor"), hull, 0, 0, {0});
+    const auto    far_hull                                               = layout.snap(part_named("hull_section"), hinge, 1, 0);
+    auto          rigid                                                  = layout.layout;
+    std::ranges::find(rigid.parts, hinge, &structure_part::id)->wz_rigid = true;
+    const auto        bodies                                             = map_structure_bodies(layout.layout);
+    game_state        state(0xC0FFEE1234ULL);
+    vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 1, .next_cargo_crate = 1, .next_item = 1};
+    scenario.vessels.push_back({.id = 1, .faction = test_faction(1), .layout = layout.layout, .bodies = {{}}, .hinges = {{hinge, 45}}});
+    in_one_group_sim(scenario);
+    add_test_players(scenario, 1);
+    state.restore_world(scenario, {});
+    const auto player = state.register_player(test_identity(1));
+    for (int tick = 0; tick < 180; ++tick)
+        gameplay_tick(state);
+    const auto angle_of = [&](const vessel_state& vessel) {
+        const auto inverse = glm::conjugate(vessel.rotation);
+        const auto part    = *std::ranges::find(vessel.layout->parts, hinge, &structure_part::id);
+        return hinge_angle(part, {}, {inverse * glm::vec3{vessel.bodies.front().position - vessel.position}, glm::normalize(inverse * vessel.bodies.front().rotation)});
+    };
+    const auto                    turned = state.vessels().vessels.front();
+    // Onto the turned far hull section's free end, found in the layout as it stands.
+    const auto&                   posed  = *turned.posed;
+    std::optional<structure_part> onto;
+    const auto&                   owner = *std::ranges::find(posed.parts, far_hull, &structure_part::id);
+    for (const auto& mount : part_geometry_of(owner)->mounts) {
+        const auto position  = owner.position + owner.rotation * mount.position;
+        const auto normal    = owner.rotation * mount.normal;
+        auto       candidate = snap_to_mount(posed, position + normal * 3.f, -normal, 20, {.kind = part_named("hull_section")});
+        if (candidate)
+            candidate->id = posed.revision + 1;
+        if (candidate && std::ranges::any_of(weld_contacts(posed, *candidate), [&](const auto& weld) { return weld.ends[1].part == far_hull; }))
+            onto = candidate;
+    }
+    uint64_t   sequence{};
+    const auto run = [&](game_command command) {
+        state.submit_command(player, {++sequence, std::move(command)});
+        gameplay_tick(state);
+        const auto results = state.take_command_results(player);
+        return results.empty() ? command_status::count : results.back().status;
+    };
+    if (onto)
+        onto->id = 0;
+    const auto welded  = onto ? run(weld_part_command{1, turned.layout_revision, *onto}) : command_status::count;
+    const auto grown   = state.vessels().vessels.front();
+    const auto added   = grown.layout->parts.back();
+    const auto as_far  = *std::ranges::find(grown.layout->parts, far_hull, &structure_part::id);
+    const auto removed = run(remove_part_command{1, grown.layout_revision, hinge});
+    game_state restored(0xC0FFEE1234ULL);
+    restored.restore_world(serial::from_tagged_binary<vessel_checkpoint>(serial::to_tagged_binary(state.save_vessels())), {});
+    const auto again = restored.vessels().vessels.front();
+    fmt::print("Hinges: {} bodies, {} built rigid; after 3 s the far body turned {:.1f}° toward a saved 45°; a hull section welded onto it: result {}, {:.2f} m from the far hull section as built, {} bodies; "
+               "removing the hinge: result {}; after a save {} bodies, target {:g}°, turned {:.1f}° (applied {}, part required {})\n",
+               bodies.count,
+               map_structure_bodies(rigid).count,
+               angle_of(turned),
+               static_cast<int>(welded),
+               glm::distance(added.position, as_far.position),
+               map_structure_bodies(*grown.layout).count,
+               static_cast<int>(removed),
+               again.bodies.size() + 1,
+               again.hinges.empty() ? 0.f : again.hinges.front().target,
+               angle_of(again),
+               static_cast<int>(command_status::applied),
+               static_cast<int>(command_status::part_required));
 }
 
 auto run_host_status_check(uint64_t seed, thread_pool& workers) -> void {
@@ -364,7 +442,7 @@ auto run_connection_check(uint64_t seed) -> void {
     layout_welder layout;
     const auto    hull     = layout.hull_on_frame();
     const auto    through  = layout.snap(part_named("utility_pass_through"), hull, 2, 0);
-    const auto    floor    = std::ranges::find(layout.group.parts, hull, &structure_part::id)->position + glm::vec3{0, -1.17f, 0};
+    const auto    floor    = std::ranges::find(layout.layout.parts, hull, &structure_part::id)->position + glm::vec3{0, -1.17f, 0};
     const auto    on_floor = [&](std::string_view id, glm::vec3 offset) {
         const auto point = floor + offset;
         return layout.weld(place_on_surface({
@@ -382,15 +460,15 @@ auto run_connection_check(uint64_t seed) -> void {
     const auto box_b    = on_floor("cable_junction_box", {0.3f, 0, -0.9f});
     const auto junction = on_floor("small_pipe_junction", {0.8f, 0, 1.0f});
     on_floor("cable_junction_box", {0.25f, 0, 1.0f});
-    const auto                 group = layout.group;
+    const auto                 welded = layout.layout;
     const structure_connection pipe{
         {{{tank, 0}, {through, 2}}}},
         mismatched{{{{far_tank, 0}, {through, 0}}}}, across{{{{far_tank, 0}, {junction, 1}}}}, outside{{{{far_tank, 0}, {through, 3}}}}, cable{{{{box_a, 4}, {box_b, 5}}}};
-    const auto rule = [&](const structure_rigid_group& g, const structure_connection& c) {
+    const auto rule = [&](const structure_layout& g, const structure_connection& c) {
         const auto problem = check_connection(g, c, world_engine_settings{}.connections_per_vessel);
         return problem == connection_problem::none ? std::string{"allowed"} : std::string{connection_problem_text(problem)};
     };
-    auto piped = group;
+    auto piped = welded;
     piped.connections.push_back(pipe);
     const auto middle = connection_curve(piped, pipe)[8];
     const auto under  = place_on_surface({
@@ -401,26 +479,26 @@ auto run_connection_check(uint64_t seed) -> void {
     },
                                          {.kind = part_named("small_tank")},
                                          false);
-    const auto weld   = [&](const structure_rigid_group& g) {
+    const auto weld   = [&](const structure_layout& g) {
         auto part = under;
         part.id   = g.revision + 1;
         return can_weld(g, part) ? "welds" : "is refused";
     };
     fmt::print("Connections: pipe {}, mismatched sockets: {}, pipe through the hull wall: {}, pipe across a box: {}, cable {}, pipe again: {}; a tank under the pipe {} ({} without it)\n",
-               rule(group, pipe),
-               rule(group, mismatched),
-               rule(group, outside),
-               rule(group, across),
-               rule(group, cable),
+               rule(welded, pipe),
+               rule(welded, mismatched),
+               rule(welded, outside),
+               rule(welded, across),
+               rule(welded, cable),
                rule(piped, pipe),
                weld(piped),
-               weld(group));
+               weld(welded));
 
     game_state        state(seed);
     vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 1, .next_cargo_crate = 1, .next_item = 1};
     scenario.vessels.push_back({.id      = 1,
                                 .faction = test_faction(1),
-                                .group   = group});
+                                .layout  = welded});
     in_one_group_sim(scenario);
     add_test_players(scenario, 1);
     state.restore_world(scenario, {});
@@ -437,11 +515,11 @@ auto run_connection_check(uint64_t seed) -> void {
     submit(connect_sockets_command{.vessel = 1, .connection = pipe});
     submit(connect_sockets_command{.vessel = 1, .connection = cable});
     submit(connect_sockets_command{.vessel = 1, .connection = pipe});
-    const auto connected = *state.vessels().vessels.front().group;
+    const auto connected = *state.vessels().vessels.front().layout;
     const auto saved     = state.save_vessels();
     game_state restored(seed);
     restored.restore_world(serial::from_tagged_binary<vessel_checkpoint>(serial::to_tagged_binary(saved)), {});
-    const bool wz_same = serial::to_binary(restored.vessels().vessels.front().group->connections) == serial::to_binary(connected.connections);
+    const bool wz_same = serial::to_binary(restored.vessels().vessels.front().layout->connections) == serial::to_binary(connected.connections);
     submit(remove_part_command{.vessel = 1, .part = tank});
     submit(disconnect_socket_command{
         .vessel = 1,
@@ -462,11 +540,11 @@ auto run_connection_check(uint64_t seed) -> void {
                connected.connections.size(),
                cable_mass(connected),
                wz_same ? "equal" : "differs",
-               state.vessels().vessels.front().group->connections.size());
+               state.vessels().vessels.front().layout->connections.size());
 
     layout_welder shafted;
     const auto    shaft_hull  = shafted.hull_on_frame();
-    const auto    shaft_floor = std::ranges::find(shafted.group.parts, shaft_hull, &structure_part::id)->position + glm::vec3{0, -1.17f, 0};
+    const auto    shaft_floor = std::ranges::find(shafted.layout.parts, shaft_hull, &structure_part::id)->position + glm::vec3{0, -1.17f, 0};
     const auto    gearbox_at  = [&](glm::vec3 offset) {
         const auto point = shaft_floor + offset;
         return shafted.weld(place_on_surface({
@@ -482,7 +560,7 @@ auto run_connection_check(uint64_t seed) -> void {
     const structure_connection straight{
         {{{driving, 1}, {facing, 2}}}},
         jointed{{{{driving, 1}, {offset, 2}}}}, steep{{{{driving, 1}, {aside, 2}}}};
-    const auto shaft_group = shafted.group;
+    const auto shaft_group = shafted.layout;
     auto       with_shaft  = shaft_group;
     with_shaft.connections.push_back(straight);
     with_shaft.connections.push_back({{{{feeding, 1}, {offset, 2}}}});
@@ -490,7 +568,7 @@ auto run_connection_check(uint64_t seed) -> void {
     vessel_checkpoint shaft_scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 1, .next_cargo_crate = 1, .next_item = 1};
     shaft_scenario.vessels.push_back({.id      = 1,
                                       .faction = test_faction(1),
-                                      .group   = with_shaft});
+                                      .layout  = with_shaft});
     in_one_group_sim(shaft_scenario);
     add_test_players(shaft_scenario, 1);
     shaft_state.restore_world(shaft_scenario, {});
@@ -500,7 +578,7 @@ auto run_connection_check(uint64_t seed) -> void {
                rule(shaft_group, jointed),
                rule(shaft_group, steep),
                rule(with_shaft, structure_connection{{{{driving, 0}, {aside, 0}}}}),
-               shaft_state.vessels().vessels.front().group->connections.size());
+               shaft_state.vessels().vessels.front().layout->connections.size());
 }
 
 // A character on the starboard propeller's lever, 300 m above a link surface. Without the
@@ -538,7 +616,7 @@ auto run_airship_check(uint64_t seed) -> void {
         scenario.vessels.push_back({.id       = 1,
                                     .faction  = test_faction(1),
                                     .position = location,
-                                    .group    = layout});
+                                    .layout   = layout});
         scenario.character_walkers.push_back({
             .id       = 1,
             .faction  = test_faction(1),
@@ -602,7 +680,7 @@ auto run_faction_check(uint64_t seed) -> void {
     const auto        propeller = std::ranges::find(layout.parts, part_named("propeller_engine"), &structure_part::kind)->id;
     game_state        state(seed);
     vessel_checkpoint scenario{.next_vessel = 2, .next_player = 3, .next_character_walker = 2, .next_cargo_crate = 1, .next_item = 1};
-    scenario.vessels.push_back({.id = 1, .faction = test_faction(1), .position = *found, .group = layout});
+    scenario.vessels.push_back({.id = 1, .faction = test_faction(1), .position = *found, .layout = layout});
     scenario.character_walkers.push_back({
         .id       = 1,
         .faction  = test_faction(2),
@@ -968,7 +1046,7 @@ auto run_deposit_check(uint64_t seed) -> void {
     layout_welder   rig;
     const auto      hull     = rig.hull_on_frame();
     const auto      drill_id = rig.snap(part_named("core_drill"), hull, 2, 0);
-    const auto&     drill    = *std::ranges::find(rig.group.parts, drill_id, &structure_part::id);
+    const auto&     drill    = *std::ranges::find(rig.layout.parts, drill_id, &structure_part::id);
     const glm::vec3 rig_up{ground_up};
     const auto      rig_turn = view_toward(glm::cross(rig_up, std::abs(rig_up.x) < 0.9f ? glm::vec3{1, 0, 0} : glm::vec3{0, 0, 1}), rig_up);
     const auto      rig_at   = core.center + ground_up * (depth + 3.0);
@@ -981,7 +1059,7 @@ auto run_deposit_check(uint64_t seed) -> void {
                                 .faction  = test_faction(1),
                                 .position = rig_at,
                                 .rotation = rig_turn,
-                                .group    = rig.group});
+                                .layout   = rig.layout});
     scenario.character_walkers.push_back({.id          = 1,
                                           .faction     = test_faction(1),
                                           .player      = 1,
@@ -1063,7 +1141,7 @@ auto run_terrain_gravity_check(uint64_t seed, thread_pool& workers) -> void {
                                     .faction  = test_faction(1),
                                     .position = surface + up * 6.0 - side * 8.0,
                                     .rotation = turn,
-                                    .group    = rig.group});
+                                    .layout   = rig.layout});
         scenario.character_walkers.push_back({.id       = 1,
                                               .faction  = test_faction(1),
                                               .player   = 1,
@@ -1349,24 +1427,24 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     // spins with a walker and a crate on its deck; vessels 2 and 3 collide.
     // The first model prints the reference hash; the others print the same checks under a label.
     const auto run_deck = [&](carry_model model, std::string_view label) {
-        game_state            state(0xC0FFEE1234ULL, false, {}, model);
-        const glm::vec3       drift{3000, 0, 0};
-        const glm::vec3       spin{0, 0.3f, 0};
-        const glm::vec3       deck{1.0f, 1.8f, 0};
-        const glm::vec3       crate_deck{-0.8f, 0.85f + k_cargo_crate_half_extent + 0.02f, 0};
-        structure_rigid_group thruster{.revision = 2};
+        game_state       state(0xC0FFEE1234ULL, false, {}, model);
+        const glm::vec3  drift{3000, 0, 0};
+        const glm::vec3  spin{0, 0.3f, 0};
+        const glm::vec3  deck{1.0f, 1.8f, 0};
+        const glm::vec3  crate_deck{-0.8f, 0.85f + k_cargo_crate_half_extent + 0.02f, 0};
+        structure_layout thruster{.revision = 2};
         thruster.parts.push_back({
-            .id        = 2,
-            .welded_to = 1,
-            .kind      = part_named("main_engine"),
-            .position  = {0, 0, 1.55f}
+            .id       = 2,
+            .kind     = part_named("main_engine"),
+            .position = {0, 0, 1.55f}
         });
+        thruster.welds.push_back({{{{2, 0}, {1, 0}}}});
         vessel_checkpoint scenario{.next_vessel = 4, .next_player = 5, .next_character_walker = 2, .next_cargo_crate = 2, .next_item = 2};
         scenario.vessels.push_back({.id               = 1,
                                     .faction          = test_faction(1),
                                     .linear_velocity  = drift,
                                     .angular_velocity = spin,
-                                    .group            = thruster});
+                                    .layout           = thruster});
         scenario.vessels.push_back({
             .id               = 2,
             .faction          = test_faction(3),
@@ -1477,6 +1555,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     run_orientation_check();
     run_airship_check(0xC0FFEE1234ULL);
     run_corridor_check();
+    run_hinge_check();
     run_faction_check(0xC0FFEE1234ULL);
     run_connection_check(0xC0FFEE1234ULL);
     run_biome_check(0xC0FFEE1234ULL);

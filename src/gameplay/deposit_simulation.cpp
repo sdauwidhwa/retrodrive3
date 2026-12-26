@@ -88,7 +88,7 @@ auto game_state::extract_deposits() -> void {
             for (auto& [id, vessel] : physics.vessels) {
                 const auto pose  = world.get_world_transform(vessel.body);
                 const auto speed = glm::length(world.motion(vessel.body).linear_velocity);
-                for (const auto& part : vessel.group->parts) {
+                for (const auto& part : vessel.posed->parts) {
                     const auto* p_drill = find_module<core_drill_module>(part_definition(part.kind));
                     if (!p_drill)
                         continue;
@@ -117,7 +117,7 @@ auto game_state::extract_deposits() -> void {
                             deliver_unit(world, crate, container_kind::cargo_crate, actor_definition_of(container_kind::cargo_crate).mass, core->content.kind))
                             break;
                 }
-                std::erase_if(vessel.drill_progress, [&](const auto& item) { return std::ranges::none_of(vessel.group->parts, [&](const auto& part) { return part.id == item.first; }); });
+                std::erase_if(vessel.drill_progress, [&](const auto& item) { return std::ranges::none_of(vessel.layout->parts, [&](const auto& part) { return part.id == item.first; }); });
             }
         }
 }

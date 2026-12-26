@@ -26,7 +26,7 @@ auto game_state::station_world_position(const group_sim_physics& physics, vessel
     const auto found = physics.vessels.find(vessel);
     if (!vessel || found == physics.vessels.end())
         return std::nullopt;
-    const auto& parts = found->second.group->parts;
+    const auto& parts = found->second.posed->parts;
     const auto  owner = std::ranges::find(parts, part, &structure_part::id);
     if (owner == parts.end())
         return std::nullopt;
@@ -35,6 +35,22 @@ auto game_state::station_world_position(const group_sim_physics& physics, vessel
         return std::nullopt;
     const auto pose = physics.world->get_world_transform(found->second.body);
     return pose.position + glm::dvec3{pose.rotation * *handle};
+}
+
+// A character on a hinge's station turns its target with the sideways keys.
+auto game_state::turn_hinge(group_sim_physics& physics, vessel_id vessel_id, structure_part_id part, float degrees) -> void {
+    const auto found = physics.vessels.find(vessel_id);
+    if (degrees == 0 || found == physics.vessels.end())
+        return;
+    auto&      vessel = found->second;
+    const auto hinges = turning_hinges(*vessel.layout, vessel.bodies);
+    const auto index  = std::ranges::find(hinges, part) - hinges.begin();
+    if (index == std::ssize(hinges))
+        return;
+    const auto& hinge  = *part_geometry_of(*std::ranges::lower_bound(vessel.layout->parts, part, {}, &structure_part::id))->hinge;
+    auto&       target = vessel.hinge_targets[part];
+    target             = std::clamp(target + degrees, hinge.minimum, hinge.maximum);
+    physics.world->set_hinge_target(vessel.v_hinges[index], glm::radians(target - hinge.angle));
 }
 
 auto game_state::apply_character_walker_command(player_id player, const game_command& command, command_result& result) -> void {
@@ -157,6 +173,8 @@ auto game_state::control_character_walkers(group_sim_physics& physics, uint64_t 
                 walker.station_part   = 0;
             }
         }
+        if (walker.station_vessel && tick < walker.control_until)
+            turn_hinge(physics, walker.station_vessel, walker.station_part, -walker.move.x * k_hinge_turn_rate * engine.tick_seconds());
         const auto move    = tick < walker.control_until && !walker.station_vessel ? walker.move : glm::vec3{};
         const auto gravity = character_walker_gravity(physics, walker);
         const auto look    = character_walker_reference(physics, walker) * walker.look;

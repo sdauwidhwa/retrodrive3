@@ -9,9 +9,9 @@ struct influence {
     float      volume{};
 };
 
-auto influence_of(const physics_world& world, handle_rigid_body body, const structure_rigid_group& group) -> influence {
+auto influence_of(const physics_world& world, handle_rigid_body body, const structure_layout& layout) -> influence {
     const auto pose    = world.get_world_transform(body);
-    auto [lo, hi]      = structure_bounds(group);
+    auto [lo, hi]      = structure_bounds(layout);
     lo                -= k_influence_margin;
     hi                += k_influence_margin;
     const auto extent  = hi - lo;
@@ -88,7 +88,8 @@ auto game_state::tick_game_physics(group_sim_tick& tick_group, group_sim_physics
         vessel.known_force = vessel.known_torque = {};
         if (tick < vessel.control_until && vessel.throttle > 0) {
             std::optional<double> air;
-            for (const auto& part : vessel.group->parts) {
+            // Thrust on a part of another body pushes that body; only body 0's counts for carrying.
+            for (const auto& part : vessel.layout->parts) {
                 const auto* p_thruster = find_module<thruster_module>(part_definition(part.kind));
                 if (!p_thruster || p_thruster->force == glm::vec3{} || (p_thruster->wz_operated && !wz_manned(physics, id, part.id)))
                     continue;
@@ -98,9 +99,14 @@ auto game_state::tick_game_physics(group_sim_tick& tick_group, group_sim_physics
                         air = terrain_system::environment_at(m_terrain_world.seed(), physics.world->get_world_transform(vessel.body).position).air_density;
                     scale *= static_cast<float>(*air / terrain_system::k_sea_level_air_density);
                 }
-                const auto [force, torque]  = physics.world->local_force_and_torque(vessel.body, part.rotation * p_thruster->force * scale, part.position + part.rotation * p_thruster->application_point);
-                vessel.known_force         += force;
-                vessel.known_torque        += torque;
+                const auto body            = vessel.body_handle(vessel.bodies.body_of(part.id));
+                const auto [force, torque] = physics.world->local_force_and_torque(body, part.rotation * p_thruster->force * scale, part.position + part.rotation * p_thruster->application_point);
+                if (body != vessel.body) {
+                    physics.world->add_force_and_torque(body, force, torque);
+                    continue;
+                }
+                vessel.known_force  += force;
+                vessel.known_torque += torque;
             }
             physics.world->add_force_and_torque(vessel.body, vessel.known_force, vessel.known_torque);
         }
@@ -110,6 +116,8 @@ auto game_state::tick_game_physics(group_sim_tick& tick_group, group_sim_physics
     control_character_walkers(physics, tick);
     apply_carry(physics);
     physics.world->step(engine.tick_seconds());
+    for (auto& [id, vessel] : physics.vessels)
+        refresh_posed_layout(*physics.world, vessel);
 }
 
 // The origin follows the group's mass-weighted motion, so Jolt keeps small velocities and positions.
@@ -127,8 +135,11 @@ auto game_state::follow_physics_origin(group_sim_physics& physics) -> void {
         momentum          += mass * motion.linear_velocity;
         moment            += mass * (motion.center_of_mass - world.world_origin());
     };
-    for (const auto& [id, vessel] : physics.vessels)
+    for (const auto& [id, vessel] : physics.vessels) {
         add(vessel.body);
+        for (const auto body : vessel.v_other_bodies)
+            add(body);
+    }
     for (const auto& [id, walker] : physics.character_walkers)
         add(walker.body);
     for (const auto& [id, crate] : physics.cargo_crates)
@@ -149,7 +160,7 @@ auto game_state::update_carriers(group_sim_physics& physics) -> void {
     auto&                          world = *physics.world;
     std::map<vessel_id, influence> influences;
     for (const auto& [id, vessel] : physics.vessels)
-        influences[id] = influence_of(world, vessel.body, *vessel.group);
+        influences[id] = influence_of(world, vessel.body, *vessel.posed);
     const auto nested_in = [&](vessel_id start, vessel_id target) {
         for (size_t depth = 0; start && depth <= physics.vessels.size(); ++depth) {
             if (start == target)
@@ -225,7 +236,7 @@ auto game_state::carrier_at(const group_sim_physics& physics, const glm::dvec3& 
     vessel_id best{};
     float     best_volume = std::numeric_limits<float>::max();
     for (const auto& [id, vessel] : physics.vessels)
-        if (const auto value = influence_of(*physics.world, vessel.body, *vessel.group); contains(value, point, 0) && value.volume < best_volume) {
+        if (const auto value = influence_of(*physics.world, vessel.body, *vessel.posed); contains(value, point, 0) && value.volume < best_volume) {
             best        = id;
             best_volume = value.volume;
         }

@@ -103,17 +103,35 @@ private:
     auto        take_from_deposit(deposit_id id) -> void;
     auto        publish_vessels() -> void;
     struct simulated_vessel {
-        faction_id                                   faction{};
-        handle_rigid_body                            body;
-        std::shared_ptr<const structure_rigid_group> group;
-        float                                        throttle{};
-        uint64_t                                     control_until{};               // Exclusive tick_game.
-        vessel_id                                    carrier{};
-        float                                        support_debt{};                // See apply_carry.
-        glm::vec3                                    known_force{}, known_torque{}; // World space, this tick.
-        glm::vec3                                    terrain_gravity{};             // Passed to carried actors this tick; see apply_terrain_gravity.
-        std::map<structure_part_id, uint64_t>        drill_progress;                // Ticks toward the next unit, by core drill.
+        faction_id                              faction{};
+        handle_rigid_body                       body;           // Body 0, which holds the root.
+        std::vector<handle_rigid_body>          v_other_bodies; // Bodies 1 onward.
+        std::vector<handle_hinge>               v_hinges;       // One per turning hinge, in turning_hinges order.
+        std::shared_ptr<const structure_layout> layout;
+        structure_body_map                      bodies;
+        std::shared_ptr<const structure_layout> posed;                         // The layout as it stands in body 0's frame; see refresh_posed_layout.
+        std::map<structure_part_id, float>      hinge_targets;                 // Degrees, by turning hinge.
+        float                                   throttle{};
+        uint64_t                                control_until{};               // Exclusive tick_game.
+        vessel_id                               carrier{};
+        float                                   support_debt{};                // See apply_carry.
+        glm::vec3                               known_force{}, known_torque{}; // World space, this tick.
+        glm::vec3                               terrain_gravity{};             // Passed to carried actors this tick; see apply_terrain_gravity.
+        std::map<structure_part_id, uint64_t>   drill_progress;                // Ticks toward the next unit, by core drill.
+        auto                                    body_handle(uint32_t index) const -> handle_rigid_body { return index ? v_other_bodies.at(index - 1) : body; }
     };
+    // Creates the bodies, hinges and collision filter of a vessel whose layout is set; others
+    // holds bodies 1 onward.
+    static auto            build_vessel_bodies(physics_world& world, simulated_vessel& vessel, const vessel_body_state& first, std::span<const vessel_body_state> others) -> void;
+    // Moves a vessel to a new layout. Each body takes the pose and motion of the old body its first
+    // remaining segment was in, or of the fallback body when it has none.
+    static auto            relayout_vessel(physics_world& world, simulated_vessel& vessel, std::shared_ptr<const structure_layout> layout, uint32_t fallback_body) -> void;
+    static auto            link_vessel_bodies(physics_world& world, simulated_vessel& vessel) -> void;
+    static auto            unlink_vessel_bodies(physics_world& world, simulated_vessel& vessel) -> void;
+    static auto            destroy_vessel_bodies(physics_world& world, simulated_vessel& vessel) -> void;
+    static auto            refresh_posed_layout(const physics_world& world, simulated_vessel& vessel) -> void;
+    static auto            body_poses(const physics_world& world, const simulated_vessel& vessel) -> std::vector<structure_body_pose>;
+    static constexpr float k_hinge_turn_rate = 30; // Degrees per second.
     struct simulated_character_walker {
         faction_id                                             faction{};
         player_id                                              player{}; // 0 for a faction character.
@@ -250,6 +268,7 @@ private:
     auto                                              character_walker_reference(const group_sim_physics& physics, const simulated_character_walker& walker) const -> glm::quat;
     // The carrier's local gravity, or the terrain's while free.
     auto                                              character_walker_gravity(const group_sim_physics& physics, const simulated_character_walker& walker) const -> glm::vec3;
+    auto                                              turn_hinge(group_sim_physics& physics, vessel_id vessel, structure_part_id part, float degrees) -> void;
     auto                                              station_world_position(const group_sim_physics& physics, vessel_id vessel, structure_part_id part) const -> std::optional<glm::dvec3>;
     auto                                              wz_manned(const group_sim_physics& physics, vessel_id vessel, structure_part_id part) const -> bool;
     auto                                              placement_blocked(const group_sim_physics& physics, vessel_id ignore, const structure_part& part, glm::dvec3 origin, glm::quat rotation) const -> bool;

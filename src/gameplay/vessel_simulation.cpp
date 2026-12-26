@@ -9,9 +9,12 @@
 #include <set>
 
 namespace {
-auto hull_shapes(const part_geometry& geometry, float density) -> std::vector<JPH::RefConst<JPH::Shape>> {
+auto hull_shapes(const part_geometry& geometry, float density, uint8_t segment = 0) -> std::vector<JPH::RefConst<JPH::Shape>> {
     std::vector<JPH::RefConst<JPH::Shape>> shapes;
-    for (const auto& piece : geometry.pieces) {
+    for (size_t i = 0; i < geometry.pieces.size(); ++i) {
+        if (geometry.piece_segments[i] != segment)
+            continue;
+        const auto&           piece = geometry.pieces[i];
         JPH::Array<JPH::Vec3> points;
         for (auto p : piece.vertices)
             points.emplace_back(p.x, p.y, p.z);
@@ -26,10 +29,10 @@ auto hull_shapes(const part_geometry& geometry, float density) -> std::vector<JP
 }
 // Fixed parts are built once per game data, which stays alive for the whole process; parts with
 // parameters are built with their vessel.
-auto part_shapes(const structure_part& part) -> std::vector<JPH::RefConst<JPH::Shape>> {
+auto part_shapes(const structure_part& part, uint8_t segment) -> std::vector<JPH::RefConst<JPH::Shape>> {
     const auto& definition = part_definition(part.kind);
     if (definition.shape.kind)
-        return hull_shapes(*part_geometry_of(part), definition.density);
+        return hull_shapes(*part_geometry_of(part), definition.density, segment);
     static std::mutex                                                                                  mutex;
     static std::map<const compiled_game_content*, std::vector<std::vector<JPH::RefConst<JPH::Shape>>>> v_by_content;
     const auto&                                                                                        content = game_content();
@@ -43,21 +46,26 @@ auto part_shapes(const structure_part& part) -> std::vector<JPH::RefConst<JPH::S
     }
     return found->second.at(part.kind.value);
 }
-auto group_shape(const structure_rigid_group& group) -> JPH::RefConst<JPH::Shape> {
+// A connection belongs to the body of its first end's part.
+auto in_body(const structure_body_map& bodies, uint32_t body, const structure_connection& connection) -> bool { return bodies.body_of(connection.ends[0].part) == body; }
+auto body_shape(const structure_layout& layout, const structure_body_map& bodies, uint32_t body) -> JPH::RefConst<JPH::Shape> {
     JPH::StaticCompoundShapeSettings compound;
-    for (const auto& part : group.parts) {
-        for (const auto& child : part_shapes(part)) {
+    for (size_t i = 0; i < bodies.v_segments.size(); ++i) {
+        if (bodies.v_bodies[i] != body)
+            continue;
+        const auto& part = *std::ranges::lower_bound(layout.parts, bodies.v_segments[i].part, {}, &structure_part::id);
+        for (const auto& child : part_shapes(part, bodies.v_segments[i].segment)) {
             const auto p = part.position;
             const auto q = part.rotation;
             compound.AddShape({p.x, p.y, p.z}, {q.x, q.y, q.z, q.w}, child.GetPtr(), part.id);
         }
     }
     // Pipes and shafts are solid: a capsule per stretch, as dense as gives their mass by length.
-    for (const auto& connection : group.connections) {
-        const auto& kind = connection_kind_definition_of(connection_kind_of(group, connection));
-        if (kind.form == connection_form::cable)
+    for (const auto& connection : layout.connections) {
+        const auto& kind = connection_kind_definition_of(connection_kind_of(layout, connection));
+        if (kind.form == connection_form::cable || !in_body(bodies, body, connection))
             continue;
-        const auto points = connection_curve(group, connection);
+        const auto points = connection_curve(layout, connection);
         for (size_t i = 1; i < points.size(); ++i) {
             const float length = glm::distance(points[i - 1], points[i]);
             if (length < 1e-4f)
@@ -80,7 +88,136 @@ auto group_shape(const structure_rigid_group& group) -> JPH::RefConst<JPH::Shape
         throw std::logic_error(shape.GetError().c_str());
     return shape.Get();
 }
-auto vessel_mass(const JPH::Shape& shape, const structure_rigid_group& group) -> float { return shape.GetMassProperties().mMass + cable_mass(group); }
+auto body_cable_mass(const structure_layout& layout, const structure_body_map& bodies, uint32_t body) -> float {
+    auto cabled = layout;
+    std::erase_if(cabled.connections, [&](const auto& connection) { return !in_body(bodies, body, connection); });
+    return cable_mass(cabled);
+}
+auto to_body_state(const physics_world& world, handle_rigid_body body) -> vessel_body_state {
+    const auto pose              = world.get_world_transform(body);
+    const auto [linear, angular] = world.velocities(body);
+    return {pose.position, pose.rotation, linear, angular};
+}
+// A direction across the axis, for measuring angles about it.
+auto across(glm::vec3 axis) -> glm::vec3 { return glm::normalize(glm::cross(axis, std::abs(axis.x) < 0.9f ? glm::vec3{1, 0, 0} : glm::vec3{0, 0, 1})); }
+}
+
+auto game_state::build_vessel_bodies(physics_world& world, simulated_vessel& vessel, const vessel_body_state& first, std::span<const vessel_body_state> others) -> void {
+    vessel.bodies = map_structure_bodies(*vessel.layout);
+    if (others.size() + 1 != vessel.bodies.count)
+        throw std::runtime_error("vessel bodies do not match its layout");
+    for (uint32_t b = 0; b < vessel.bodies.count; ++b) {
+        const auto& state = b ? others[b - 1] : first;
+        const auto  shape = body_shape(*vessel.layout, vessel.bodies, b);
+        const auto  body  = world.create_rigid_body_world(shape, shape->GetMassProperties().mMass + body_cable_mass(*vessel.layout, vessel.bodies, b), state.position, state.rotation, state.linear_velocity);
+        if (!body)
+            throw std::runtime_error("could not create vessel rigid body");
+        world.set_angular_velocity(body, state.angular_velocity);
+        (b ? vessel.v_other_bodies.emplace_back() : vessel.body) = body;
+    }
+    link_vessel_bodies(world, vessel);
+    refresh_posed_layout(world, vessel);
+}
+
+auto game_state::relayout_vessel(physics_world& world, simulated_vessel& vessel, std::shared_ptr<const structure_layout> layout, uint32_t fallback_body) -> void {
+    struct body_source {
+        physics_world::rigid_body_world_transform pose;
+        physics_world::rigid_body_motion          motion;
+    };
+    std::vector<body_source> v_sources;
+    for (uint32_t b = 0; b < vessel.bodies.count; ++b)
+        v_sources.push_back({world.get_world_transform(vessel.body_handle(b)), world.motion(vessel.body_handle(b))});
+    const auto            bodies = map_structure_bodies(*layout);
+    std::vector<uint32_t> v_from(bodies.count, fallback_body);
+    std::vector<bool>     v_found(bodies.count);
+    for (size_t i = 0; i < bodies.v_segments.size(); ++i) {
+        const auto body = bodies.v_bodies[i];
+        const auto old  = std::ranges::lower_bound(vessel.bodies.v_segments, bodies.v_segments[i]);
+        if (v_found[body] || old == vessel.bodies.v_segments.end() || *old != bodies.v_segments[i])
+            continue;
+        v_from[body]  = vessel.bodies.v_bodies[old - vessel.bodies.v_segments.begin()];
+        v_found[body] = true;
+    }
+    unlink_vessel_bodies(world, vessel);
+    for (const auto handle : vessel.v_other_bodies)
+        world.destroy(handle);
+    vessel.v_other_bodies.clear();
+    vessel.layout = std::move(layout);
+    vessel.bodies = bodies;
+    for (uint32_t b = 0; b < bodies.count; ++b) {
+        const auto  shape  = body_shape(*vessel.layout, bodies, b);
+        const float cables = body_cable_mass(*vessel.layout, bodies, b);
+        if (!b) {
+            world.replace_dynamic_shape(vessel.body, shape);
+            if (cables > 0)
+                world.set_mass(vessel.body, shape->GetMassProperties().mMass + cables);
+            continue;
+        }
+        const auto& from   = v_sources.at(v_from[b]);
+        const auto  handle = world.create_rigid_body_world(shape, shape->GetMassProperties().mMass + cables, from.pose.position, from.pose.rotation);
+        if (!handle)
+            throw std::runtime_error("could not create vessel rigid body");
+        const auto center = world.motion(handle).center_of_mass;
+        world.set_state(handle, from.pose.position, from.pose.rotation, from.motion.linear_velocity + glm::dvec3{glm::cross(from.motion.angular_velocity, glm::vec3{center - from.motion.center_of_mass})}, from.motion.angular_velocity);
+        vessel.v_other_bodies.push_back(handle);
+    }
+    link_vessel_bodies(world, vessel);
+    refresh_posed_layout(world, vessel);
+}
+
+auto game_state::link_vessel_bodies(physics_world& world, simulated_vessel& vessel) -> void {
+    std::vector<handle_rigid_body> v_handles{vessel.body};
+    v_handles.insert(v_handles.end(), vessel.v_other_bodies.begin(), vessel.v_other_bodies.end());
+    std::vector<std::pair<uint32_t, uint32_t>> v_joined;
+    std::map<structure_part_id, float>         targets;
+    for (const auto id : turning_hinges(*vessel.layout, vessel.bodies)) {
+        const auto& part   = *std::ranges::lower_bound(vessel.layout->parts, id, {}, &structure_part::id);
+        const auto& hinge  = *part_geometry_of(part)->hinge;
+        const auto  first  = vessel.bodies.body_of({id, 0});
+        const auto  second = vessel.bodies.body_of({id, 1});
+        const auto  axis   = part.rotation * hinge.axis;
+        const auto  handle = world.create_hinge(v_handles[first], v_handles[second], part.position + part.rotation * hinge.point, axis, across(axis), glm::radians(hinge.minimum - hinge.angle), glm::radians(hinge.maximum - hinge.angle), hinge.motor_torque);
+        if (!handle)
+            throw std::runtime_error("could not create a vessel hinge");
+        const auto found  = vessel.hinge_targets.find(id);
+        const auto target = found != vessel.hinge_targets.end() ? found->second : hinge.angle;
+        world.set_hinge_target(handle, glm::radians(target - hinge.angle));
+        targets[id] = target;
+        vessel.v_hinges.push_back(handle);
+        v_joined.emplace_back(first, second);
+    }
+    vessel.hinge_targets = std::move(targets);
+    if (v_handles.size() > 1)
+        world.exclude_collisions(v_handles, v_joined);
+}
+
+auto game_state::unlink_vessel_bodies(physics_world& world, simulated_vessel& vessel) -> void {
+    for (const auto handle : vessel.v_hinges)
+        world.destroy(handle);
+    vessel.v_hinges.clear();
+}
+
+auto game_state::destroy_vessel_bodies(physics_world& world, simulated_vessel& vessel) -> void {
+    unlink_vessel_bodies(world, vessel);
+    for (const auto handle : vessel.v_other_bodies)
+        world.destroy(handle);
+    vessel.v_other_bodies.clear();
+    world.destroy(vessel.body);
+}
+
+auto game_state::body_poses(const physics_world& world, const simulated_vessel& vessel) -> std::vector<structure_body_pose> {
+    const auto                       root    = world.get_world_transform(vessel.body);
+    const auto                       inverse = glm::conjugate(root.rotation);
+    std::vector<structure_body_pose> poses{{}};
+    for (const auto handle : vessel.v_other_bodies) {
+        const auto pose = world.get_world_transform(handle);
+        poses.push_back({inverse * glm::vec3{pose.position - root.position}, glm::normalize(inverse * pose.rotation)});
+    }
+    return poses;
+}
+
+auto game_state::refresh_posed_layout(const physics_world& world, simulated_vessel& vessel) -> void {
+    vessel.posed = vessel.bodies.count < 2 ? vessel.layout : std::make_shared<const structure_layout>(posed_layout(*vessel.layout, vessel.bodies, body_poses(world, vessel)));
 }
 
 auto game_state::request_world(group_sim_physics& physics) -> physics_world& {
@@ -114,7 +251,7 @@ auto game_state::placement_blocked(const group_sim_physics& physics, vessel_id i
         if (id == ignore)
             continue;
         const auto pose = physics.world->get_world_transform(other.body);
-        if (overlaps_structure(part, origin, rotation, *other.group, pose.position, pose.rotation))
+        if (overlaps_structure(part, origin, rotation, *other.posed, pose.position, pose.rotation))
             return true;
     }
     return false;
@@ -132,20 +269,18 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
         }
         if (!m_next_vessel)
             throw std::overflow_error("vessel identities exhausted");
-        const auto      group   = std::make_shared<structure_rigid_group>();
-        auto&           target  = group_sim_for(create->position, structure_radius(*group) + k_influence_margin, {});
+        const auto      layout  = std::make_shared<structure_layout>();
+        auto&           target  = group_sim_for(create->position, structure_radius(*layout) + k_influence_margin, {});
         auto&           physics = *target.world;
         const glm::quat rotation{1, 0, 0, 0};
-        if (placement_blocked(target, 0, group->parts.front(), create->position, rotation)) {
+        if (placement_blocked(target, 0, layout->parts.front(), create->position, rotation)) {
             result.status = command_status::occupied_space;
             return;
         }
-        const auto shape = group_shape(*group);
-        const auto body  = physics.create_rigid_body_world(shape, vessel_mass(*shape, *group), create->position, rotation);
-        if (!body)
-            throw std::runtime_error("could not create vessel rigid body");
+        simulated_vessel vessel{.faction = faction_of_player(player), .layout = layout};
+        build_vessel_bodies(physics, vessel, {.position = create->position, .rotation = rotation}, {});
         result.vessel = m_next_vessel++;
-        target.vessels.emplace(result.vessel, simulated_vessel{.faction = faction_of_player(player), .body = body, .group = group});
+        target.vessels.emplace(result.vessel, std::move(vessel));
         return;
     }
     std::visit([&](const auto& edit) {
@@ -175,23 +310,28 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
                     result.status = command_status::building_disabled;
                     return;
                 }
-                physics.world->destroy(vessel.body);
+                destroy_vessel_bodies(*physics.world, vessel);
                 physics.vessels.erase(edit.vessel);
             } else {
                 if (!allowed_control_modes.spectator) {
                     result.status = command_status::building_disabled;
                     return;
                 }
-                if (edit.revision != vessel.group->revision || edit.revision == UINT32_MAX) {
+                if (edit.revision != vessel.layout->revision || edit.revision == UINT32_MAX) {
                     result.status = command_status::stale_layout;
                     return;
                 }
-                auto group = std::make_shared<structure_rigid_group>(*vessel.group);
-                ++group->revision;
+                auto layout = std::make_shared<structure_layout>(*vessel.layout);
+                ++layout->revision;
+                uint32_t fallback_body{};
                 if constexpr (std::is_same_v<T, weld_part_command>) {
-                    auto part     = edit.part;
-                    part.rotation = glm::normalize(part.rotation);
-                    if (group->parts.size() >= engine.parts_per_vessel || !can_weld(*group, part)) {
+                    // The part arrives in body 0's frame, against the layout as it stands, and is
+                    // stored as built in the frame of the bodies it touches.
+                    auto part        = edit.part;
+                    part.rotation    = glm::normalize(part.rotation);
+                    part.id          = layout->revision;
+                    const auto welds = layout->parts.size() < engine.parts_per_vessel ? weld_contacts(*vessel.posed, part) : std::vector<structure_weld>{};
+                    if (welds.empty()) {
                         result.status = command_status::invalid_weld;
                         return;
                     }
@@ -200,41 +340,49 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
                         result.status = command_status::occupied_space;
                         return;
                     }
-                    part.id = group->revision;
-                    group->parts.push_back(part);
+                    const auto poses = body_poses(*physics.world, vessel);
+                    fallback_body    = vessel.bodies.body_of(welds.front().ends[1]);
+                    const auto& held = poses[fallback_body];
+                    for (const auto& weld : welds) {
+                        const auto& other = poses[vessel.bodies.body_of(weld.ends[1])];
+                        if (glm::distance(other.position, held.position) > 0.01f || std::abs(glm::dot(other.rotation, held.rotation)) < 0.99999f) {
+                            result.status = command_status::hinge_turned;
+                            return;
+                        }
+                    }
+                    part.position = glm::conjugate(held.rotation) * (part.position - held.position);
+                    part.rotation = glm::normalize(glm::conjugate(held.rotation) * part.rotation);
+                    layout->parts.push_back(part);
+                    layout->welds.insert(layout->welds.end(), welds.begin(), welds.end());
                 } else if constexpr (std::is_same_v<T, remove_part_command>) {
-                    const auto part = std::ranges::find(group->parts, edit.part, &structure_part::id);
-                    if (part == group->parts.end() ||
-                        std::ranges::any_of(group->parts, [&](const auto& p) { return p.welded_to == edit.part; })) {
+                    const auto part = std::ranges::find(layout->parts, edit.part, &structure_part::id);
+                    if (part == layout->parts.end() || (layout->parts.size() > 1 && !can_remove(*layout, edit.part))) {
                         result.status = command_status::part_required;
                         return;
                     }
-                    if (group->parts.size() == 1) {
-                        physics.world->destroy(vessel.body);
+                    if (layout->parts.size() == 1) {
+                        destroy_vessel_bodies(*physics.world, vessel);
                         physics.vessels.erase(edit.vessel);
                         return;
                     }
-                    group->parts.erase(part);
-                    std::erase_if(group->connections, [&](const auto& connection) { return connection.ends[0].part == edit.part || connection.ends[1].part == edit.part; });
+                    layout->parts.erase(part);
+                    std::erase_if(layout->welds, [&](const auto& weld) { return weld.ends[0].part == edit.part || weld.ends[1].part == edit.part; });
+                    std::erase_if(layout->connections, [&](const auto& connection) { return connection.ends[0].part == edit.part || connection.ends[1].part == edit.part; });
                 } else if constexpr (std::is_same_v<T, connect_sockets_command>) {
-                    if (check_connection(*group, edit.connection, engine.connections_per_vessel) != connection_problem::none) {
+                    if (check_connection(*layout, edit.connection, engine.connections_per_vessel) != connection_problem::none) {
                         result.status = command_status::invalid_connection;
                         return;
                     }
-                    group->connections.push_back(edit.connection);
+                    layout->connections.push_back(edit.connection);
                 } else {
-                    const auto found = std::ranges::find_if(group->connections, [&](const auto& connection) { return std::ranges::contains(connection.ends, edit.socket); });
-                    if (found == group->connections.end()) {
+                    const auto found = std::ranges::find_if(layout->connections, [&](const auto& connection) { return std::ranges::contains(connection.ends, edit.socket); });
+                    if (found == layout->connections.end()) {
                         result.status = command_status::unknown_connection;
                         return;
                     }
-                    group->connections.erase(found);
+                    layout->connections.erase(found);
                 }
-                const auto shape = group_shape(*group);
-                physics.world->replace_dynamic_shape(vessel.body, shape);
-                if (const float cables = cable_mass(*group); cables > 0)
-                    physics.world->set_mass(vessel.body, shape->GetMassProperties().mMass + cables);
-                vessel.group = std::move(group);
+                relayout_vessel(*physics.world, vessel, std::move(layout), fallback_body);
             }
         }
     },
@@ -250,7 +398,12 @@ auto game_state::publish_vessels() -> void {
             for (const auto& [id, vessel] : physics.vessels) {
                 const auto pose              = physics.world->get_world_transform(vessel.body);
                 const auto [linear, angular] = physics.world->velocities(vessel.body);
-                snapshot.vessels.push_back({id, vessel.faction, pose.position, pose.rotation, linear, angular, vessel.group->revision, vessel.group, tick_group.id, physics.id, vessel.carrier});
+                auto& published              = snapshot.vessels.emplace_back(vessel_state{id, vessel.faction, pose.position, pose.rotation, linear, angular, vessel.layout->revision, vessel.layout, tick_group.id, physics.id, vessel.carrier});
+                for (const auto handle : vessel.v_other_bodies)
+                    published.bodies.push_back(to_body_state(*physics.world, handle));
+                for (const auto [part, target] : vessel.hinge_targets)
+                    published.hinges.push_back({part, target});
+                published.posed = vessel.posed;
             }
             for (const auto& [id, walker] : physics.character_walkers) {
                 const auto position = physics.world->get_world_transform(walker.body).position;
@@ -332,13 +485,24 @@ auto game_state::hash_state() const -> uint64_t {
                 mix(vessel.faction);
                 mix(vessel.throttle);
                 mix(vessel.control_until);
-                mix(vessel.group->revision);
+                mix(vessel.layout->revision);
                 mix(pose.position);
                 mix(pose.rotation);
                 mix(linear);
                 mix(angular);
                 mix(vessel.carrier);
                 mix(vessel.support_debt);
+                for (const auto handle : vessel.v_other_bodies) {
+                    const auto body = to_body_state(*physics.world, handle);
+                    mix(body.position);
+                    mix(body.rotation);
+                    mix(body.linear_velocity);
+                    mix(body.angular_velocity);
+                }
+                for (const auto [part, target] : vessel.hinge_targets) {
+                    mix(part);
+                    mix(target);
+                }
                 for (const auto& [part, progress] : vessel.drill_progress) {
                     mix(part);
                     mix(progress);
@@ -412,7 +576,7 @@ auto game_state::save_vessels() const -> vessel_checkpoint {
         out.factions.push_back({id, faction.name, faction.stances});
     out.faction_invitations.assign(m_faction_invitations.begin(), m_faction_invitations.end());
     for (const auto& v : m_vessel_snapshot.vessels)
-        out.vessels.push_back({v.id, v.group_sim_tick, v.faction, v.position, v.rotation, v.linear_velocity, v.angular_velocity, *v.group});
+        out.vessels.push_back({v.id, v.group_sim_tick, v.faction, v.position, v.rotation, v.linear_velocity, v.angular_velocity, *v.layout, v.bodies, v.hinges});
     for (const auto& w : m_vessel_snapshot.character_walkers)
         out.character_walkers.push_back({w.id, w.group_sim_tick, w.faction, w.player, w.position, w.linear_velocity, glm::normalize(w.reference * w.look), *w.inventories, w.station_vessel, w.station_part});
     for (const auto& c : m_vessel_snapshot.cargo_crates)
@@ -457,21 +621,28 @@ auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const t
         if (!factions.contains(invitation.faction) || !players.contains(invitation.player))
             throw std::runtime_error("invalid saved faction invitation");
     for (const auto& v : saved.vessels) {
-        if (v.id >= saved.next_vessel || !wz_faction(v.faction) || !valid_structure(v.group))
+        if (v.id >= saved.next_vessel || !wz_faction(v.faction) || !valid_structure(v.layout))
             throw std::runtime_error("invalid saved vessel identity or welds");
-        structure_rigid_group assembled;
-        for (size_t i = 1; i < v.group.parts.size(); ++i) {
-            const auto& part = v.group.parts[i];
-            if (!can_weld(assembled, part))
-                throw std::runtime_error("saved part has an invalid weld");
-            assembled.parts.push_back(part);
+        if (!valid_welds(v.layout))
+            throw std::runtime_error("saved part has an invalid weld");
+        const auto bodies = map_structure_bodies(v.layout);
+        const auto hinges = turning_hinges(v.layout, bodies);
+        if (bodies.count != v.bodies.size() + 1 || v.hinges.size() > hinges.size())
+            throw std::runtime_error("saved vessel bodies do not match its layout");
+        for (const auto& saved_hinge : v.hinges) {
+            const auto& part  = *std::ranges::lower_bound(v.layout.parts, saved_hinge.part, {}, &structure_part::id);
+            const auto  hinge = std::ranges::contains(hinges, saved_hinge.part) ? part_geometry_of(part)->hinge : std::nullopt;
+            if (!hinge || !(saved_hinge.target >= hinge->minimum && saved_hinge.target <= hinge->maximum))
+                throw std::runtime_error("invalid saved hinge target");
         }
-        for (const auto& connection : v.group.connections) {
+        auto assembled = v.layout;
+        assembled.connections.clear();
+        for (const auto& connection : v.layout.connections) {
             if (check_connection(assembled, connection, SIZE_MAX) != connection_problem::none)
                 throw std::runtime_error("saved connection breaks the building rules");
             assembled.connections.push_back(connection);
         }
-        poses.vessels.push_back({v.id, v.faction, v.position, v.rotation, v.linear_velocity, v.angular_velocity, v.group.revision, {}, v.group_sim, v.group_sim});
+        poses.vessels.push_back({v.id, v.faction, v.position, v.rotation, v.linear_velocity, v.angular_velocity, v.layout.revision, {}, v.group_sim, v.group_sim, 0, v.bodies, v.hinges});
     }
     for (const auto& w : saved.character_walkers) {
         if (!w.id || w.id >= saved.next_character_walker || !wz_faction(w.faction) || (w.player && (!players.contains(w.player) || players.at(w.player).faction != w.faction)))
@@ -523,14 +694,12 @@ auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const t
             throw std::runtime_error("invalid saved physics origin");
     }
     for (const auto& v : saved.vessels) {
-        auto& target = *find_group_sim(v.group_sim);
-        auto  group  = std::make_shared<structure_rigid_group>(v.group);
-        auto  shape  = group_shape(*group);
-        auto  body   = target.world->create_rigid_body_world(shape, vessel_mass(*shape, *group), v.position, v.rotation, v.linear_velocity);
-        if (!body)
-            throw std::runtime_error("could not restore vessel body");
-        target.world->set_angular_velocity(body, v.angular_velocity);
-        target.vessels.emplace(v.id, simulated_vessel{.faction = v.faction, .body = body, .group = std::move(group)});
+        auto&            target = *find_group_sim(v.group_sim);
+        simulated_vessel vessel{.faction = v.faction, .layout = std::make_shared<structure_layout>(v.layout)};
+        for (const auto& hinge : v.hinges)
+            vessel.hinge_targets[hinge.part] = hinge.target;
+        build_vessel_bodies(*target.world, vessel, {v.position, v.rotation, v.linear_velocity, v.angular_velocity}, v.bodies);
+        target.vessels.emplace(v.id, std::move(vessel));
     }
     for (const auto& w : saved.character_walkers) {
         auto&      target = *find_group_sim(w.group_sim);
@@ -595,7 +764,7 @@ auto game_state::vessels() const -> vessel_snapshot {
 auto game_state::apply_server_vessels(vessel_snapshot value) -> bool {
     if (!m_replica)
         throw std::logic_error("authority cannot import client vessel state");
-    if (!valid_vessel_snapshot(value) || std::ranges::any_of(value.vessels, [](const auto& v) { return !v.group || v.group->revision != v.layout_revision; }))
+    if (!valid_vessel_snapshot(value) || std::ranges::any_of(value.vessels, [](const auto& v) { return !v.layout || v.layout->revision != v.layout_revision; }))
         throw std::invalid_argument("invalid vessel snapshot");
     std::scoped_lock lock(m_command_mutex);
     if (m_closed || (!m_vessel_history.empty() && value.tick <= m_vessel_snapshot.tick))

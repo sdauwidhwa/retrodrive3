@@ -156,6 +156,7 @@ enum class command_status { queued,
                             unknown_faction,
                             no_invitation,
                             player_versus_player_disabled,
+                            hinge_turned,
                             count };
 struct command_receipt {
     command_status    status;

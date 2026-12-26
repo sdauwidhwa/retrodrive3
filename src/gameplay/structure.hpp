@@ -67,9 +67,27 @@ constexpr auto game_data_notes(const bent_corridor_shape*) {
         game_data_note{"angle_maximum", "°", ""                   },
     };
 }
+// Two halves along z either side of a vertical hinge at the part origin; the second half turns by
+// the angle, positive about +y. Unless built rigid, a motor holds the angle a character on its
+// station sets.
+struct hinged_corridor_shape {
+    corridor_section section;
+    float            half_length{};
+    float            angle_minimum{}, angle_maximum{};
+    float            motor_torque{};
+};
+constexpr auto game_data_notes(const hinged_corridor_shape*) {
+    return std::array{
+        game_data_note{"half_length",   "m",   ""                                   },
+        game_data_note{"angle_minimum", "°",   ""                                   },
+        game_data_note{"angle_maximum", "°",   "At most 180° above the minimum."    },
+        game_data_note{"motor_torque",  "N·m", "The most the hinge's motor applies."},
+    };
+}
 constexpr auto serial_tag(const straight_corridor_shape*) -> std::string_view { return "straight_corridor"; }
 constexpr auto serial_tag(const bent_corridor_shape*) -> std::string_view { return "bent_corridor"; }
-using part_shape_kind = std::variant<straight_corridor_shape, bent_corridor_shape>;
+constexpr auto serial_tag(const hinged_corridor_shape*) -> std::string_view { return "hinged_corridor"; }
+using part_shape_kind = std::variant<straight_corridor_shape, bent_corridor_shape, hinged_corridor_shape>;
 // A part either writes out its pieces or names a shape kind built into the engine, whose pieces and
 // mounts follow the part's parameters (docs/construction.md#parametric-parts). Pieces taken from
 // glTF meshes are planned; every consumer reads the resolved geometry.
@@ -82,12 +100,20 @@ constexpr auto game_data_notes(const part_shape*) {
         game_data_note{"kind", "", "Leaves pieces and mounts to the engine."}
     };
 }
-// A part's resolved pieces and mounts.
+// In part coordinates, at the angle the part was built with. Angles are in degrees.
+struct part_hinge {
+    glm::vec3 point{}, axis{};
+    float     angle{}, minimum{}, maximum{}, motor_torque{};
+};
+// A part's resolved pieces and mounts. A part is one rigid segment, or two either side of a hinge.
 struct part_geometry {
     std::vector<convex_piece> pieces;
     std::vector<part_mount>   mounts;
-    float                     radius{}; // The farthest vertex from the part origin.
+    std::vector<uint8_t>      piece_segments, mount_segments; // The segment of each piece and mount.
+    std::optional<part_hinge> hinge;
+    float                     radius{};                       // The farthest vertex from the part origin.
     float                     volume{};
+    auto                      segments() const -> uint8_t { return hinge ? 2 : 1; }
 };
 
 // How a part is drawn until parts come with glTF materials.
@@ -260,12 +286,15 @@ struct part_parameter {
 auto part_parameters(part_kind kind) -> std::vector<part_parameter>;
 auto minimum_part_parameters(part_kind kind) -> std::vector<float>;
 
+// Positions and rotations are as built: where each part sits with every hinge at the angle it was
+// built with. A body's pose maps them to the world (docs/construction.md#bodies-and-joints).
 struct structure_part {
-    structure_part_id  id{}, welded_to{};
+    structure_part_id  id{};
     part_kind          kind{};
     glm::vec3          position{};
     glm::quat          rotation{1, 0, 0, 0};
     std::vector<float> parameters; // Finite, within the kind's ranges, never −0.
+    bool               wz_rigid{}; // Hinged parts only: built not to turn.
 };
 
 auto part_geometry_of(part_kind kind, std::span<const float> parameters) -> std::shared_ptr<const part_geometry>;
@@ -280,31 +309,72 @@ struct structure_connection {
     std::array<structure_socket, 2> ends;
     auto                            operator==(const structure_connection&) const -> bool = default;
 };
-struct structure_rigid_group {
+struct structure_segment {
+    structure_part_id part{};
+    uint8_t           segment{};
+    auto              operator<=>(const structure_segment&) const = default;
+};
+// Recorded for every segment a part touched when it was welded; the first end is on the later part.
+struct structure_weld {
+    std::array<structure_segment, 2> ends;
+    auto                             operator<=>(const structure_weld&) const = default;
+};
+// Every part reaches the root through welds and hinges; welds may form loops.
+struct structure_layout {
     uint32_t                          revision{1};
-    std::vector<structure_part>       parts{{.id = 1}}; // Root followed by welded children in creation order.
+    std::vector<structure_part>       parts{{.id = 1}}; // Root followed by the others in creation order.
+    std::vector<structure_weld>       welds;
     std::vector<structure_connection> connections;      // At most one per socket, between sockets of one kind on different parts.
 };
+// Bodies are the sets of segments that welds join, also across the segments of a part unless it
+// is a hinged part not built rigid. Body 0 holds the root; the others follow by their first segment.
+struct structure_body_map {
+    std::vector<structure_segment> v_segments; // Every segment, in order.
+    std::vector<uint32_t>          v_bodies;   // The body of each segment.
+    uint32_t                       count{};
+    auto                           body_of(structure_segment segment) const -> uint32_t;
+    auto                           body_of(structure_part_id part) const -> uint32_t { return body_of({part, 0}); }
+};
+auto map_structure_bodies(const structure_layout& layout) -> structure_body_map;
+// Hinged parts whose segments lie in different bodies.
+auto turning_hinges(const structure_layout& layout, const structure_body_map& bodies) -> std::vector<structure_part_id>;
+// Maps a body's as-built coordinates into the root body's.
+struct structure_body_pose {
+    glm::vec3 position{};
+    glm::quat rotation{1, 0, 0, 0};
+};
+// The layout as it stands: each part moved by its body's pose, and each turning hinge's angle
+// parameter set to its current angle within its limits. Poses hold one per body, the root's first.
+auto        posed_layout(const structure_layout& layout, const structure_body_map& bodies, std::span<const structure_body_pose> poses) -> structure_layout;
+// A hinge's current angle from its two bodies' poses, in degrees, unclamped.
+auto        hinge_angle(const structure_part& part, const structure_body_pose& first, const structure_body_pose& second) -> float;
 auto        valid_part_pose(const structure_part& part) -> bool;
-auto        valid_structure(const structure_rigid_group& group) -> bool;
-inline auto serial_valid(const structure_rigid_group& group) -> bool { return valid_structure(group); }
-auto        structure_radius(const structure_rigid_group& group) -> float;
+auto        valid_structure(const structure_layout& layout) -> bool;
+inline auto serial_valid(const structure_layout& layout) -> bool { return valid_structure(layout); }
+auto        structure_radius(const structure_layout& layout) -> float;
 // Axis-aligned bounds of every part piece, in structure coordinates.
-auto        structure_bounds(const structure_rigid_group& group) -> std::pair<glm::vec3, glm::vec3>;
-auto        overlaps_structure(const structure_part& part, glm::dvec3 origin, glm::quat rotation, const structure_rigid_group& other, glm::dvec3 other_origin, glm::quat other_rotation) -> bool;
-auto        can_weld(const structure_rigid_group& group, const structure_part& candidate) -> bool;
+auto        structure_bounds(const structure_layout& layout) -> std::pair<glm::vec3, glm::vec3>;
+auto        overlaps_structure(const structure_part& part, glm::dvec3 origin, glm::quat rotation, const structure_layout& other, glm::dvec3 other_origin, glm::quat other_rotation) -> bool;
+// The welds a candidate with its new ID would make: none if it overlaps a part or a connection or
+// touches nothing.
+auto        weld_contacts(const structure_layout& layout, const structure_part& candidate) -> std::vector<structure_weld>;
+inline auto can_weld(const structure_layout& layout, const structure_part& candidate) -> bool { return !weld_contacts(layout, candidate).empty(); }
+// Whether each weld's segments touch and no two segments of one body overlap, as built.
+auto        valid_welds(const structure_layout& layout) -> bool;
+// Whether every part would still reach the root without the part.
+auto        can_remove(const structure_layout& layout, structure_part_id part) -> bool;
 
 struct structure_hit {
     structure_part_id part{};
     float             distance{};
     glm::vec3         point{}, normal{}, face_center{};
 };
-auto pick_structure(const structure_rigid_group& group, glm::vec3 origin, glm::vec3 unit_direction, float reach) -> std::optional<structure_hit>;
+auto pick_structure(const structure_layout& layout, glm::vec3 origin, glm::vec3 unit_direction, float reach) -> std::optional<structure_hit>;
 // The candidate's kind, parameters and rotation are kept.
 auto place_on_surface(const structure_hit& hit, const structure_part& candidate, bool center) -> structure_part;
 // Snaps a part to the compatible mount nearest the view ray, up to just behind the first surface
 // hit. The twist of the candidate's rotation about its own mount normal picks one of four quarter turns.
-auto snap_to_mount(const structure_rigid_group& group, glm::vec3 origin, glm::vec3 unit_direction, float reach, const structure_part& candidate) -> std::optional<structure_part>;
+auto snap_to_mount(const structure_layout& layout, glm::vec3 origin, glm::vec3 unit_direction, float reach, const structure_part& candidate) -> std::optional<structure_part>;
 auto wz_requires_mount(part_kind kind) -> bool;
 
 struct structure_socket_pose {
@@ -312,14 +382,14 @@ struct structure_socket_pose {
     connection_kind kind;
     bool            wz_port{};
 };
-auto find_socket(const structure_rigid_group& group, structure_socket socket) -> std::optional<structure_socket_pose>;
-auto socket_taken(const structure_rigid_group& group, structure_socket socket) -> bool;
+auto find_socket(const structure_layout& layout, structure_socket socket) -> std::optional<structure_socket_pose>;
+auto socket_taken(const structure_layout& layout, structure_socket socket) -> bool;
 // The curve's centre line from the first end to the second, in structure coordinates. It leaves
 // each socket along its direction.
-auto connection_curve(const structure_rigid_group& group, const structure_connection& connection) -> std::vector<glm::vec3>;
-auto connection_kind_of(const structure_rigid_group& group, const structure_connection& connection) -> connection_kind;
+auto connection_curve(const structure_layout& layout, const structure_connection& connection) -> std::vector<glm::vec3>;
+auto connection_kind_of(const structure_layout& layout, const structure_connection& connection) -> connection_kind;
 // Cables only; pipes weigh in through the vessel's collision shape.
-auto cable_mass(const structure_rigid_group& group) -> float;
+auto cable_mass(const structure_layout& layout) -> float;
 enum class connection_problem : uint8_t { none,
                                           unknown_socket,
                                           socket_taken,
@@ -331,13 +401,14 @@ enum class connection_problem : uint8_t { none,
                                           too_steep,
                                           blocked,
                                           beyond_reach,
+                                          across_hinge,
                                           count };
-// The building rules of docs/pipes_and_cables.md for a connection not yet in the group.
-auto check_connection(const structure_rigid_group& group, const structure_connection& candidate, size_t connection_limit) -> connection_problem;
+// The building rules of docs/pipes_and_cables.md for a connection not yet in the layout.
+auto check_connection(const structure_layout& layout, const structure_connection& candidate, size_t connection_limit) -> connection_problem;
 auto connection_problem_text(connection_problem problem) -> std::string_view;
 // The nearest free socket of the kind within snap distance of the ray, not behind the first surface hit.
-auto pick_socket(const structure_rigid_group& group, connection_kind kind, glm::vec3 origin, glm::vec3 unit_direction, float reach) -> std::optional<structure_socket>;
+auto pick_socket(const structure_layout& layout, connection_kind kind, glm::vec3 origin, glm::vec3 unit_direction, float reach) -> std::optional<structure_socket>;
 // The nearest connection of the kind on the ray, by index, and its distance.
-auto pick_connection(const structure_rigid_group& group, connection_kind kind, glm::vec3 origin, glm::vec3 unit_direction, float reach) -> std::optional<std::pair<size_t, float>>;
+auto pick_connection(const structure_layout& layout, connection_kind kind, glm::vec3 origin, glm::vec3 unit_direction, float reach) -> std::optional<std::pair<size_t, float>>;
 // The station handle of a part, in structure coordinates.
 auto station_position(const structure_part& part) -> std::optional<glm::vec3>;

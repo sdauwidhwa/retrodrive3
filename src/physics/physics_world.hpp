@@ -8,10 +8,12 @@
 #include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/GroupFilter.h>
+#include <Jolt/Physics/Collision/GroupFilterTable.h>
 #include <Jolt/Physics/Collision/NarrowPhaseQuery.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Constraints/HingeConstraint.h>
 
 
 
@@ -83,6 +85,8 @@ public:
 
 struct tag_rigid_body {};
 using handle_rigid_body = compact_handle<tag_rigid_body>;
+struct tag_hinge {};
+using handle_hinge = compact_handle<tag_hinge>;
 
 // Skips one body, and bodies its collision group refuses.
 class physics_body_and_group_filter final : public JPH::BodyFilter {
@@ -587,6 +591,60 @@ public:
             m_body_interface->SetCollisionGroup(entry->id, JPH::CollisionGroup(filter, group, sub_group));
     }
 
+    // Bodies of one set collide with each other except for the listed pairs, given by index.
+    auto exclude_collisions(std::span<const handle_rigid_body> bodies, std::span<const std::pair<uint32_t, uint32_t>> pairs) -> void {
+        JPH::Ref<JPH::GroupFilterTable> filter = new JPH::GroupFilterTable(static_cast<JPH::uint>(bodies.size()));
+        for (const auto [a, b] : pairs)
+            filter->DisableCollision(a, b);
+        const auto group = ++m_last_collision_group;
+        for (uint32_t i = 0; i < bodies.size(); ++i)
+            set_collision_group(bodies[i], filter, group, i);
+    }
+
+    // Joins two bodies whose origin frames share coordinates, such as bodies of one vessel as
+    // built: point, axis and normal are in those coordinates, with the normal across the axis.
+    // Angles are in radians, zero where the bodies lay as built. A motor of limited torque turns
+    // the second body toward the target.
+    auto create_hinge(handle_rigid_body first, handle_rigid_body second, glm::vec3 point, glm::vec3 axis, glm::vec3 normal, float minimum, float maximum, float motor_torque) -> handle_hinge {
+        const auto* p_first  = m_bodies.get(first);
+        const auto* p_second = m_bodies.get(second);
+        if (!p_first || !p_second || !m_physics_system)
+            return {};
+        const auto                   first_center  = m_body_interface->GetShape(p_first->id)->GetCenterOfMass();
+        const auto                   second_center = m_body_interface->GetShape(p_second->id)->GetCenterOfMass();
+        JPH::HingeConstraintSettings settings;
+        settings.mSpace      = JPH::EConstraintSpace::LocalToBodyCOM;
+        settings.mPoint1     = to_jolt(point) - first_center;
+        settings.mPoint2     = to_jolt(point) - second_center;
+        settings.mHingeAxis1 = settings.mHingeAxis2 = to_jolt(axis);
+        settings.mNormalAxis1 = settings.mNormalAxis2 = to_jolt(normal);
+        settings.mLimitsMin                           = minimum;
+        settings.mLimitsMax                           = maximum;
+        settings.mMotorSettings                       = JPH::MotorSettings(2.0f, 1.0f);
+        settings.mMotorSettings.SetTorqueLimit(motor_torque);
+        auto* p_constraint = static_cast<JPH::HingeConstraint*>(m_body_interface->CreateConstraint(&settings, p_first->id, p_second->id));
+        if (!p_constraint)
+            return {};
+        p_constraint->SetMotorState(JPH::EMotorState::Position);
+        m_physics_system->AddConstraint(p_constraint);
+        return m_hinges.create({.constraint = p_constraint});
+    }
+    auto set_hinge_target(handle_hinge handle, float angle) -> void {
+        if (auto* entry = m_hinges.get(handle)) {
+            entry->constraint->SetTargetAngle(angle);
+            m_body_interface->ActivateConstraint(entry->constraint.GetPtr());
+        }
+    }
+    auto hinge_angle(handle_hinge handle) const -> float {
+        const auto* entry = m_hinges.get(handle);
+        return entry ? entry->constraint->GetCurrentAngle() : 0.0f;
+    }
+    auto destroy(handle_hinge handle) noexcept -> void {
+        if (auto* entry = m_hinges.get(handle); entry && m_physics_system)
+            m_physics_system->RemoveConstraint(entry->constraint.GetPtr());
+        m_hinges.destroy(handle);
+    }
+
     // What create_rigid_body needs to make another body like this one, in any world.
     struct rigid_body_copy {
         JPH::RefConst<JPH::Shape> shape;
@@ -916,6 +974,10 @@ public:
     }
 
     auto reset() noexcept -> void {
+        if (m_physics_system)
+            for (auto& entry : m_hinges.items())
+                m_physics_system->RemoveConstraint(entry.constraint.GetPtr());
+        m_hinges.clear();
         if (m_body_interface) {
             for (rigid_body_entry& entry : m_bodies.items()) {
                 m_body_interface->RemoveBody(entry.id);
@@ -945,6 +1007,9 @@ private:
     struct rigid_body_entry {
         JPH::BodyID id;
         bool        dynamic{false};
+    };
+    struct hinge_entry {
+        JPH::Ref<JPH::HingeConstraint> constraint;
     };
 
     struct static_collision_resource {
@@ -1092,6 +1157,8 @@ private:
     std::unique_ptr<JPH::PhysicsSystem>                         m_physics_system;
     JPH::BodyInterface*                                         m_body_interface{nullptr};
     object_pool<rigid_body_entry, handle_rigid_body>            m_bodies;
+    object_pool<hinge_entry, handle_hinge>                      m_hinges;
+    JPH::CollisionGroup::GroupID                                m_last_collision_group{};
     object_pool<static_collision_entry, handle_static_collision>
                m_static_collisions;
     glm::dvec3 m_world_origin{0.0};

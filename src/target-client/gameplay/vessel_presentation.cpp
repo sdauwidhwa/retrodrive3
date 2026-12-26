@@ -164,6 +164,7 @@ auto destroy_vessel_visual(graphics::renderer& engine, graphics::render_scene& s
     for (auto& render : visual.connections)
         destroy_rendered(scene, render);
     visual.connections.clear();
+    visual.connection_bodies.clear();
     for (const auto mesh : visual.connection_meshes)
         engine.destroy_primary_mesh(mesh);
     visual.connection_meshes.clear();
@@ -184,9 +185,9 @@ auto destroy_preview_connection(graphics::renderer& engine, graphics::render_sce
 auto sync_socket_markers(gameplay_world_rendering& rendering, const gameplay_world_frame& frame, graphics::render_scene& scene) -> void {
     size_t     used{};
     const auto focused = std::ranges::find(frame.vessels, frame.focus.vessel, &vessel_state::id);
-    if (frame.shown_socket_kind && focused != frame.vessels.end() && focused->group) {
-        const auto& group = *focused->group;
-        for (const auto& part : group.parts) {
+    if (frame.shown_socket_kind && focused != frame.vessels.end() && focused->posed) {
+        const auto& layout = *focused->posed;
+        for (const auto& part : layout.parts) {
             const auto& sockets = part_definition(part.kind).sockets;
             for (uint16_t i = 0; i < sockets.size(); ++i) {
                 const auto kind = sockets[i].kind.index;
@@ -194,7 +195,7 @@ auto sync_socket_markers(gameplay_world_rendering& rendering, const gameplay_wor
                     continue;
                 const structure_socket socket{part.id, i};
                 const bool             wz_marked = socket == frame.aimed_socket || socket == frame.connection_start;
-                if (socket_taken(group, socket) && !wz_marked)
+                if (socket_taken(layout, socket) && !wz_marked)
                     continue;
                 const auto look = wz_marked ? rendering.valid_preview_material : rendering.connection_materials[kind.value];
                 if (used == rendering.socket_markers.size())
@@ -371,39 +372,53 @@ auto sync_vessel_visuals(gameplay_world_rendering& rendering, const gameplay_wor
         if (visual.layout_revision != vessel.layout_revision) {
             destroy_vessel_visual(engine, scene, visual);
             graphics::asset_manager assets(engine);
-            for (const auto& connection : vessel.group->connections) {
-                const auto kind = connection_kind_of(*vessel.group, connection);
-                visual.connection_meshes.push_back(assets.upload_mesh(tube_mesh(connection_curve(*vessel.group, connection), connection_kind_definition_of(kind).radius)));
+            const auto              bodies = map_structure_bodies(*vessel.layout);
+            for (const auto& connection : vessel.layout->connections) {
+                const auto kind = connection_kind_of(*vessel.layout, connection);
+                visual.connection_meshes.push_back(assets.upload_mesh(tube_mesh(connection_curve(*vessel.layout, connection), connection_kind_definition_of(kind).radius)));
                 visual.connections.push_back(create_rendered(scene, visual.connection_meshes.back(), rendering.connection_materials[kind.value]));
+                visual.connection_bodies.push_back(bodies.body_of(connection.ends[0].part));
             }
-            for (const auto& part : vessel.group->parts) {
-                const auto kind = part.kind.value;
-                auto       mesh = rendering.part_meshes[kind];
-                if (!mesh) {
-                    mesh = assets.upload_mesh(pieces_mesh(part_geometry_of(part)->pieces));
-                    visual.part_meshes.push_back(mesh);
+            for (const auto& part : vessel.layout->parts) {
+                const auto kind     = part.kind.value;
+                const auto geometry = part_geometry_of(part);
+                for (uint8_t segment = 0; segment < geometry->segments(); ++segment) {
+                    auto mesh = rendering.part_meshes[kind];
+                    if (!mesh) {
+                        std::vector<convex_piece> pieces;
+                        for (size_t i = 0; i < geometry->pieces.size(); ++i)
+                            if (geometry->piece_segments[i] == segment)
+                                pieces.push_back(geometry->pieces[i]);
+                        mesh = assets.upload_mesh(pieces_mesh(pieces));
+                        visual.part_meshes.push_back(mesh);
+                    }
+                    visual.parts.push_back({
+                        .render       = create_rendered(scene, mesh, rendering.part_materials[kind]),
+                        .part_to_body = pose_matrix(part.position, part.rotation),
+                        .body         = bodies.body_of({part.id, segment}),
+                    });
                 }
-                visual.parts.push_back({
-                    .render         = create_rendered(scene, mesh, rendering.part_materials[kind]),
-                    .part_to_vessel = pose_matrix(part.position, part.rotation),
-                });
             }
             visual.layout_revision = vessel.layout_revision;
         }
-        const glm::mat4 vessel_to_anchor = glm::mat4_cast(vessel.rotation);
+        const glm::mat4        vessel_to_anchor = glm::mat4_cast(vessel.rotation);
+        std::vector<glm::mat4> v_body_to_anchor{vessel_to_anchor};
+        for (const auto& body : vessel.bodies)
+            v_body_to_anchor.push_back(vessel_to_anchor * pose_matrix(glm::conjugate(vessel.rotation) * glm::vec3{body.position - vessel.position}, glm::normalize(glm::conjugate(vessel.rotation) * body.rotation)));
+        const auto body_to_anchor = [&](uint32_t body) { return body < v_body_to_anchor.size() ? v_body_to_anchor[body] : vessel_to_anchor; };
         for (const auto& part : visual.parts)
-            place_rendered(scene, part.render, vessel.position, vessel_to_anchor * part.part_to_vessel);
-        for (const auto render : visual.connections)
-            place_rendered(scene, render, vessel.position, vessel_to_anchor);
+            place_rendered(scene, part.render, vessel.position, body_to_anchor(part.body) * part.part_to_body);
+        for (size_t i = 0; i < visual.connections.size(); ++i)
+            place_rendered(scene, visual.connections[i], vessel.position, body_to_anchor(visual.connection_bodies[i]));
         if (frame.focus.vessel == vessel.id && frame.preview_connection) {
             const auto key = std::tuple{vessel.id, vessel.layout_revision, *frame.preview_connection};
             if (rendering.preview_connection_shown != key) {
                 destroy_preview_connection(engine, scene, rendering);
-                const auto& group  = *vessel.group;
-                const auto  points = connection_curve(group, *frame.preview_connection);
+                const auto& layout = *vessel.posed;
+                const auto  points = connection_curve(layout, *frame.preview_connection);
                 if (points.size() > 1) {
                     graphics::asset_manager assets(engine);
-                    rendering.preview_connection_mesh   = assets.upload_mesh(tube_mesh(points, connection_kind_definition_of(connection_kind_of(group, *frame.preview_connection)).radius * 1.05f));
+                    rendering.preview_connection_mesh   = assets.upload_mesh(tube_mesh(points, connection_kind_definition_of(connection_kind_of(layout, *frame.preview_connection)).radius * 1.05f));
                     rendering.preview_connection_render = create_rendered(scene, rendering.preview_connection_mesh, rendering.valid_preview_material);
                 }
                 rendering.preview_connection_shown = key;
@@ -517,10 +532,10 @@ auto close_gameplay_world_rendering(gameplay_world_rendering& rendering, graphic
 
 auto displayed_station(std::span<const vessel_state> vessels, const character_walker_state& walker) -> std::optional<std::pair<const vessel_state*, const structure_part*>> {
     const auto vessel = std::ranges::find(vessels, walker.station_vessel, &vessel_state::id);
-    if (!walker.station_vessel || vessel == vessels.end() || !vessel->group)
+    if (!walker.station_vessel || vessel == vessels.end() || !vessel->posed)
         return std::nullopt;
-    const auto part = std::ranges::find(vessel->group->parts, walker.station_part, &structure_part::id);
-    if (part == vessel->group->parts.end())
+    const auto part = std::ranges::find(vessel->posed->parts, walker.station_part, &structure_part::id);
+    if (part == vessel->posed->parts.end())
         return std::nullopt;
     return std::pair{&*vessel, &*part};
 }

@@ -33,6 +33,12 @@ auto valid_vessel_snapshot(const vessel_snapshot& value) noexcept -> bool {
         for (int i = 0; i < 3; ++i)
             if (!std::isfinite(vessel.position[i]) || !std::isfinite(vessel.linear_velocity[i]) || !std::isfinite(vessel.angular_velocity[i]))
                 return false;
+        for (const auto& body : vessel.bodies)
+            if (!unit(body.rotation) || !std::isfinite(glm::length(body.position)) || !std::isfinite(glm::length(body.linear_velocity) + glm::length(body.angular_velocity)))
+                return false;
+        if (std::ranges::any_of(vessel.hinges, [](const auto& hinge) { return !std::isfinite(hinge.target); }) ||
+            std::ranges::adjacent_find(vessel.hinges, std::greater_equal{}, &vessel_hinge_state::part) != vessel.hinges.end())
+            return false;
         last = vessel.id;
     }
     character_walker_id last_walker{};
@@ -122,6 +128,26 @@ auto interpolate_vessels(const vessel_snapshot& previous, const vessel_snapshot&
         vessel.rotation         = glm::normalize(deterministic_math::slerp(old.rotation, vessel.rotation, alpha));
         vessel.linear_velocity  = glm::mix(old.linear_velocity, vessel.linear_velocity, alpha);
         vessel.angular_velocity = glm::mix(old.angular_velocity, vessel.angular_velocity, alpha);
+        if (old.bodies.size() == vessel.bodies.size())
+            for (size_t b = 0; b < vessel.bodies.size(); ++b) {
+                vessel.bodies[b].position = glm::mix(old.bodies[b].position, vessel.bodies[b].position, static_cast<double>(alpha));
+                vessel.bodies[b].rotation = glm::normalize(deterministic_math::slerp(old.bodies[b].rotation, vessel.bodies[b].rotation, alpha));
+            }
     }
+    for (auto& vessel : result)
+        vessel.posed = vessel_posed_layout(vessel);
     return result;
+}
+
+auto vessel_posed_layout(const vessel_state& vessel) -> std::shared_ptr<const structure_layout> {
+    if (!vessel.layout || vessel.bodies.empty())
+        return vessel.layout;
+    const auto bodies = map_structure_bodies(*vessel.layout);
+    if (bodies.count != vessel.bodies.size() + 1)
+        return vessel.layout;
+    const auto                       inverse = glm::conjugate(vessel.rotation);
+    std::vector<structure_body_pose> poses{{}};
+    for (const auto& body : vessel.bodies)
+        poses.push_back({inverse * glm::vec3{body.position - vessel.position}, glm::normalize(inverse * body.rotation)});
+    return std::make_shared<const structure_layout>(posed_layout(*vessel.layout, bodies, poses));
 }

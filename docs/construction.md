@@ -1,6 +1,6 @@
 # Construction
 
-Status: design only, except the straight and bent corridors of [Parametric parts](#parametric-parts). Today construction is free: welding creates a part from nothing and removing one destroys it (see [main.md](main.md#building-and-piloting-a-vessel)).
+Status: design only, except the corridors of [Parametric parts](#parametric-parts) and the bodies and hinges of [Joints](#joints). Today construction is free: welding creates a part from nothing and removing one destroys it (see [main.md](main.md#building-and-piloting-a-vessel)).
 
 Construction is how parts join and leave structures: vessels now, buildings later ([furniture.md](furniture.md#order-of-work), step 7).
 
@@ -34,7 +34,7 @@ Two build mode toggles decide what removing does. The player sets them, and they
 Rules carried over from [furniture.md](furniture.md#storage):
 - Dismantling a part that holds items is refused.
 - Detaching keeps the part's contents.
-- Removing a part that other parts hang from splits the vessel, as today.
+- Removing a part is refused while another part reaches the vessel's first part only through it, as today.
 
 ## Assembled parts
 
@@ -53,26 +53,30 @@ Welding, building in place, dismantling and detaching are instant once their inp
 - **Kinds.** Each takes its cross-section (width, height, wall thickness) from the record, with the floor and ceiling spanning the full width and hull-end mounts at both ends:
   - straight corridor (built): its length;
   - bent corridor (built): its angle about a bend radius from the record, as segments of at most 15°;
-  - hinged corridor (plan): two halves on a hinge, the second starting a new body ([Joints](#joints-plan)).
+  - hinged corridor (built): two halves on a hinge, its angle between the record's limits ([Joints](#joints)).
   - Ports in corridor walls are planned.
 - **Choosing parameters (built).** The Parts panel has a slider for each parameter of the selected part; the builder keeps the chosen values per part kind. A parameter is fixed once its part is welded.
 - **Figures follow geometry:** mass is density times the shape's volume (built), and module figures such as a tank's capacity will come from the shape ([Building fairly](#building-fairly-plan)).
 - **Fitting between two mounts.** Placing a corridor between two mounts solves directly for the length and angle that make its ends meet both. The preview shows the closest fit in red when an end misses by more than the weld tolerance. The command carries the parameters, and the authority checks both ends.
 - **Not WebAssembly.** Shapes are data; scripts are for behaviour that data cannot express ([game_data.md](game_data.md#kinds-of-script)).
 
-## Joints (plan)
+## Joints
 
-- **Bodies.** A vessel is one or more rigid bodies, each a structure rigid group with its own pose and velocities, joined into a tree by joints.
-- **Joints.** A part with a joint module, such as the hinged corridor, belongs to the body it is welded to; parts welded to its far side belong to a new body. The joint becomes a Jolt constraint, with limits from the record, and the two bodies do not collide with each other.
-- **Drive.** Until hydraulics exist, a hinge holds a target angle with a motor of limited torque, and a character on its station turns the target. Hydraulic cylinders replace the motor ([simulation.md](simulation.md#fluids-plan)).
-- **Connections** stay within one body. Across a joint they pass through the sockets of the joint parts, as through a pass-through.
-- **Saves** keep each constraint's accumulated impulses, so a reload continues exactly.
-- **Carriers.** A character or crate is carried by the body it stands on.
+- **One flat layout (built).** A vessel's `structure_layout` is one list of parts at their poses as built, with no groups. A weld records every pair of part segments that touch when a part is welded, so welds form a graph that may hold loops. A hinged part has two segments, its halves; every other part has one.
+- **Bodies (built).** Bodies follow from the layout and are never stored: segments joined by welds move together, and so do a hinged part's two halves when it was built rigid. A hinged part not built rigid splits them. Body 0 holds the vessel's first part; the others follow in the order of their first segment. Each body has its own pose and velocities, on the wire and in saves.
+- **Rigid or flexible (built).** A hinged corridor is chosen rigid or flexible in the Parts panel before welding. Its angle parameter is then fixed for a rigid one, and the starting angle and first target for a flexible one.
+- **Hinges (built).** Each flexible hinged part becomes a Jolt hinge with limits from its record, and the two bodies it joins don't collide with each other.
+- **Drive (built).** Until hydraulics exist, a hinge holds a target angle with a motor of limited torque from the record. A character on its station turns the target with A and D, 30° a second. Hydraulic cylinders replace the motor ([simulation.md](simulation.md#fluids-plan)).
+- **Welding onto a turned body (built).** Picking, snapping and welding use the layout as it stands, with each hinge at its current angle. The authority stores the new part's pose as built. A part whose welds would touch several bodies is refused ("Straighten the hinge first") unless those bodies still sit as they were built relative to each other.
+- **Removal (built)** is refused while another part reaches the vessel's first part only through the part removed, across welds and hinges alike.
+- **Saves** keep each body's pose and velocities and each hinge's target, but not the constraint's accumulated impulses, so a reload starts each hinge from rest.
+- **Connections** stay within one body for now; one that would cross a hinge is refused. Later they pass through the sockets of the hinged part, as through a pass-through.
+- **Carriers (plan).** A character or crate will be carried by the body it stands on. Today a carried character or crate follows the vessel's body 0 wherever it stands.
 
 ## Order of work for corridors and joints
 
 1. **Parameters and corridors (built).** Parameters on parts, shapes per part instead of per kind, the straight and bent corridors.
-2. **Bodies and joints.** Vessels of several bodies, carriers as bodies, the hinged corridor with its motor and station.
+2. **Bodies and joints (built, but carriers).** Vessels of several bodies, the hinged corridor with its motor and station. Carriers as bodies remain.
 3. **Fitting** between two mounts.
 
 ## Building fairly (plan)

@@ -59,13 +59,16 @@ struct gameplay_world_rendering {
         handle_rendered_object_primary                body;
         std::array<handle_rendered_object_primary, 2> arms;
     };
+    // One per part segment, placed as built in its body.
     struct vessel_part_visual {
         handle_rendered_object_primary render;
-        glm::mat4                      part_to_vessel{1.0f};
+        glm::mat4                      part_to_body{1.0f};
+        uint32_t                       body{};
     };
     struct vessel_visual {
         std::vector<vessel_part_visual>             parts;
         std::vector<handle_rendered_object_primary> connections;
+        std::vector<uint32_t>                       connection_bodies;
         std::vector<handle_mesh_asset>              connection_meshes; // One per connection, built from its curve.
         std::vector<handle_mesh_asset>              part_meshes;       // One per part with parameters.
         uint32_t                                    layout_revision{};

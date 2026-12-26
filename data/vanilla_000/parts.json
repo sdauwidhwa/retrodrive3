@@ -2393,5 +2393,42 @@
     "mounts": [],
     "sockets": [],
     "modules": []
+  },
+  {
+    "id": 56,
+    "editor_name": "hinged_corridor",
+    "engine_hardcoded_referenced": "",
+    "name": "Hinged corridor",
+    "category": "Structure",
+    "description": "Hollow, 3 x 2.5 m like a hull section, two 2 m halves on a vertical hinge. Built turning, a character at its station steers the far half from -90 to 90 degrees; built rigid, it holds the angle it was built with.",
+    "density": 180,
+    "shape": {
+      "pieces": [],
+      "kind": {
+        "type": "hinged_corridor",
+        "section": {
+          "width": 3,
+          "height": 2.5,
+          "wall_thickness": 0.08
+        },
+        "half_length": 2,
+        "angle_minimum": -90,
+        "angle_maximum": 90,
+        "motor_torque": 50000
+      }
+    },
+    "appearance": {
+      "color": [0.7, 0.68, 0.62, 1],
+      "metalness": 0.1,
+      "roughness": 0.7
+    },
+    "mounts": [],
+    "sockets": [],
+    "modules": [
+      {
+        "type": "station",
+        "handle": [1.1, -0.2, -1]
+      }
+    ]
   }
 ]

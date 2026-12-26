@@ -87,6 +87,7 @@ struct client_state {
     build_palette_entry                          build_choice{find_record<structure_part_definition>(engine_records::main_engine).value_or(part_kind{})};
     glm::quat                                    build_rotation{1, 0, 0, 0};
     std::map<part_kind, std::vector<float>>      build_parameters; // Set in the Parts panel; minimums until then.
+    std::set<part_kind>                          build_rigid;      // Hinged part kinds to build rigid.
     std::string                                  build_status;
     // A connection starts at a clicked socket and is laid when a second one is clicked.
     std::optional<structure_socket>              connection_start, aimed_socket;

@@ -19,7 +19,7 @@ auto valid_command(const game_command& command) -> bool {
         } else if constexpr (std::is_same_v<T, control_vessel_command>) {
             return value.vessel && value.throttle >= 0 && value.throttle <= 1;
         } else if constexpr (std::is_same_v<T, weld_part_command>) {
-            return value.vessel && value.revision && !value.part.id && value.part.welded_to && valid_part_pose(value.part);
+            return value.vessel && value.revision && !value.part.id && valid_part_pose(value.part);
         } else if constexpr (std::is_same_v<T, remove_part_command>) {
             return value.vessel && value.revision && value.part;
         } else if constexpr (std::is_same_v<T, connect_sockets_command>) {

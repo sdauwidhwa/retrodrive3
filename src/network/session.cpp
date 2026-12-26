@@ -137,7 +137,7 @@ struct server_session::impl {
             for (const auto& v : snapshot.vessels) {
                 if (layout_revisions[v.id] == v.layout_revision)
                     continue;
-                connection->queue(vessel_layout{v.id, *v.group});
+                connection->queue(vessel_layout{v.id, *v.layout});
                 layout_revisions[v.id] = v.layout_revision;
             }
             connection->queue(snapshot);
@@ -470,15 +470,15 @@ auto server_session::pump(thread_pool& workers) -> void {
     std::erase_if(self.peers, [](const auto& peer) { return !peer->connection; });
 }
 struct client_session::impl {
-    std::unique_ptr<channel>                                                    connection;
-    std::unique_ptr<server_session>                                             local_server;
-    std::unique_ptr<game_state>                                                 replica;
-    player_id                                                                   player{};
-    bool                                                                        ready{};
-    uint64_t                                                                    sequence{1};
-    bool                                                                        awaiting_receipt{};
-    std::deque<game_command>                                                    commands;
-    std::unordered_map<vessel_id, std::shared_ptr<const structure_rigid_group>> layouts;
+    std::unique_ptr<channel>                                               connection;
+    std::unique_ptr<server_session>                                        local_server;
+    std::unique_ptr<game_state>                                            replica;
+    player_id                                                              player{};
+    bool                                                                   ready{};
+    uint64_t                                                               sequence{1};
+    bool                                                                   awaiting_receipt{};
+    std::deque<game_command>                                               commands;
+    std::unordered_map<vessel_id, std::shared_ptr<const structure_layout>> layouts;
     struct received_inventories {
         uint32_t                                               revision{};
         std::shared_ptr<const std::vector<inventory_instance>> inventories;
@@ -628,7 +628,7 @@ auto client_session::pump(thread_pool& workers) -> void {
         } else if (const auto* region = std::get_if<terrain_system::authoritative_region>(&value))
             self.replica->apply_server_region(*region);
         else if (auto* layout = std::get_if<vessel_layout>(&value)) {
-            self.layouts[layout->vessel] = std::make_shared<structure_rigid_group>(std::move(layout->group));
+            self.layouts[layout->vessel] = std::make_shared<structure_layout>(std::move(layout->layout));
         } else if (auto* contents = std::get_if<container_contents>(&value)) {
             std::vector<item_id> ids;
             if (!valid_inventories(contents->container.kind, contents->inventories, UINT64_MAX, ids))
@@ -660,7 +660,7 @@ auto client_session::pump(thread_pool& workers) -> void {
                 auto it = self.layouts.find(v.id);
                 if (it == self.layouts.end() || it->second->revision != v.layout_revision)
                     throw std::runtime_error("missing vessel layout baseline");
-                v.group = it->second;
+                v.layout = it->second;
             }
             std::erase_if(self.layouts, [&](const auto& item) { return std::ranges::find(vessels->vessels, item.first, &vessel_state::id) == vessels->vessels.end(); });
             self.replica->apply_server_vessels(std::move(*vessels));

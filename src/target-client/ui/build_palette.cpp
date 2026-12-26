@@ -55,8 +55,8 @@ auto build_palette_entry_name(build_palette_entry entry) -> std::string_view {
     return std::visit([](auto kind) -> std::string_view { return definition_of(kind).name; }, entry);
 }
 
-auto build_palette::prepare(dom_tree& tree, handle_dom_node parent, const graphics::unifont_atlas& atlas, build_palette_entry selected, std::span<const float> parameters, std::span<const std::string> slot_keys, glm::vec2 position) -> void {
-    if (auto* p_panel = tree.get(m_panel); p_panel && m_shown == selected && std::ranges::equal(m_keys, slot_keys)) {
+auto build_palette::prepare(dom_tree& tree, handle_dom_node parent, const graphics::unifont_atlas& atlas, build_palette_entry selected, std::span<const float> parameters, bool wz_rigid, std::span<const std::string> slot_keys, glm::vec2 position) -> void {
+    if (auto* p_panel = tree.get(m_panel); p_panel && m_shown == selected && m_wz_rigid == wz_rigid && std::ranges::equal(m_keys, slot_keys)) {
         p_panel->style.position = position;
         if (!std::ranges::equal(m_parameters, parameters)) {
             m_parameters.assign(parameters.begin(), parameters.end());
@@ -68,7 +68,8 @@ auto build_palette::prepare(dom_tree& tree, handle_dom_node parent, const graphi
     }
     tree.destroy(m_panel);
     m_v_sliders.clear();
-    m_shown = selected;
+    m_shown    = selected;
+    m_wz_rigid = wz_rigid;
     m_keys.assign(slot_keys.begin(), slot_keys.end());
     m_parameters.assign(parameters.begin(), parameters.end());
     m_panel = dom_panel(tree, parent, {.position = position, .width_mode = dom_size_mode::fixed, .width = k_palette_width, .background_color = ui_theme::k_panel});
@@ -90,6 +91,8 @@ auto build_palette::prepare(dom_tree& tree, handle_dom_node parent, const graphi
     const auto* p_part = std::get_if<part_kind>(&selected);
     if (!p_part)
         return;
+    if (part_geometry_of(*p_part, parameters)->hinge)
+        dom_button(tree, m_panel, {.label = wz_rigid ? U"Rigid: the hinge holds its angle" : U"Turning: a station steers the hinge", .on_click = [this, wz_rigid] { chosen_rigid = !wz_rigid; }, .wz_selected = wz_rigid});
     const auto ranges = part_parameters(*p_part);
     m_v_sliders.resize(ranges.size());
     for (size_t i = 0; i < ranges.size() && i < parameters.size(); ++i) {

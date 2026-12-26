@@ -90,7 +90,7 @@ auto game_state::group_sim_members(const group_sim_physics& physics) const -> st
             .key        = id,
             .position   = world.get_world_transform(vessel.body).position,
             .velocity   = world.motion(vessel.body).linear_velocity,
-            .radius     = structure_radius(*vessel.group) + k_influence_margin,
+            .radius     = structure_radius(*vessel.posed) + k_influence_margin,
             .v_bound_to = {vessel.carrier, 0}
         });
     for (const auto& [id, walker] : physics.character_walkers)
@@ -131,8 +131,13 @@ auto game_state::move_to_group_sim(group_sim_tick_id from_id, group_sim_tick_id 
             transfer(node.mapped().body);
             to.character_walkers.insert(std::move(node));
         } else {
-            auto node = from.vessels.extract(key);
-            transfer(node.mapped().body);
+            auto  node   = from.vessels.extract(key);
+            auto& vessel = node.mapped();
+            unlink_vessel_bodies(*from.world, vessel);
+            transfer(vessel.body);
+            for (auto& body : vessel.v_other_bodies)
+                transfer(body);
+            link_vessel_bodies(target, vessel);
             to.vessels.insert(std::move(node));
         }
     }

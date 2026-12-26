@@ -64,8 +64,8 @@ struct receipt {
     command_receipt value;
 };
 struct vessel_layout {
-    vessel_id             vessel{};
-    structure_rigid_group group;
+    vessel_id        vessel{};
+    structure_layout layout;
 };
 // Sent reliably when an actor's inventory revision changes, before the snapshot naming it.
 struct container_contents {
