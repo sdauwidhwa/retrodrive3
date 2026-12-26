@@ -37,7 +37,7 @@ struct spawn_character_walker_command {
 struct despawn_character_walker_command {
     character_walker_id character{};
 };
-// Inside a vessel's influence the crate starts aligned with the vessel and moving with it.
+// Inside a compartment the crate starts aligned with the compartment's body and moving with it.
 struct spawn_cargo_crate_command {
     glm::dvec3 position{};
 };

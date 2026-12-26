@@ -10,19 +10,21 @@ inline constexpr float k_character_walker_radius        = 0.35f;
 inline constexpr float k_character_walker_cylinder_half = 0.55f; // Total height 1.8 m.
 inline constexpr float k_character_walker_eye_height    = 0.65f; // Above the capsule centre.
 
-// Wire view. A carried walker's pose is relative to its carrier's structure frame, so clients
-// compose it with the carrier's interpolated pose instead of interpolating two fast objects.
+// Wire view. A carried walker's pose is relative to its carrier body's frame, so clients compose it
+// with the body's interpolated pose instead of interpolating two fast objects.
 struct character_walker_state {
     character_walker_id                                    id{};
     uint64_t                                               faction{};
-    uint64_t                                               player{};  // The player playing it; 0 for a faction character.
-    uint64_t                                               carrier{}; // Vessel ID, 0 when free.
+    uint64_t                                               player{};       // The player playing it; 0 for a faction character.
+    uint64_t                                               carrier{};      // Vessel ID, 0 when free.
+    uint32_t                                               carrier_body{}; // Of the carrier vessel's bodies.
     glm::dvec3                                             position{};
     glm::vec3                                              linear_velocity{};
     glm::vec3                                              carrier_position{};
     glm::quat                                              reference{1, 0, 0, 0}; // World rotation of the frame look and stance refer to.
     glm::quat                                              look{1, 0, 0, 0};
     glm::quat                                              stance{1, 0, 0, 0};    // The body; see stance_from_look.
+    glm::vec3                                              gravity{};             // Felt, in the reference frame.
     uint32_t                                               reference_epoch{};     // Changes when look is re-expressed in a new frame.
     bool                                                   grounded{};
     group_sim_tick_id                                      group_sim_tick{};

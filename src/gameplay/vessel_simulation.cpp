@@ -270,7 +270,7 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
         if (!m_next_vessel)
             throw std::overflow_error("vessel identities exhausted");
         const auto      layout  = std::make_shared<structure_layout>();
-        auto&           target  = group_sim_for(create->position, structure_radius(*layout) + k_influence_margin, {});
+        auto&           target  = group_sim_for(create->position, structure_radius(*layout) + k_vessel_group_margin, {});
         auto&           physics = *target.world;
         const glm::quat rotation{1, 0, 0, 0};
         if (placement_blocked(target, 0, layout->parts.front(), create->position, rotation)) {
@@ -398,7 +398,7 @@ auto game_state::publish_vessels() -> void {
             for (const auto& [id, vessel] : physics.vessels) {
                 const auto pose              = physics.world->get_world_transform(vessel.body);
                 const auto [linear, angular] = physics.world->velocities(vessel.body);
-                auto& published              = snapshot.vessels.emplace_back(vessel_state{id, vessel.faction, pose.position, pose.rotation, linear, angular, vessel.layout->revision, vessel.layout, tick_group.id, physics.id, vessel.carrier});
+                auto& published              = snapshot.vessels.emplace_back(vessel_state{id, vessel.faction, pose.position, pose.rotation, linear, angular, vessel.layout->revision, vessel.layout, tick_group.id, physics.id, vessel.carrier.vessel});
                 for (const auto handle : vessel.v_other_bodies)
                     published.bodies.push_back(to_body_state(*physics.world, handle));
                 for (const auto [part, target] : vessel.hinge_targets)
@@ -406,23 +406,27 @@ auto game_state::publish_vessels() -> void {
                 published.posed = vessel.posed;
             }
             for (const auto& [id, walker] : physics.character_walkers) {
-                const auto position = physics.world->get_world_transform(walker.body).position;
+                const auto position  = physics.world->get_world_transform(walker.body).position;
+                const auto reading   = read_carrier(physics, walker.carrier, position);
+                const auto reference = character_walker_reference(physics, walker);
                 glm::vec3  carrier_position{};
-                if (const auto carrier = physics.vessels.find(walker.carrier); carrier != physics.vessels.end()) {
-                    const auto pose  = physics.world->get_world_transform(carrier->second.body);
+                if (reading) {
+                    const auto pose  = physics.world->get_world_transform(reading->body);
                     carrier_position = glm::conjugate(pose.rotation) * glm::vec3{position - pose.position};
                 }
                 snapshot.character_walkers.push_back({
                     .id                 = id,
                     .faction            = walker.faction,
                     .player             = walker.player,
-                    .carrier            = walker.carrier,
+                    .carrier            = reading ? walker.carrier.vessel : 0,
+                    .carrier_body       = reading ? reading->index : 0,
                     .position           = position,
                     .linear_velocity    = physics.world->velocities(walker.body).first,
                     .carrier_position   = carrier_position,
-                    .reference          = character_walker_reference(physics, walker),
+                    .reference          = reference,
                     .look               = walker.look,
-                    .stance             = glm::normalize(glm::conjugate(character_walker_reference(physics, walker)) * walker.stance),
+                    .stance             = glm::normalize(glm::conjugate(reference) * walker.stance),
+                    .gravity            = glm::conjugate(reference) * character_walker_gravity(physics, walker),
                     .reference_epoch    = walker.reference_epoch,
                     .grounded           = walker.grounded,
                     .group_sim_tick     = tick_group.id,
@@ -436,9 +440,11 @@ auto game_state::publish_vessels() -> void {
             for (const auto& [id, crate] : physics.cargo_crates) {
                 const auto pose              = physics.world->get_world_transform(crate.body);
                 const auto [linear, angular] = physics.world->velocities(crate.body);
-                cargo_crate_state state{.id = id, .carrier = crate.carrier, .position = pose.position, .rotation = pose.rotation, .linear_velocity = linear, .angular_velocity = angular, .group_sim_tick = tick_group.id, .group_sim_physics = physics.id, .inventory_revision = crate.inventory_revision, .inventories = crate.inventories};
-                if (const auto carrier = physics.vessels.find(crate.carrier); carrier != physics.vessels.end()) {
-                    const auto frame       = physics.world->get_world_transform(carrier->second.body);
+                cargo_crate_state state{.id = id, .position = pose.position, .rotation = pose.rotation, .linear_velocity = linear, .angular_velocity = angular, .group_sim_tick = tick_group.id, .group_sim_physics = physics.id, .inventory_revision = crate.inventory_revision, .inventories = crate.inventories};
+                if (const auto reading = read_carrier(physics, crate.carrier, pose.position)) {
+                    const auto frame       = physics.world->get_world_transform(reading->body);
+                    state.carrier          = crate.carrier.vessel;
+                    state.carrier_body     = reading->index;
                     state.carrier_position = glm::conjugate(frame.rotation) * glm::vec3{pose.position - frame.position};
                     state.carrier_rotation = glm::normalize(glm::conjugate(frame.rotation) * pose.rotation);
                 }
@@ -466,6 +472,11 @@ auto game_state::hash_state() const -> uint64_t {
         for (const auto byte : serial::to_binary(inventories))
             mix(byte);
     };
+    const auto mix_carrier = [&](const actor_carrier& carrier) {
+        mix(carrier.vessel);
+        mix(carrier.part);
+        mix(carrier.compartment);
+    };
     std::scoped_lock lock(m_command_mutex);
     mix(m_tick_game_head);
     mix(m_next_item);
@@ -490,7 +501,7 @@ auto game_state::hash_state() const -> uint64_t {
                 mix(pose.rotation);
                 mix(linear);
                 mix(angular);
-                mix(vessel.carrier);
+                mix_carrier(vessel.carrier);
                 mix(vessel.support_debt);
                 for (const auto handle : vessel.v_other_bodies) {
                     const auto body = to_body_state(*physics.world, handle);
@@ -514,7 +525,7 @@ auto game_state::hash_state() const -> uint64_t {
                 mix(id);
                 mix(walker.faction);
                 mix(walker.player);
-                mix(walker.carrier);
+                mix_carrier(walker.carrier);
                 mix(walker.support_debt);
                 mix(walker.look);
                 mix(walker.stance);
@@ -538,7 +549,7 @@ auto game_state::hash_state() const -> uint64_t {
                 const auto pose              = physics.world->get_world_transform(crate.body);
                 const auto [linear, angular] = physics.world->velocities(crate.body);
                 mix(id);
-                mix(crate.carrier);
+                mix_carrier(crate.carrier);
                 mix(crate.support_debt);
                 mix(crate.inventory_revision);
                 mix_inventories(*crate.inventories);

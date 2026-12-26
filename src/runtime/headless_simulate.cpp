@@ -142,110 +142,6 @@ auto vanilla_named(std::string_view editor_name) -> catalog_index<Record> {
 auto part_named(std::string_view editor_name) -> part_kind { return vanilla_named<structure_part_definition>(editor_name); }
 auto item_named(std::string_view editor_name) -> item_kind { return vanilla_named<item_definition>(editor_name); }
 
-// Local gravity's reaction in a 9 x 6 m hangar deck of frames, with a one-frame shuttle parked on
-// it: a character dropped onto the deck, one jumping in place, and one walking off the shuttle onto
-// the deck, still inside the shuttle's influence, and jumping back up with the backpack. Only
-// momentum the character arrives with may move the vessels once it rests.
-auto run_carry_check(carry_model model, std::string_view label) -> void {
-    structure_layout hangar;
-    const auto       weld = [&](structure_part_id on, glm::vec3 face, glm::vec3 normal) {
-        auto part        = place_on_surface({.part = on, .point = face, .normal = normal, .face_center = face}, {.kind = part_named("frame")}, true);
-        part.id          = hangar.revision + 1;
-        const auto welds = weld_contacts(hangar, part);
-        if (welds.empty())
-            throw std::logic_error("the hangar layout refuses a frame");
-        hangar.parts.push_back(part);
-        hangar.welds.insert(hangar.welds.end(), welds.begin(), welds.end());
-        ++hangar.revision;
-        return part.id;
-    };
-    const auto east = weld(1, {1.5f, 0, 0}, {1, 0, 0});
-    const auto west = weld(1, {-1.5f, 0, 0}, {-1, 0, 0});
-    for (const auto& [id, x] : {
-             std::pair{structure_part_id{1}, 0.0f },
-             std::pair{east,                 3.0f },
-             std::pair{west,                 -3.0f}
-    }) {
-        weld(id, {x, 0, 1}, {0, 0, 1});
-        weld(id, {x, 0, -1}, {0, 0, -1});
-    }
-    constexpr double k_deck = 0.85, k_shuttle = 2 * k_deck, k_stand = 0.92;
-    struct outcome {
-        float     hangar_falling{}, hangar{}, shuttle{}, shuttle_rise{};
-        vessel_id carrier_on_deck{}, carrier_end{};
-        glm::vec3 walker{};
-    };
-    const auto run = [&](glm::dvec3 walker_position, auto steer, int ticks) {
-        game_state        state(1, false, {}, model);
-        vessel_checkpoint scenario{.next_vessel = 3, .next_player = 3, .next_character_walker = 2, .next_cargo_crate = 1, .next_item = 1};
-        scenario.vessels.push_back({.id      = 1,
-                                    .faction = test_faction(1),
-                                    .layout  = hangar});
-        scenario.vessels.push_back({
-            .id       = 2,
-            .faction  = test_faction(2),
-            .position = {0, k_shuttle + 0.01, 0}
-        });
-        scenario.character_walkers.push_back({.id       = 1,
-                                              .faction  = test_faction(1),
-                                              .player   = 1,
-                                              .position = walker_position});
-        in_one_group_sim(scenario);
-        add_test_players(scenario, 2);
-        state.restore_world(scenario, {});
-        const auto player = state.register_player(test_identity(1));
-        outcome    out;
-        double     shuttle_start{};
-        for (int tick = 0; tick < ticks; ++tick) {
-            const auto before = state.vessels();
-            if (!tick)
-                shuttle_start = before.vessels[1].position.y - before.vessels[0].position.y;
-            state.submit_command(player, {
-                                             static_cast<uint64_t>(tick + 1),
-                                             control_character_walker_command{.character = 1, .move = steer(tick), .reference_epoch = before.character_walkers.front().reference_epoch}
-            });
-            gameplay_tick(state);
-            const auto after = state.vessels();
-            if (tick >= 5 && tick < 20)
-                out.hangar_falling = std::max(out.hangar_falling, std::abs(after.vessels[0].linear_velocity.y));
-            out.shuttle_rise = std::max(out.shuttle_rise, static_cast<float>(after.vessels[1].position.y - after.vessels[0].position.y - shuttle_start));
-            if (tick == 120)
-                out.carrier_on_deck = after.character_walkers.front().carrier;
-        }
-        const auto last = state.vessels();
-        out.hangar      = last.vessels[0].linear_velocity.y;
-        out.shuttle     = last.vessels[1].linear_velocity.y;
-        out.carrier_end = last.character_walkers.front().carrier;
-        out.walker      = glm::vec3{last.character_walkers.front().position - last.vessels[0].position};
-        return out;
-    };
-    const auto drop  = run({-3, k_deck + k_stand + 1.5, 0}, [](int) { return glm::vec3{}; }, 120);
-    const auto jumps = run({-3, k_deck + k_stand, 0}, [](int tick) { return glm::vec3{0, tick < 300 ? 1.0f : 0.0f, 0}; }, 360);
-    // Walk off the shuttle's +X edge, stop on the deck, then walk back and jump with the backpack.
-    const auto hop   = run({0, k_shuttle + k_deck + k_stand + 0.01, 0}, [](int tick) {
-        if (tick < 28)
-            return glm::vec3{-1, 0, 0};
-        if (tick >= 121 && tick < 175)
-            return glm::vec3{0.5f, tick >= 127 ? 1.0f : 0.0f, 0};
-        return glm::vec3{}; }, 300);
-    fmt::print("Carry ({}): dropped walker, hangar {:.1f} mm/s while it falls, {:+.1f} mm/s after; 5 s of jumps, hangar {:+.1f} mm/s, shuttle {:+.1f} mm/s\n"
-               "Carry ({}): off the shuttle onto the deck (carrier {}), back on (carrier {}, at {:+.2f} {:+.2f} {:+.2f} m), shuttle rose {:.1f} mm, hangar {:+.1f} mm/s, shuttle {:+.1f} mm/s\n",
-               label,
-               drop.hangar_falling * 1000,
-               drop.hangar * 1000,
-               jumps.hangar * 1000,
-               jumps.shuttle * 1000,
-               label,
-               hop.carrier_on_deck,
-               hop.carrier_end,
-               hop.walker.x,
-               hop.walker.y,
-               hop.walker.z,
-               hop.shuttle_rise * 1000,
-               hop.hangar * 1000,
-               hop.shuttle * 1000);
-}
-
 // An airship assembled with the builder's snapping: two hull sections on the starter frame, a
 // bulkhead, propellers, control surfaces, a burner, a port cover and an envelope.
 // Welds parts the way the builder snaps them.
@@ -284,6 +180,72 @@ struct layout_welder {
                                      true));
     }
 };
+
+// Local gravity's reaction in a hall of two hull sections on a frame, in vertical velocities: a
+// character dropped onto the floor, one jumping in place, and one walking out of the open end,
+// where nothing carries it and its debt is paid. Only momentum the character arrives with may move
+// the vessel once it rests.
+auto run_carry_check(carry_model model, std::string_view label) -> void {
+    layout_welder hall;
+    hall.snap(part_named("hull_section"), hall.hull_on_frame(), 0, 0);
+    constexpr double k_floor = -1.17 + 0.92;
+    struct outcome {
+        float     hall_falling{}, hall{};
+        vessel_id carrier_outside{};
+        double    outside{};
+        float     momentum{}; // Of the hall and the walker together, upward.
+    };
+    const auto run = [&](glm::dvec3 walker_position, auto steer, int ticks) {
+        game_state        state(1, false, {}, model);
+        vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 2, .next_cargo_crate = 1, .next_item = 1};
+        scenario.vessels.push_back({.id      = 1,
+                                    .faction = test_faction(1),
+                                    .layout  = hall.layout});
+        scenario.character_walkers.push_back({.id       = 1,
+                                              .faction  = test_faction(1),
+                                              .player   = 1,
+                                              .position = walker_position});
+        in_one_group_sim(scenario);
+        add_test_players(scenario, 1);
+        state.restore_world(scenario, {});
+        const auto player = state.register_player(test_identity(1));
+        outcome    out;
+        for (int tick = 0; tick < ticks; ++tick) {
+            const auto before = state.vessels();
+            state.submit_command(player, {
+                                             static_cast<uint64_t>(tick + 1),
+                                             control_character_walker_command{.character = 1, .move = steer(tick, before), .reference_epoch = before.character_walkers.front().reference_epoch}
+            });
+            gameplay_tick(state);
+            const auto after = state.vessels();
+            if (tick >= 2 && tick < 12)
+                out.hall_falling = std::abs(after.vessels[0].linear_velocity.y) > std::abs(out.hall_falling) ? after.vessels[0].linear_velocity.y : out.hall_falling;
+        }
+        const auto last     = state.vessels();
+        out.hall            = last.vessels[0].linear_velocity.y;
+        out.carrier_outside = last.character_walkers.front().carrier;
+        out.outside         = last.character_walkers.front().position.z - last.vessels[0].position.z;
+        float hall_mass{};
+        for (const auto& part : hall.layout.parts)
+            hall_mass += part_mass(part);
+        out.momentum = hall_mass * last.vessels[0].linear_velocity.y + actor_definition_of(container_kind::character_walker).mass * last.character_walkers.front().linear_velocity.y;
+        return out;
+    };
+    const auto drop  = run({0, k_floor + 0.3, 4}, [](int, const vessel_snapshot&) { return glm::vec3{}; }, 120);
+    const auto jumps = run({0, k_floor, 4}, [](int tick, const vessel_snapshot&) { return glm::vec3{0, tick < 300 && tick % 60 == 0 ? 1.0f : 0.0f, 0}; }, 360);
+    // Walks on the floor, then floats out without the backpack.
+    const auto walk  = run({0, k_floor, 5.5}, [](int, const vessel_snapshot& snapshot) { return glm::vec3{0, 0, snapshot.character_walkers.front().grounded ? 1.0f : 0.0f}; }, 240);
+    fmt::print("Carry ({}): dropped walker, hall {:+.1f} mm/s while it falls, {:+.1f} mm/s after; 5 s of jumps, hall {:+.1f} mm/s; walked out of the open end to {:.1f} m, carried by {}, "
+               "hall {:+.1f} mm/s, upward momentum with the walker {:+.2f} kg m/s\n",
+               label,
+               drop.hall_falling * 1000,
+               drop.hall * 1000,
+               jumps.hall * 1000,
+               walk.outside,
+               walk.carrier_outside,
+               walk.hall * 1000,
+               walk.momentum);
+}
 
 auto airship_layout() -> structure_layout {
     layout_welder layout;
@@ -399,7 +361,7 @@ auto run_fit_check() -> void {
     if (closing)
         loop.weld(*closing);
     const auto restored = serial::from_binary<structure_layout>(serial::to_binary(loop.layout));
-    fmt::print("Fitting: a straight corridor between a hull section and a bend {:.2f} m, {:.3f} m from the snapped one; a bend onto the far hull section {:.1f}°, {:.3f} m off; "
+    fmt::print("Fitting: a straight corridor between a hull section and a bend {:.2f} m, {:.3f} m from the snapped one; a bend onto the far hull section {:.1f}Â°, {:.3f} m off; "
                "a loop of four bends closed by a {:.2f} m corridor welded to both ends {}, kept through a save {}\n",
                fitted_straight ? fitted_straight->parameters.front() : 0.f,
                fitted_straight ? off(*fitted_straight, find(straight)) : INFINITY,
@@ -408,6 +370,51 @@ auto run_fit_check() -> void {
                closing ? closing->parameters.front() : 0.f,
                wz_both,
                valid_welds(restored) && restored.welds == loop.layout.welds);
+}
+
+// Characters in compartments: one in a hull section, one in a hull section rolled a quarter turn
+// on the far side of a hinge the motor turns to 45 degrees, and one just outside a hull wall.
+auto run_compartment_check() -> void {
+    layout_welder     layout;
+    const auto        first_hull = layout.hull_on_frame();
+    const auto        hinge      = layout.snap(part_named("hinged_corridor"), first_hull, 0, 0, {0});
+    const auto        rolled     = layout.snap(part_named("hull_section"), hinge, 1, 1);
+    const auto&       built      = *std::ranges::find(layout.layout.parts, rolled, &structure_part::id);
+    const auto        floor      = [](const structure_part& part) { return part.position + part.rotation * glm::vec3{0, -1.17f + 0.92f, 0}; };
+    game_state        state(0xC0FFEE1234ULL);
+    vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 4, .next_cargo_crate = 1, .next_item = 1};
+    scenario.vessels.push_back({.id = 1, .faction = test_faction(1), .layout = layout.layout, .bodies = {{}}, .hinges = {{hinge, 45}}});
+    for (const auto& [id, position] : {
+             std::pair{character_walker_id{1}, glm::dvec3{floor(*std::ranges::find(layout.layout.parts, first_hull, &structure_part::id))}},
+             std::pair{character_walker_id{2}, glm::dvec3{floor(built)}                                                                   },
+             std::pair{character_walker_id{3}, glm::dvec3{2.4, 0, 2.5}                                                                    }
+    })
+        scenario.character_walkers.push_back({.id = id, .faction = test_faction(1), .player = 1, .position = position});
+    in_one_group_sim(scenario);
+    add_test_players(scenario, 1);
+    state.restore_world(scenario, {});
+    glm::vec3  settled{};
+    glm::dvec3 world_settled{};
+    for (int tick = 0; tick < 240; ++tick) {
+        gameplay_tick(state);
+        if (tick == 10) {
+            settled       = state.vessels().character_walkers[1].carrier_position;
+            world_settled = state.vessels().character_walkers[1].position;
+        }
+    }
+    const auto  snapshot = state.vessels();
+    const auto& walkers  = snapshot.character_walkers;
+    const auto  down     = [](const character_walker_state& walker) { return glm::normalize(walker.gravity); };
+    fmt::print("Compartments: in the hull section carried by body {}, down {:.2f}; in the rolled one past the hinge carried by body {}, down along its floor {:.3f}, grounded {}, moved {:.3f} m on its floor "
+               "and {:.2f} m with it while the hinge turned; 0.9 m outside a wall carried by {}\n",
+               walkers[0].carrier_body,
+               glm::dot(down(walkers[0]), glm::vec3{0, -1, 0}),
+               walkers[1].carrier_body,
+               glm::dot(down(walkers[1]), built.rotation * glm::vec3{0, -1, 0}),
+               walkers[1].grounded,
+               glm::distance(walkers[1].carrier_position, settled),
+               glm::distance(walkers[1].position, world_settled),
+               walkers[2].carrier);
 }
 
 // A hull section on a hinged corridor on a hull: two bodies, or one when built rigid. The motor
@@ -1489,21 +1496,28 @@ auto print_environment_profile(uint64_t seed) -> void {
 auto run_headless_simulate(const launch_headless_simulate& command, const path_config& paths) -> int {
     activate_game_content(load_game_content(k_vanilla_data_patches));
     // Everything shares a 3 km/s drift so the physics origin must follow. Vessel 1 thrusts and
-    // spins with a walker and a crate on its deck; vessels 2 and 3 collide.
+    // spins with a walker and a crate in its hull section; vessels 2 and 3 collide.
     // The first model prints the reference hash; the others print the same checks under a label.
     const auto run_deck = [&](carry_model model, std::string_view label) {
-        game_state       state(0xC0FFEE1234ULL, false, {}, model);
-        const glm::vec3  drift{3000, 0, 0};
-        const glm::vec3  spin{0, 0.3f, 0};
-        const glm::vec3  deck{1.0f, 1.8f, 0};
-        const glm::vec3  crate_deck{-0.8f, 0.85f + k_cargo_crate_half_extent + 0.02f, 0};
-        structure_layout thruster{.revision = 2};
-        thruster.parts.push_back({
-            .id       = 2,
+        game_state      state(0xC0FFEE1234ULL, false, {}, model);
+        const glm::vec3 drift{3000, 0, 0};
+        const glm::vec3 spin{0, 0.3f, 0};
+        const glm::vec3 deck{1.0f, -1.17f + 0.92f, -2.5f};
+        const glm::vec3 crate_deck{-0.8f, -1.17f + k_cargo_crate_half_extent + 0.02f, -2.5f};
+        layout_welder   welder;
+        welder.weld(place_on_surface({
+                                         .part        = 1,
+                                         .point       = {0, 0, -1},
+                                         .normal      = {0, 0, -1},
+                                         .face_center = {0, 0, -1}
+        },
+                                     {.kind = part_named("hull_section")},
+                                     true));
+        welder.weld({
             .kind     = part_named("main_engine"),
             .position = {0, 0, 1.55f}
         });
-        thruster.welds.push_back({{{{2, 0}, {1, 0}}}});
+        const auto&       thruster = welder.layout;
         vessel_checkpoint scenario{.next_vessel = 4, .next_player = 5, .next_character_walker = 2, .next_cargo_crate = 2, .next_item = 2};
         scenario.vessels.push_back({.id               = 1,
                                     .faction          = test_faction(1),
@@ -1622,6 +1636,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     run_corridor_check();
     run_hinge_check();
     run_fit_check();
+    run_compartment_check();
     run_faction_check(0xC0FFEE1234ULL);
     run_connection_check(0xC0FFEE1234ULL);
     run_biome_check(0xC0FFEE1234ULL);

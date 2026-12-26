@@ -11,14 +11,14 @@ auto character_walker_shape() -> const JPH::Shape* {
 }
 
 auto game_state::character_walker_reference(const group_sim_physics& physics, const simulated_character_walker& walker) const -> glm::quat {
-    if (const auto carrier = physics.vessels.find(walker.carrier); walker.carrier && carrier != physics.vessels.end())
-        return physics.world->get_world_transform(carrier->second.body).rotation;
+    if (const auto reading = read_carrier(physics, walker.carrier, physics.world->get_world_transform(walker.body).position))
+        return physics.world->get_world_transform(reading->body).rotation;
     return {1, 0, 0, 0};
 }
 
 auto game_state::character_walker_gravity(const group_sim_physics& physics, const simulated_character_walker& walker) const -> glm::vec3 {
-    if (physics.vessels.contains(walker.carrier))
-        return character_walker_reference(physics, walker) * glm::vec3{0, -k_local_gravity, 0};
+    if (const auto reading = read_carrier(physics, walker.carrier, physics.world->get_world_transform(walker.body).position))
+        return reading->gravity;
     return glm::vec3{terrain_system::environment_at(m_terrain_world.seed(), physics.world->get_world_transform(walker.body).position).gravity};
 }
 

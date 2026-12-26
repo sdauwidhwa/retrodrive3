@@ -320,7 +320,7 @@ auto update_client_gameplay(client_state& client, const game_state& state, net::
         follow_asset(client, *followed, radius);
     } else if (wz_walker) {
         const auto reference    = walker_shown->reference;
-        const auto gravity      = walker_shown->carrier ? reference * glm::vec3{0, -k_local_gravity, 0} : terrain_gravity(walker_shown->position);
+        const auto gravity      = walker_shown->carrier ? reference * walker_shown->gravity : terrain_gravity(walker_shown->position);
         const auto view         = level_view(turn_view(reference * client.walker_look, gravity, look_turn(mouse_delta, input.axis(act::walker_roll).value * k_roll_speed * dt)), gravity, dt);
         client.walker_look      = glm::normalize(glm::conjugate(reference) * view);
         client.walker_reference = reference;

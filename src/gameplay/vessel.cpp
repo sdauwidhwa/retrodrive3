@@ -19,8 +19,9 @@ auto valid_vessel_snapshot(const vessel_snapshot& value) noexcept -> bool {
         const auto physics = std::ranges::lower_bound(value.groups_sim_physics, id, {}, &group_sim_physics_state::id);
         return physics != value.groups_sim_physics.end() && physics->id == id && physics->group_sim_tick == tick;
     };
-    const auto valid_carrier = [&](vessel_id carrier, vessel_id self) {
-        return !carrier || (carrier != self && std::ranges::binary_search(value.vessels, carrier, {}, &vessel_state::id));
+    const auto valid_carrier = [&](vessel_id carrier, vessel_id self, uint32_t body = 0) {
+        const auto found = std::ranges::lower_bound(value.vessels, carrier, {}, &vessel_state::id);
+        return !carrier ? !body : carrier != self && found != value.vessels.end() && found->id == carrier && body <= found->bodies.size();
     };
     const auto unit = [](glm::quat q) { return std::isfinite(glm::dot(q, q)) && std::abs(glm::dot(q, q) - 1) <= 0.001f; };
     vessel_id  last{};
@@ -44,7 +45,7 @@ auto valid_vessel_snapshot(const vessel_snapshot& value) noexcept -> bool {
     character_walker_id last_walker{};
     for (const auto& walker : value.character_walkers) {
         if (!walker.id || walker.id <= last_walker || !walker.faction || !in_groups(walker.group_sim_tick, walker.group_sim_physics) ||
-            !valid_carrier(walker.carrier, 0) || !unit(walker.reference) || !unit(walker.look) || !unit(walker.stance))
+            !valid_carrier(walker.carrier, 0, walker.carrier_body) || !unit(walker.reference) || !unit(walker.look) || !unit(walker.stance) || !std::isfinite(glm::length(walker.gravity)))
             return false;
         for (int i = 0; i < 3; ++i)
             if (!std::isfinite(walker.position[i]) || !std::isfinite(walker.linear_velocity[i]) || !std::isfinite(walker.carrier_position[i]))
@@ -53,7 +54,7 @@ auto valid_vessel_snapshot(const vessel_snapshot& value) noexcept -> bool {
     }
     cargo_crate_id last_crate{};
     for (const auto& crate : value.cargo_crates) {
-        if (!crate.id || crate.id <= last_crate || !in_groups(crate.group_sim_tick, crate.group_sim_physics) || !valid_carrier(crate.carrier, 0) || !unit(crate.rotation) ||
+        if (!crate.id || crate.id <= last_crate || !in_groups(crate.group_sim_tick, crate.group_sim_physics) || !valid_carrier(crate.carrier, 0, crate.carrier_body) || !unit(crate.rotation) ||
             !unit(crate.carrier_rotation))
             return false;
         for (int i = 0; i < 3; ++i)
@@ -64,6 +65,12 @@ auto valid_vessel_snapshot(const vessel_snapshot& value) noexcept -> bool {
     return true;
 }
 
+auto vessel_body_frame(const vessel_state& vessel, uint32_t body) -> std::pair<glm::dvec3, glm::quat> {
+    if (!body)
+        return {vessel.position, vessel.rotation};
+    return {vessel.bodies.at(body - 1).position, vessel.bodies.at(body - 1).rotation};
+}
+
 auto interpolate_character_walkers(const vessel_snapshot& previous, const vessel_snapshot& next, double time, std::span<const vessel_state> vessels, const world_engine_settings& engine)
     -> std::vector<character_walker_state> {
     auto        result = next.character_walkers;
@@ -71,7 +78,7 @@ auto interpolate_character_walkers(const vessel_snapshot& previous, const vessel
     const float alpha = end > begin ? static_cast<float>(std::clamp((time - begin) / (end - begin), 0.0, 1.0)) : 1.0f;
     for (auto& walker : result) {
         const auto old = std::ranges::lower_bound(previous.character_walkers, walker.id, {}, &character_walker_state::id);
-        if (old != previous.character_walkers.end() && old->id == walker.id && old->carrier == walker.carrier) {
+        if (old != previous.character_walkers.end() && old->id == walker.id && old->carrier == walker.carrier && old->carrier_body == walker.carrier_body) {
             walker.position         = glm::mix(old->position, walker.position, static_cast<double>(alpha));
             walker.linear_velocity  = glm::mix(old->linear_velocity, walker.linear_velocity, alpha);
             walker.carrier_position = glm::mix(old->carrier_position, walker.carrier_position, alpha);
@@ -82,9 +89,10 @@ auto interpolate_character_walkers(const vessel_snapshot& previous, const vessel
             if (!walker.carrier)
                 walker.reference = glm::normalize(deterministic_math::slerp(old->reference, walker.reference, alpha));
         }
-        if (const auto carrier = std::ranges::find(vessels, walker.carrier, &vessel_state::id); walker.carrier && carrier != vessels.end()) {
-            walker.position  = carrier->position + glm::dvec3{carrier->rotation * walker.carrier_position};
-            walker.reference = carrier->rotation;
+        if (const auto carrier = std::ranges::find(vessels, walker.carrier, &vessel_state::id); walker.carrier && carrier != vessels.end() && walker.carrier_body <= carrier->bodies.size()) {
+            const auto [position, rotation] = vessel_body_frame(*carrier, walker.carrier_body);
+            walker.position                 = position + glm::dvec3{rotation * walker.carrier_position};
+            walker.reference                = rotation;
         }
     }
     return result;
@@ -96,15 +104,16 @@ auto interpolate_cargo_crates(const vessel_snapshot& previous, const vessel_snap
     const float alpha = end > begin ? static_cast<float>(std::clamp((time - begin) / (end - begin), 0.0, 1.0)) : 1.0f;
     for (auto& crate : result) {
         const auto old = std::ranges::lower_bound(previous.cargo_crates, crate.id, {}, &cargo_crate_state::id);
-        if (old != previous.cargo_crates.end() && old->id == crate.id && old->carrier == crate.carrier) {
+        if (old != previous.cargo_crates.end() && old->id == crate.id && old->carrier == crate.carrier && old->carrier_body == crate.carrier_body) {
             crate.position         = glm::mix(old->position, crate.position, static_cast<double>(alpha));
             crate.rotation         = glm::normalize(deterministic_math::slerp(old->rotation, crate.rotation, alpha));
             crate.carrier_position = glm::mix(old->carrier_position, crate.carrier_position, alpha);
             crate.carrier_rotation = glm::normalize(deterministic_math::slerp(old->carrier_rotation, crate.carrier_rotation, alpha));
         }
-        if (const auto carrier = std::ranges::find(vessels, crate.carrier, &vessel_state::id); crate.carrier && carrier != vessels.end()) {
-            crate.position = carrier->position + glm::dvec3{carrier->rotation * crate.carrier_position};
-            crate.rotation = carrier->rotation * crate.carrier_rotation;
+        if (const auto carrier = std::ranges::find(vessels, crate.carrier, &vessel_state::id); crate.carrier && carrier != vessels.end() && crate.carrier_body <= carrier->bodies.size()) {
+            const auto [position, rotation] = vessel_body_frame(*carrier, crate.carrier_body);
+            crate.position                  = position + glm::dvec3{rotation * crate.carrier_position};
+            crate.rotation                  = rotation * crate.carrier_rotation;
         }
     }
     return result;

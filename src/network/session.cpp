@@ -661,6 +661,7 @@ auto client_session::pump(thread_pool& workers) -> void {
                 if (it == self.layouts.end() || it->second->revision != v.layout_revision)
                     throw std::runtime_error("missing vessel layout baseline");
                 v.layout = it->second;
+                v.posed  = vessel_posed_layout(v);
             }
             std::erase_if(self.layouts, [&](const auto& item) { return std::ranges::find(vessels->vessels, item.first, &vessel_state::id) == vessels->vessels.end(); });
             self.replica->apply_server_vessels(std::move(*vessels));

@@ -71,12 +71,12 @@ Welding, building in place, dismantling and detaching are instant once their inp
 - **Removal (built)** is refused while another part reaches the vessel's first part only through the part removed, across welds and hinges alike.
 - **Saves** keep each body's pose and velocities and each hinge's target, but not the constraint's accumulated impulses, so a reload starts each hinge from rest.
 - **Connections** stay within one body for now; one that would cross a hinge is refused. Later they pass through the sockets of the hinged part, as through a pass-through.
-- **Carriers (plan).** A character or crate will be carried by the body it stands on. Today a carried character or crate follows the vessel's body 0 wherever it stands.
+- **Carriers (built).** A character or crate is carried by the compartment it is in, and so by that compartment's body, with the compartment's floor as down ([simulation.md](simulation.md#carry)). Each half of a hinged corridor is its own compartment.
 
 ## Order of work for corridors and joints
 
 1. **Parameters and corridors (built).** Parameters on parts, shapes per part instead of per kind, the straight and bent corridors.
-2. **Bodies and joints (built, but carriers).** Vessels of several bodies, the hinged corridor with its motor and station. Carriers as bodies remain.
+2. **Bodies and joints (built).** Vessels of several bodies, carriers by compartment and body, the hinged corridor with its motor and station.
 3. **Fitting (built)** between two ends.
 
 ## Building fairly (plan)

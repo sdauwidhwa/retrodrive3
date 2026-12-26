@@ -45,11 +45,11 @@ Each `group_sim_tick` has exactly one `group_sim_physics`. Interiors are not sep
 | head tick | The newest `tick_game` the authority has reached |
 | lag | Head tick minus a `group_sim_tick`'s tick |
 | attended | A `group_sim_tick` that players control or watch. Jolt on, never lags. |
-| influence | A vessel's structure bounds grown by 2 m, in its body frame. Actors inside may be carried. |
-| carrier | The vessel whose influence currently holds an actor, or none |
-| carry | Following the carrier's controlled motion and feeling its local gravity |
+| compartment | An enclosed space a part declares, as a box in part coordinates whose -Y is down. Actors inside may be carried. |
+| carrier | The compartment that currently holds an actor, the station it mans outside every compartment, or none |
+| carry | Following the controlled motion of the carrier's body and feeling the gravity it gives |
 | origin velocity | Velocity of a `group_sim_physics` origin. Jolt stores positions and velocities relative to the moving origin. |
-| reference epoch | Counter that changes when a walker's yaw and pitch are re-expressed relative to a new carrier |
+| reference epoch | Counter that changes when a walker's yaw and pitch are re-expressed relative to a new carrier body |
 | stratum (pl. strata) | A family of groups with its own rules and rate, e.g. machines (`group_sim_circuit`), later logistics and AI |
 | envelope | A conservative bound an actor cannot leave during an interval, from velocity, maximum thrust and local field strength |
 | horizon | The last tick a `group_sim_tick` can reach without outside interaction |
@@ -96,24 +96,27 @@ So a fleet cruising at 3 km/s keeps small relative positions and velocities in J
 
 ## Carry
 
-Each vessel has an influence. An actor's carrier is chosen each tick from the previous tick's carriers:
+Only compartments carry. Part records declare them: a part with written-out pieces lists boxes in a `compartment` module, and the corridor shape kinds make one per segment from their section. A hull section and every corridor share the 2.84 × 2.34 m inside of the 3 × 2.5 m section, so they join into one walkable space. Open frames, engines and antennas carry nothing: an actor passing close to them is not dragged along, and one standing on an open deck is held only by friction and gravity.
 
-- Entry: the reference point (centre of mass) is inside the influence. Exit: more than 1 m outside it.
-- Sticky: the current carrier is kept unless a candidate nested inside it also contains the point, so stepping into a shuttle parked in a hangar hands over to the shuttle.
-- Otherwise the smallest candidate by volume wins, ties to the lowest ID.
-- A vessel can only be carried by a strictly larger influence. This rules out cycles.
+An actor's carrier is chosen each tick from the previous tick's carriers:
 
-Before the Jolt step, a carried actor receives the carrier's frame acceleration as a velocity change:
+- Entry: the reference point (centre of mass) is inside a compartment. Exit: more than 0.5 m outside it, so the overlap where two compartments meet does not flicker.
+- Sticky: the current compartment is kept unless one of a vessel nested inside its vessel also contains the point, so stepping into a shuttle parked in a hangar hands over to the shuttle.
+- Otherwise the smallest compartment by volume wins, ties to the lowest vessel ID, then part and compartment order.
+- A vessel can only be carried by a compartment larger than its structure bounds. This rules out cycles. No vanilla part has one yet.
+- A character on a station outside every compartment is carried by the station's part: it follows the part's body and feels the terrain gravity the vessel does not pass on, so none in space and the full pull on a landed vessel.
 
-    a = a_C + α_C × r + ω × (ω × r) + 2 ω × v_rel + R_C · (0, −9.81, 0)
+A compartment belongs to one segment of its part, so its body is that segment's body. Before the Jolt step, a carried actor receives the frame acceleration of that body as a velocity change:
 
-`a_C` and `α_C` come from the carrier's known forces only: thrust, terrain gravity unless the carrier rests on terrain, plus the carrier's own carry. Passengers thus fall with a falling vessel, and in a landed one feel only its local gravity. Carried vessels also receive `α_C` as an angular velocity change. Contacts are not compensated, so collisions and impacts are felt by the crew.
+    a = a_C + α_C × r + ω × (ω × r) + 2 ω × v_rel + g
+
+`a_C` is the vessel's known forces over its whole mass: thrust on any body, terrain gravity unless the vessel rests on terrain, plus the vessel's own carry. `α_C` is the body's known torque over its inertia, and `ω` its angular velocity. `g` is 9.81 m/s² along the compartment's -Y, so a hull section built on its side has its own floor. Passengers thus fall with a falling vessel, and in a landed one feel only its local gravity. Carried vessels also receive `α_C` as an angular velocity change, on every body. Contacts and hinges are not compensated, so collisions and impacts are felt by the crew, and a character slides a little while a hinge swings: 0.2 m over a 45° swing in the headless check, which the walker controller then absorbs.
 
 Local gravity has a reaction, applied to what the actor rests on rather than at a distance:
 
-- An actor rests on a body within 5 cm of it, or on a walker's ground: its carrier or one of the carrier's carriers, a free vessel, or another actor that rests itself (a crate stack, a shuttle parked in a hangar). Touching only floating things is not rest.
+- An actor rests on a body within 5 cm of it, or on a walker's ground: a body of its carrier's vessel or of one of that vessel's carriers, a free vessel, or another actor that rests itself (a crate stack, a shuttle parked in a hangar). Touching only floating things is not rest.
 - A resting actor's weight is paid to what it rests on, at the actor's centre of mass, so it exerts no net force or torque there.
-- In the air, what local gravity gives the actor is owed instead, less any upward thrust (the EVA backpack, a carried vessel's engines), and paid on landing. A vessel is not pulled by a character falling inside it, a jump nets nothing once the character lands, an actor arriving from outside delivers only the momentum it brought, and a vessel hovering on thrust owes nothing. A floating actor touching another floating one hands its debt over; one leaving every influence pays its debt to the vessel it leaves. The debt is hashed but not saved, like carriers.
+- In the air, what local gravity gives the actor is owed instead, less any upward thrust (the EVA backpack, a carried vessel's engines), and paid on landing. A vessel is not pulled by a character falling inside it, a jump nets nothing once the character lands, an actor arriving from outside delivers only the momentum it brought, and a vessel hovering on thrust owes nothing. A floating actor touching another floating one hands its debt over; one leaving every compartment pays its debt to the body it leaves. The debt is hashed but not saved, like carriers.
 - Walking and jumping push the walker's ground back.
 - A carrier that rests on something does not fall, so its own local gravity is left out of the frame acceleration its actors receive.
 
@@ -126,24 +129,24 @@ The rules above are one of two carry models under comparison. A world picks one 
 - `deferred_reaction`: everything above.
 - `resting_reaction`: the frame terms and local gravity as above, but local gravity's reaction is only the weight of a resting actor, paid to what it rests on. Falls and jumps are not balanced, so each one pushes the vessel by the momentum local gravity gave the actor in the air.
 
-The carry integrates the rotating-frame terms explicitly once per tick. In the headless scenario a walker standing 1 m off-axis on a vessel spinning at 0.3 rad/s under thrust at 3 km/s drifts about 2 cm in 30 s. The walker controller absorbs this while grounded.
+The carry integrates the rotating-frame terms explicitly once per tick. In the headless scenario a walker standing 2.7 m off-axis in a hull section on a vessel spinning at 0.3 rad/s under thrust at 3 km/s drifts about 1.7 cm in 9 s. The walker controller absorbs this while grounded.
 
 ## cargo_crate
 
 A cargo crate is a 0.8 m box of 60 kg with default friction and free rotation. It has no owner; any player allowed to build may create or remove one. Its carrier is chosen like a vessel's, with the crate's own volume, and it receives the carrier's linear and angular frame acceleration and local gravity with its reaction, exactly like a carried vessel. It is never a carrier.
 
-A new crate whose position lies in an influence starts with that vessel's rotation and its velocity at that point, so it does not hit the walls. Creation is refused when the box would overlap any body or terrain. On the wire a carried crate's position and rotation are relative to its carrier, like a walker's.
+A new crate whose position lies in a compartment starts with the rotation of the compartment's body and its velocity at that point, so it does not hit the walls. Creation is refused when the box would overlap any body or terrain. On the wire a carried crate's position and rotation are relative to its carrier's body, like a walker's.
 
 ## character_walker
 
-A character walker is a capsule body: 1.8 m tall, 80 kg, frictionless, rotation locked and set each tick to `reference · yaw`. `reference` is the carrier's rotation when carried; a free walker keeps the last one.
+A character walker is a capsule body: 1.8 m tall, 80 kg, frictionless, rotation locked and set each tick to `reference · yaw`. `reference` is the rotation of the carrier's body when carried; a free walker keeps the last one.
 
 - Grounded (a ray hits ground within 0.15 m that faces up within about 53°): steer the velocity relative to the ground point toward the requested walking velocity, 4 m/s at up to 30 m/s². Jump at 4.5 m/s.
 - Not grounded: the EVA backpack accelerates at 5 m/s² along look, right and up.
 - Control commands are coalesced like vessel throttle and expire after 15 ticks.
-- When the carrier changes, yaw is re-expressed in the new reference and the reference epoch increments. Clients adopt the server's yaw and pitch when the epoch changes, and commands with a stale epoch keep their movement but not their look.
+- When the carrier's body changes, yaw is re-expressed in the new reference and the reference epoch increments. Moving between compartments of one body keeps the reference; the view then levels to the new gravity. Clients adopt the server's yaw and pitch when the epoch changes, and commands with a stale epoch keep their movement but not their look.
 
-On the wire a carried walker's position is relative to its carrier's body origin. Clients compose it with the carrier's interpolated pose, so a walker on a fast vessel does not shimmer.
+On the wire a carried walker's position is relative to its carrier body's origin, with the felt gravity in that frame. Clients compose it with the body's interpolated pose, so a walker on a fast vessel does not shimmer.
 
 ## Machine stratum
 
@@ -302,7 +305,7 @@ Immutable shapes are shared across worlds. Each world has its own temp allocator
 
 ### Grouping
 
-Each actor is a bounding sphere: a vessel's structure radius plus the influence margin, a walker's capsule, a crate's box diagonal. Two actors are linked when the gap between their spheres is less than a margin plus twice their relative speed over a horizon:
+Each actor is a bounding sphere: a vessel's structure radius plus 2 m, a walker's capsule, a crate's box diagonal. Two actors are linked when the gap between their spheres is less than a margin plus twice their relative speed over a horizon:
 
 | Check | When | Margin | Horizon |
 |---|---|---|---|
@@ -349,7 +352,7 @@ Only groups where something ticks keep the world around them alive. Each group i
 | Phase | Work | Done when |
 |---|---|---|
 | 0. Extract | Time as `tick_game`, one `group_sim_tick` with one `group_sim_physics`, state hashing | Done |
-| 1. Carry | Moving origin, influence and carriers, carry, `character_walker` with EVA, `cargo_crate` | Smoke prototype done. Remaining: airlocks as compartments (needs phase 2 pressure), carry tuning |
+| 1. Carry | Moving origin, compartments and carriers, carry, `character_walker` with EVA, `cargo_crate` | Smoke prototype done. Remaining: airlocks as compartments (needs phase 2 pressure), carry tuning |
 | 2. Machine stratum | `group_sim_circuit`, implicit flow and heat, sensors, triggers, cadence, controllers | Same results at forced 1-cadence steps and at chosen steps, within tolerance |
 | 3. Many tick groups | Per-group origin (removes the 32 km limit), `tick_game_grouping`, merge and split, parallel stepping, saved groups | Done: serial and parallel hashes equal in `headless-simulate`. Envelopes wait for phase 4. |
 | G. Gravity | Field from world generation, per-body force | Field and force done. Remaining: free-fall paths match between Jolt and glide within tolerance, with phase 4 |
@@ -363,7 +366,6 @@ Only groups where something ticks keep the world around them alive. Each group i
 - Controller cadence (suggested 10 Hz). Fixed once players tune controllers against it.
 - Exactly what makes a `group_sim_tick` attended: player vessels and focus, plus which radius.
 - Unattended actors whose envelopes meet: pass through (suggested) or become attended.
-- Influence as convex hulls or compartment boxes instead of one bounding box per vessel.
 - Whether contacts should feed the carrier's acceleration (more accurate carry, but crew stop feeling impacts).
 - Whether terrain edits update the field (at `tick_game_grouping`) or it stays as generated, when to evict environment chunks, and whether to generate them ahead of moving vessels on workers.
 - How heat tracing is built: a heated pipe kind with its own power socket, a heater part beside the pipe, or a cable laid along it.

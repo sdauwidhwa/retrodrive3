@@ -163,6 +163,15 @@ auto section_slabs(const corridor_section& section) -> std::array<std::array<glm
          {glm::vec2{w - t, -h + t}, glm::vec2{w, h - t}}}
     };
 }
+// The space inside the walls, along z for the given half length.
+auto corridor_compartment(const corridor_section& section, float half_length, glm::vec3 center, glm::quat rotation, uint8_t segment) -> compartment_box {
+    return {
+        .center       = center,
+        .half_extents = {section.width / 2 - section.wall_thickness, section.height / 2 - section.wall_thickness, half_length},
+        .rotation     = rotation,
+        .segment      = segment
+    };
+}
 auto corridor_end(glm::vec3 position, glm::vec3 normal) -> part_mount {
     return {
         .kind     = part_mount_kind::hull_end,
@@ -175,7 +184,8 @@ auto straight_corridor(const straight_corridor_shape& shape, float length) -> pa
     part_geometry geometry;
     for (const auto slab : section_slabs(shape.section))
         geometry.pieces.push_back(hexahedron([&](int x, int y, int z) { return glm::vec3{slab[x].x, slab[y].y, (z - 0.5f) * length}; }));
-    geometry.mounts = {corridor_end({0, 0, length / 2}, {0, 0, 1}), corridor_end({0, 0, -length / 2}, {0, 0, -1})};
+    geometry.mounts       = {corridor_end({0, 0, length / 2}, {0, 0, 1}), corridor_end({0, 0, -length / 2}, {0, 0, -1})};
+    geometry.compartments = {corridor_compartment(shape.section, length / 2, {}, {1, 0, 0, 0}, 0)};
     return geometry;
 }
 // Segments of at most 15° approximate the arc with flat faces that meet at its ends.
@@ -196,8 +206,16 @@ auto bent_corridor(const bent_corridor_shape& shape, float degrees) -> part_geom
                 const float out = r + slab[x].x;
                 return glm::vec3{out * v_cosines[i + z] - r, slab[y].y, out * v_sines[i + z]};
             }));
-    const auto end  = [&](size_t i, float side) { return corridor_end({r * v_cosines[i] - r, 0, r * v_sines[i]}, side * glm::vec3{-v_sines[i], 0, v_cosines[i]}); };
-    geometry.mounts = {end(v_cosines.size() - 1, 1), end(0, -1)};
+    const auto end     = [&](size_t i, float side) { return corridor_end({r * v_cosines[i] - r, 0, r * v_sines[i]}, side * glm::vec3{-v_sines[i], 0, v_cosines[i]}); };
+    geometry.mounts    = {end(v_cosines.size() - 1, 1), end(0, -1)};
+    // One box per segment, long enough at the outer wall to leave no gap between neighbours.
+    const float across = shape.section.width / 2 - shape.section.wall_thickness;
+    for (int i = 0; i < segments; ++i) {
+        const float     middle = angle * ((static_cast<float>(i) + 0.5f) / static_cast<float>(segments) - 0.5f);
+        const glm::vec3 center{r * deterministic_math::cos(middle) - r, 0, r * deterministic_math::sin(middle)};
+        const float     half_length = (r + across) * deterministic_math::sin(angle / static_cast<float>(2 * segments)) / deterministic_math::cos(angle / static_cast<float>(2 * segments));
+        geometry.compartments.push_back(corridor_compartment(shape.section, half_length, center, deterministic_math::angle_axis(-middle, glm::vec3{0, 1, 0}), 0));
+    }
     return geometry;
 }
 auto hinged_corridor(const hinged_corridor_shape& shape, float degrees) -> part_geometry {
@@ -214,6 +232,7 @@ auto hinged_corridor(const hinged_corridor_shape& shape, float degrees) -> part_
         }
     geometry.mounts         = {corridor_end({0, 0, -length}, {0, 0, -1}), corridor_end(turn * glm::vec3{0, 0, length}, turn * glm::vec3{0, 0, 1})};
     geometry.mount_segments = {0, 1};
+    geometry.compartments   = {corridor_compartment(shape.section, length / 2, {0, 0, -length / 2}, {1, 0, 0, 0}, 0), corridor_compartment(shape.section, length / 2, turn * glm::vec3{0, 0, length / 2}, turn, 1)};
     geometry.hinge          = part_hinge{
         .axis         = {0, 1, 0},
         .angle        = degrees,
@@ -290,6 +309,8 @@ auto compile_part_definition(structure_part_definition& definition) -> void {
             if (!positive(p_hinged->motor_torque))
                 throw game_data_field_error("shape/kind/motor_torque", "needs a positive motor torque");
         }
+        if (find_module<compartment_module>(definition))
+            throw game_data_field_error("modules", "has a compartment module besides a shape kind, which makes its compartments");
         definition.geometry.reset();
     } else if (definition.shape.pieces.empty())
         throw game_data_field_error("shape/pieces", "has no pieces");
@@ -310,6 +331,14 @@ auto compile_part_definition(structure_part_definition& definition) -> void {
     }
     if (!definition.shape.kind) {
         part_geometry geometry{.pieces = definition.shape.pieces, .mounts = definition.mounts};
+        for (size_t m = 0; m < definition.modules.size(); ++m)
+            if (const auto* p_compartments = std::get_if<compartment_module>(&definition.modules[m]))
+                for (size_t c = 0; c < p_compartments->compartments.size(); ++c) {
+                    const auto& compartment = p_compartments->compartments[c];
+                    if (!std::isfinite(compartment.center.x + compartment.center.y + compartment.center.z) || !positive(compartment.half_extents.x) || !positive(compartment.half_extents.y) || !positive(compartment.half_extents.z))
+                        throw game_data_field_error(fmt::format("modules/{}/compartments/{}", m, c), "needs a finite centre and positive half extents");
+                    geometry.compartments.push_back({.center = compartment.center, .half_extents = compartment.half_extents});
+                }
         measure(geometry);
         definition.geometry = std::make_shared<const part_geometry>(std::move(geometry));
     }

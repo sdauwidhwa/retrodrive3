@@ -61,14 +61,16 @@ struct unit_motion_reading {
     glm::vec3 gravity{};
     double    air_density{};
 };
-// Against the carrier and in its local gravity while carried; against the world and in the
-// terrain's gravity otherwise.
-auto unit_motion(const client_state& client, const game_state& state, glm::dvec3 position, glm::vec3 velocity, vessel_id carrier) -> unit_motion_reading {
+// Against the carrier's body and in the gravity it gives while carried; against the world and in
+// the terrain's gravity otherwise.
+auto unit_motion(const client_state& client, const game_state& state, glm::dvec3 position, glm::vec3 velocity, vessel_id carrier, uint32_t carrier_body, std::optional<glm::vec3> carried_gravity) -> unit_motion_reading {
     const auto          environment = terrain_system::environment_at(state.terrain_world().seed(), position);
     unit_motion_reading out{.velocity = velocity, .gravity = glm::vec3{environment.gravity}, .air_density = environment.air_density};
-    if (const auto found = std::ranges::find(client.displayed_vessels, carrier, &vessel_state::id); carrier && found != client.displayed_vessels.end()) {
-        out.velocity -= found->linear_velocity + glm::cross(found->angular_velocity, glm::vec3{position - found->position});
-        out.gravity   = found->rotation * glm::vec3{0, -k_local_gravity, 0};
+    if (const auto found = std::ranges::find(client.displayed_vessels, carrier, &vessel_state::id); carrier && found != client.displayed_vessels.end() && carrier_body <= found->bodies.size()) {
+        const auto [linear, angular]  = carrier_body ? std::pair{found->bodies[carrier_body - 1].linear_velocity, found->bodies[carrier_body - 1].angular_velocity} : std::pair{found->linear_velocity, found->angular_velocity};
+        out.velocity                 -= linear + glm::cross(angular, glm::vec3{position - vessel_body_frame(*found, carrier_body).first});
+        if (carried_gravity)
+            out.gravity = *carried_gravity;
     }
     return out;
 }
@@ -642,7 +644,7 @@ void application::run() {
                 const auto shown = std::ranges::find(client->displayed_vessels, client->focus.vessel, &vessel_state::id);
                 if (shown != client->displayed_vessels.end()) {
                     const auto engines = std::ranges::count_if(shown->layout->parts, [](const auto& part) { return find_module<thruster_module>(part_definition(part.kind)) != nullptr; });
-                    const auto motion  = unit_motion(*client, *state, shown->position, shown->linear_velocity, shown->carrier);
+                    const auto motion  = unit_motion(*client, *state, shown->position, shown->linear_velocity, shown->carrier, 0, std::nullopt);
                     status             = fmt::format("{}{} | {:.1f} deg/s spin",
                                                      engines ? "" : fmt::format("No engine installed. Open {} and select Build. ", player_input.keys_text(act::game_explorer)),
                                                      unit_readout(motion.velocity, motion.gravity, motion.air_density),
@@ -653,7 +655,7 @@ void application::run() {
             else if (client->focus.mode == player_game_control_mode::walker) {
                 const auto shown = std::ranges::find(client->displayed_character_walkers, client->focus.character, &character_walker_state::id);
                 if (shown != client->displayed_character_walkers.end()) {
-                    const auto motion = unit_motion(*client, *state, shown->position, shown->linear_velocity, shown->carrier);
+                    const auto motion = unit_motion(*client, *state, shown->position, shown->linear_velocity, shown->carrier, shown->carrier_body, shown->reference * shown->gravity);
                     status            = fmt::format("{} | {}\n{}", shown->carrier ? fmt::format("Carried by vessel {}", shown->carrier) : "Free", shown->grounded ? "Grounded" : "EVA", unit_readout(motion.velocity, motion.gravity, motion.air_density));
                     if (gravity_alignment(motion.gravity) >= 1)
                         roll_hidden = true;

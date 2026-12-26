@@ -35,9 +35,9 @@ auto game_state::apply_cargo_crate_command(const game_command& command, command_
     auto&      world   = *physics.world;
     glm::quat  rotation{1, 0, 0, 0};
     glm::dvec3 velocity = world.origin_velocity();
-    vessel_id  carrier  = carrier_at(physics, create.position);
-    if (carrier) {
-        const auto body   = physics.vessels.at(carrier).body;
+    const auto carrier  = carrier_at(physics, create.position);
+    if (const auto reading = read_carrier(physics, carrier, create.position)) {
+        const auto body   = reading->body;
         const auto motion = world.motion(body);
         rotation          = world.get_world_transform(body).rotation;
         velocity          = motion.linear_velocity + glm::dvec3{glm::cross(motion.angular_velocity, glm::vec3{create.position - motion.center_of_mass})};

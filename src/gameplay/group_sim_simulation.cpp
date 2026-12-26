@@ -90,8 +90,8 @@ auto game_state::group_sim_members(const group_sim_physics& physics) const -> st
             .key        = id,
             .position   = world.get_world_transform(vessel.body).position,
             .velocity   = world.motion(vessel.body).linear_velocity,
-            .radius     = structure_radius(*vessel.posed) + k_influence_margin,
-            .v_bound_to = {vessel.carrier, 0}
+            .radius     = structure_radius(*vessel.posed) + k_vessel_group_margin,
+            .v_bound_to = {vessel.carrier.vessel, 0}
         });
     for (const auto& [id, walker] : physics.character_walkers)
         members.push_back({
@@ -99,7 +99,7 @@ auto game_state::group_sim_members(const group_sim_physics& physics) const -> st
             .position   = world.get_world_transform(walker.body).position,
             .velocity   = world.motion(walker.body).linear_velocity,
             .radius     = k_character_walker_bounding_radius,
-            .v_bound_to = {walker.carrier, walker.station_vessel}
+            .v_bound_to = {walker.carrier.vessel, walker.station_vessel}
         });
     for (const auto& [id, crate] : physics.cargo_crates)
         members.push_back({
@@ -107,7 +107,7 @@ auto game_state::group_sim_members(const group_sim_physics& physics) const -> st
             .position   = world.get_world_transform(crate.body).position,
             .velocity   = world.motion(crate.body).linear_velocity,
             .radius     = k_cargo_crate_bounding_radius,
-            .v_bound_to = {crate.carrier, 0}
+            .v_bound_to = {crate.carrier.vessel, 0}
         });
     return members;
 }

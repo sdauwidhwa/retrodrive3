@@ -2,70 +2,12 @@
 #include "perf/zone_marker.hpp"
 
 namespace {
-struct influence {
-    glm::dvec3 origin{};
-    glm::quat  rotation{1, 0, 0, 0};
-    glm::vec3  lo{}, hi{};
-    float      volume{};
-};
-
-auto influence_of(const physics_world& world, handle_rigid_body body, const structure_layout& layout) -> influence {
-    const auto pose    = world.get_world_transform(body);
-    auto [lo, hi]      = structure_bounds(layout);
-    lo                -= k_influence_margin;
-    hi                += k_influence_margin;
-    const auto extent  = hi - lo;
-    return {pose.position, pose.rotation, lo, hi, extent.x * extent.y * extent.z};
-}
-
-auto contains(const influence& value, const glm::dvec3& point, float margin) -> bool {
-    const auto local = glm::conjugate(value.rotation) * glm::vec3{point - value.origin};
-    return glm::all(glm::greaterThanEqual(local, value.lo - margin)) && glm::all(glm::lessThanEqual(local, value.hi + margin));
-}
-
 constexpr float k_support_margin = 0.05f;
 
 struct carrier_acceleration {
     glm::vec3 linear{}, angular{};
     bool      done{};
 };
-
-struct body_state {
-    glm::dvec3 position{};
-    glm::quat  rotation{1, 0, 0, 0};
-    glm::dvec3 center_of_mass{}, linear_velocity{};
-    glm::vec3  angular_velocity{};
-};
-
-auto state_of(const physics_world& world, handle_rigid_body body) -> body_state {
-    const auto pose   = world.get_world_transform(body);
-    const auto motion = world.motion(body);
-    return {pose.position, pose.rotation, motion.center_of_mass, motion.linear_velocity, motion.angular_velocity};
-}
-
-// A carrier's pose and motion, for moving body states into and out of its body coordinates.
-struct carrier_pose {
-    glm::dvec3                       position{};
-    glm::quat                        rotation{1, 0, 0, 0};
-    physics_world::rigid_body_motion motion;
-
-    auto velocity_at(const glm::dvec3& point) const -> glm::dvec3 {
-        return motion.linear_velocity + glm::dvec3{glm::cross(motion.angular_velocity, glm::vec3{point - motion.center_of_mass})};
-    }
-    auto into(const body_state& value) const -> body_state {
-        const auto inverse = glm::conjugate(rotation);
-        return {glm::dvec3{inverse * glm::vec3{value.position - position}}, glm::normalize(inverse * value.rotation), glm::dvec3{inverse * glm::vec3{value.center_of_mass - position}}, glm::dvec3{inverse * glm::vec3{value.linear_velocity - velocity_at(value.center_of_mass)}}, inverse * (value.angular_velocity - motion.angular_velocity)};
-    }
-    auto out_of(const body_state& value) const -> body_state {
-        const auto center = position + glm::dvec3{rotation * glm::vec3{value.center_of_mass}};
-        return {position + glm::dvec3{rotation * glm::vec3{value.position}}, glm::normalize(rotation * value.rotation), center, velocity_at(center) + glm::dvec3{rotation * glm::vec3{value.linear_velocity}}, motion.angular_velocity + rotation * value.angular_velocity};
-    }
-};
-
-auto pose_of(const physics_world& world, handle_rigid_body body) -> carrier_pose {
-    const auto pose = world.get_world_transform(body);
-    return {pose.position, pose.rotation, world.motion(body)};
-}
 }
 
 auto game_state::wz_manned(const group_sim_physics& physics, vessel_id vessel, structure_part_id part) const -> bool {
@@ -85,10 +27,11 @@ auto game_state::tick_game_physics(group_sim_tick& tick_group, group_sim_physics
             if (!wz_faction_attended(vessel.faction))
                 vessel.throttle = 0;
         }
-        vessel.known_force = vessel.known_torque = {};
+        vessel.known_force = {};
+        vessel.v_known_torques.assign(vessel.bodies.count, {});
         if (tick < vessel.control_until && vessel.throttle > 0) {
-            std::optional<double> air;
-            // Thrust on a part of another body pushes that body; only body 0's counts for carrying.
+            std::optional<double>  air;
+            std::vector<glm::vec3> v_forces(vessel.bodies.count);
             for (const auto& part : vessel.layout->parts) {
                 const auto* p_thruster = find_module<thruster_module>(part_definition(part.kind));
                 if (!p_thruster || p_thruster->force == glm::vec3{} || (p_thruster->wz_operated && !wz_manned(physics, id, part.id)))
@@ -99,16 +42,14 @@ auto game_state::tick_game_physics(group_sim_tick& tick_group, group_sim_physics
                         air = terrain_system::environment_at(m_terrain_world.seed(), physics.world->get_world_transform(vessel.body).position).air_density;
                     scale *= static_cast<float>(*air / terrain_system::k_sea_level_air_density);
                 }
-                const auto body            = vessel.body_handle(vessel.bodies.body_of(part.id));
-                const auto [force, torque] = physics.world->local_force_and_torque(body, part.rotation * p_thruster->force * scale, part.position + part.rotation * p_thruster->application_point);
-                if (body != vessel.body) {
-                    physics.world->add_force_and_torque(body, force, torque);
-                    continue;
-                }
-                vessel.known_force  += force;
-                vessel.known_torque += torque;
+                const auto index               = vessel.bodies.body_of(part.id);
+                const auto [force, torque]     = physics.world->local_force_and_torque(vessel.body_handle(index), part.rotation * p_thruster->force * scale, part.position + part.rotation * p_thruster->application_point);
+                v_forces[index]               += force;
+                vessel.v_known_torques[index] += torque;
+                vessel.known_force            += force;
             }
-            physics.world->add_force_and_torque(vessel.body, vessel.known_force, vessel.known_torque);
+            for (uint32_t index = 0; index < vessel.bodies.count; ++index)
+                physics.world->add_force_and_torque(vessel.body_handle(index), v_forces[index], vessel.v_known_torques[index]);
         }
     }
     update_carriers(physics);
@@ -154,59 +95,115 @@ auto game_state::follow_physics_origin(group_sim_physics& physics) -> void {
         world.rebase_world_origin(world.world_origin() + offset);
 }
 
-// Membership uses last tick's carriers, so the result does not depend on processing order. A
-// vessel can only be carried by a vessel with a larger influence, which rules out cycles.
-auto game_state::update_carriers(group_sim_physics& physics) -> void {
-    auto&                          world = *physics.world;
-    std::map<vessel_id, influence> influences;
+// Every compartment of every vessel, in vessel, part and compartment order, posed by its body.
+auto game_state::placed_compartments(const group_sim_physics& physics) -> std::vector<placed_compartment> {
+    std::vector<placed_compartment> placed;
     for (const auto& [id, vessel] : physics.vessels)
-        influences[id] = influence_of(world, vessel.body, *vessel.posed);
+        for (const auto& part : vessel.layout->parts) {
+            const auto geometry = part_geometry_of(part);
+            for (uint16_t i = 0; i < geometry->compartments.size(); ++i) {
+                const auto& box  = geometry->compartments[i];
+                const auto  pose = physics.world->get_world_transform(vessel.body_handle(vessel.bodies.body_of({part.id, box.segment})));
+                placed.push_back({
+                    .carrier      = {id, part.id, i},
+                    .center       = pose.position + glm::dvec3{pose.rotation * (part.position + part.rotation * box.center)},
+                    .rotation     = glm::normalize(pose.rotation * part.rotation * box.rotation),
+                    .half_extents = box.half_extents,
+                    .volume       = 8 * box.half_extents.x * box.half_extents.y * box.half_extents.z,
+                });
+            }
+        }
+    return placed;
+}
+
+auto game_state::read_carrier(const group_sim_physics& physics, const actor_carrier& carrier, const glm::dvec3& point) const -> std::optional<carrier_reading> {
+    const auto found = physics.vessels.find(carrier.vessel);
+    if (!carrier.vessel || found == physics.vessels.end())
+        return std::nullopt;
+    const auto& vessel = found->second;
+    const auto  part   = std::ranges::lower_bound(vessel.layout->parts, carrier.part, {}, &structure_part::id);
+    if (part == vessel.layout->parts.end() || part->id != carrier.part)
+        return std::nullopt;
+    // On a station outside every compartment the actor is held, and feels what terrain gravity the
+    // vessel does not pass on.
+    if (carrier.compartment == actor_carrier::k_station) {
+        const auto index = vessel.bodies.body_of(part->id);
+        return carrier_reading{vessel.body_handle(index), index, glm::vec3{terrain_system::environment_at(m_terrain_world.seed(), point).gravity} - vessel.terrain_gravity};
+    }
+    const auto geometry = part_geometry_of(*part);
+    if (carrier.compartment >= geometry->compartments.size())
+        return std::nullopt;
+    const auto& box   = geometry->compartments[carrier.compartment];
+    const auto  index = vessel.bodies.body_of({part->id, box.segment});
+    const auto  body  = vessel.body_handle(index);
+    return carrier_reading{
+        body,
+        index,
+        physics.world->get_world_transform(body).rotation * part->rotation * box.rotation * glm::vec3{0, -k_local_gravity, 0}
+    };
+}
+
+// Membership uses last tick's carriers, so the result does not depend on processing order. A
+// vessel can only be carried by a compartment larger than its structure bounds, which rules out
+// cycles.
+auto game_state::update_carriers(group_sim_physics& physics) -> void {
+    auto&                      world        = *physics.world;
+    const auto                 compartments = placed_compartments(physics);
+    std::map<vessel_id, float> v_volumes;
+    for (const auto& [id, vessel] : physics.vessels) {
+        const auto [lo, hi] = structure_bounds(*vessel.layout);
+        const auto extent   = hi - lo;
+        v_volumes[id]       = extent.x * extent.y * extent.z;
+    }
     const auto nested_in = [&](vessel_id start, vessel_id target) {
         for (size_t depth = 0; start && depth <= physics.vessels.size(); ++depth) {
             if (start == target)
                 return true;
             const auto found = physics.vessels.find(start);
-            start            = found == physics.vessels.end() ? 0 : found->second.carrier;
+            start            = found == physics.vessels.end() ? 0 : found->second.carrier.vessel;
         }
         return false;
     };
-    const auto choose = [&](vessel_id current, const glm::dvec3& point, vessel_id self, float self_volume) -> vessel_id {
-        const auto eligible = [&](vessel_id id) { return id != self && influences.at(id).volume > self_volume; };
-        const bool keep     = current && influences.contains(current) && eligible(current) && contains(influences.at(current), point, k_influence_exit_margin);
-        vessel_id  best{};
-        float      best_volume = std::numeric_limits<float>::max();
-        for (const auto& [id, value] : influences) {
-            if (!eligible(id) || !contains(value, point, 0))
+    const auto choose = [&](const actor_carrier& current, const glm::dvec3& point, vessel_id self, float self_volume) -> actor_carrier {
+        const auto                eligible = [&](const placed_compartment& compartment) { return compartment.carrier.vessel != self && compartment.volume > self_volume; };
+        const auto                kept     = std::ranges::find(compartments, current, &placed_compartment::carrier);
+        const bool                keep     = current.vessel && kept != compartments.end() && eligible(*kept) && kept->contains(point, k_compartment_exit_margin);
+        const placed_compartment* p_best   = nullptr;
+        for (const auto& compartment : compartments) {
+            if (!eligible(compartment) || !compartment.contains(point, 0))
                 continue;
-            if (keep && (id == current || !nested_in(physics.vessels.at(id).carrier, current)))
+            if (keep && (compartment.carrier.vessel == current.vessel || !nested_in(physics.vessels.at(compartment.carrier.vessel).carrier.vessel, current.vessel)))
                 continue;
-            if (value.volume < best_volume) {
-                best        = id;
-                best_volume = value.volume;
-            }
+            if (!p_best || compartment.volume < p_best->volume)
+                p_best = &compartment;
         }
-        return best ? best : keep ? current
-                                  : 0;
+        return p_best ? p_best->carrier : keep ? current
+                                               : actor_carrier{};
     };
-    std::map<vessel_id, vessel_id> vessel_carriers;
+    std::map<vessel_id, actor_carrier> vessel_carriers;
     for (const auto& [id, vessel] : physics.vessels)
-        vessel_carriers[id] = choose(vessel.carrier, world.motion(vessel.body).center_of_mass, id, influences.at(id).volume);
-    std::map<character_walker_id, vessel_id> walker_carriers;
-    for (const auto& [id, walker] : physics.character_walkers)
-        walker_carriers[id] = choose(walker.carrier, world.get_world_transform(walker.body).position, 0, 0);
-    constexpr float                     crate_volume = 8 * k_cargo_crate_half_extent * k_cargo_crate_half_extent * k_cargo_crate_half_extent;
-    std::map<cargo_crate_id, vessel_id> crate_carriers;
+        vessel_carriers[id] = choose(vessel.carrier, world.motion(vessel.body).center_of_mass, id, v_volumes.at(id));
+    std::map<character_walker_id, actor_carrier> walker_carriers;
+    for (const auto& [id, walker] : physics.character_walkers) {
+        auto                carrier = choose(walker.carrier, world.get_world_transform(walker.body).position, 0, 0);
+        const actor_carrier station{walker.station_vessel, walker.station_part, actor_carrier::k_station};
+        if (!carrier.vessel && walker.station_vessel && read_carrier(physics, station, world.get_world_transform(walker.body).position))
+            carrier = station;
+        walker_carriers[id] = carrier;
+    }
+    constexpr float                         crate_volume = 8 * k_cargo_crate_half_extent * k_cargo_crate_half_extent * k_cargo_crate_half_extent;
+    std::map<cargo_crate_id, actor_carrier> crate_carriers;
     for (const auto& [id, crate] : physics.cargo_crates)
         crate_carriers[id] = choose(crate.carrier, world.motion(crate.body).center_of_mass, 0, crate_volume);
-    // Leaving every influence pays what local gravity gave the actor to the vessel it leaves, so
+    // Leaving every compartment pays what local gravity gave the actor to the body it leaves, so
     // momentum is kept by actors that pass through without landing.
-    const auto release = [&](vessel_id old, vessel_id carrier, handle_rigid_body body, float& debt) {
-        if (carrier)
+    const auto release = [&](const actor_carrier& old, const actor_carrier& carrier, handle_rigid_body body, float& debt) {
+        if (carrier.vessel)
             return;
-        if (debt > 0 && physics.vessels.contains(old)) {
-            const auto vessel = physics.vessels.at(old).body;
-            const auto force  = world.get_world_transform(vessel).rotation * glm::vec3{0, debt / engine.tick_seconds(), 0};
-            world.add_force_and_torque(vessel, force, glm::cross(glm::vec3{world.motion(body).center_of_mass - world.motion(vessel).center_of_mass}, force));
+        const auto center = world.motion(body).center_of_mass;
+        if (const auto reading = read_carrier(physics, old, center); debt > 0 && reading && glm::length(reading->gravity) > 0) {
+            const auto force = -glm::normalize(reading->gravity) * (debt / engine.tick_seconds());
+            world.add_force_and_torque(reading->body, force, glm::cross(glm::vec3{center - world.motion(reading->body).center_of_mass}, force));
         }
         debt = 0;
     };
@@ -223,24 +220,26 @@ auto game_state::update_carriers(group_sim_physics& physics) -> void {
         release(walker.carrier, carrier, walker.body, walker.support_debt);
         if (carrier == walker.carrier)
             continue;
-        // Re-express the look in the new frame, so the world view does not move.
-        const auto look = character_walker_reference(physics, walker) * walker.look;
-        walker.carrier  = carrier;
-        walker.look     = glm::normalize(glm::conjugate(character_walker_reference(physics, walker)) * look);
+        // Re-express the look when its frame moves to another body, so the world view does not move.
+        const auto position = world.get_world_transform(walker.body).position;
+        const auto old      = read_carrier(physics, walker.carrier, position);
+        const auto look     = character_walker_reference(physics, walker) * walker.look;
+        walker.carrier      = carrier;
+        if (const auto now = read_carrier(physics, carrier, position); old && now && old->body == now->body)
+            continue;
+        walker.look = glm::normalize(glm::conjugate(character_walker_reference(physics, walker)) * look);
         ++walker.reference_epoch;
     }
 }
 
-// The smallest influence holding the point, as a new actor's first carrier.
-auto game_state::carrier_at(const group_sim_physics& physics, const glm::dvec3& point) const -> vessel_id {
-    vessel_id best{};
-    float     best_volume = std::numeric_limits<float>::max();
-    for (const auto& [id, vessel] : physics.vessels)
-        if (const auto value = influence_of(*physics.world, vessel.body, *vessel.posed); contains(value, point, 0) && value.volume < best_volume) {
-            best        = id;
-            best_volume = value.volume;
-        }
-    return best;
+// The smallest compartment holding the point, as a new actor's first carrier.
+auto game_state::carrier_at(const group_sim_physics& physics, const glm::dvec3& point) const -> actor_carrier {
+    const placed_compartment* p_best       = nullptr;
+    const auto                compartments = placed_compartments(physics);
+    for (const auto& compartment : compartments)
+        if (compartment.contains(point, 0) && (!p_best || compartment.volume < p_best->volume))
+            p_best = &compartment;
+    return p_best ? p_best->carrier : actor_carrier{};
 }
 
 // Terrain gravity reaches uncarried bodies directly; sleeping ones keep resting. A vessel passes its
@@ -257,34 +256,46 @@ auto game_state::apply_terrain_gravity(group_sim_physics& physics) -> void {
     };
     for (auto& [id, vessel] : physics.vessels) {
         vessel.terrain_gravity = {};
-        if (vessel.carrier)
+        if (vessel.carrier.vessel)
             continue;
         const auto gravity = pull(vessel.body);
+        for (const auto body : vessel.v_other_bodies)
+            pull(body);
         if (!physics.wz_static_colliders() || !world.wz_touching_static(vessel.body, k_support_margin))
             vessel.terrain_gravity = gravity;
     }
     for (auto& [id, walker] : physics.character_walkers)
-        if (!walker.carrier)
+        if (!walker.carrier.vessel)
             pull(walker.body);
     for (auto& [id, crate] : physics.cargo_crates)
-        if (!crate.carrier)
+        if (!crate.carrier.vessel)
             pull(crate.body);
 }
 
-// Carried actors follow their carrier's controlled motion: its thrust and terrain gravity (not
-// contacts), rotation and the carrier's own carry, plus local gravity. See docs/simulation.md.
+// Carried actors follow the controlled motion of their carrier's body: its vessel's thrust and
+// terrain gravity (not contacts or hinges), its rotation and the vessel's own carry, plus the
+// gravity the carrier gives. See docs/simulation.md.
 auto game_state::apply_carry(group_sim_physics& physics) -> void {
-    auto&                                                 world = *physics.world;
-    std::map<vessel_id, physics_world::rigid_body_motion> motions;
-    std::map<vessel_id, glm::quat>                        rotations;
-    std::map<vessel_id, carrier_acceleration>             accelerations;
+    auto& world = *physics.world;
+    struct body_frame {
+        physics_world::rigid_body_motion motion;
+        carrier_acceleration             acceleration;
+    };
+    std::map<std::pair<vessel_id, uint32_t>, body_frame> frames;
+    std::map<vessel_id, float>                           v_inverse_masses; // Of all a vessel's bodies.
     for (const auto& [id, vessel] : physics.vessels) {
-        motions[id]   = world.motion(vessel.body);
-        rotations[id] = world.get_world_transform(vessel.body).rotation;
+        double mass{};
+        for (uint32_t index = 0; index < vessel.bodies.count; ++index) {
+            const auto motion          = world.motion(vessel.body_handle(index));
+            frames[{id, index}].motion = motion;
+            if (motion.inverse_mass > 0)
+                mass += 1.0 / motion.inverse_mass;
+        }
+        v_inverse_masses[id] = mass > 0 ? static_cast<float>(1.0 / mass) : 0.f;
     }
-    // What each carried actor rests on, from bodies within 5 cm of it or a walker's ground: its
-    // carrier or one of the carrier's carriers, a free vessel, or an actor that rests on something
-    // itself (a crate stack, a shuttle parked in a hangar). Touching only floating things is not rest.
+    // What each carried actor rests on, from bodies within 5 cm of it or a walker's ground: a body of
+    // its carrier's vessel or of one of that vessel's carriers, a free vessel, or an actor that rests
+    // on something itself (a crate stack). Touching only floating things is not rest.
     struct carried_body {
         handle_rigid_body              body;
         vessel_id                      carrier;
@@ -294,14 +305,14 @@ auto game_state::apply_carry(group_sim_physics& physics) -> void {
     };
     std::vector<carried_body> carried;
     for (auto& [id, vessel] : physics.vessels)
-        if (vessel.carrier)
-            carried.push_back({vessel.body, vessel.carrier, &vessel.support_debt, world.touching(vessel.body, k_support_margin)});
+        if (vessel.carrier.vessel)
+            carried.push_back({vessel.body, vessel.carrier.vessel, &vessel.support_debt, world.touching(vessel.body, k_support_margin)});
     for (auto& [id, crate] : physics.cargo_crates)
-        if (crate.carrier)
-            carried.push_back({crate.body, crate.carrier, &crate.support_debt, world.touching(crate.body, k_support_margin)});
+        if (crate.carrier.vessel)
+            carried.push_back({crate.body, crate.carrier.vessel, &crate.support_debt, world.touching(crate.body, k_support_margin)});
     for (auto& [id, walker] : physics.character_walkers)
-        if (walker.carrier) {
-            carried.push_back({walker.body, walker.carrier, &walker.support_debt, world.touching(walker.body, k_support_margin)});
+        if (walker.carrier.vessel) {
+            carried.push_back({walker.body, walker.carrier.vessel, &walker.support_debt, world.touching(walker.body, k_support_margin)});
             if (walker.ground && std::ranges::find(carried.back().nearby, walker.ground) == carried.back().nearby.end())
                 carried.back().nearby.push_back(walker.ground);
         }
@@ -310,13 +321,18 @@ auto game_state::apply_carry(group_sim_physics& physics) -> void {
         for (auto& item : carried) {
             if (item.support)
                 continue;
-            const auto touches = [&](handle_rigid_body other) { return std::ranges::find(item.nearby, other) != item.nearby.end(); };
-            for (vessel_id link = item.carrier; link && !item.support; link = physics.vessels.at(link).carrier)
-                if (touches(physics.vessels.at(link).body))
-                    item.support = physics.vessels.at(link).body;
+            const auto touches      = [&](handle_rigid_body other) { return std::ranges::find(item.nearby, other) != item.nearby.end(); };
+            const auto touched_body = [&](const simulated_vessel& vessel) {
+                for (uint32_t index = 0; index < vessel.bodies.count; ++index)
+                    if (touches(vessel.body_handle(index)))
+                        return vessel.body_handle(index);
+                return handle_rigid_body{};
+            };
+            for (vessel_id link = item.carrier; link && !item.support; link = physics.vessels.at(link).carrier.vessel)
+                item.support = touched_body(physics.vessels.at(link));
             for (const auto& [id, vessel] : physics.vessels)
-                if (!item.support && !vessel.carrier && touches(vessel.body))
-                    item.support = vessel.body;
+                if (!item.support && !vessel.carrier.vessel)
+                    item.support = touched_body(vessel);
             for (const auto& other : carried)
                 if (!item.support && other.support && touches(other.body))
                     item.support = other.body;
@@ -324,52 +340,54 @@ auto game_state::apply_carry(group_sim_physics& physics) -> void {
         }
     }
 
-    // A carrier resting on something does not fall, so its own local gravity is left out of the frame
-    // its actors share.
+    // A vessel resting on something does not fall, so the gravity its carrier gives is left out of
+    // the frame its actors share.
     const auto rests = [&](handle_rigid_body body) {
         const auto found = std::ranges::find(carried, body, &carried_body::body);
         return found != carried.end() && static_cast<bool>(found->support);
     };
-    const auto accelerate = [&](this const auto& self, vessel_id carrier, const glm::dvec3& point, const glm::dvec3& velocity, bool wz_gravity) -> std::pair<glm::vec3, glm::vec3> {
-        const auto& motion        = motions.at(carrier);
-        auto&       carrier_frame = accelerations[carrier];
-        if (!carrier_frame.done) {
-            const auto& vessel    = physics.vessels.at(carrier);
-            carrier_frame.linear  = vessel.known_force * motion.inverse_mass + vessel.terrain_gravity;
-            carrier_frame.angular = motion.inverse_inertia * vessel.known_torque;
-            if (vessel.carrier) {
-                const auto [linear, angular]  = self(vessel.carrier, motion.center_of_mass, motion.linear_velocity, !rests(vessel.body));
-                carrier_frame.linear         += linear;
-                carrier_frame.angular        += angular;
+    const auto accelerate = [&](this const auto& self, vessel_id carrier, uint32_t index, const glm::dvec3& point, const glm::dvec3& velocity, glm::vec3 gravity) -> std::pair<glm::vec3, glm::vec3> {
+        auto& frame = frames.at({carrier, index});
+        if (!frame.acceleration.done) {
+            const auto& vessel         = physics.vessels.at(carrier);
+            frame.acceleration.linear  = vessel.known_force * v_inverse_masses.at(carrier) + vessel.terrain_gravity;
+            frame.acceleration.angular = frame.motion.inverse_inertia * vessel.v_known_torques.at(index);
+            if (const auto reading = read_carrier(physics, vessel.carrier, frames.at({carrier, 0}).motion.center_of_mass)) {
+                const auto& root              = frames.at({carrier, 0}).motion;
+                const auto [linear, angular]  = self(vessel.carrier.vessel, reading->index, root.center_of_mass, root.linear_velocity, rests(vessel.body) ? glm::vec3{} : reading->gravity);
+                frame.acceleration.linear    += linear;
+                frame.acceleration.angular   += angular;
             }
-            carrier_frame.done = true;
+            frame.acceleration.done = true;
         }
+        const auto&     motion   = frame.motion;
         const glm::vec3 r        = point - motion.center_of_mass;
         const glm::vec3 w        = motion.angular_velocity;
         const glm::vec3 relative = glm::vec3{velocity - motion.linear_velocity} - glm::cross(w, r);
-        const glm::vec3 linear   = carrier_frame.linear + glm::cross(carrier_frame.angular, r) + glm::cross(w, glm::cross(w, r)) + 2.0f * glm::cross(w, relative) +
-                                   (wz_gravity ? rotations.at(carrier) * glm::vec3{0, -k_local_gravity, 0} : glm::vec3{});
-        return {linear, carrier_frame.angular};
+        const glm::vec3 linear   = frame.acceleration.linear + glm::cross(frame.acceleration.angular, r) + glm::cross(w, glm::cross(w, r)) + 2.0f * glm::cross(w, relative) + gravity;
+        return {linear, frame.acceleration.angular};
     };
-    // Local gravity's reaction goes to what the actor rests on, so its weight on the deck is
-    // balanced there and an actor floating or jumping inside pushes on nothing until it lands. What
-    // local gravity gives an actor in the air is owed and paid on landing, less any upward thrust,
-    // so a jump nets nothing, an actor arriving from outside delivers only the momentum it brought,
-    // and a vessel hovering on thrust owes nothing. Floating actors that touch pass the debt along.
-    const auto react = [&](vessel_id carrier, const physics_world::rigid_body_motion& actor, handle_rigid_body body, glm::vec3 thrust) {
-        if (actor.inverse_mass <= 0)
+    // The carrier's gravity has a reaction, which goes to what the actor rests on, so its weight on
+    // the floor is balanced there and an actor floating or jumping inside pushes on nothing until it
+    // lands. What the gravity gives an actor in the air is owed and paid on landing, less any upward
+    // thrust, so a jump nets nothing, an actor arriving from outside delivers only the momentum it
+    // brought, and a vessel hovering on thrust owes nothing. Floating actors that touch pass the
+    // debt along.
+    const auto react = [&](glm::vec3 gravity, const physics_world::rigid_body_motion& actor, handle_rigid_body body, glm::vec3 thrust) {
+        const float strength = glm::length(gravity);
+        if (actor.inverse_mass <= 0 || strength <= 0)
             return;
         const auto& item = *std::ranges::find(carried, body, &carried_body::body);
-        const auto  up   = rotations.at(carrier) * glm::vec3{0, 1, 0};
+        const auto  up   = -gravity / strength;
         if (carry == carry_model::resting_reaction) {
             if (item.support) {
-                const auto force = up * (k_local_gravity / actor.inverse_mass);
+                const auto force = up * (strength / actor.inverse_mass);
                 world.add_force_and_torque(item.support, force, glm::cross(glm::vec3{actor.center_of_mass - world.motion(item.support).center_of_mass}, force));
             }
             return;
         }
         float& debt = *item.p_debt;
-        debt        = std::max(0.0f, debt + (k_local_gravity / actor.inverse_mass - glm::dot(thrust, up)) * engine.tick_seconds());
+        debt        = std::max(0.0f, debt + (strength / actor.inverse_mass - glm::dot(thrust, up)) * engine.tick_seconds());
         if (item.support) {
             const auto force = up * (debt / engine.tick_seconds());
             debt             = 0;
@@ -381,27 +399,34 @@ auto game_state::apply_carry(group_sim_physics& physics) -> void {
             debt            = 0;
         }
     };
+    // A carried vessel's other bodies receive the same frame, but only body 0's weight is balanced.
     for (auto& [id, vessel] : physics.vessels) {
-        if (!vessel.carrier)
+        const auto& root    = frames.at({id, 0}).motion;
+        const auto  reading = read_carrier(physics, vessel.carrier, root.center_of_mass);
+        if (!reading)
             continue;
-        const auto& motion           = motions.at(id);
-        const auto [linear, angular] = accelerate(vessel.carrier, motion.center_of_mass, motion.linear_velocity, true);
-        world.add_velocity(vessel.body, linear * engine.tick_seconds(), angular * engine.tick_seconds());
-        react(vessel.carrier, motion, vessel.body, vessel.known_force);
+        for (uint32_t index = 0; index < vessel.bodies.count; ++index) {
+            const auto& motion           = frames.at({id, index}).motion;
+            const auto [linear, angular] = accelerate(vessel.carrier.vessel, reading->index, motion.center_of_mass, motion.linear_velocity, reading->gravity);
+            world.add_velocity(vessel.body_handle(index), linear * engine.tick_seconds(), angular * engine.tick_seconds());
+        }
+        react(reading->gravity, root, vessel.body, vessel.known_force);
     }
     for (auto& [id, crate] : physics.cargo_crates) {
-        if (!crate.carrier)
+        const auto motion  = world.motion(crate.body);
+        const auto reading = read_carrier(physics, crate.carrier, motion.center_of_mass);
+        if (!reading)
             continue;
-        const auto motion            = world.motion(crate.body);
-        const auto [linear, angular] = accelerate(crate.carrier, motion.center_of_mass, motion.linear_velocity, true);
+        const auto [linear, angular] = accelerate(crate.carrier.vessel, reading->index, motion.center_of_mass, motion.linear_velocity, reading->gravity);
         world.add_velocity(crate.body, linear * engine.tick_seconds(), angular * engine.tick_seconds());
-        react(crate.carrier, motion, crate.body, {});
+        react(reading->gravity, motion, crate.body, {});
     }
     for (auto& [id, walker] : physics.character_walkers) {
-        if (!walker.carrier)
+        const auto motion  = world.motion(walker.body);
+        const auto reading = read_carrier(physics, walker.carrier, motion.center_of_mass);
+        if (!reading)
             continue;
-        const auto motion = world.motion(walker.body);
-        world.add_velocity(walker.body, accelerate(walker.carrier, motion.center_of_mass, motion.linear_velocity, true).first * engine.tick_seconds(), {});
-        react(walker.carrier, motion, walker.body, walker.thrust);
+        world.add_velocity(walker.body, accelerate(walker.carrier.vessel, reading->index, motion.center_of_mass, motion.linear_velocity, reading->gravity).first * engine.tick_seconds(), {});
+        react(reading->gravity, motion, walker.body, walker.thrust);
     }
 }

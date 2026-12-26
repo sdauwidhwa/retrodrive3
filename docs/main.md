@@ -221,17 +221,17 @@ The server sends the complete layout at join and on revision changes, before its
 
 ### Character walkers
 
-Open **Gameplay assets (F2)** and select **Create character here**. Each player may have up to the world's player character limit (3 by default), and up to 64 per session; only that player walks them. The same window enters a character and returns to another view. Keys are listed in [key_bindings.md](key_bindings.md#character). Look is relative to the carrying vessel, and detaching the camera stops the character.
+Open **Gameplay assets (F2)** and select **Create character here**. Each player may have up to the world's player character limit (3 by default), and up to 64 per session; only that player walks them. The same window enters a character and returns to another view. Keys are listed in [key_bindings.md](key_bindings.md#character). Look is relative to the carrying body, and detaching the camera stops the character.
 
-Inside a vessel's influence the character is carried: it follows the vessel's thrust and spin and falls toward the vessel's local -Y at 9.81 m/s². Outside, terrain gravity pulls it, and it stands on terrain where gravity holds it upright; elsewhere it floats. The EVA backpack pushes with 400 N along the look, so carried items slow it. The HUD shows the carrier. Characters are yellow humanoids of rigid pieces (body and two arms); the visor marks the front. Your own character is hidden in first person and shown while the camera is detached.
+Inside a compartment, the enclosed space of a hull section or corridor, the character is carried: it follows the thrust and spin of the compartment's body and falls toward the compartment's floor at 9.81 m/s². A character on a station outside every compartment is held to the station's part. Elsewhere, on an open frame or flying past a vessel, nothing carries it: terrain gravity pulls it, and it stands on terrain where gravity holds it upright; elsewhere it floats. The EVA backpack pushes with 400 N along the look, so carried items slow it. The HUD shows the carrier. Characters are yellow humanoids of rigid pieces (body and two arms); the visor marks the front. Your own character is hidden in first person and shown while the camera is detached.
 
 Parts with a lever (burner, propeller engine, control surface, hinged corridor) have a station. Aim at the part within reach of its handle (1.6 m from the character's centre) and press **T** to get on; **T** again gets off. A station holds one character. On a hinged corridor's station, A and D turn the hinge. On a station the character does not walk; its body turns to the handle and both arms reach for it. Walking away is not possible, but being pushed more than 2.1 m from the handle, or the part being removed, gets it off. The character stays on the station when focus moves elsewhere, and the station is saved with the world.
 
 ### Gravity and orientation
 
-Uncarried vessels, characters and crates fall in the terrain's gravity (see Environment); sleeping bodies stay asleep. A vessel passes its share to what it carries, so passengers fall with it, except while it rests on terrain: the ground holds it then, and passengers feel only its local gravity. Inside a vessel the felt gravity is therefore always its own 9.81 m/s² along its -Y.
+Uncarried vessels, characters and crates fall in the terrain's gravity (see Environment); sleeping bodies stay asleep. A vessel passes its share to what it carries, so passengers fall with it, except while it rests on terrain: the ground holds it then, and passengers feel only its local gravity. Inside a compartment the felt gravity is therefore always 9.81 m/s² toward the compartment's floor, wherever the vessel is.
 
-Gravity holds views and characters upright by an alignment of smoothstep(0.5, 2, |g|) with g in m/s² (`src/gameplay/orientation.hpp`): 1 below about 3.2 km over a flat link surface and inside any vessel, 0 above about 3.7 km. Views keep a full orientation, so nothing is locked to world Y.
+Gravity holds views and characters upright by an alignment of smoothstep(0.5, 2, |g|) with g in m/s² (`src/gameplay/orientation.hpp`): 1 below about 3.2 km over a flat link surface and inside any compartment, 0 above about 3.7 km. Views keep a full orientation, so nothing is locked to world Y.
 
 - Yaw turns about a blend of the view's up and gravity's up, so the horizon stays level where gravity holds and the view turns about its own head in free space.
 - Pitch stops 86° from the horizon at full alignment. Roll (Q/E) fades out as the alignment grows.
@@ -244,7 +244,7 @@ Under the focus, the HUD shows speed against the carrier or the world, vertical 
 
 ### Cargo crates
 
-Cargo crates are loose 0.8 m, 60 kg boxes that nobody owns. `spawn_cargo_crate_command` creates one at a given position; inside a vessel's influence it starts aligned with the vessel and moving with it, and a place that already holds something is refused. Crates are carried like vessels, can be pushed by characters and vessels, and are saved. Up to 64 per session. The client has no way to create, remove or fill crates for now.
+Cargo crates are loose 0.8 m, 60 kg boxes that nobody owns. `spawn_cargo_crate_command` creates one at a given position; inside a compartment it starts aligned with the compartment's body and moving with it, and a place that already holds something is refused. Crates are carried like vessels, can be pushed by characters and vessels, and are saved. Up to 64 per session. The client has no way to create, remove or fill crates for now.
 
 ### Inventory
 

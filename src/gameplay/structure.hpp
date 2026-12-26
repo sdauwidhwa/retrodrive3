@@ -105,15 +105,23 @@ struct part_hinge {
     glm::vec3 point{}, axis{};
     float     angle{}, minimum{}, maximum{}, motor_torque{};
 };
+// An enclosed space that carries what is inside it, as a box in part coordinates. Its local -Y
+// is down; docs/simulation.md#carry.
+struct compartment_box {
+    glm::vec3 center{}, half_extents{};
+    glm::quat rotation{1, 0, 0, 0};
+    uint8_t   segment{};
+};
 // A part's resolved pieces and mounts. A part is one rigid segment, or two either side of a hinge.
 struct part_geometry {
-    std::vector<convex_piece> pieces;
-    std::vector<part_mount>   mounts;
-    std::vector<uint8_t>      piece_segments, mount_segments; // The segment of each piece and mount.
-    std::optional<part_hinge> hinge;
-    float                     radius{};                       // The farthest vertex from the part origin.
-    float                     volume{};
-    auto                      segments() const -> uint8_t { return hinge ? 2 : 1; }
+    std::vector<convex_piece>    pieces;
+    std::vector<part_mount>      mounts;
+    std::vector<compartment_box> compartments;
+    std::vector<uint8_t>         piece_segments, mount_segments; // The segment of each piece and mount.
+    std::optional<part_hinge>    hinge;
+    float                        radius{};                       // The farthest vertex from the part origin.
+    float                        volume{};
+    auto                         segments() const -> uint8_t { return hinge ? 2 : 1; }
 };
 
 // How a part is drawn until parts come with glTF materials.
@@ -227,6 +235,19 @@ constexpr auto game_data_notes(const gearbox_port*) { return std::array{
 struct gearbox_module {
     std::vector<gearbox_port> ports;
 };
+// For parts with written-out pieces; shape kinds make their own.
+struct part_compartment {
+    glm::vec3 center{}, half_extents{};
+};
+constexpr auto game_data_notes(const part_compartment*) {
+    return std::array{
+        game_data_note{"center",       "m", "In part coordinates; the part's -Y is down."},
+        game_data_note{"half_extents", "m", ""                                           },
+    };
+}
+struct compartment_module {
+    std::vector<part_compartment> compartments;
+};
 struct core_drill_module {
     double reach{};
     float  seconds_per_unit{};
@@ -245,7 +266,8 @@ constexpr auto serial_tag(const thruster_module*) -> std::string_view { return "
 constexpr auto serial_tag(const station_module*) -> std::string_view { return "station"; }
 constexpr auto serial_tag(const core_drill_module*) -> std::string_view { return "core_drill"; }
 constexpr auto serial_tag(const gearbox_module*) -> std::string_view { return "gearbox"; }
-using part_module = std::variant<thruster_module, station_module, core_drill_module, gearbox_module>;
+constexpr auto serial_tag(const compartment_module*) -> std::string_view { return "compartment"; }
+using part_module = std::variant<thruster_module, station_module, core_drill_module, gearbox_module, compartment_module>;
 
 struct structure_part_definition {
     std::string                          id;                          // "<data patch>:<number>", permanent (docs/game_data.md#record-ids).

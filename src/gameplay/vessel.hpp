@@ -48,6 +48,8 @@ auto           vessel_posed_layout(const vessel_state& vessel) -> std::shared_pt
 auto           valid_vessel_snapshot(const vessel_snapshot& value) noexcept -> bool;
 inline auto    serial_valid(const vessel_snapshot& value) noexcept -> bool { return valid_vessel_snapshot(value); }
 auto           interpolate_vessels(const vessel_snapshot& previous, const vessel_snapshot& next, double time, const world_engine_settings& engine) -> std::vector<vessel_state>;
+// The world pose of one of a vessel's bodies.
+auto           vessel_body_frame(const vessel_state& vessel, uint32_t body) -> std::pair<glm::dvec3, glm::quat>;
 // Places carried walkers on their carriers as given in vessels, which callers interpolate first.
 auto           interpolate_character_walkers(const vessel_snapshot& previous, const vessel_snapshot& next, double time, std::span<const vessel_state> vessels, const world_engine_settings& engine)
     -> std::vector<character_walker_state>;

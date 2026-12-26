@@ -456,7 +456,17 @@
       }
     ],
     "sockets": [],
-    "modules": []
+    "modules": [
+      {
+        "type": "compartment",
+        "compartments": [
+          {
+            "center": [0, 0, 0],
+            "half_extents": [1.42, 1.17, 1.5]
+          }
+        ]
+      }
+    ]
   },
   {
     "id": 4,
