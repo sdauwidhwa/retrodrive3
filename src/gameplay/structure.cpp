@@ -711,12 +711,20 @@ auto wz_requires_mount(part_kind kind) -> bool {
     return std::ranges::any_of(part_definition(kind).mounts, [](const auto& mount) { return mount.kind == part_mount_kind::plug; });
 }
 
-auto snap_to_mount(const structure_layout& layout, glm::vec3 origin, glm::vec3 direction, float reach, const structure_part& candidate) -> std::optional<structure_part> {
+namespace {
+auto mount_basis(glm::vec3 normal, glm::vec3 up) -> glm::mat3 { return {glm::cross(up, normal), up, normal}; }
+struct offered_mount {
+    structure_mount      mount;
+    structure_mount_pose pose;
+    part_mount_kind      kind{};
+    float                along{}, distance{};
+};
+// Free mounts near the view ray, up to just behind the first surface hit. An open end is only
+// offered from outside; a port from either side.
+auto offered_mounts(const structure_layout& layout, glm::vec3 origin, glm::vec3 direction, float reach) -> std::vector<offered_mount> {
     constexpr float                                   k_snap_distance = 1.2f;
     const auto                                        hit             = pick_structure(layout, origin, direction, reach);
     const float                                       limit           = hit ? hit->distance + 1.5f : reach;
-    const auto                                        basis           = [](glm::vec3 normal, glm::vec3 up) { return glm::mat3{glm::cross(up, normal), up, normal}; };
-    // A mount another part already sits on is taken.
     std::vector<glm::vec3>                            used;
     std::vector<std::shared_ptr<const part_geometry>> v_geometries;
     for (const auto& part : layout.parts) {
@@ -724,40 +732,130 @@ auto snap_to_mount(const structure_layout& layout, glm::vec3 origin, glm::vec3 d
         for (const auto& mount : v_geometries.back()->mounts)
             used.push_back(part.position + part.rotation * mount.position);
     }
-    const auto                    taken = [&](glm::vec3 position) { return std::ranges::count_if(used, [&](glm::vec3 other) { return glm::distance(other, position) < 0.01f; }) > 1; };
+    // A mount another part already sits on is taken.
+    const auto                 taken = [&](glm::vec3 position) { return std::ranges::count_if(used, [&](glm::vec3 other) { return glm::distance(other, position) < 0.01f; }) > 1; };
+    std::vector<offered_mount> offered;
+    for (size_t index = 0; index < layout.parts.size(); ++index) {
+        const auto& part = layout.parts[index];
+        for (uint16_t i = 0; i < v_geometries[index]->mounts.size(); ++i) {
+            const auto&                mount = v_geometries[index]->mounts[i];
+            const structure_mount_pose pose{.position = part.position + part.rotation * mount.position, .normal = part.rotation * mount.normal, .up = part.rotation * mount.up};
+            const float                along    = glm::dot(pose.position - origin, direction);
+            const float                distance = glm::length(origin + direction * along - pose.position);
+            if (along < 0 || along > limit || distance >= k_snap_distance || (mount.kind == part_mount_kind::hull_end && glm::dot(pose.normal, direction) > -0.2f) || taken(pose.position))
+                continue;
+            offered.push_back({
+                .mount    = {part.id, i},
+                .pose     = pose,
+                .kind     = mount.kind,
+                .along    = along,
+                .distance = distance
+            });
+        }
+    }
+    return offered;
+}
+}
+
+auto snap_to_mount(const structure_layout& layout, glm::vec3 origin, glm::vec3 direction, float reach, const structure_part& candidate) -> std::optional<structure_part> {
+    const auto                    offered = offered_mounts(layout, origin, direction, reach);
     std::optional<structure_part> best;
     float                         best_score = INFINITY;
     const auto                    rotation   = candidate.rotation;
     for (const auto& mine : part_geometry_of(candidate)->mounts) {
         const float along = glm::dot(glm::vec3{rotation.x, rotation.y, rotation.z}, mine.normal);
         const int   turns = static_cast<int>(std::lround(2 * deterministic_math::atan2(along, rotation.w) / glm::half_pi<float>())) & 3;
-        for (size_t target_index = 0; target_index < layout.parts.size(); ++target_index)
-            for (const auto& target = layout.parts[target_index]; const auto& theirs : v_geometries[target_index]->mounts) {
-                const bool face = mine.kind == part_mount_kind::hull_end && theirs.kind == part_mount_kind::hull_end;
-                const bool plug = mine.kind == part_mount_kind::plug && theirs.kind == part_mount_kind::port;
-                if (!face && !plug)
-                    continue;
-                const auto  position = target.position + target.rotation * theirs.position;
-                const auto  normal   = target.rotation * theirs.normal;
-                const float t        = glm::dot(position - origin, direction);
-                const float distance = glm::length(origin + direction * t - position);
-                // An open end is only offered from outside; a port from either side. Nearer mounts
-                // win among those close to the ray, then the pose nearest the chosen rotation.
-                if (t < 0 || t > limit || distance >= k_snap_distance || (face && glm::dot(normal, direction) > -0.2f) || taken(position))
-                    continue;
-                const auto  n     = face ? -normal : normal;
-                const auto  up    = deterministic_math::angle_axis(static_cast<float>(turns) * glm::half_pi<float>(), n) * (target.rotation * theirs.up);
-                const auto  q     = glm::normalize(glm::quat_cast(basis(n, up) * glm::transpose(basis(mine.normal, mine.up))));
-                const float score = distance + 0.1f * t + 0.01f * (1 - std::abs(glm::dot(q, rotation)));
-                if (score >= best_score)
-                    continue;
-                best           = candidate;
-                best->id       = 0;
-                best->position = position - q * mine.position;
-                best->rotation = q;
-                best_score     = score;
-            }
+        for (const auto& theirs : offered) {
+            const bool face = mine.kind == part_mount_kind::hull_end && theirs.kind == part_mount_kind::hull_end;
+            const bool plug = mine.kind == part_mount_kind::plug && theirs.kind == part_mount_kind::port;
+            if (!face && !plug)
+                continue;
+            // Nearer mounts win among those close to the ray, then the pose nearest the chosen rotation.
+            const auto  n     = face ? -theirs.pose.normal : theirs.pose.normal;
+            const auto  up    = deterministic_math::angle_axis(static_cast<float>(turns) * glm::half_pi<float>(), n) * theirs.pose.up;
+            const auto  q     = glm::normalize(glm::quat_cast(mount_basis(n, up) * glm::transpose(mount_basis(mine.normal, mine.up))));
+            const float score = theirs.distance + 0.1f * theirs.along + 0.01f * (1 - std::abs(glm::dot(q, rotation)));
+            if (score >= best_score)
+                continue;
+            best           = candidate;
+            best->id       = 0;
+            best->position = theirs.pose.position - q * mine.position;
+            best->rotation = q;
+            best_score     = score;
+        }
     }
+    return best;
+}
+
+auto pick_free_end(const structure_layout& layout, glm::vec3 origin, glm::vec3 direction, float reach) -> std::optional<structure_mount> {
+    std::optional<structure_mount> best;
+    float                          best_score = INFINITY;
+    for (const auto& offered : offered_mounts(layout, origin, direction, reach))
+        if (const float score = offered.distance + 0.1f * offered.along; offered.kind == part_mount_kind::hull_end && score < best_score) {
+            best       = offered.mount;
+            best_score = score;
+        }
+    return best;
+}
+
+auto find_mount(const structure_layout& layout, structure_mount mount) -> std::optional<structure_mount_pose> {
+    const auto index = part_index(layout, mount.part);
+    if (!index)
+        return std::nullopt;
+    const auto& part     = layout.parts[*index];
+    const auto  geometry = part_geometry_of(part);
+    if (mount.mount >= geometry->mounts.size())
+        return std::nullopt;
+    const auto& found = geometry->mounts[mount.mount];
+    return structure_mount_pose{.position = part.position + part.rotation * found.position, .normal = part.rotation * found.normal, .up = part.rotation * found.up};
+}
+
+auto fit_between_mounts(const structure_part& candidate, const structure_mount_pose& first, const structure_mount_pose& second) -> std::optional<structure_part> {
+    const auto& shape = part_definition(candidate.kind).shape.kind;
+    if (!shape)
+        return std::nullopt;
+    float                  value{};
+    std::vector<glm::vec3> v_ups;
+    if (std::holds_alternative<straight_corridor_shape>(*shape)) {
+        value = glm::dot(second.position - first.position, first.normal);
+        v_ups = {first.up};
+    } else if (std::holds_alternative<bent_corridor_shape>(*shape)) {
+        // The bend turns about the corridor's up, so its up is the axis from one end's direction to
+        // the other's; with the ends in line any quarter turn of the first end's up will do.
+        const auto toward = -second.normal;
+        const auto axis   = glm::cross(first.normal, toward);
+        value             = glm::degrees(deterministic_math::acos(std::clamp(glm::dot(first.normal, toward), -1.f, 1.f)));
+        if (glm::length(axis) > 1e-4f)
+            v_ups = {glm::normalize(axis), -glm::normalize(axis)};
+        else {
+            const auto side = glm::cross(first.up, first.normal);
+            v_ups           = {first.up, -first.up, side, -side};
+        }
+    } else
+        return std::nullopt;
+    const auto bounds   = part_parameters(candidate.kind);
+    auto       fitted   = candidate;
+    fitted.id           = 0;
+    fitted.parameters   = {std::clamp(value, bounds.front().minimum, bounds.front().maximum)};
+    const auto geometry = part_geometry_of(fitted);
+    if (geometry->mounts.size() != 2)
+        return std::nullopt;
+    std::optional<structure_part> best;
+    float                         best_score = INFINITY;
+    for (const auto up : v_ups)
+        for (size_t i = 0; i < 2; ++i) {
+            const auto& mine     = geometry->mounts[i];
+            const auto& other    = geometry->mounts[1 - i];
+            const auto  rotation = glm::normalize(glm::quat_cast(mount_basis(-first.normal, up) * glm::transpose(mount_basis(mine.normal, mine.up))));
+            const auto  position = first.position - rotation * mine.position;
+            const float score    = glm::distance(position + rotation * other.position, second.position) + 1 + glm::dot(rotation * other.normal, second.normal);
+            if (score >= best_score)
+                continue;
+            best           = fitted;
+            best->position = position;
+            best->rotation = rotation;
+            best_score     = score;
+        }
     return best;
 }
 

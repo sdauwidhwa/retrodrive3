@@ -123,6 +123,8 @@ auto update_vessel_builder(client_state& client, net::client_session& session, c
     const auto* p_laid_kind = std::get_if<connection_kind>(&client.build_choice);
     if (!p_laid_kind)
         client.connection_start.reset();
+    else
+        client.fit_start.reset();
     const glm::vec3 spin{input.axis(act::build_spin_x).value, input.axis(act::build_spin_y).value, input.axis(act::build_spin_z).value};
     if (glm::dot(spin, spin) > 0)
         client.build_rotation = glm::normalize(glm::angleAxis(dt * 1.6f, glm::normalize(spin)) * client.build_rotation);
@@ -162,10 +164,29 @@ auto update_vessel_builder(client_state& client, net::client_session& session, c
     }
     if (!nearest || nearest->id != client.focus.vessel)
         return;
+    const auto&          layout = *nearest->posed;
     const structure_part candidate{.kind = build_part, .rotation = client.build_rotation, .parameters = chosen_part_parameters(client, build_part), .wz_rigid = client.build_rigid.contains(build_part)};
-    const auto           snapped = snap_to_mount(*nearest->posed, local_origin, local_ray, reach, candidate);
-    client.preview               = snapped ? *snapped : place_on_surface(*hit, candidate, input.active(act::build_center));
-    client.preview_valid         = (snapped || !wz_requires_mount(build_part)) && nearest->posed->parts.size() < session.state().engine.parts_per_vessel && can_weld(*nearest->posed, *client.preview) && std::ranges::none_of(client.displayed_vessels, [&](const auto& v) { return v.id != nearest->id && overlaps_structure(*client.preview, nearest->position, nearest->rotation, *v.posed, v.position, v.rotation); });
+    const auto           aimed_end = pick_free_end(layout, local_origin, local_ray, reach);
+    if (input.fired(act::build_fit)) {
+        client.fit_start    = client.fit_start ? std::nullopt : aimed_end;
+        client.fit_vessel   = nearest->id;
+        client.build_status = client.fit_start || aimed_end ? "" : "Aim at a free hull end to fit a corridor from it.";
+    }
+    const auto start_pose = client.fit_start && client.fit_vessel == nearest->id ? find_mount(layout, *client.fit_start) : std::nullopt;
+    if (!start_pose)
+        client.fit_start.reset();
+    std::optional<structure_part> snapped;
+    bool                          wz_fitted{};
+    if (client.fit_start) {
+        client.build_hint   = "Aim at a second free hull end; G again cancels.";
+        const auto end_pose = aimed_end && *aimed_end != *client.fit_start ? find_mount(layout, *aimed_end) : std::nullopt;
+        snapped             = end_pose ? fit_between_mounts(candidate, *start_pose, *end_pose) : std::nullopt;
+        wz_fitted           = snapped && std::ranges::any_of(weld_contacts(layout, *snapped), [&](const auto& weld) { return weld.ends[1].part == aimed_end->part; });
+    } else
+        snapped = snap_to_mount(layout, local_origin, local_ray, reach, candidate);
+    if (snapped || !client.fit_start)
+        client.preview = snapped ? *snapped : place_on_surface(*hit, candidate, input.active(act::build_center));
+    client.preview_valid = client.preview && (client.fit_start ? wz_fitted : snapped || !wz_requires_mount(build_part)) && layout.parts.size() < session.state().engine.parts_per_vessel && can_weld(layout, *client.preview) && std::ranges::none_of(client.displayed_vessels, [&](const auto& v) { return v.id != nearest->id && overlaps_structure(*client.preview, nearest->position, nearest->rotation, *v.posed, v.position, v.rotation); });
     if (input.fired(act::build_remove)) {
         session.submit(remove_part_command{nearest->id, nearest->layout_revision, hit->part});
         client.build_status.clear();
@@ -173,7 +194,12 @@ auto update_vessel_builder(client_state& client, net::client_session& session, c
         if (client.preview_valid) {
             session.submit(weld_part_command{nearest->id, nearest->layout_revision, *client.preview});
             client.build_status.clear();
-        } else
+            client.fit_start.reset();
+        } else if (client.fit_start)
+            client.build_status = client.preview                                 ? "The corridor can't reach that end within its length or angle."
+                                  : aimed_end && *aimed_end != *client.fit_start ? "Only straight and bent corridors fit between two ends."
+                                                                                 : "Aim at a second free hull end.";
+        else
             client.build_status = !snapped && wz_requires_mount(build_part) ? "Aim at a hull port." : vessel_status_text(command_status::invalid_weld);
     }
 }

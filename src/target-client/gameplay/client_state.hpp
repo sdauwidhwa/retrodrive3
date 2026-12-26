@@ -92,6 +92,9 @@ struct client_state {
     // A connection starts at a clicked socket and is laid when a second one is clicked.
     std::optional<structure_socket>              connection_start, aimed_socket;
     std::optional<structure_connection>          preview_connection;
+    // A corridor is fitted from a chosen free end to the one aimed at.
+    std::optional<structure_mount>               fit_start;
+    vessel_id                                    fit_vessel{};
     std::string                                  build_hint;
 };
 

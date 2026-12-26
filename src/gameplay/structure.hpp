@@ -377,6 +377,21 @@ auto place_on_surface(const structure_hit& hit, const structure_part& candidate,
 auto snap_to_mount(const structure_layout& layout, glm::vec3 origin, glm::vec3 unit_direction, float reach, const structure_part& candidate) -> std::optional<structure_part>;
 auto wz_requires_mount(part_kind kind) -> bool;
 
+struct structure_mount {
+    structure_part_id part{};
+    uint16_t          mount{}; // Index into the part's mounts.
+    auto              operator<=>(const structure_mount&) const = default;
+};
+struct structure_mount_pose {
+    glm::vec3 position{}, normal{}, up{}; // In structure coordinates.
+};
+// The free hull end nearest the view ray, as snap_to_mount offers them.
+auto pick_free_end(const structure_layout& layout, glm::vec3 origin, glm::vec3 unit_direction, float reach) -> std::optional<structure_mount>;
+auto find_mount(const structure_layout& layout, structure_mount mount) -> std::optional<structure_mount_pose>;
+// Poses a straight or bent corridor on the first mount, its length or angle solved to meet the
+// second, or as near as its bounds allow. It meets it when it welds to the second mount's part.
+auto fit_between_mounts(const structure_part& candidate, const structure_mount_pose& first, const structure_mount_pose& second) -> std::optional<structure_part>;
+
 struct structure_socket_pose {
     glm::vec3       position{}, direction{}; // In structure coordinates.
     connection_kind kind;

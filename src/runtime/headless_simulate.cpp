@@ -345,6 +345,71 @@ auto run_corridor_check() -> void {
                std::ranges::equal(restored.parts, welded.parts, {}, &structure_part::parameters, &structure_part::parameters) ? "kept" : "changed");
 }
 
+// Corridors fitted between two hull ends: a straight corridor and a bend solved against ones snapped
+// in place, and a loop of bends from a hull section lying on its side, closed by a fitted corridor
+// welded at both ends and kept through a save.
+auto run_fit_check() -> void {
+    const auto meeting = [](const structure_layout& layout, structure_part_id id, structure_part_id other) {
+        const auto& owner = *std::ranges::find(layout.parts, other, &structure_part::id);
+        for (uint16_t i = 0; const auto mount = find_mount(layout, {id, i}); ++i)
+            if (std::ranges::any_of(part_geometry_of(owner)->mounts, [&](const auto& theirs) { return glm::distance(mount->position, owner.position + owner.rotation * theirs.position) < 0.01f; }))
+                return *mount;
+        throw std::logic_error("the parts do not meet");
+    };
+    const auto off = [](const structure_part& fitted, const structure_part& snapped) {
+        const auto ends = [](const structure_part& part, size_t i) { return part.position + part.rotation * part_geometry_of(part)->mounts[i].position; };
+        return std::min(std::max(glm::distance(ends(fitted, 0), ends(snapped, 0)), glm::distance(ends(fitted, 1), ends(snapped, 1))), std::max(glm::distance(ends(fitted, 0), ends(snapped, 1)), glm::distance(ends(fitted, 1), ends(snapped, 0))));
+    };
+    layout_welder chain;
+    const auto    hull            = chain.hull_on_frame();
+    const auto    straight        = chain.snap(part_named("straight_corridor"), hull, 0, 0, {5});
+    const auto    bend            = chain.snap(part_named("bent_corridor"), straight, 0, 0, {90});
+    const auto    far_hull        = chain.snap(part_named("hull_section"), bend, 0, 0);
+    const auto&   built           = chain.layout;
+    const auto    find            = [&](structure_part_id id) -> const structure_part& { return *std::ranges::find(built.parts, id, &structure_part::id); };
+    const auto    fitted_straight = fit_between_mounts({.kind = part_named("straight_corridor"), .parameters = {1}}, meeting(built, hull, straight), meeting(built, bend, straight));
+    const auto    fitted_bend     = fit_between_mounts({.kind = part_named("bent_corridor"), .parameters = {5}}, meeting(built, straight, bend), meeting(built, far_hull, bend));
+
+    layout_welder loop;
+    const auto    side     = loop.weld(place_on_surface({
+                                                            .part        = 1,
+                                                            .point       = {0, 0, 1},
+                                                            .normal      = {0, 0, 1},
+                                                            .face_center = {0, 0, 1}
+    },
+                                                        {.kind = part_named("hull_section"), .rotation = deterministic_math::angle_axis(glm::half_pi<float>(), glm::vec3{0, 1, 0})},
+                                                        true));
+    const auto    first    = loop.snap(part_named("bent_corridor"), side, 0, 0, {90});
+    const auto    second   = loop.snap(part_named("bent_corridor"), side, 1, 2, {90});
+    const auto    open_end = [&](structure_part_id id) {
+        const auto pose    = *find_mount(loop.layout, {id, 0});
+        const bool wz_free = std::ranges::count_if(loop.layout.parts, [&](const auto& part) { return std::ranges::any_of(part_geometry_of(part)->mounts, [&](const auto& mount) { return glm::distance(part.position + part.rotation * mount.position, pose.position) < 0.01f; }); }) == 1;
+        return structure_mount{id, static_cast<uint16_t>(wz_free ? 0 : 1)};
+    };
+    const auto                  third   = loop.snap(part_named("bent_corridor"), first, open_end(first).mount, 0, {90});
+    const auto                  fourth  = loop.snap(part_named("bent_corridor"), second, open_end(second).mount, 0, {90});
+    const auto                  closing = fit_between_mounts({.kind = part_named("straight_corridor"), .parameters = {1}}, *find_mount(loop.layout, open_end(third)), *find_mount(loop.layout, open_end(fourth)));
+    std::vector<structure_weld> welds;
+    if (closing) {
+        auto part = *closing;
+        part.id   = loop.layout.revision + 1;
+        welds     = weld_contacts(loop.layout, part);
+    }
+    const bool wz_both = std::ranges::any_of(welds, [&](const auto& weld) { return weld.ends[1].part == third; }) && std::ranges::any_of(welds, [&](const auto& weld) { return weld.ends[1].part == fourth; });
+    if (closing)
+        loop.weld(*closing);
+    const auto restored = serial::from_binary<structure_layout>(serial::to_binary(loop.layout));
+    fmt::print("Fitting: a straight corridor between a hull section and a bend {:.2f} m, {:.3f} m from the snapped one; a bend onto the far hull section {:.1f}°, {:.3f} m off; "
+               "a loop of four bends closed by a {:.2f} m corridor welded to both ends {}, kept through a save {}\n",
+               fitted_straight ? fitted_straight->parameters.front() : 0.f,
+               fitted_straight ? off(*fitted_straight, find(straight)) : INFINITY,
+               fitted_bend ? fitted_bend->parameters.front() : 0.f,
+               fitted_bend ? off(*fitted_bend, find(bend)) : INFINITY,
+               closing ? closing->parameters.front() : 0.f,
+               wz_both,
+               valid_welds(restored) && restored.welds == loop.layout.welds);
+}
+
 // A hull section on a hinged corridor on a hull: two bodies, or one when built rigid. The motor
 // turns the far body to a saved target of 45 degrees; a hull section welded onto the turned body
 // by its pose as it stands is stored as built; removing the hinge is refused while the far body
@@ -1556,6 +1621,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     run_airship_check(0xC0FFEE1234ULL);
     run_corridor_check();
     run_hinge_check();
+    run_fit_check();
     run_faction_check(0xC0FFEE1234ULL);
     run_connection_check(0xC0FFEE1234ULL);
     run_biome_check(0xC0FFEE1234ULL);

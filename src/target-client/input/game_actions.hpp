@@ -111,6 +111,7 @@ enum class act : int {
     build_spin_z,
     build_reset,
     build_center,
+    build_fit,
     build_remove,
     build_weld,
 

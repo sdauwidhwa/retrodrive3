@@ -57,7 +57,7 @@ Welding, building in place, dismantling and detaching are instant once their inp
   - Ports in corridor walls are planned.
 - **Choosing parameters (built).** The Parts panel has a slider for each parameter of the selected part; the builder keeps the chosen values per part kind. A parameter is fixed once its part is welded.
 - **Figures follow geometry:** mass is density times the shape's volume (built), and module figures such as a tank's capacity will come from the shape ([Building fairly](#building-fairly-plan)).
-- **Fitting between two mounts.** Placing a corridor between two mounts solves directly for the length and angle that make its ends meet both. The preview shows the closest fit in red when an end misses by more than the weld tolerance. The command carries the parameters, and the authority checks both ends.
+- **Fitting between two ends (built).** **G** on a free hull end chooses it; aiming at a second free hull end then poses a straight or bent corridor on the first and solves directly for the length or angle that makes it meet the second, clamped to the record's bounds. The preview is red when the corridor doesn't weld to the second end's part. Welding it is an ordinary weld command carrying the parameters: the authority records welds at both ends, closing a loop.
 - **Not WebAssembly.** Shapes are data; scripts are for behaviour that data cannot express ([game_data.md](game_data.md#kinds-of-script)).
 
 ## Joints
@@ -77,7 +77,7 @@ Welding, building in place, dismantling and detaching are instant once their inp
 
 1. **Parameters and corridors (built).** Parameters on parts, shapes per part instead of per kind, the straight and bent corridors.
 2. **Bodies and joints (built, but carriers).** Vessels of several bodies, the hinged corridor with its motor and station. Carriers as bodies remain.
-3. **Fitting** between two mounts.
+3. **Fitting (built)** between two ends.
 
 ## Building fairly (plan)
 
