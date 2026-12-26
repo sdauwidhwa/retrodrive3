@@ -35,7 +35,7 @@ Every advance starts and ends on a `tick_game` boundary. Seconds are derived (`t
 | `group_sim_physics` | One Jolt world: everything in it collides with everything | The Jolt world, its moving origin, the actors simulated in it |
 | `group_sim_circuit` | One connected fluid, heat and signal graph, solved together | Nodes (tanks, segments, thermal masses), conduits, sensors, actuators, controllers |
 
-Each `group_sim_tick` has exactly one `group_sim_physics`. Interiors are not separate worlds, except under the `interior_copies` [carry model](#carry-models).
+Each `group_sim_tick` has exactly one `group_sim_physics`. Interiors are not separate worlds.
 
 ### Other terms
 
@@ -75,7 +75,7 @@ Each `group_sim_tick` has exactly one `group_sim_physics`. Interiors are not sep
 
 Windows and Linux builds of the same sources compute the same bits, so state hashes agree across platforms and replicas on either platform generate the same terrain.
 
-Terrain, generator shapes and seeded content reach replicas only as their inputs, so they must match exactly. Simulated state may rely on this to need fewer corrections, to check a client's local authority by replaying its inputs, and to skip sending what a client computes itself. No protocol may depend on it for correctness: everything a client simulates stays correctable by authority state, so a broken guarantee costs corrections, not a broken game.
+Terrain and seeded content reach replicas only as their inputs, so they must match exactly. Simulated state may rely on this to need fewer corrections, to check a client's local authority by replaying its inputs, and to skip sending what a client computes itself. No protocol may depend on it for correctness: everything a client simulates stays correctable by authority state, so a broken guarantee costs corrections, not a broken game.
 
 - **Math functions.** Code outside `target-client` calls `deterministic_math` (`utils/deterministic_math.hpp`) instead of `<cmath>`'s and glm's `sin`, `cos`, `asin`, `acos`, `atan2`, `exp` and `log`, with `angle_axis` and `slerp` in place of `glm::angleAxis` and `glm::slerp`. The platforms' math libraries round some results differently, and each picks its code path by CPU. The functions are musl 1.2.5's, vendored in `src/third-party/musl` and compiled with `-ffp-contract=off`. Exact operations such as `sqrt`, `floor`, `fma` and `ldexp` stay in `<cmath>`. Another function needs its musl file added.
 - **Contraction.** Jolt is compiled with `-ffp-contract=on` on every platform: `fast` fuses across inlined calls, and inlining differs between the Windows and Linux calling conventions. Game code keeps clang's default, `on`.
@@ -84,7 +84,7 @@ Terrain, generator shapes and seeded content reach replicas only as their inputs
 
 ## Physics world and origin
 
-All actors of a `group_sim_physics` are bodies in one Jolt world and collide faithfully, as if interiors did not exist (except under `interior_copies`). Only gravity and the inertial reference are special; see [Carry](#carry).
+All actors of a `group_sim_physics` are bodies in one Jolt world and collide faithfully, as if interiors did not exist. Only gravity and the inertial reference are special; see [Carry](#carry).
 
 Jolt runs in single precision. The world keeps a double-precision origin and an origin velocity. Each `tick_game_physics`:
 
@@ -107,7 +107,7 @@ Before the Jolt step, a carried actor receives the carrier's frame acceleration 
 
     a = a_C + α_C × r + ω × (ω × r) + 2 ω × v_rel + R_C · (0, −9.81, 0)
 
-`a_C` and `α_C` come from the carrier's known forces only: thrust, terrain gravity unless the carrier rests on terrain, plus the carrier's own carry. Passengers thus fall with a falling vessel, and in a landed one feel only its local gravity, as under `interior_copies`. Carried vessels also receive `α_C` as an angular velocity change. Contacts are not compensated, so collisions and impacts are felt by the crew.
+`a_C` and `α_C` come from the carrier's known forces only: thrust, terrain gravity unless the carrier rests on terrain, plus the carrier's own carry. Passengers thus fall with a falling vessel, and in a landed one feel only its local gravity. Carried vessels also receive `α_C` as an angular velocity change. Contacts are not compensated, so collisions and impacts are felt by the crew.
 
 Local gravity has a reaction, applied to what the actor rests on rather than at a distance:
 
@@ -121,15 +121,10 @@ Momentum is therefore conserved. The frame terms have no reaction. A free actor 
 
 ### Carry models
 
-The rules above are one of three carry models under comparison. A world picks one when it is created (`world_options` in `world_checkpoint`, chosen in New World), keeps it, and sends it to clients in the welcome.
+The rules above are one of two carry models under comparison. A world picks one when it is created (`world_options` in `world_checkpoint`, chosen in New World), keeps it, and sends it to clients in the welcome.
 
 - `deferred_reaction`: everything above.
 - `resting_reaction`: the frame terms and local gravity as above, but local gravity's reaction is only the weight of a resting actor, paid to what it rests on. Falls and jumps are not balanced, so each one pushes the vessel by the momentum local gravity gave the actor in the air.
-- `interior_copies`: each vessel that carries something, directly or through another carrier, has its own compact Jolt world in its body coordinates. Its hull is static there and local gravity points down. An actor has a copy in the interior of every vessel on its carrier chain, besides its body in the outer world. Frame terms are not applied: contents feel nothing of the vessel's motion and push nothing on it.
-  - A pair of bodies collides only in the interior of the innermost vessel enclosing both (a hull is its vessel), or in the outer world when none does. A walker carried by a shuttle but standing on the hangar deck beside it stands in the hangar's interior.
-  - After every world steps, carried actors settle outermost first. The innermost body touching something within 5 cm wins, the carrier's interior when none does, and the others are moved to match through the carriers' current poses. The outer world stays the record that snapshots, saves and the hash read.
-  - Walkers steer in all their bodies, grounded by the innermost that finds ground. Carried vessels' thrust reaches every copy.
-  - An actor touching things in two worlds at once follows only one of them, which can jitter, for example against a shuttle's wall while standing on the hangar deck.
 
 The carry integrates the rotating-frame terms explicitly once per tick. In the headless scenario a walker standing 1 m off-axis on a vessel spinning at 0.3 rad/s under thrust at 3 km/s drifts about 2 cm in 30 s. The walker controller absorbs this while grounded.
 

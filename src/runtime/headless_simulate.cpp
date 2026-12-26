@@ -1445,7 +1445,6 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     };
     run_deck(carry_model::deferred_reaction, "");
     run_deck(carry_model::resting_reaction, "[resting reaction] ");
-    run_deck(carry_model::interior_copies, "[interior copies] ");
     print_environment_profile(0xC0FFEE1234ULL);
     run_orientation_check();
     run_airship_check(0xC0FFEE1234ULL);
@@ -1457,7 +1456,6 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     run_game_data_rewrite_check(paths.data);
     run_carry_check(carry_model::deferred_reaction, "deferred reaction");
     run_carry_check(carry_model::resting_reaction, "resting reaction");
-    run_carry_check(carry_model::interior_copies, "interior copies");
     thread_pool workers;
     run_terrain_bake_check(0xC0FFEE1234ULL, workers);
     run_group_sim_check(workers);

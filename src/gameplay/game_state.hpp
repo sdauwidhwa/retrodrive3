@@ -143,15 +143,6 @@ private:
         std::shared_ptr<const std::vector<inventory_instance>> inventories;
         uint32_t                                               inventory_revision{1};
     };
-    // carry_model::interior_copies: a carrier's own Jolt world in its body coordinates, where its
-    // hull is static and local gravity points down, holding a copy of each actor it carries,
-    // directly or through other carriers.
-    struct carrier_interior {
-        std::unique_ptr<physics_world>        world;
-        JPH::Ref<JPH::GroupFilter>            filter;
-        handle_rigid_body                     hull;
-        std::map<uint64_t, handle_rigid_body> copies; // By actor key.
-    };
     struct chunk_order {
         auto operator()(const terrain_system::chunk_id& a, const terrain_system::chunk_id& b) const -> bool {
             return std::tie(a.lod, a.z, a.y, a.x) < std::tie(b.lod, b.z, b.y, b.x);
@@ -176,23 +167,12 @@ private:
         JPH::RefConst<JPH::Shape> shape;
         uint64_t                  used{};
     };
-    // One of an actor's bodies, and the rotation from its world's coordinates to the outer world's.
-    struct actor_body {
-        physics_world*    p_world{};
-        handle_rigid_body body;
-        glm::quat         rotation{1, 0, 0, 0};
-        vessel_id         owner{}; // The interior's vessel; 0 for the outer world.
-    };
     struct group_sim_physics {
         group_sim_physics_id                                              id{};
         std::unique_ptr<physics_world>                                    world; // Created on first use.
         std::map<vessel_id, simulated_vessel>                             vessels;
         std::map<character_walker_id, simulated_character_walker>         character_walkers;
         std::map<cargo_crate_id, simulated_cargo_crate>                   cargo_crates;
-        std::map<vessel_id, carrier_interior>                             interiors;
-        JPH::Ref<JPH::GroupFilter>                                        outer_filter;
-        // By actor key: the vessel itself first for a vessel, then its carriers outward.
-        std::map<uint64_t, std::vector<vessel_id>>                        enclosures;
         // LOD0 terrain near the actors. A static collider cannot follow a moving frame, so the frame
         // rests while any exist.
         std::map<terrain_system::chunk_id, terrain_collider, chunk_order> terrain_colliders;
@@ -245,7 +225,7 @@ private:
     auto                                              group_sim_members(const group_sim_physics& physics) const -> std::vector<group_sim_member>;
     auto                                              merge_groups_sim() -> void;
     auto                                              split_groups_sim() -> void;
-    // Moves the actors with these keys, with interiors they own, into another group's world. Takes
+    // Moves the actors with these keys, into another group's world. Takes
     // IDs because creating a group may move the others.
     auto                                              move_to_group_sim(group_sim_tick_id from, group_sim_tick_id to, std::span<const uint64_t> keys) -> void;
     auto                                              erase_empty_groups_sim() -> void;
@@ -266,10 +246,6 @@ private:
     static constexpr uint64_t                         k_walker_key = uint64_t{1} << 62, k_crate_key = uint64_t{2} << 62;
     static constexpr double                           k_character_walker_bounding_radius = k_character_walker_cylinder_half + k_character_walker_radius;
     static constexpr double                           k_cargo_crate_bounding_radius      = k_cargo_crate_half_extent * 1.7320508075688772;
-    auto                                              update_interiors(group_sim_physics& physics) -> void;
-    auto                                              settle_interiors(group_sim_physics& physics) -> void;
-    // Innermost interior first, the outer body last.
-    auto                                              actor_bodies(group_sim_physics& physics, uint64_t key, handle_rigid_body body) -> std::vector<actor_body>;
     auto                                              control_character_walkers(group_sim_physics& physics, uint64_t tick) -> void;
     auto                                              character_walker_reference(const group_sim_physics& physics, const simulated_character_walker& walker) const -> glm::quat;
     // The carrier's local gravity, or the terrain's while free.

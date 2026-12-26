@@ -148,7 +148,7 @@ As in xEdit, a record's identity never names its data patch inside that patch's 
 
 ### Runtime
 
-Built: `webassembly_module` (`webassembly/webassembly_runtime.hpp`) compiles a module once and runs an export in a fresh instance per call, with host functions as imports. CTest's `webassembly` test checks imports, fuel, the memory limit, canonical NaNs and traps. Nothing in the game calls it yet.
+Built: `webassembly_module` (`webassembly/webassembly_runtime.hpp`) compiles a module once and runs an export in a fresh instance per call, with host functions as imports. CTest's `webassembly` test checks imports, fuel, the memory limit, canonical NaNs and traps. Host functions read and write the calling module's memory with bounds checks and charge fuel for their own work. Nothing in the game calls it yet.
 
 - **Wasmtime** 52.0.1, its official prebuilt C library for Windows and Linux x64, fetched by CMake with its SHA-256 and linked statically.
 - **Deterministic configuration:**
@@ -165,24 +165,28 @@ Built: `webassembly_module` (`webassembly/webassembly_runtime.hpp`) compiles a m
 |---|---|---|---|
 | patcher | Once, while game data compiles, at its data patch's position in load order | Records of the layers below it, read and write | Scale every hull part's density |
 | server script | On the authority, on game events and at a fixed cadence | Game state through host APIs | A community server's economy or rules |
-| generator | When a part's shape is needed, on the authority, replicas and in the editor; results are cached | Its parameters only; it is a pure function | A bent corridor, a tree trunk ([construction.md](construction.md#parametric-parts-plan)) |
 | controller | In `tick_game_logic`, at the controller cadence when a trigger is pending (see [simulation.md](simulation.md)) | Its circuit's sensors and actuators, and its vessel's data | Hover hold, door sequencing, a drill rig cycle |
 
-Replicas never run server scripts or controllers; they receive results as they receive any state. In a single-player game the in-process authority runs them. Generators run everywhere, because layouts carry only their parameters.
+Replicas never run server scripts or controllers; they receive results as they receive any state. In a single-player game the in-process authority runs them.
 
 ### State and concurrency
 
 - **All persistent state is host data** reached through host APIs. The game decides how API calls map to its own data. A module's linear memory is scratch: the game may reuse an instance or create a new one at any time. So checkpoints save no script memory, and a script update needs no memory migration.
-- **Parallel runs.** Scripts run as runtime jobs in parallel, normally on the thread stepping their simulation group.
-- **Data in the caller's group** is accessed directly.
-- **Data elsewhere.** A call that touches data owned by another group is dispatched to that group's owner, and the caller blocks until it answers.
-- **Same results serial or parallel.** The owner answers reads from the state at the start of the tick. Writes are queued and applied at the tick barrier in a fixed order: by script instance, then by call order. Without this, which blocked call is served first would change results between runs.
-- **Budgets.** Each call has a fuel budget. A script that runs out or traps has its queued writes discarded and is marked faulted. The fault shows in the HUD for controllers and in the editor for data patches.
+- **Event scripts run one at a time.** Server scripts and gameplay mods (a hit, a kill, a craft) run after every simulation group has stepped, one handler at a time in a fixed order. They read and write the whole world directly and see each change at once, their own included, so a chain lightning that hops again on every kill is a plain loop. Nothing runs beside them, so there are no races or locks, and every machine gets the same result. Factorio runs its mods the same way. The price is one core: a mod doing heavy work every tick slows the tick for everyone.
+- **Controllers run in parallel**, each on the thread stepping its simulation group. A controller reads and writes its own vessel directly and reaches other vessels only by radio messages, delivered the next tick in a fixed order.
+- **No threads in a module.** Parallelism comes only from controllers in different groups.
+- **Nothing blocks.** No host API waits for a lock, another thread or another script, so scripts cannot deadlock.
+- **Budgets.** Each call has a fuel budget. Wasmtime counts instructions in the compiled code and checks the count at every function entry and loop iteration; when it runs out, the call traps at the same instruction on every machine. Time inside host functions is not counted, so each host API charges fuel for its work. Wall-clock limits (Wasmtime's epochs) would stop scripts at different points on different machines and are not used. A call that runs out or traps changes nothing: host APIs log what each write replaced and put it back, so a chain lightning stopped halfway leaves no half-dead targets. The script is marked faulted. The fault shows in the HUD for controllers and in the editor for data patches.
+
+### Host interface
+
+- **Buffers belong to the script.** To receive an array, a script passes a buffer and its capacity; the host fills what fits and returns the count it needed, and the script calls again with a larger buffer if that was more. To hand over an array, the script writes it into its own memory and passes its address and length; the host copies it out and validates it.
+- **Nothing is mapped into a module's memory.** Linear memory has no read-only pages, so a script could overwrite anything mapped there, and access is checked per object, not per memory region. The host copies data in during a call; a large read-only table may be copied once when the instance is created.
+- **No call leaves anything open**, so a trap at any point leaves no half-finished state in the host.
 
 ### Authoring
 
 - **Mods ship `.wasm` only.** The game never compiles a script it received from another player or a data patch; it only runs it. Compiling is more dangerous than running a sandboxed module.
-- **Vanilla generators** are C++ sources beside their data patch, compiled by the game build with the reflection compiler's wasm32 target and placed beside the executables like libraries (planned).
 - **Shipped compiler.** Packages include the reflection compiler's `clang` and `wasm-ld` with clang's own headers in `compiler/`, and the SDK header in `sdk/include/retrodrive.h`. `scripts/build_reflection_toolchain.py` builds them; `scripts/package_release.py` ships them. Any other compiler targeting wasm32 works too.
 - **Rust (planned).** The game looks for `rustc` and `cargo` on the system. When they are missing it points the player to https://www.google.com/search?q=how+to+install+rust+and+cargo; when present it helps run them for `wasm32-unknown-unknown` and adds the SDK.
 
@@ -190,7 +194,18 @@ Patchers and server scripts are written outside the game in any language that co
 
 ### Safety
 
+What scripts made by other players must never do, and what the game promises instead:
+
+- **No stolen secrets, no tracking.** A script has no files, network, clock or system calls of its own, only the host APIs, so it cannot read the client key or other files, or send anything that reveals who plays.
+- **No freezes.** Fuel ends endless loops and runaway recursion, and no host API waits, so scripts cannot deadlock. A faulted script is disabled and the game goes on.
+- **Slowness is visible.** A mod may slow the game down, but the game names the script and data patch that took the time.
+- **Mods do not trip over each other easily.** Each data patch's scripts see only their own files and keep their host data under their own data patch; event handlers run in load order; a fault disables only the faulting script.
+
+How:
+
 - **Isolation.** A script reaches nothing but the host APIs.
+- **Access.** Host APIs check every object against what the script may see; a controller sees only what its vessel can sense, and hidden things are never copied in.
+- **Files.** A patcher reads only inside its own data patch, whose files count in the content hash, so every machine reads the same. A server script reads inside its own folder, or wherever the server operator allows. Controllers read no files.
 - **Limits.** Module size, instance memory and fuel are limited.
 - **Server choice.** On a community server, the server operator chooses which data patches and scripts run. Players' controller modules are checked against the same limits before the authority accepts them.
 
@@ -200,7 +215,7 @@ Patchers and server scripts are written outside the game in any language that co
 2. **Saves and join.** [Record IDs](#record-ids) and the server sending its data patches to joining clients are built. Saves surviving data edits are dropped for now ([Multiplayer and saves](#multiplayer-and-saves)).
 3. **Data patches (built).** Manifests, selection and load order, per-field overrides, choosing them for a new world.
 4. **Editor (built, see [above](#editor-built)).** Main menu entry, record tree, layer view, writing to the data patches opened for editing, live validation with errors at the field, test games, layer columns, reference pickers. Previews are left.
-5. **Wasmtime (built), generators, then patchers.** The runtime and the shipped compiler come first; generators are their first use ([construction.md](construction.md#parametric-parts-plan)). Load-time scripts need neither concurrency nor budgets per tick.
+5. **Wasmtime (built), then patchers.** The runtime and the shipped compiler come first. Load-time scripts need neither concurrency nor budgets per tick.
 6. **Server scripts.** Host APIs, the concurrency rules above, faults.
 7. **Controllers.** Once the machine stratum and `group_sim_circuit` exist.
 8. **Later.**

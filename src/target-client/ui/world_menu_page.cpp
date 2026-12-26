@@ -10,13 +10,11 @@
 namespace {
 constexpr float k_label_width{190}, k_list_width{260};
 
-constexpr std::array k_carry_names{"Deferred reaction", "Resting reaction", "Interior copies"};
+constexpr std::array k_carry_names{"Deferred reaction", "Resting reaction"};
 constexpr std::array k_carry_descriptions{
     "Local gravity pushes what an actor rests on. Momentum gained in a fall or a jump is owed and "
     "paid on landing, so jumping inside a vessel does not move it.",
     "Only the weight of resting actors pushes the deck. Falls and jumps push the vessel a little.",
-    "Each carrier simulates its interior in its own coordinates. Contents feel nothing of the "
-    "vessel's motion and never push it.",
 };
 
 auto text(dom_tree& tree, handle_dom_node parent, std::string_view value, glm::vec4 color = ui_theme::k_text) -> handle_dom_node {

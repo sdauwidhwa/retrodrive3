@@ -98,20 +98,32 @@ auto function_type(const webassembly_host_function& host) -> wasm_functype_t* {
     return wasm_functype_new(&parameters, &results);
 }
 
-auto host_callback(void* environment, wasmtime_caller_t*, const wasmtime_val_t* arguments, size_t argument_count, wasmtime_val_t* results, size_t result_count) -> wasm_trap_t* {
+auto host_callback(void* environment, wasmtime_caller_t* p_caller, const wasmtime_val_t* arguments, size_t argument_count, wasmtime_val_t* results, size_t result_count) -> wasm_trap_t* {
     auto& host = *static_cast<webassembly_host_function*>(environment);
     try {
         std::array<webassembly_value, k_host_values_maximum> inputs, outputs;
         for (size_t index = 0; index < argument_count; ++index)
             inputs[index] = from_wasmtime(arguments[index]);
         std::ranges::copy(host.results, outputs.begin());
-        host.call({inputs.data(), argument_count}, {outputs.data(), result_count});
+        webassembly_caller caller(p_caller);
+        host.call(caller, {inputs.data(), argument_count}, {outputs.data(), result_count});
         for (size_t index = 0; index < result_count; ++index)
             results[index] = to_wasmtime(outputs[index]);
         return nullptr;
     } catch (const std::exception& error) {
         return wasmtime_trap_new(error.what(), std::strlen(error.what()));
     }
+}
+
+auto caller_memory(void* p_caller, uint64_t address, uint64_t size) -> std::byte* {
+    auto*             caller = static_cast<wasmtime_caller_t*>(p_caller);
+    wasmtime_extern_t item;
+    if (!wasmtime_caller_export_get(caller, "memory", 6, &item) || item.kind != WASMTIME_EXTERN_MEMORY)
+        throw webassembly_error("The module exports no memory");
+    auto* context = wasmtime_caller_context(caller);
+    if (address + size > wasmtime_memory_data_size(context, &item.of.memory))
+        throw webassembly_error(std::format("{} bytes at {} lie outside the module's memory", size, address));
+    return reinterpret_cast<std::byte*>(wasmtime_memory_data(context, &item.of.memory)) + address;
 }
 
 auto same_kinds(const wasm_valtype_vec_t& types, std::span<const webassembly_value> values) -> bool {
@@ -123,6 +135,25 @@ auto same_kinds(const wasm_valtype_vec_t& types, std::span<const webassembly_val
     return true;
 }
 } // namespace
+
+auto webassembly_caller::read(uint32_t address, std::span<std::byte> destination) const -> void {
+    if (!destination.empty())
+        std::memcpy(destination.data(), caller_memory(m_p_caller, address, destination.size()), destination.size());
+}
+auto webassembly_caller::write(uint32_t address, std::span<const std::byte> source) -> void {
+    if (!source.empty())
+        std::memcpy(caller_memory(m_p_caller, address, source.size()), source.data(), source.size());
+}
+auto webassembly_caller::charge(uint64_t fuel) -> void {
+    auto*    context   = wasmtime_caller_context(static_cast<wasmtime_caller_t*>(m_p_caller));
+    uint64_t remaining = 0;
+    if (auto* error = wasmtime_context_get_fuel(context, &remaining))
+        throw webassembly_error(error_text(error));
+    if (remaining < fuel)
+        throw webassembly_error("ran out of fuel");
+    if (auto* error = wasmtime_context_set_fuel(context, remaining - fuel))
+        throw webassembly_error(error_text(error));
+}
 
 struct webassembly_module::implementation {
     wasmtime_module_t* module{};

@@ -48,18 +48,29 @@ Welding, building in place, dismantling and detaching are instant once their inp
 
 ## Parametric parts (plan)
 
-- **Parameters.** A part record may name a shape generator and list parameters, each with a name, a unit, a minimum and a maximum. A part in a structure stores one float per parameter, finite and in range, with −0 stored as 0. A record without a generator has the fixed shape written in its data, as every part has today.
-- **Generators** are WebAssembly modules ([game_data.md](game_data.md#kinds-of-script)): a pure function from parameters to convex pieces, mounts and sockets. The authority, replicas and the editor all run them, and results are cached by part kind and parameters. WebAssembly brings its own maths, so a shape is the same on every machine. Output is checked like a compiled part record; a part whose generator fails or traps is refused.
-- **Figures follow geometry:** mass is density times generated volume, and module figures such as a tank's capacity come from the shape ([Building fairly](#building-fairly-plan)).
-- **Fitting between two mounts.** To place a parametric part between two mounts, the client searches for parameters whose generated ends meet both: Levenberg–Marquardt with finite differences, from a few starting guesses, over each choice of which end meets which mount and of the quarter-turn roll. The preview shows the closest fit in red when an end misses by more than the weld tolerance. The command carries the parameters, and the authority checks both ends with one run of the generator, so the search never runs on the authority. Modders write only the generator, never its inverse. A generator reaches only as many alignments as its parameters allow: one angle and two lengths join only mounts in a common plane.
+- **Native shape kinds.** A part record may name a shape kind built into the engine instead of writing out its pieces, and bound each of the kind's parameters with a minimum and a maximum. A part in a structure stores one float per parameter, finite and in range, with −0 stored as 0. A record without a shape kind keeps the fixed pieces written in its data, as every part has today. Modders make new corridors in JSON from these kinds; a new kind of shape needs an engine update.
+- **First kinds**, each with its cross-section, wall thickness and ports from the record:
+  - straight corridor: its length;
+  - bent corridor: its angle, fixed when built;
+  - hinged corridor: two halves on a hinge, the second starting a new body ([Joints](#joints-plan)).
+- **Figures follow geometry:** mass is density times the shape's volume, and module figures such as a tank's capacity come from the shape ([Building fairly](#building-fairly-plan)).
+- **Fitting between two mounts.** Placing a corridor between two mounts solves directly for the length and angle that make its ends meet both. The preview shows the closest fit in red when an end misses by more than the weld tolerance. The command carries the parameters, and the authority checks both ends.
+- **Not WebAssembly.** Shapes are data; scripts are for behaviour that data cannot express ([game_data.md](game_data.md#kinds-of-script)).
 
 ## Joints (plan)
 
 - **Bodies.** A vessel is one or more rigid bodies, each a structure rigid group with its own pose and velocities, joined into a tree by joints.
-- **Joints.** A joint ties a part with a joint module in one body to its mate in the other and becomes a Jolt constraint. Its limits are where the two parts' pieces would touch, so they follow from geometry: a bellows is two nested shells that slide past each other, with a turntable floor.
+- **Joints.** A part with a joint module, such as the hinged corridor, belongs to the body it is welded to; parts welded to its far side belong to a new body. The joint becomes a Jolt constraint, with limits from the record, and the two bodies do not collide with each other.
+- **Drive.** Until hydraulics exist, a hinge holds a target angle with a motor of limited torque, and a character on its station turns the target. Hydraulic cylinders replace the motor ([simulation.md](simulation.md#fluids-plan)).
 - **Connections** stay within one body. Across a joint they pass through the sockets of the joint parts, as through a pass-through.
 - **Saves** keep each constraint's accumulated impulses, so a reload continues exactly.
 - **Carriers.** A character or crate is carried by the body it stands on.
+
+## Order of work for corridors and joints
+
+1. **Parameters and corridors.** Parameters on parts, shapes per part instead of per kind, the straight and bent corridors.
+2. **Bodies and joints.** Vessels of several bodies, carriers as bodies, the hinged corridor with its motor and station.
+3. **Fitting** between two mounts.
 
 ## Building fairly (plan)
 

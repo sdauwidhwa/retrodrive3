@@ -226,7 +226,6 @@ auto game_state::close() noexcept -> void {
             physics.vessels.clear();
             physics.character_walkers.clear();
             physics.cargo_crates.clear();
-            physics.interiors.clear();
             physics.world.reset();
         }
     m_vessel_history.clear();

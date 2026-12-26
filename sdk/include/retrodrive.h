@@ -1,8 +1,27 @@
 /* RetroDrive WebAssembly SDK (docs/game_data.md#scripting-with-webassembly). Scripts import
    from the "retrodrive" module only, and only integers and floats cross between the game and a
-   script. Compile with any compiler targeting wasm32, for example the one shipped in compiler/:
+   script; arrays travel through the script's own memory. Compile with any compiler targeting
+   wasm32, for example the one shipped in compiler/:
    compiler/bin/clang --target=wasm32 -O2 -nostdlib -Wl,--no-entry -I sdk/include -o x.wasm x.c */
 #pragma once
 
 #define RETRODRIVE_EXPORT(name) __attribute__((export_name(#name)))
 #define RETRODRIVE_IMPORT(name) __attribute__((import_module("retrodrive"), import_name(#name)))
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* WebAssembly has square roots (__builtin_sqrt) but no trigonometry, exponentials or
+   logarithms. These are the game's, with the same results on every machine. */
+RETRODRIVE_IMPORT(sin) double retrodrive_sin(double x);
+RETRODRIVE_IMPORT(cos) double retrodrive_cos(double x);
+RETRODRIVE_IMPORT(asin) double retrodrive_asin(double x);
+RETRODRIVE_IMPORT(acos) double retrodrive_acos(double x);
+RETRODRIVE_IMPORT(atan2) double retrodrive_atan2(double y, double x);
+RETRODRIVE_IMPORT(exp) double retrodrive_exp(double x);
+RETRODRIVE_IMPORT(log) double retrodrive_log(double x);
+
+#ifdef __cplusplus
+}
+#endif

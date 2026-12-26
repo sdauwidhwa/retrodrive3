@@ -96,7 +96,7 @@ FetchContent_Declare(
 set(OVERRIDE_CXX_FLAGS OFF CACHE BOOL "" FORCE)
 set(DOUBLE_PRECISION OFF CACHE BOOL "" FORCE)
 set(INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "" FORCE)
-# The game derives from Jolt classes such as GroupFilter. The Itanium ABI emits a class's typeinfo
+# The game derives from Jolt classes. The Itanium ABI emits a class's typeinfo
 # only beside its key function inside Jolt, so Linux links need Jolt built with RTTI too.
 set(CPP_RTTI_ENABLED ON CACHE BOOL "" FORCE)
 # RetroDrive uses Jolt's CPU rigid-body library, not its optional compute/hair backends. Leaving

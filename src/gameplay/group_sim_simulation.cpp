@@ -134,8 +134,6 @@ auto game_state::move_to_group_sim(group_sim_tick_id from_id, group_sim_tick_id 
             auto node = from.vessels.extract(key);
             transfer(node.mapped().body);
             to.vessels.insert(std::move(node));
-            if (auto interior = from.interiors.extract(key))
-                to.interiors.insert(std::move(interior));
         }
     }
 }

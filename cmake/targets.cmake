@@ -34,7 +34,7 @@ endfunction()
 function(retrodrive_add_webassembly_module target output source)
   add_custom_command(OUTPUT "${output}"
     COMMAND "${CMAKE_CXX_COMPILER}" --target=wasm32 -std=c++23 -O2 -nostdlib -fno-exceptions -fno-rtti
-      -Wl,--no-entry -Wl,--strip-all -o "${output}" "${source}"
-    DEPENDS "${source}" VERBATIM)
+      "-I${PROJECT_SOURCE_DIR}/sdk/include" -Wl,--no-entry -Wl,--strip-all -o "${output}" "${source}"
+    DEPENDS "${source}" "${PROJECT_SOURCE_DIR}/sdk/include/retrodrive.h" VERBATIM)
   add_custom_target(${target} DEPENDS "${output}")
 endfunction()

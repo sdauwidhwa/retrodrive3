@@ -128,7 +128,7 @@ auto build_debug_rows(const client_state& client, const game_state& state, float
         {.label = "Spectator speed", .values = {number(client.spectator_move_speed, 2)}, .note = "m/s"},
         {.label = "Server player", .values = {fmt::format("{}", client.player)}},
         {.label = "Terrain revision", .values = {fmt::format("{}", state.terrain_world().edit_revision())}, .note = fmt::format("{}-cell chunks", terrain_system::k_chunk_size_in_cells)},
-        {.label = "Carry", .note = std::array{"deferred reaction", "resting reaction", "interior copies"}[std::to_underlying(state.carry)]},
+        {.label = "Carry", .note = std::array{"deferred reaction", "resting reaction"}[std::to_underlying(state.carry)]},
         {.label = "Profiling", .note = fmt::format("{} ({} start, {} stop, {} timeline)", active_perf_capture_id() ? "recording" : "off", keys.keys_text(act::perf_record), keys.keys_text(act::perf_stop), keys.keys_text(act::perf_timeline))},
         {.label = "Camera", .values = {"x", "y", "z", "yaw", "pitch"}, .wz_header = true},
         {.label = "Position m", .values = {number(position.x, 2), number(position.y, 2), number(position.z, 2)}},

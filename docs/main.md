@@ -99,7 +99,7 @@ The menu fills the screen (`ui/menu_screen`): navigation on the left, the chosen
 | Option | New World | Load World |
 |---|---|---|
 | Terrain seed | Typed in hexadecimal, Default (`C0FFEE1234`) or Random | Read-only |
-| Carry model (see [Carry models](simulation.md#carry-models)) | One of three | Read-only |
+| Carry model (see [Carry models](simulation.md#carry-models)) | One of two | Read-only |
 | Data patches | Load, Up and Down per data patch found in the data directories; the root always loads first. The chosen order is compiled on every change, and Create stays disabled while it fails | Read-only |
 | Spectating and building | Allowed or not | Can change before loading |
 | Piloting | Allowed or not | Can change before loading |

@@ -107,14 +107,9 @@ auto game_state::tick_game_physics(group_sim_tick& tick_group, group_sim_physics
     }
     update_carriers(physics);
     apply_terrain_gravity(physics);
-    if (carry == carry_model::interior_copies)
-        update_interiors(physics);
     control_character_walkers(physics, tick);
-    if (carry != carry_model::interior_copies)
-        apply_carry(physics);
+    apply_carry(physics);
     physics.world->step(engine.tick_seconds());
-    if (carry == carry_model::interior_copies)
-        settle_interiors(physics);
 }
 
 // The origin follows the group's mass-weighted motion, so Jolt keeps small velocities and positions.
@@ -239,7 +234,7 @@ auto game_state::carrier_at(const group_sim_physics& physics, const glm::dvec3& 
 
 // Terrain gravity reaches uncarried bodies directly; sleeping ones keep resting. A vessel passes its
 // share to the actors it carries, except while it rests on terrain: the ground holds it then, and
-// its actors feel only its local gravity, as they do in its own world with interior copies.
+// its actors feel only its local gravity.
 auto game_state::apply_terrain_gravity(group_sim_physics& physics) -> void {
     auto&      world = *physics.world;
     const auto pull  = [&](handle_rigid_body body) -> glm::vec3 {
@@ -397,183 +392,5 @@ auto game_state::apply_carry(group_sim_physics& physics) -> void {
         const auto motion = world.motion(walker.body);
         world.add_velocity(walker.body, accelerate(walker.carrier, motion.center_of_mass, motion.linear_velocity, true).first * engine.tick_seconds(), {});
         react(walker.carrier, motion, walker.body, walker.thrust);
-    }
-}
-
-namespace {
-// A pair collides only in the interior of the innermost vessel enclosing both, or in the outer
-// world when none does. A hull is its vessel.
-class interior_pair_filter final : public JPH::GroupFilter {
-public:
-    explicit interior_pair_filter(vessel_id owner)
-        : m_owner(owner) {}
-    const std::map<uint64_t, std::vector<vessel_id>>* p_enclosures{};
-
-    auto CanCollide(const JPH::CollisionGroup& first, const JPH::CollisionGroup& second) const -> bool override {
-        const auto a = p_enclosures->find(key(first)), b = p_enclosures->find(key(second));
-        if (a == p_enclosures->end() || b == p_enclosures->end())
-            return !m_owner;
-        for (const auto id : a->second)
-            if (std::ranges::contains(b->second, id))
-                return id == m_owner;
-        return !m_owner;
-    }
-    static auto key(const JPH::CollisionGroup& group) -> uint64_t { return uint64_t{group.GetSubGroupID()} << 62 | group.GetGroupID(); }
-
-private:
-    vessel_id m_owner;
-};
-
-auto join(physics_world& world, handle_rigid_body body, const JPH::Ref<JPH::GroupFilter>& filter, uint64_t key) -> void {
-    world.set_collision_group(body, filter.GetPtr(), static_cast<uint32_t>(key), static_cast<uint32_t>(key >> 62));
-}
-
-struct interior_actor {
-    uint64_t          key{};
-    handle_rigid_body body;
-    vessel_id         carrier{};
-};
-}
-
-auto game_state::actor_bodies(group_sim_physics& physics, uint64_t key, handle_rigid_body body) -> std::vector<actor_body> {
-    std::vector<actor_body> out;
-    if (const auto found = physics.enclosures.find(key); found != physics.enclosures.end())
-        for (const auto id : found->second) {
-            const auto interior = physics.interiors.find(id);
-            if (interior == physics.interiors.end())
-                continue;
-            if (const auto copy = interior->second.copies.find(key); copy != interior->second.copies.end())
-                out.push_back({interior->second.world.get(), copy->second, physics.world->get_world_transform(physics.vessels.at(id).body).rotation, id});
-        }
-    out.push_back({physics.world.get(), body});
-    return out;
-}
-
-// Brings each interior in line with this tick's carriers: copies appear from the actor's state,
-// follow its shape and mass, and go when it leaves. Carried vessels' thrust reaches their copies,
-// and outer bodies receive local gravity in case they win.
-auto game_state::update_interiors(group_sim_physics& physics) -> void {
-    auto&                       world = *physics.world;
-    std::vector<interior_actor> actors;
-    for (const auto& [id, vessel] : physics.vessels)
-        actors.push_back({id, vessel.body, vessel.carrier});
-    for (const auto& [id, walker] : physics.character_walkers)
-        actors.push_back({k_walker_key + id, walker.body, walker.carrier});
-    for (const auto& [id, crate] : physics.cargo_crates)
-        actors.push_back({k_crate_key + id, crate.body, crate.carrier});
-    physics.enclosures.clear();
-    for (const auto& actor : actors) {
-        auto& chain = physics.enclosures[actor.key];
-        if (physics.vessels.contains(actor.key))
-            chain.push_back(actor.key);
-        for (auto carrier = actor.carrier; carrier && chain.size() <= physics.vessels.size(); carrier = physics.vessels.at(carrier).carrier)
-            chain.push_back(carrier);
-    }
-    if (!physics.outer_filter)
-        physics.outer_filter = new interior_pair_filter(0);
-    static_cast<interior_pair_filter&>(*physics.outer_filter).p_enclosures = &physics.enclosures;
-    for (const auto& actor : actors)
-        join(world, actor.body, physics.outer_filter, actor.key);
-
-    const auto carried_by = [&](const interior_actor& actor, vessel_id id) {
-        return actor.key != id && std::ranges::contains(physics.enclosures.at(actor.key), id);
-    };
-    std::erase_if(physics.interiors, [&](const auto& item) { return std::ranges::none_of(actors, [&](const interior_actor& actor) { return carried_by(actor, item.first); }); });
-    for (auto& [id, interior] : physics.interiors)
-        std::erase_if(interior.copies, [&](const auto& copy) {
-            const bool wz_kept = std::ranges::any_of(actors, [&](const interior_actor& actor) { return actor.key == copy.first && carried_by(actor, id); });
-            if (!wz_kept)
-                interior.world->destroy(copy.second);
-            return !wz_kept;
-        });
-    for (const auto& actor : actors)
-        for (const auto id : physics.enclosures.at(actor.key)) {
-            if (id == actor.key)
-                continue;
-            auto&      interior = physics.interiors[id];
-            const auto carrier  = physics.vessels.at(id).body;
-            const auto hull     = world.copy_of(carrier).shape;
-            const auto source   = world.copy_of(actor.body);
-            if (!interior.world) {
-                interior.world  = std::make_unique<physics_world>();
-                interior.filter = new interior_pair_filter(id);
-                interior.world->initialize({}, true);
-                interior.world->set_gravity({0, -k_local_gravity, 0});
-            }
-            static_cast<interior_pair_filter&>(*interior.filter).p_enclosures = &physics.enclosures;
-            if (!interior.hull || interior.world->copy_of(interior.hull).shape != hull) {
-                if (interior.hull)
-                    interior.world->destroy(interior.hull);
-                interior.hull = interior.world->create_rigid_body(hull.GetPtr(), 0, {}, {1, 0, 0, 0});
-                join(*interior.world, interior.hull, interior.filter, id);
-                for (const auto& [key, copy] : interior.copies)
-                    interior.world->activate(copy);
-            }
-            if (const auto found = interior.copies.find(actor.key); found != interior.copies.end()) {
-                const auto copy = interior.world->copy_of(found->second);
-                if (copy.shape != source.shape)
-                    interior.world->replace_dynamic_shape(found->second, source.shape.GetPtr());
-                if (std::abs(copy.mass - source.mass) > 1e-4f * source.mass)
-                    interior.world->set_mass(found->second, source.mass);
-                join(*interior.world, found->second, interior.filter, actor.key);
-                continue;
-            }
-            const auto state = pose_of(world, carrier).into(state_of(world, actor.body));
-            const auto copy  = interior.world->create_rigid_body(source.shape.GetPtr(), source.mass, glm::vec3{state.position}, state.rotation, glm::vec3{state.linear_velocity}, source.wz_rotation_locked, source.friction);
-            if (!copy)
-                throw std::runtime_error("could not copy an actor into an interior");
-            interior.world->set_angular_velocity(copy, state.angular_velocity);
-            join(*interior.world, copy, interior.filter, actor.key);
-            interior.copies.emplace(actor.key, copy);
-        }
-    for (const auto& actor : actors) {
-        if (!actor.carrier)
-            continue;
-        const auto rotation = world.get_world_transform(physics.vessels.at(actor.carrier).body).rotation;
-        world.add_velocity(actor.body, rotation * glm::vec3{0, -k_local_gravity * engine.tick_seconds(), 0}, {});
-        if (const auto vessel = physics.vessels.find(actor.key); vessel != physics.vessels.end())
-            for (const auto& item : actor_bodies(physics, actor.key, actor.body))
-                if (item.p_world != &world)
-                    item.p_world->add_force_and_torque(item.body, glm::conjugate(item.rotation) * vessel->second.known_force, glm::conjugate(item.rotation) * vessel->second.known_torque);
-    }
-}
-
-// Steps every interior, then settles each carried actor, outermost carriers first: its innermost
-// body touching something wins, its carrier's interior when none does, and the others follow.
-auto game_state::settle_interiors(group_sim_physics& physics) -> void {
-    auto& world = *physics.world;
-    for (auto& [id, interior] : physics.interiors)
-        interior.world->step(engine.tick_seconds());
-    std::vector<std::pair<size_t, interior_actor>> ordered;
-    for (const auto& [id, vessel] : physics.vessels)
-        if (vessel.carrier)
-            ordered.push_back({
-                physics.enclosures.at(id).size(),
-                {id, vessel.body, vessel.carrier}
-            });
-    for (const auto& [id, walker] : physics.character_walkers)
-        if (walker.carrier)
-            ordered.push_back({
-                physics.enclosures.at(k_walker_key + id).size() + 1,
-                {k_walker_key + id, walker.body, walker.carrier}
-            });
-    for (const auto& [id, crate] : physics.cargo_crates)
-        if (crate.carrier)
-            ordered.push_back({
-                physics.enclosures.at(k_crate_key + id).size() + 1,
-                {k_crate_key + id, crate.body, crate.carrier}
-            });
-    std::ranges::stable_sort(ordered, {}, &std::pair<size_t, interior_actor>::first);
-    for (const auto& [levels, actor] : ordered) {
-        const auto  bodies = actor_bodies(physics, actor.key, actor.body);
-        const auto  winner = std::ranges::find_if(bodies, [](const actor_body& item) { return !item.p_world->touching(item.body, k_support_margin).empty(); });
-        const auto& from   = winner == bodies.end() ? bodies.front() : *winner;
-        const auto  state  = !from.owner ? state_of(world, actor.body) : pose_of(world, physics.vessels.at(from.owner).body).out_of(state_of(*from.p_world, from.body));
-        for (const auto& item : bodies) {
-            if (&item == &from)
-                continue;
-            const auto value = !item.owner ? state : pose_of(world, physics.vessels.at(item.owner).body).into(state);
-            item.p_world->set_state(item.body, value.position, value.rotation, value.linear_velocity, value.angular_velocity);
-        }
     }
 }
