@@ -1,14 +1,13 @@
 # Simulation architecture
 
-Status: phase 0 and the phase 1 smoke prototype are implemented.
+Status: phases 0 and 3 and the phase 1 smoke prototype are implemented.
 
-- `game_state` holds one `group_sim_tick` with one `group_sim_physics`. Time is stored only as `tick_game`.
-- The physics origin moves with the group, and actors are carried by vessels.
+- `game_state` holds simulation groups, merged and split by [Grouping](#grouping) and stepped in parallel; each `group_sim_tick` has one `group_sim_physics`. Time is stored only as `tick_game`.
+- Each group's physics origin moves with it, and actors are carried by vessels.
 - `character_walker` walks and uses an EVA backpack.
 - `cargo_crate` is a loose box, carried like a vessel but never a carrier.
 - Characters and crates hold inventories (docs/inventory.md); their contents add to body mass.
 - `game_state::hash_state()` digests the simulation, and `headless-simulate` prints it. Windows and Linux builds of the same sources print the same hashes ([Deterministic math](#deterministic-math)).
-- There is still one physics origin per tick group and one tick group, hence the 32,768 m spawn limit around the origin.
 - Snapshots carry group membership, carriers, walkers and crates. The F2 explorer shows them.
 
 Names follow semantic big-endian order: the family comes first (`tick_game_glide`, `group_sim_physics`). Avoid the words listed under [Reserved words](#reserved-words) for anything here.
@@ -284,11 +283,11 @@ Power grids, shafts and fluids each find their flows as the one natural solution
 
 ## Gravity
 
-Gravity is part of world generation. The field is the material density blurred, and gravity follows its gradient. The field exists (`environment_at`, see [main.md](main.md#environment)); nothing applies it yet.
+Gravity is part of world generation. The field is the material density blurred, and gravity follows its gradient. The field is `environment_at` ([main.md](main.md#environment)).
 
 - The blurred density is stored per LOD12 chunk on its 1024 m cell corners and sampled with a uniform cubic B-spline. Gravity is the exact gradient of a potential that is a function of the interpolated value, so it is conservative and long glides keep their energy.
 - Chunks are generated on first use on the calling thread (about 0.3 s near a surface), cached process-wide and never evicted. Terraform edits do not change them.
-- Jolt's global gravity stays zero. `group_sim_physics` apply the field as a per-body force each `tick_game_physics`; glide integrates the same field with a symplectic method in steps chosen from state, in whole `tick_game`s.
+- Jolt's global gravity stays zero. `group_sim_physics` apply the field to each uncarried body as a velocity change each `tick_game_physics`; glide (planned) integrates the same field with a symplectic method in steps chosen from state, in whole `tick_game`s.
 - A carried actor feels the field through its carrier's acceleration and the vessel's local gravity instead, so artificial gravity stays free.
 - Landed and docked vessels rest: they hold their pose relative to terrain or their dock and do not glide until disturbed.
 
@@ -358,8 +357,8 @@ Only groups where something ticks keep the world around them alive. Each group i
 | 1. Carry | Moving origin, influence and carriers, carry, `character_walker` with EVA, `cargo_crate` | Smoke prototype done. Remaining: airlocks as compartments (needs phase 2 pressure), carry tuning |
 | 2. Machine stratum | `group_sim_circuit`, implicit flow and heat, sensors, triggers, cadence, controllers | Same results at forced 1-cadence steps and at chosen steps, within tolerance |
 | 3. Many tick groups | Per-group origin (removes the 32 km limit), `tick_game_grouping`, merge and split, parallel stepping, saved groups | Done: serial and parallel hashes equal in `headless-simulate`. Envelopes wait for phase 4. |
-| G. Gravity | Field from world generation, per-body force | Free-fall paths match between Jolt and glide within tolerance; needed before A and phase 4 |
-| A. Air | Density by altitude, buoyancy, drag, control-surface forces, terrain colliders; see [flight.md](flight.md) | The first airship lifts off, trims, turns and lands |
+| G. Gravity | Field from world generation, per-body force | Field and force done. Remaining: free-fall paths match between Jolt and glide within tolerance, with phase 4 |
+| A. Air | Density by altitude, buoyancy, drag, control-surface forces, terrain colliders; see [flight.md](flight.md) | The first airship lifts off, trims, turns and lands. Density and terrain colliders done |
 | 4. Lag and warp | Attend and release, glide, sprints, summons, `warp_physics`, `warp_glide` | Lockstep and sprinted hashes equal |
 | 5. Further strata | Logistics, AI, [gameplay colony jobs](gameplay_colony_jobs.md) and pathfinding | |
 
@@ -371,7 +370,6 @@ Only groups where something ticks keep the world around them alive. Each group i
 - Unattended actors whose envelopes meet: pass through (suggested) or become attended.
 - Influence as convex hulls or compartment boxes instead of one bounding box per vessel.
 - Whether contacts should feed the carrier's acceleration (more accurate carry, but crew stop feeling impacts).
-- How terrain colliders coexist with a moving origin: kinematic terrain, or keeping the origin at rest near terrain. Needed for landing (phase A).
 - Whether terrain edits update the field (at `tick_game_grouping`) or it stays as generated, when to evict environment chunks, and whether to generate them ahead of moving vessels on workers.
 - How heat tracing is built: a heated pipe kind with its own power socket, a heater part beside the pipe, or a cable laid along it.
 - The share of a component that clogs a pipe (proposed 2%), and how wide the thickening band is.

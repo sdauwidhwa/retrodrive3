@@ -31,7 +31,7 @@ Status: agreed. The order of implementation across the design docs. Each stage l
 | R16 | **Data patches and scripting.** Wasmtime patchers, server scripts. | [game_data.md](game_data.md#order-of-work), steps 3 to 6 |
 | R17 | **NPC factions at large, and PVP combat.** NPC behaviour on gameplay colony jobs and AI, and what fighting between factions needs. | [Factions](#factions) |
 
-Planned but not yet staged: crafting and the first material chains ([crafting.md](crafting.md)), construction from materials with dismantling and detaching ([construction.md](construction.md)), and trees ([natural_resources.md](natural_resources.md#planned-sources)). Biomes are built ([natural_resources.md](natural_resources.md#biomes)).
+Planned but not yet staged: crafting and the first material chains ([crafting.md](crafting.md)), construction from materials with dismantling and detaching ([construction.md](construction.md)), and felled trees as structures ([natural_resources.md](natural_resources.md#planned)). Biomes are built ([natural_resources.md](natural_resources.md#biomes)).
 
 Simulation phase 4 (lag and warp, [simulation.md](simulation.md#phases)) is needed once distant sites run unattended, at the latest with R15.
 
@@ -40,7 +40,7 @@ Simulation phase 4 (lag and warp, [simulation.md](simulation.md#phases)) is need
 - **Windows runs much slower than Linux, outside graphics** (reported 2026-12-23). The goal is Windows performance as good as Linux. The cause is not known. Suspects to rule out first:
   - **Memory allocation.** Nothing replaces the C runtime's `malloc`: Windows uses the process heap with its low-fragmentation buckets, Linux glibc with per-thread caches, and the two behave differently. Jolt's per-step temporary allocator and VMA cover only physics temporaries and GPU memory. If allocation shows up, fix the hot spots first (reuse, `reserve`, per-tick scratch areas), then consider mimalloc, which is the same on both platforms.
   - **Sleep and timer granularity.** The headless loops sleep 1 ms per pass, and the Windows default timer resolution makes short sleeps last up to about 15.6 ms.
-  - **Build settings.** Optimization flags and standard library debug checks of the Windows build against the Linux build.
+  - **Build settings.** Game code compiles with the same flags on both (checked 2026-12-25), and Jolt now does too. Standard library debug checks remain to be compared.
   - **Method:** capture the same scenario on both platforms with `--perf-capture` and compare the profiler zones.
 
 ## Pending in-game testing

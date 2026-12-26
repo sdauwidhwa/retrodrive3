@@ -6,7 +6,7 @@
             "type": "lldb-dap",
             "debugAdapterExecutable": "${workspaceFolder}/${config:retrodrive.llvmBin}/lldb-dap",
             "request": "launch",
-            "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/client",
+            "program": "${workspaceFolder}/build/game/artifacts/RelWithDebInfo/client",
             "args": [],
             "env": [
                 "RETRODRIVE_PATH_DATA=${workspaceFolder}/data",
@@ -15,10 +15,10 @@
                 "RETRODRIVE_PATH_LOGS=${workspaceFolder}/logs/vscode-client",
                 "RETRODRIVE_PATH_SAVED_GAME=${workspaceFolder}/saved_game"
             ],
-            "cwd": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo",
+            "cwd": "${workspaceFolder}/build/game/artifacts/RelWithDebInfo",
             "windows": {
                 "debugAdapterExecutable": "${workspaceFolder}/${config:retrodrive.llvmBin}/lldb-dap.exe",
-                "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/client.exe"
+                "program": "${workspaceFolder}/build/game/artifacts/RelWithDebInfo/client.exe"
             },
             "preLaunchTask": "build"
         },
@@ -27,7 +27,7 @@
             "type": "lldb-dap",
             "debugAdapterExecutable": "${workspaceFolder}/${config:retrodrive.llvmBin}/lldb-dap",
             "request": "launch",
-            "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/server",
+            "program": "${workspaceFolder}/build/game/artifacts/RelWithDebInfo/server",
             "args": [
                 "headless-server",
                 "7777",
@@ -41,10 +41,10 @@
                 "RETRODRIVE_PATH_LOGS=${workspaceFolder}/logs/vscode-server",
                 "RETRODRIVE_PATH_SAVED_GAME=${workspaceFolder}/saved_game"
             ],
-            "cwd": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo",
+            "cwd": "${workspaceFolder}/build/game/artifacts/RelWithDebInfo",
             "windows": {
                 "debugAdapterExecutable": "${workspaceFolder}/${config:retrodrive.llvmBin}/lldb-dap.exe",
-                "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/server.exe"
+                "program": "${workspaceFolder}/build/game/artifacts/RelWithDebInfo/server.exe"
             }
         },
         {
@@ -52,7 +52,7 @@
             "type": "lldb-dap",
             "debugAdapterExecutable": "${workspaceFolder}/${config:retrodrive.llvmBin}/lldb-dap",
             "request": "launch",
-            "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/client",
+            "program": "${workspaceFolder}/build/game/artifacts/RelWithDebInfo/client",
             "args": [
                 "multiplayer-join",
                 "127.0.0.1:7777"
@@ -65,10 +65,10 @@
                 "RETRODRIVE_PATH_SAVED_GAME=${workspaceFolder}/saved_game",
                 "RETRODRIVE_PATH_CONFIG=${workspaceFolder}/build/vscode-profile-1"
             ],
-            "cwd": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo",
+            "cwd": "${workspaceFolder}/build/game/artifacts/RelWithDebInfo",
             "windows": {
                 "debugAdapterExecutable": "${workspaceFolder}/${config:retrodrive.llvmBin}/lldb-dap.exe",
-                "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/client.exe"
+                "program": "${workspaceFolder}/build/game/artifacts/RelWithDebInfo/client.exe"
             }
         },
         {
@@ -76,7 +76,7 @@
             "type": "lldb-dap",
             "debugAdapterExecutable": "${workspaceFolder}/${config:retrodrive.llvmBin}/lldb-dap",
             "request": "launch",
-            "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/client",
+            "program": "${workspaceFolder}/build/game/artifacts/RelWithDebInfo/client",
             "args": [
                 "multiplayer-join",
                 "127.0.0.1:7777"
@@ -89,10 +89,10 @@
                 "RETRODRIVE_PATH_SAVED_GAME=${workspaceFolder}/saved_game",
                 "RETRODRIVE_PATH_CONFIG=${workspaceFolder}/build/vscode-profile-2"
             ],
-            "cwd": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo",
+            "cwd": "${workspaceFolder}/build/game/artifacts/RelWithDebInfo",
             "windows": {
                 "debugAdapterExecutable": "${workspaceFolder}/${config:retrodrive.llvmBin}/lldb-dap.exe",
-                "program": "${workspaceFolder}/build/reflection-game/artifacts/RelWithDebInfo/client.exe"
+                "program": "${workspaceFolder}/build/game/artifacts/RelWithDebInfo/client.exe"
             }
         }
     ],

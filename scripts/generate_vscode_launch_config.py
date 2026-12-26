@@ -9,7 +9,7 @@ from project import write_if_changed
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE = "${workspaceFolder}"
-ARTIFACTS = f"{WORKSPACE}/build/reflection-game/artifacts/RelWithDebInfo"
+ARTIFACTS = f"{WORKSPACE}/build/game/artifacts/RelWithDebInfo"
 ADAPTER = f"{WORKSPACE}/${{config:retrodrive.llvmBin}}/lldb-dap"
 SAVES = f"{WORKSPACE}/saved_game"
 # The build stages no game content, so every launch reads it from the checkout.

@@ -2,16 +2,16 @@
     "version": 3,
     "configurePresets": [
         {
-            "name": "reflection",
+            "name": "game",
             "displayName": "RetroDrive with Ninja",
             "generator": "Ninja",
-            "binaryDir": "${sourceDir}/build/reflection-game",
+            "binaryDir": "${sourceDir}/build/game",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "RelWithDebInfo"
             }
         }
     ],
     "buildPresets": [
-        { "name": "reflection", "configurePreset": "reflection", "jobs": 4 }
+        { "name": "game", "configurePreset": "game", "jobs": 4 }
     ]
 }

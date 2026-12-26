@@ -140,6 +140,10 @@ FetchContent_MakeAvailable(rtaudio kissfft dr_libs glm fmt cpptrace JoltPhysics 
 target_compile_options(Jolt PRIVATE -ffp-contract=on)
 add_library(monocypher STATIC "${monocypher_SOURCE_DIR}/src/monocypher.c" "${monocypher_SOURCE_DIR}/src/optional/monocypher-ed25519.c")
 target_include_directories(monocypher PUBLIC "${monocypher_SOURCE_DIR}/src" "${monocypher_SOURCE_DIR}/src/optional")
+# musl's math functions, the same bits on every platform (docs/simulation.md#deterministic-math).
+file(GLOB musl_math_sources CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/src/third-party/musl/*.c")
+add_library(musl_math STATIC ${musl_math_sources})
+target_compile_options(musl_math PRIVATE "SHELL:-include ${PROJECT_SOURCE_DIR}/src/third-party/musl/retrodrive_musl.h" -ffp-contract=off -w)
 add_library(stb_headers INTERFACE)
 target_include_directories(stb_headers INTERFACE "${stb_SOURCE_DIR}")
 add_library(cgltf_headers INTERFACE)
@@ -267,7 +271,6 @@ foreach(file_and_hash IN LISTS dxc_license_files)
 endforeach()
 list(APPEND RETRODRIVE_LICENSES
   "cgltf=${cgltf_SOURCE_DIR}/LICENSE"
-  "musl=${PROJECT_SOURCE_DIR}/src/third-party/musl/COPYRIGHT"
   "cpptrace=${cpptrace_SOURCE_DIR}/LICENSE"
   "dr_libs=${dr_libs_SOURCE_DIR}/LICENSE"
   "fmt=${fmt_SOURCE_DIR}/LICENSE"
@@ -278,6 +281,7 @@ list(APPEND RETRODRIVE_LICENSES
   "kissfft=${kissfft_SOURCE_DIR}/LICENSES/BSD-3-Clause"
   "llvm=${PROJECT_SOURCE_DIR}/llvm-reflection/LICENSE.TXT"
   "monocypher=${monocypher_SOURCE_DIR}/LICENCE.md"
+  "musl=${PROJECT_SOURCE_DIR}/src/third-party/musl/COPYRIGHT"
   "rtaudio=${rtaudio_SOURCE_DIR}/LICENSE"
   "stb=${stb_SOURCE_DIR}/LICENSE"
   "vulkan_memory_allocator=${vulkanmemoryallocator_SOURCE_DIR}/LICENSE.txt"

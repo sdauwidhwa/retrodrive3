@@ -21,7 +21,7 @@ auto check(const char* name, double input, T result, T platform) -> void {
     const auto bits   = std::bit_cast<bits_type>(result);
     for (size_t i = 0; i < sizeof bits; ++i)
         g_hash = (g_hash ^ ((bits >> (8 * i)) & 0xff)) * 0x100000001b3ULL;
-    // Both libraries are within one unit in the last place of the exact result.
+    // Each library is within one unit in the last place of the exact result, so they differ by at most two.
     const auto ordered = [](T value) {
         const auto b = std::bit_cast<signed_type>(value);
         return b < 0 ? std::numeric_limits<signed_type>::min() - b : b;

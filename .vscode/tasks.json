@@ -14,13 +14,13 @@
             "type": "process",
             "command": "cmake",
             "args": [
-                "--preset", "reflection",
+                "--preset", "game",
                 "-DCMAKE_C_COMPILER:FILEPATH=${workspaceFolder}/${config:retrodrive.llvmBin}/clang",
                 "-DCMAKE_CXX_COMPILER:FILEPATH=${workspaceFolder}/${config:retrodrive.llvmBin}/clang++"
             ],
             "windows": {
                 "args": [
-                    "--preset", "reflection",
+                    "--preset", "game",
                     "-DCMAKE_C_COMPILER:FILEPATH=${workspaceFolder}/${config:retrodrive.llvmBin}/clang.exe",
                     "-DCMAKE_CXX_COMPILER:FILEPATH=${workspaceFolder}/${config:retrodrive.llvmBin}/clang++.exe"
                 ]
@@ -33,7 +33,7 @@
             "label": "build",
             "type": "process",
             "command": "cmake",
-            "args": ["--build", "--preset", "reflection"],
+            "args": ["--build", "--preset", "game"],
             "options": {
                 "cwd": "${workspaceFolder}"
             },

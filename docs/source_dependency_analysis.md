@@ -1,12 +1,12 @@
 # Dependency analysis
 
-From a configured [reflection build](build_system.md), run the following with Python, CMake and `llvm-nm` on PATH.
+From a configured [game build](build_system.md), run the following with Python, CMake and `llvm-nm` on PATH.
 
 ```powershell
 python scripts/dependency_report.py
 ```
 
-The script builds client and server and writes separate inputs and reports in `build/reflection-game/dependencies/{client,server}`. Each compilation database contains the original commands for first-party translation units in that executable, including the client's audio library. Shared source files retain the appropriate profile flags. Imported headers can still include SDK and third-party code.
+The script builds client and server and writes separate inputs and reports in `build/game/dependencies/{client,server}`. Each compilation database contains the original commands for first-party translation units in that executable, including the client's audio library. Shared source files retain the appropriate profile flags. Imported headers can still include SDK and third-party code.
 
 In `components.csv`, an edge runs from the component using a symbol to the component emitting its definition. The weight counts distinct consumer-file and symbol pairs. Open `references.csv` for the source files and linker names. Components follow the first directory under `src`, with one more level for `target-client`. The terminal lists groups where every component can reach every other through one or more edges.
 
@@ -19,7 +19,7 @@ For CppDepend, create a project, select **Import CMake / Clang JSON Compilation 
 For SciTools Understand, install and activate the product, then run these commands from the repository root with `und` on PATH. Repeat with `server` in the path for the other profile. Run the create and add commands once per database.
 
 ```powershell
-$analysisDir = "build/reflection-game/dependencies/client"
+$analysisDir = "build/game/dependencies/client"
 und -db "$analysisDir/retrodrive.und" create -languages C++
 und -db "$analysisDir/retrodrive.und" add -cmake "$analysisDir/compile_commands.json"
 und -db "$analysisDir/retrodrive.und" settings -C++AddFoundFilesToProject on

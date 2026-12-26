@@ -1,10 +1,5 @@
 # Standard CMake compiler/dependency wiring. Python supplies all project source/include lists
 # and profile capabilities; no source classification or identity calculation happens here.
-# musl's math functions, the same bits on every platform (docs/simulation.md#deterministic-math).
-file(GLOB musl_math_sources CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/src/third-party/musl/*.c")
-add_library(musl_math STATIC ${musl_math_sources})
-target_compile_options(musl_math PRIVATE "SHELL:-include ${PROJECT_SOURCE_DIR}/src/third-party/musl/retrodrive_musl.h" -ffp-contract=off -w)
-
 function(retrodrive_add_executable target)
   set(target_sources ${RETRODRIVE_SOURCES_${target}})
   list(FILTER target_sources EXCLUDE REGEX "/target-client/audio/.*\\.cpp$")

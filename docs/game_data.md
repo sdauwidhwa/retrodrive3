@@ -63,7 +63,6 @@ Every record type has an `engine_hardcoded_referenced` text, empty unless engine
 - **Compiling** a game's data: read every data patch in load order, merge the overrides, number each catalog's records in the order they first appear, resolve references, validate.
 - **Same everywhere.** Numbering depends only on the data patches and their order. Two machines with the same patches get the same indices and the same content hash. Adding a patch never renumbers the records of earlier ones.
 - **Typed indices.** `catalog_index<Record>` is a strong type over `uint16_t`. Loading fails if a catalog outgrows it. A tick reads `content.parts[index]`, which costs the same as the enum tables did.
-- **No more append-only enums.** The rule that saves store the number moved to record IDs.
 - **Lookup by record ID or editor name** is for loading, joining, tools and editing, never for a tick.
 
 ## Record IDs

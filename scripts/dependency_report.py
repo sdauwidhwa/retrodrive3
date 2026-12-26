@@ -1,4 +1,4 @@
-"""Measure cross-component symbol dependencies in the configured reflection build."""
+"""Measure cross-component symbol dependencies in the configured game build."""
 
 import csv
 import json
@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-BUILD = ROOT / "build" / "reflection-game"
+BUILD = ROOT / "build" / "game"
 
 
 def component(file):
@@ -92,7 +92,7 @@ def analyze(target, commands):
 
 
 if __name__ == "__main__":
-    subprocess.run(["cmake", "--build", "--preset", "reflection", "--target", "client", "server"],
+    subprocess.run(["cmake", "--build", "--preset", "game", "--target", "client", "server"],
                    cwd=ROOT, check=True)
     database = json.loads((BUILD / "compile_commands.json").read_text(encoding="utf-8"))
     for profile in ("client", "server"):

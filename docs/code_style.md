@@ -46,6 +46,10 @@ Prefer keeping heavyweight third-party implementation details behind `.cpp` boun
 Use designated initializer syntax on aggregate structs, especially Vulkan create info structures.
 
 
+## Deterministic simulation code
+Outside `target-client`, call `deterministic_math` instead of `<cmath>`'s and glm's trigonometry, exponentials and logarithms, and put calls whose order matters, such as random draws, in separate statements ([simulation.md](simulation.md#deterministic-math)).
+
+
 ## Avoid method used only once
 When need to describe a block of code, use comment and braces.
 

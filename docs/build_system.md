@@ -26,7 +26,23 @@ From the repository root, run the VS Code task **bootstrap reflection toolchain*
 python scripts/build_reflection_toolchain.py
 ```
 
-The script uses the system LLVM tools on `PATH`, CMake, and Ninja. On Windows it uses `clang-cl` with the MSVC C++ Build Tools and Windows SDK. Its Ninja files, object files and intermediate tools go in `llvm-reflection/build`. LLVM builds its host tools in the bin directory and its resource headers in the lib directory under that tree. It builds the host and WebAssembly targets and lld for `wasm-ld`, then copies the tools the game build and the editor use, with clang's headers and `llvm-symbolizer` for crash reports, to `llvm-reflection/build/toolchain` as plain files, though on Linux `clang`, `clang++` and `wasm-ld` are symlinks in the Ninja tree; unchanged files are skipped. Nothing uses the Ninja tree's `bin` directly: it also holds lld's other linkers, and clang prefers linkers beside itself, but that `lld-link` lacks libxml2 to merge the game's manifest, so the game must keep finding the system's. The bootstrap then checks that the resulting compiler provides `<clang_reflection.hpp>` and compiles a WebAssembly module. With `--source`, the build directory defaults to `build` inside that LLVM checkout. Use `--build-dir` to select an existing build configured for the same source and absolute path. For a Windows cache configured with MSVC's `ml64`, run this from the x64 Native Tools prompt. Rerun the bootstrap after changing the fork. When replacing an installed compiler, use `cmake --build --preset reflection --clean-first` for the next game build to refresh its objects and precompiled headers.
+The script uses the system LLVM tools on `PATH`, CMake, and Ninja. On Windows it uses `clang-cl` with the MSVC C++ Build Tools and Windows SDK. Its Ninja files, object files and intermediate tools go in `llvm-reflection/build`. LLVM builds its host tools in the bin directory and its resource headers in the lib directory under that tree. It builds the host and WebAssembly targets and lld for `wasm-ld`, then copies the tools the game build and the editor use, with clang's headers and `llvm-symbolizer` for crash reports, to `llvm-reflection/build/toolchain` as plain files, though on Linux `clang`, `clang++` and `wasm-ld` are symlinks in the Ninja tree; unchanged files are skipped. Nothing uses the Ninja tree's `bin` directly: it also holds lld's other linkers, and clang prefers linkers beside itself, but that `lld-link` lacks libxml2 to merge the game's manifest, so the game must keep finding the system's. The bootstrap then checks that the resulting compiler provides `<clang_reflection.hpp>` and compiles a WebAssembly module. With `--source`, the build directory defaults to `build` inside that LLVM checkout. Use `--build-dir` to select an existing build configured for the same source and absolute path. For a Windows cache configured with MSVC's `ml64`, run this from the x64 Native Tools prompt. Rerun the bootstrap after changing the fork. When replacing an installed compiler, use `cmake --build --preset game --clean-first` for the next game build to refresh its objects and precompiled headers.
+
+In VS Code, **Run Build Task** (`Ctrl+Shift+B`) uses `.vscode/tasks.json` to pass the reflection compiler paths to CMake. The `game` preset selects Ninja and the build directory. For a terminal build, pass the compiler paths at configure time. Use `--fresh` once if the build directory was previously configured with `cmake/reflection-toolchain.cmake` or a different compiler.
+
+```sh
+cmake --preset game -DCMAKE_C_COMPILER="$PWD/llvm-reflection/build/toolchain/bin/clang" -DCMAKE_CXX_COMPILER="$PWD/llvm-reflection/build/toolchain/bin/clang++"
+cmake --build --preset game
+```
+
+On Windows, use PowerShell with the `.exe` paths.
+
+```powershell
+cmake --preset game "-DCMAKE_C_COMPILER=$PWD/llvm-reflection/build/toolchain/bin/clang.exe" "-DCMAKE_CXX_COMPILER=$PWD/llvm-reflection/build/toolchain/bin/clang++.exe"
+cmake --build --preset game
+```
+
+The preset writes its compilation database to `build/game`. Client, server, and debug symbols use the existing `build/game/artifacts/RelWithDebInfo` directory. Install the workspace's recommended **clangd** and **LLDB DAP** extensions. Accept the workspace clangd path if prompted. After bootstrapping, run **clangd: Restart language server** if the editor was already open. The workspace points clangd to the fork and the preset's compilation database. **F5** on `launch-client` and the multiplayer compound use the fork's `lldb-dap` debugger. [clangd extension](https://github.com/clangd/vscode-clangd) · [LLVM debugger extension](https://lldb.llvm.org/use/lldbdap.html)
 
 ### Serialization
 
@@ -42,33 +58,17 @@ A type customizes serialization with functions declared next to it and found by 
 
 The reflection compiler lists the enumerators of an enum, so any enum can be serialized without a table. Binary stores the underlying integer. JSON writes the enumerator's name and reads either the name or the integer. When enumerators share a value, JSON writes the first one. A value that no enumerator declares, including a combination of bits, is rejected on write and read. An enumerator named `count` is a bound, not a value, and is rejected too.
 
-In VS Code, **Run Build Task** (`Ctrl+Shift+B`) uses `.vscode/tasks.json` to pass the reflection compiler paths to CMake. The `reflection` preset selects Ninja and the build directory. For a terminal build, pass the compiler paths at configure time. Use `--fresh` once if the build directory was previously configured with `cmake/reflection-toolchain.cmake` or a different compiler.
-
-```sh
-cmake --preset reflection -DCMAKE_C_COMPILER="$PWD/llvm-reflection/build/toolchain/bin/clang" -DCMAKE_CXX_COMPILER="$PWD/llvm-reflection/build/toolchain/bin/clang++"
-cmake --build --preset reflection
-```
-
-On Windows, use PowerShell with the `.exe` paths.
-
-```powershell
-cmake --preset reflection "-DCMAKE_C_COMPILER=$PWD/llvm-reflection/build/toolchain/bin/clang.exe" "-DCMAKE_CXX_COMPILER=$PWD/llvm-reflection/build/toolchain/bin/clang++.exe"
-cmake --build --preset reflection
-```
-
-The preset writes its compilation database to `build/reflection-game`. Client, server, and debug symbols use the existing `build/reflection-game/artifacts/RelWithDebInfo` directory. Install the workspace's recommended **clangd** and **LLDB DAP** extensions. Accept the workspace clangd path if prompted. After bootstrapping, run **clangd: Restart language server** if the editor was already open. The workspace points clangd to the fork and the preset's compilation database. **F5** on `launch-client` and the multiplayer compound use the fork's `lldb-dap` debugger. [clangd extension](https://github.com/clangd/vscode-clangd) · [LLVM debugger extension](https://lldb.llvm.org/use/lldbdap.html)
-
 ## Local build directories
 
 | Directory | Contents |
 | --- | --- |
 | `llvm-reflection/build/` | LLVM's disposable Ninja tree. CMake records absolute paths here. Configure a fresh tree when changing its location. |
 | `llvm-reflection/build/toolchain/` | Reflection compiler, `wasm-ld`, debugger, and language server used by the game and editor, copied from the Ninja tree. |
-| `build/reflection-game/` | Game preset build, configuration-specific executables, and release ZIPs. |
+| `build/game/` | Game preset build, configuration-specific executables, and release ZIPs. |
 
 Normal CMake configure runs `scripts/project.py`, which writes `project.json` (classified sources by executable and configuration) and `sources.cmake` (the corresponding CMake source and include lists) to `<binary directory>/generated/`.
 
-Use `cmake --build --preset reflection --target clean` to clean the game binaries.
+Use `cmake --build --preset game --target clean` to clean the game binaries.
 
 ## Project scripts
 
@@ -91,11 +91,11 @@ CMake runs `scripts/project.py` for source discovery and build identity and `scr
 
 ## Windows manifest
 
-Both executables embed `src/target-runtime/windows/retrodrive.manifest`, which sets the process code page to UTF-8 (Windows 10 1903 and later). Narrow Windows calls, `argv`, `fopen` in third-party libraries and `std::filesystem::path::string()` then use UTF-8, so working directories, save paths and arguments outside the system code page work; before, starting in such a directory failed. `cmake/targets.cmake` lists it as a source, and the linker merges it into the embedded manifest.
+Both executables embed `src/target-runtime/windows/retrodrive.manifest`, which sets the process code page to UTF-8 (Windows 10 1903 and later). Narrow Windows calls, `argv`, `fopen` in third-party libraries and `std::filesystem::path::string()` then use UTF-8, so working directories, save paths and arguments outside the system code page work. `cmake/targets.cmake` lists it as a source, and the linker merges it into the embedded manifest.
 
 ## Internal release package
 
-Run `cmake --build --preset reflection --target retrodrive_package`. The ZIP in `build/reflection-game/releases/RelWithDebInfo/` contains the client, server, shader sources, font atlas, deposit models, data patches and DXC runtime, the reflection compiler's `clang` and `wasm-ld` with clang's headers in `compiler/`, the WebAssembly SDK in `sdk/`, and the license of every shipped library in `licenses/` ([game_data.md](game_data.md#authoring)). Windows packages also stage the installed Visual C++ runtime DLLs, beside the executables and again in `compiler/bin`. Unpack into a writable directory and run the client or server. Beside the ZIP, `<release>-symbols.zip` holds the debug information the package leaves out ([Crash reports](#crash-reports)).
+Run `cmake --build --preset game --target retrodrive_package`. The ZIP in `build/game/releases/RelWithDebInfo/` contains the client, server, shader sources, font atlas, deposit models, data patches and DXC runtime, the reflection compiler's `clang` and `wasm-ld` with clang's headers in `compiler/`, the WebAssembly SDK in `sdk/`, and the license of every shipped library in `licenses/` ([game_data.md](game_data.md#authoring)). Windows packages also stage the installed Visual C++ runtime DLLs, beside the executables and again in `compiler/bin`. Unpack into a writable directory and run the client or server. Beside the ZIP, `<release>-symbols.zip` holds the debug information the package leaves out ([Crash reports](#crash-reports)).
 
 `RETRODRIVE_LICENSES` in `cmake/dependencies.cmake` names each shipped library's license files in the sources CMake fetched; DXC's, which the Vulkan SDK lacks, is downloaded from the DXC commit the SDK's `dxcompiler` reports, checked by SHA-256. Packaging fails when a listed file is missing. A new dependency needs its entry there. Not yet covered: the notices of the Rust crates inside Wasmtime's prebuilt library, which Wasmtime does not publish (collecting them needs cargo and network once per Wasmtime update), and `assets/Unifont_Full_Map.png`, a chart of GNU Unifont 16.0's Plane 0, which has no license entry.
 
@@ -150,7 +150,7 @@ Adding, deleting, or moving a source is picked up by `cmake --build` through CMa
 
 ## Build ID
 
-Python preserves the SHA-256 manifest scheme: normalize CRLF to LF, hash each included file's contents, append its repository-relative path and digest to a sorted manifest prefixed with `retrodrive-world-v1\nchunk_cells=32\n`, then hash that manifest.
+The ID is a SHA-256 manifest hash: normalize CRLF to LF, hash each included file's contents, append its repository-relative path and digest to a sorted manifest prefixed with `retrodrive-world-v1\nchunk_cells=32\n`, then hash that manifest.
 
 Identity inputs are production C++ and C source/header/`.inc`/HLSL files under `src/`, the source discovery and release packaging scripts, CMake scripts/templates, and `CMakeLists.txt`. All platform and build-type variants are hashed, including those not compiled by the current target. Documentation, assets, and build outputs are excluded.
 
@@ -158,11 +158,11 @@ Editing a file's contents changes the ID even when its path stays the same. Sour
 
 The ID therefore stays independent of selected executable, target OS, build configuration, source directory location, and CRLF/LF checkout differences. It does not hash compiler binaries, SDKs, downloaded dependency contents, or command-line compiler flags. Matching IDs remain a project content compatibility policy, not proof of identical binaries or floating-point results.
 
-`build/cmake/generated/` contains:
+`<binary directory>/generated/` contains:
 
 - `sources.cmake`: source/include lists and profile capabilities generated during configuration.
 - `project.json`: a reviewable source inventory per profile/configuration, generated during configuration.
 - `build_identity.hpp`: the shared ID and fixed chunk size generated during the build and embedded in all executables.
 - `identity.json`: the build ID and its input inventory, generated during the build.
 
-Unchanged generated files retain their timestamps to avoid unnecessary recompilation. Saved games require the exact platform-independent game build ID in addition to the checkpoint/world versions.
+Unchanged generated files retain their timestamps to avoid unnecessary recompilation. Saved games require the exact platform-independent build ID and the same game data ([game_data.md](game_data.md#multiplayer-and-saves)).
