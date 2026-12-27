@@ -133,7 +133,7 @@ The carry integrates the rotating-frame terms explicitly once per tick. In the h
 
 ## Loose parts
 
-A loose part, such as a cargo crate, is a one-part vessel: carried, grouped, saved and sent like any vessel. A new vessel whose position lies in a compartment starts with the velocity of the compartment's body at that point, so it doesn't slam into the walls; its rotation is the one asked for. Fixing merges a loose one-part vessel into a structure, and unfixing splits a part off as one, moving as its body did at that point ([furniture.md](furniture.md)).
+A loose part, such as a cargo crate, is a one-part vessel: carried, grouped, saved and sent like any vessel. A new vessel whose position lies in a compartment starts with the velocity of the compartment's body at that point, so it doesn't slam into the walls; its rotation is the one asked for. Attaching merges a loose one-part vessel into a structure, and detaching takes a part off as one, moving as its body did at that point ([furniture.md](furniture.md)).
 
 ## character_walker
 

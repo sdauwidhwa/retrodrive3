@@ -950,12 +950,12 @@ auto run_airship_check(uint64_t seed) -> void {
                fall);
 }
 
-// A loose crate of coal floating beside a spinning frame is fixed to it, squared up from where it
-// floats, keeping its coal; fixing it again is refused once it is gone, and so is fixing a vessel of
-// several parts. Unfixing the frame that holds everything is refused, unfixing the crate splits it
-// off with its coal at the speed the frame had there, and a one-part vessel is already loose. A crate
-// spawned in the hull section takes the hull's speed there.
-auto run_fix_check(uint64_t seed) -> void {
+// A loose crate of coal floating beside a spinning frame is attached to it, squared up from where it
+// floats, keeping its coal; attaching it again is refused once it is gone, and so is attaching a
+// vessel of several parts. Detaching the frame that holds everything is refused, detaching the crate
+// takes it off with its coal at the speed the frame had there, and a one-part vessel is already
+// loose. A crate spawned in the hull section takes the hull's speed there.
+auto run_attach_check(uint64_t seed) -> void {
     layout_welder rig;
     rig.hull_on_frame();
     rig.weld(place_on_surface({
@@ -1007,8 +1007,8 @@ auto run_fix_check(uint64_t seed) -> void {
         const auto* p_held = v.inventories ? find_part_inventories(*v.inventories, part) : nullptr;
         return p_held ? inventory_item_count(p_held->inventories.front()) : 0;
     };
-    // Where the client would fix the loose vessel: as it stands in the target's frame, made flush.
-    const auto fixing = [&](vessel_id target, vessel_id loose) {
+    // Where the client would attach the loose vessel: as it stands in the target's frame, made flush.
+    const auto attaching = [&](vessel_id target, vessel_id loose) {
         const auto t = find(target), l = find(loose);
         auto       part = l.posed->parts.front();
         part.position   = glm::conjugate(t.rotation) * glm::vec3{l.position + glm::dvec3{l.rotation * part.position} - t.position};
@@ -1016,8 +1016,8 @@ auto run_fix_check(uint64_t seed) -> void {
         part.id         = 0;
         const auto made = flush_against(*t.posed, part, 0.3f);
         if (!made)
-            throw std::logic_error("nothing to fix against");
-        return fix_part_command{.vessel = target, .revision = t.layout_revision, .loose = loose, .position = made->position, .rotation = made->rotation};
+            throw std::logic_error("nothing to attach against");
+        return attach_part_command{.vessel = target, .revision = t.layout_revision, .loose = loose, .position = made->position, .rotation = made->rotation};
     };
     const auto world_of = [](const vessel_state& v, structure_part_id id) {
         const auto& part = *std::ranges::find(v.posed->parts, id, &structure_part::id);
@@ -1026,22 +1026,22 @@ auto run_fix_check(uint64_t seed) -> void {
     gameplay_tick(state);
     std::vector<int> v_results;
     const auto       floating = world_of(find(2), 1);
-    const auto       fix      = fixing(1, 2);
-    v_results.push_back(static_cast<int>(run(fix)));
-    const auto fixed_part = find(1).layout->parts.back().id;
-    const auto fixed_at   = world_of(find(1), fixed_part);
-    const auto fixed_coal = coal_in(find(1), fixed_part);
-    v_results.push_back(static_cast<int>(run(fix_part_command{fix.vessel, find(1).layout_revision, fix.loose, fix.position, fix.rotation})));
-    v_results.push_back(static_cast<int>(run(unfix_part_command{1, find(1).layout_revision, 1})));
+    const auto       attach   = attaching(1, 2);
+    v_results.push_back(static_cast<int>(run(attach)));
+    const auto attached_part = find(1).layout->parts.back().id;
+    const auto attached_at   = world_of(find(1), attached_part);
+    const auto attached_coal = coal_in(find(1), attached_part);
+    v_results.push_back(static_cast<int>(run(attach_part_command{attach.vessel, find(1).layout_revision, attach.loose, attach.position, attach.rotation})));
+    v_results.push_back(static_cast<int>(run(detach_part_command{1, find(1).layout_revision, 1})));
     const auto before = find(1);
-    v_results.push_back(static_cast<int>(run(unfix_part_command{1, before.layout_revision, fixed_part})));
+    v_results.push_back(static_cast<int>(run(detach_part_command{1, before.layout_revision, attached_part})));
     const auto  after    = state.vessels();
-    const auto& split    = after.vessels.back();
+    const auto& detached = after.vessels.back();
     const auto& carrier  = *std::ranges::find(after.vessels, vessel_id{1}, &vessel_state::id);
-    const auto  expected = carrier.linear_velocity + glm::cross(carrier.angular_velocity, glm::vec3{split.position - carrier.position});
-    const auto  off      = glm::length(split.linear_velocity - expected);
-    v_results.push_back(static_cast<int>(run(fixing(split.id, 1))));
-    v_results.push_back(static_cast<int>(run(unfix_part_command{split.id, split.layout_revision, 1})));
+    const auto  expected = carrier.linear_velocity + glm::cross(carrier.angular_velocity, glm::vec3{detached.position - carrier.position});
+    const auto  off      = glm::length(detached.linear_velocity - expected);
+    v_results.push_back(static_cast<int>(run(attaching(detached.id, 1))));
+    v_results.push_back(static_cast<int>(run(detach_part_command{detached.id, detached.layout_revision, 1})));
 
     const auto hull     = find(1);
     const auto hull_id  = std::ranges::find(hull.posed->parts, part_named("hull_section"), &structure_part::kind)->id;
@@ -1057,17 +1057,17 @@ auto run_fix_check(uint64_t seed) -> void {
     const auto  by_origin = glm::length(spawned.groups_sim_physics.front().origin_velocity - glm::dvec3{there});
     // In the hull's frame, whose floor pulls down.
     const auto  relative  = glm::conjugate(ship.rotation) * (made.linear_velocity - there);
-    fmt::print("Fix: results {} (applied {}, not loose {}, part required {}, already loose {}); the floating crate moved {:.3f} m and turned {:.1f} degrees into place, holding {} coal, "
-               "split off holding {} coal at {:.4f} m/s from the frame's speed there; a crate spawned in the hull section moves {:.4f} m/s across the hull from its speed there and falls {:.3f} m/s to its floor, the group's origin {:.3f} m/s from it\n",
+    fmt::print("Attach: results {} (applied {}, not loose {}, part required {}, already loose {}); the floating crate moved {:.3f} m and turned {:.1f} degrees into place, holding {} coal, "
+               "detached holding {} coal at {:.4f} m/s from the frame's speed there; a crate spawned in the hull section moves {:.4f} m/s across the hull from its speed there and falls {:.3f} m/s to its floor, the group's origin {:.3f} m/s from it\n",
                fmt::join(v_results, ", "),
                static_cast<int>(command_status::applied),
                static_cast<int>(command_status::not_loose),
                static_cast<int>(command_status::part_required),
                static_cast<int>(command_status::already_loose),
-               glm::distance(floating.first, fixed_at.first),
-               glm::degrees(2 * std::acos(std::min(1.f, std::abs(glm::dot(floating.second, fixed_at.second))))),
-               fixed_coal,
-               coal_in(split, 1),
+               glm::distance(floating.first, attached_at.first),
+               glm::degrees(2 * std::acos(std::min(1.f, std::abs(glm::dot(floating.second, attached_at.second))))),
+               attached_coal,
+               coal_in(detached, 1),
                off,
                glm::length(glm::vec2{relative.x, relative.z}),
                -relative.y,
@@ -2114,7 +2114,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     run_compartment_check();
     run_start_check();
     run_foundation_check(0xC0FFEE1234ULL);
-    run_fix_check(0xC0FFEE1234ULL);
+    run_attach_check(0xC0FFEE1234ULL);
     run_faction_check(0xC0FFEE1234ULL);
     run_connection_check(0xC0FFEE1234ULL);
     run_biome_check(0xC0FFEE1234ULL);

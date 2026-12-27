@@ -382,16 +382,16 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
                 auto layout = std::make_shared<structure_layout>(*vessel.layout);
                 ++layout->revision;
                 uint32_t                                       fallback_body{};
-                // What a fixed part brings along, and a part split off, once the layout is changed.
-                std::optional<std::vector<inventory_instance>> fixed_contents;
-                std::optional<structure_part>                  split_part;
-                std::vector<inventory_instance>                split_contents;
-                vessel_body_state                              split_state;
-                if constexpr (std::is_same_v<T, weld_part_command> || std::is_same_v<T, fix_part_command>) {
+                // What an attached part brings along, and a detached part, once the layout is changed.
+                std::optional<std::vector<inventory_instance>> attached_contents;
+                std::optional<structure_part>                  detached_part;
+                std::vector<inventory_instance>                detached_contents;
+                vessel_body_state                              detached_state;
+                if constexpr (std::is_same_v<T, weld_part_command> || std::is_same_v<T, attach_part_command>) {
                     // The part arrives in body 0's frame, against the layout as it stands, and is
                     // stored as built in the frame of the bodies it touches.
                     structure_part part;
-                    if constexpr (std::is_same_v<T, fix_part_command>) {
+                    if constexpr (std::is_same_v<T, attach_part_command>) {
                         const auto loose = physics.vessels.find(edit.loose);
                         if (loose == physics.vessels.end() || loose->second.layout->parts.size() != 1) {
                             result.status = command_status::not_loose;
@@ -401,7 +401,7 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
                             result.status = command_status::not_owner;
                             return;
                         }
-                        // Fixing may square it up against the surface it rests on, not move it.
+                        // Attaching may square it up against the surface it rests on, not move it.
                         const auto target = physics.world->get_world_transform(vessel.body);
                         const auto there  = physics.world->get_world_transform(loose->second.body);
                         part              = loose->second.layout->parts.front();
@@ -415,7 +415,7 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
                         }
                         if (loose->second.inventories)
                             if (const auto* p_held = find_part_inventories(*loose->second.inventories, part.id))
-                                fixed_contents = p_held->inventories;
+                                attached_contents = p_held->inventories;
                     } else {
                         part          = edit.part;
                         part.rotation = glm::normalize(part.rotation);
@@ -428,7 +428,7 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
                     }
                     const auto pose = physics.world->get_world_transform(vessel.body);
                     vessel_id  loose{};
-                    if constexpr (std::is_same_v<T, fix_part_command>)
+                    if constexpr (std::is_same_v<T, attach_part_command>)
                         loose = edit.loose;
                     if (placement_blocked(physics, edit.vessel, part, pose.position, pose.rotation, loose)) {
                         result.status = command_status::occupied_space;
@@ -456,7 +456,7 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
                         destroy_vessel_bodies(*physics.world, physics.vessels.at(loose));
                         physics.vessels.erase(loose);
                     }
-                } else if constexpr (std::is_same_v<T, unfix_part_command>) {
+                } else if constexpr (std::is_same_v<T, detach_part_command>) {
                     const auto part = std::ranges::find(layout->parts, edit.part, &structure_part::id);
                     if (part == layout->parts.end()) {
                         result.status = command_status::part_required;
@@ -476,17 +476,17 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
                     }
                     if (!m_next_vessel)
                         throw std::overflow_error("vessel identities exhausted");
-                    const auto handle            = vessel.body_handle(vessel.bodies.body_of(edit.part));
-                    const auto frame             = physics.world->get_world_transform(handle);
-                    const auto motion            = physics.world->motion(handle);
-                    split_state                  = {.position = frame.position + glm::dvec3{frame.rotation * part->position}, .rotation = glm::normalize(frame.rotation * part->rotation)};
-                    split_state.linear_velocity  = glm::vec3{motion.linear_velocity} + glm::cross(motion.angular_velocity, glm::vec3{split_state.position - motion.center_of_mass});
-                    split_state.angular_velocity = motion.angular_velocity;
-                    split_part                   = structure_part{.id = 1, .kind = part->kind, .parameters = part->parameters, .wz_rigid = part->wz_rigid};
+                    const auto handle               = vessel.body_handle(vessel.bodies.body_of(edit.part));
+                    const auto frame                = physics.world->get_world_transform(handle);
+                    const auto motion               = physics.world->motion(handle);
+                    detached_state                  = {.position = frame.position + glm::dvec3{frame.rotation * part->position}, .rotation = glm::normalize(frame.rotation * part->rotation)};
+                    detached_state.linear_velocity  = glm::vec3{motion.linear_velocity} + glm::cross(motion.angular_velocity, glm::vec3{detached_state.position - motion.center_of_mass});
+                    detached_state.angular_velocity = motion.angular_velocity;
+                    detached_part                   = structure_part{.id = 1, .kind = part->kind, .parameters = part->parameters, .wz_rigid = part->wz_rigid};
                     if (vessel.inventories)
                         if (const auto* p_held = find_part_inventories(*vessel.inventories, edit.part)) {
-                            split_contents = p_held->inventories;
-                            auto kept      = *vessel.inventories;
+                            detached_contents = p_held->inventories;
+                            auto kept         = *vessel.inventories;
                             std::erase_if(kept, [&](const auto& entry) { return entry.part == edit.part; });
                             vessel.inventories = std::make_shared<const vessel_contents_list>(std::move(kept));
                             ++vessel.inventory_revision;
@@ -530,21 +530,21 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
                 const auto offset = recenter_structure(*layout);
                 const auto added  = layout->parts.back().id;
                 relayout_vessel(*physics.world, vessel, std::move(layout), fallback_body, offset);
-                if (fixed_contents)
-                    store_part_inventories(*physics.world, vessel, added, std::move(*fixed_contents));
-                if (split_part) {
-                    structure_layout built{.parts = {*split_part}};
-                    split_state.position += glm::dvec3{split_state.rotation * recenter_structure(built)};
-                    simulated_vessel split{.faction = vessel.faction, .layout = std::make_shared<structure_layout>(std::move(built))};
-                    if (!split_contents.empty()) {
-                        split.inventories        = std::make_shared<const vessel_contents_list>(vessel_contents_list{
-                            {.part = split_part->id, .inventories = std::move(split_contents)}
+                if (attached_contents)
+                    store_part_inventories(*physics.world, vessel, added, std::move(*attached_contents));
+                if (detached_part) {
+                    structure_layout built{.parts = {*detached_part}};
+                    detached_state.position += glm::dvec3{detached_state.rotation * recenter_structure(built)};
+                    simulated_vessel detached{.faction = vessel.faction, .layout = std::make_shared<structure_layout>(std::move(built))};
+                    if (!detached_contents.empty()) {
+                        detached.inventories        = std::make_shared<const vessel_contents_list>(vessel_contents_list{
+                            {.part = detached_part->id, .inventories = std::move(detached_contents)}
                         });
-                        split.inventory_revision = 1;
+                        detached.inventory_revision = 1;
                     }
-                    const std::vector<vessel_body_state> others(map_structure_bodies(*split.layout).count - 1, split_state);
-                    build_vessel_bodies(*physics.world, split, split_state, others);
-                    physics.vessels.emplace(m_next_vessel++, std::move(split));
+                    const std::vector<vessel_body_state> others(map_structure_bodies(*detached.layout).count - 1, detached_state);
+                    build_vessel_bodies(*physics.world, detached, detached_state, others);
+                    physics.vessels.emplace(m_next_vessel++, std::move(detached));
                 }
             }
         }

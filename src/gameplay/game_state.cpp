@@ -20,9 +20,9 @@ auto valid_command(const game_command& command) -> bool {
             return value.vessel && value.throttle >= 0 && value.throttle <= 1;
         } else if constexpr (std::is_same_v<T, weld_part_command>) {
             return value.vessel && value.revision && !value.part.id && valid_part_pose(value.part);
-        } else if constexpr (std::is_same_v<T, remove_part_command> || std::is_same_v<T, unfix_part_command>) {
+        } else if constexpr (std::is_same_v<T, remove_part_command> || std::is_same_v<T, detach_part_command>) {
             return value.vessel && value.revision && value.part;
-        } else if constexpr (std::is_same_v<T, fix_part_command>) {
+        } else if constexpr (std::is_same_v<T, attach_part_command>) {
             const float length = glm::dot(value.rotation, value.rotation);
             return value.vessel && value.revision && value.loose && value.loose != value.vessel && std::isfinite(value.position.x + value.position.y + value.position.z) && std::abs(value.position.x) < 1e6f &&
                    std::abs(value.position.y) < 1e6f && std::abs(value.position.z) < 1e6f && std::isfinite(length) && length > 0.5f && length < 2.0f;

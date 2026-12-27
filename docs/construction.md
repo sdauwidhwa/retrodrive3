@@ -78,7 +78,7 @@ Welding, building in place, dismantling and detaching are instant once their inp
 - **Any first part (built).** **Build new vessel or building** enters build mode without a vessel, flying the camera as a free spectator. The part chosen in the Parts panel follows the pointer, standing on local gravity, facing away from the camera and turned by the build rotation: on terrain the pointer aims at within 60 m, it rests on it, and otherwise it floats 12 m ahead. Clicking starts a vessel from it with its chosen parameters, and build mode carries on with that vessel. The frame is an ordinary part that nothing requires.
 - **Origin at the heaviest body (built).** A vessel's origin is the centre of mass of its heaviest body by its parts' mass, with ties going to the body holding the lowest part id. It is recomputed on every layout change and only translates: every part's stored pose moves by the same offset, the vessel keeps its orientation and every body keeps its place in the world. That body is body 0, and the vessel's radius, and with it its simulation group's bounds, stays tight.
 - **Removing the last part (built)** deletes the vessel.
-- **No splitting by removal.** Removing, dismantling, detaching or unfixing a part is refused while it would cut the vessel in two, across welds and hinges alike. Only damage splits vessels (roadmap R6).
+- **No splitting by removal.** Removing, dismantling or detaching a part is refused while it would cut the vessel in two, across welds and hinges alike. Only damage splits vessels (roadmap R6).
 - **Foundations (built).** A part record with a `foundation` module is a foundation; vanilla's is a 3 × 3 m concrete slab 0.6 m thick. A body holding a foundation is static and never moves; a vessel with one is a building. Bodies of a building beyond a flexible hinge swing on it unless they hold a foundation too. A hinged part can't be a foundation, as both its halves would be held still.
 - **Foundations touch terrain when placed or welded (built)**, within 0.1 m at a vertex or face centre, as a first part or onto anything, so a landed ship can become a base but a flying one can't anchor. Afterwards a foundation stays where it is whatever happens to the terrain: dug away, it floats in place.
 - **Removing a foundation (built)** frees its body. A building left without one becomes a free vessel and falls as any vessel does.
@@ -112,7 +112,7 @@ These steps are not on the [roadmap](roadmap.md) yet.
 1. **Recipes and crafting environments** ([crafting.md](crafting.md)).
 2. **Building in place and dismantling** from the material sources.
 3. **Assembled parts in storage**: the part stack, folded part forms, welding from storage, and detaching into storage. This needs part storage (R5).
-4. **Loose parts**: detaching into the world as a one-part vessel, and welding a loose part by merging its vessel. Detaching a part that would cut its vessel in two is refused.
+4. **Loose parts (built)**: detaching into the world as a one-part vessel, and attaching a loose part by merging its vessel, with B in build mode ([furniture.md](furniture.md)). Detaching a part that would cut its vessel in two is refused.
 
 ## Open questions
 

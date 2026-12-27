@@ -53,7 +53,7 @@ auto vessel_status_text(command_status status) -> std::string_view {
     case command_status::storage_not_empty:
         return "Empty it first: it holds items.";
     case command_status::not_loose:
-        return "Only a loose single part can be fixed.";
+        return "Only a loose single part can be attached.";
     case command_status::already_loose:
         return "It is already loose.";
     case command_status::hinge_turned:
@@ -166,7 +166,7 @@ auto update_first_part_placement(client_state& client, net::client_session& sess
 }
 }
 
-auto update_fix_builder(client_state& client, net::client_session& session, const input::controls& input, const vessel_state& focused, const vessel_state& loose) -> void {
+auto update_attach_builder(client_state& client, net::client_session& session, const input::controls& input, const vessel_state& focused, const vessel_state& loose) -> void {
     if (!loose.posed || loose.posed->parts.size() != 1 || loose.faction != focused.faction)
         return;
     const auto& layout  = *focused.posed;
@@ -178,17 +178,17 @@ auto update_fix_builder(client_state& client, net::client_session& session, cons
     part.id             = 0;
     const auto flush    = flush_against(layout, part, 0.3f);
     if (!flush) {
-        client.build_hint = fmt::format("Bring the {} against this vessel to fix it.", name);
+        client.build_hint = fmt::format("Bring the {} against this vessel to attach it.", name);
         return;
     }
     part                 = *flush;
     client.preview       = part;
     client.preview_valid = can_weld(layout, part);
-    client.build_hint    = fmt::format("{} fixes the {} to this vessel.", input.keys_text(input::act::build_fix), name);
-    if (!input.fired(input::act::build_fix))
+    client.build_hint    = fmt::format("{} attaches the {} to this vessel.", input.keys_text(input::act::build_attach), name);
+    if (!input.fired(input::act::build_attach))
         return;
     if (client.preview_valid) {
-        session.submit(fix_part_command{.vessel = focused.id, .revision = focused.layout_revision, .loose = loose.id, .position = part.position, .rotation = part.rotation});
+        session.submit(attach_part_command{.vessel = focused.id, .revision = focused.layout_revision, .loose = loose.id, .position = part.position, .rotation = part.rotation});
         client.build_status.clear();
     } else
         client.build_status = vessel_status_text(command_status::invalid_weld);
@@ -265,7 +265,7 @@ auto update_vessel_builder(client_state& client, net::client_session& session, c
         return;
     if (nearest->id != client.focus.vessel) {
         if (const auto focused = std::ranges::find(client.displayed_vessels, client.focus.vessel, &vessel_state::id); focused != client.displayed_vessels.end() && focused->posed)
-            update_fix_builder(client, session, input, *focused, *nearest);
+            update_attach_builder(client, session, input, *focused, *nearest);
         return;
     }
     const auto&          layout = *nearest->posed;
@@ -294,8 +294,8 @@ auto update_vessel_builder(client_state& client, net::client_session& session, c
     if (input.fired(act::build_remove)) {
         session.submit(remove_part_command{nearest->id, nearest->layout_revision, hit->part});
         client.build_status.clear();
-    } else if (input.fired(act::build_fix)) {
-        session.submit(unfix_part_command{nearest->id, nearest->layout_revision, hit->part});
+    } else if (input.fired(act::build_attach)) {
+        session.submit(detach_part_command{nearest->id, nearest->layout_revision, hit->part});
         client.build_status.clear();
     } else if (input.fired(act::build_weld)) {
         if (client.preview_valid) {
