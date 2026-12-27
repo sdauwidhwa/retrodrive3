@@ -92,7 +92,7 @@ Jolt runs in single precision. The world keeps a double-precision origin and an 
 - The origin velocity follows the group's mass-weighted mean velocity when they differ by more than 1 m/s. Body velocities are shifted so absolute velocities are kept.
 - The origin is rebased onto the mass-weighted centre when that is more than 256 m away.
 
-So a fleet cruising at 3 km/s keeps small relative positions and velocities in Jolt, with no jitter. Static bodies cannot follow a moving origin: a world holding terrain colliders keeps its origin at rest.
+So a fleet cruising at 3 km/s keeps small relative positions and velocities in Jolt, with no jitter. Static bodies cannot follow a moving origin: a world holding terrain colliders or a building ([construction.md](construction.md#starting-vessels-and-buildings-plan)) keeps its origin at rest.
 
 ## Carry
 

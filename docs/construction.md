@@ -1,6 +1,6 @@
 # Construction
 
-Status: design only, except the corridors of [Parametric parts](#parametric-parts) and the bodies and hinges of [Joints](#joints). Today construction is free: welding creates a part from nothing and removing one destroys it (see [main.md](main.md#building-and-piloting-a-vessel)).
+Status: design only, except the corridors of [Parametric parts](#parametric-parts) and the bodies and hinges of [Joints](#joints). [Starting vessels and buildings](#starting-vessels-and-buildings-plan) is planned next. Today construction is free: welding creates a part from nothing and removing one destroys it (see [main.md](main.md#building-and-piloting-a-vessel)).
 
 Construction is how parts join and leave structures: vessels now, buildings later ([furniture.md](furniture.md#order-of-work), step 7).
 
@@ -34,7 +34,7 @@ Two build mode toggles decide what removing does. The player sets them, and they
 Rules carried over from [furniture.md](furniture.md#storage):
 - Dismantling a part that holds items is refused.
 - Detaching keeps the part's contents.
-- Removing a part is refused while another part reaches the vessel's first part only through it, as today.
+- Removing a part is refused while another part reaches the vessel's first part only through it, as today. This becomes the split rule of [Starting vessels and buildings](#starting-vessels-and-buildings-plan).
 
 ## Assembled parts
 
@@ -73,11 +73,24 @@ Welding, building in place, dismantling and detaching are instant once their inp
 - **Connections** stay within one body for now; one that would cross a hinge is refused. Later they pass through the sockets of the hinged part, as through a pass-through.
 - **Carriers (built).** A character or crate is carried by the compartment it is in, and so by that compartment's body, with the compartment's floor as down ([simulation.md](simulation.md#carry)). Each half of a hinged corridor is its own compartment.
 
-## Order of work for corridors and joints
+## Starting vessels and buildings (plan)
+
+- **Any first part.** A part welded to nothing starts a new vessel, placed at a point in space the player aims at and turned as any build preview is. The frame becomes an ordinary part that nothing requires.
+- **Origin at the heaviest body.** A vessel's origin is the centre of mass of its heaviest body, with ties going to the body holding the lowest part id. It is recomputed on every layout change and only translates: every part's stored pose moves by the same offset and the vessel keeps its orientation. That body becomes body 0, and the vessel's radius, and with it its simulation group's bounds, stays tight.
+- **Removing the last part** deletes the vessel.
+- **Splits.** A build mode toggle, on by default, refuses a removal that would cut the vessel in two, across welds and hinges alike. Turning it off splits the vessel; that waits for vessel splitting in damage (roadmap R6), and until then splits are always refused.
+- **Foundations.** A part record may be a foundation. A body holding a foundation is static and never moves; a vessel with one is a building. Bodies of a building beyond a flexible hinge swing on it unless they hold a foundation too.
+- **Foundations touch terrain when placed or welded**, as a first part or onto anything, so a landed ship can become a base but a flying one can't anchor. Afterwards a foundation stays where it is whatever happens to the terrain: dug away, it floats in place.
+- **Removing a foundation** frees its body. A building left without one becomes a free vessel and falls as any vessel does.
+- **Simulation.** A building is a vessel at rest: it joins simulation groups as a landed vessel does and, unattended, holds its pose as landed vessels do ([simulation.md](simulation.md#gravity)). A group holding a building keeps its origin at rest, as for terrain colliders.
+
+## Order of work for structures
 
 1. **Parameters and corridors (built).** Parameters on parts, shapes per part instead of per kind, the straight and bent corridors.
 2. **Bodies and joints (built).** Vessels of several bodies, carriers by compartment and body, the hinged corridor with its motor and station.
 3. **Fitting (built)** between two ends.
+4. **Any first part**, the origin at the heaviest body and removing the last part.
+5. **Foundations.**
 
 ## Building fairly (plan)
 
@@ -105,4 +118,5 @@ These steps are not on the [roadmap](roadmap.md) yet.
 
 - **What dismantling yields when a part has several recipes.** One option is that a part remembers the recipe that built it and dismantling returns that recipe's inputs. Another is that each part record names a dismantling recipe.
 - **Whether free construction stays** as a world setting for creative play and tests.
+- **Whether a lone part is a loose object.** When removing parts leaves a vessel of one part, it stays a one-part vessel for now. A loose object is a generalised crate actor ([furniture.md](furniture.md#one-object-four-forms)); whether the two become one is open.
 - **Who may dismantle or detach** parts of someone else's vessel or building ([roadmap.md](roadmap.md#factions)).

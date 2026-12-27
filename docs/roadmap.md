@@ -18,7 +18,7 @@ Status: agreed. The order of implementation across the design docs. Each stage l
 | R3 | **Object inspector and window modes.** The universal inspector below, reusing the editor's metadata hook and field widgets; window borders, and normal, borderless and pinned windows, so informational windows can become HUD. | [Object inspector](#object-inspector), [Window modes](#window-modes) |
 | R4 | **Identity, factions and control (done).** Client key pairs proven by signed challenges and player profiles; factions, membership by invitation, ownership by faction, player characters with a per-player limit, NPC factions generated from the world seed with a monolith each, one-sided stances and opt-in PVP. Player faction characters exist in the data; commanding them waits for R13. | [Factions](#factions) |
 | R5 | **Part storage and fixed crates.** | [furniture.md](furniture.md#order-of-work), steps 1 and 2 |
-| R6 | **Damage.** Part and module damage, repair, destruction removing parts and connections mid-tick and splitting a vessel whose welds are broken; crate leaking. | [Damage](#damage) |
+| R6 | **Damage.** Part and module damage, repair, destruction removing parts and connections mid-tick and splitting a vessel whose welds are broken, which also lets build mode removals split a vessel; crate leaking. | [Damage](#damage) |
 | R7 | **Machine stratum core.** `group_sim_circuit`, the network solve, cadence, sensors and triggers. | [simulation.md](simulation.md#machine-stratum) |
 | R8 | **Shafts.** Members, gears, planetaries, clutches and brakes worked from lever stations, drag, torque ratings, jams. | [simulation.md](simulation.md#shafts-and-wheels-plan) |
 | R9 | **Fluids, gas and heat.** Pipes, tanks, pumps, phases, layers, mixing, pipe walls and clogging, hydraulics, combustion and converters. | [simulation.md](simulation.md#fluids-plan) |
@@ -27,11 +27,11 @@ Status: agreed. The order of implementation across the design docs. Each stage l
 | R12 | **Wheels.** Jolt vehicle constraint with a controller fed by the shaft network. | [simulation.md](simulation.md#shafts-and-wheels-plan) |
 | R13 | **Characters at work.** The character action state machine, gameplay colony jobs, and commanding player faction characters. | [gameplay_colony_jobs.md](gameplay_colony_jobs.md), [inventory.md](inventory.md#requirements-not-built-yet) |
 | R14 | **Loose, held and packed furniture**, and loose items. | [furniture.md](furniture.md#order-of-work), steps 3 to 5 |
-| R15 | **Buildings and long lines.** Structures fixed to terrain, furniture in houses, docking ports, high-voltage DC links between groups. | [pipes_and_cables.md](pipes_and_cables.md#scope), [simulation.md](simulation.md#power-plan) |
+| R15 | **Buildings and long lines.** Furniture in houses, docking ports, high-voltage DC links between groups. | [pipes_and_cables.md](pipes_and_cables.md#scope), [simulation.md](simulation.md#power-plan) |
 | R16 | **Data patches and scripting.** Wasmtime patchers, server scripts. | [game_data.md](game_data.md#order-of-work), steps 3 to 6 |
 | R17 | **NPC factions at large, and PVP combat.** NPC behaviour on gameplay colony jobs and AI, and what fighting between factions needs. | [Factions](#factions) |
 
-In progress ahead of R3: parametric corridors and joints, since damage, furniture, docking and wheels all build on how a vessel's bodies are laid out ([construction.md](construction.md#order-of-work-for-corridors-and-joints)).
+In progress ahead of R3: parametric corridors and joints, since damage, furniture, docking and wheels all build on how a vessel's bodies are laid out, then starting vessels from any part and foundations, which make buildings vessels with a static body ([construction.md](construction.md#order-of-work-for-structures)).
 
 Planned but not yet staged: crafting and the first material chains ([crafting.md](crafting.md)), construction from materials with dismantling and detaching ([construction.md](construction.md)), and felled trees as structures ([natural_resources.md](natural_resources.md#planned)). Biomes are built ([natural_resources.md](natural_resources.md#biomes)).
 
