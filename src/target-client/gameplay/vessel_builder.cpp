@@ -2,7 +2,7 @@
 #include "gameplay/orientation.hpp"
 #include "input/controls.hpp"
 #include "network/session.hpp"
-#include "ui/build_palette.hpp"
+#include "ui/build_window.hpp"
 
 auto vessel_status_text(command_status status) -> std::string_view {
     switch (status) {
@@ -276,7 +276,8 @@ auto update_vessel_builder(client_state& client, net::client_session& session, c
         client.fit_vessel   = nearest->id;
         client.build_status = client.fit_start || aimed_end ? "" : "Aim at a free hull end to fit a corridor from it.";
     }
-    const auto start_pose = client.fit_start && client.fit_vessel == nearest->id ? find_mount(layout, *client.fit_start) : std::nullopt;
+    const bool wz_picking_start = client.wz_build_fit && !client.fit_start && wz_fits_between_mounts(build_part);
+    const auto start_pose       = client.fit_start && client.fit_vessel == nearest->id ? find_mount(layout, *client.fit_start) : std::nullopt;
     if (!start_pose)
         client.fit_start.reset();
     std::optional<structure_part> snapped;
@@ -288,8 +289,10 @@ auto update_vessel_builder(client_state& client, net::client_session& session, c
         wz_fitted           = snapped && std::ranges::any_of(weld_contacts(layout, *snapped), [&](const auto& weld) { return weld.ends[1].part == aimed_end->part; });
     } else
         snapped = snap_to_mount(layout, local_origin, local_ray, reach, candidate);
-    if (snapped || !client.fit_start)
-        client.preview = snapped ? *snapped : place_on_surface(*hit, candidate, input.active(act::build_center));
+    if (wz_picking_start)
+        client.build_hint = aimed_end ? "Click to fit the corridor from this end." : "Aim at a free hull end to fit the corridor from.";
+    else if (snapped || !client.fit_start)
+        client.preview = snapped ? *snapped : place_on_surface(*hit, candidate, client.wz_build_centered || input.active(act::build_center));
     client.preview_valid = client.preview && (client.fit_start ? wz_fitted : snapped || !wz_requires_mount(build_part)) && layout.parts.size() < session.state().engine.parts_per_vessel && can_weld(layout, *client.preview) && std::ranges::none_of(client.displayed_vessels, [&](const auto& v) { return v.id != nearest->id && overlaps_structure(*client.preview, nearest->position, nearest->rotation, *v.posed, v.position, v.rotation); });
     if (input.fired(act::build_remove)) {
         session.submit(remove_part_command{nearest->id, nearest->layout_revision, hit->part});
@@ -298,7 +301,11 @@ auto update_vessel_builder(client_state& client, net::client_session& session, c
         session.submit(detach_part_command{nearest->id, nearest->layout_revision, hit->part});
         client.build_status.clear();
     } else if (input.fired(act::build_weld)) {
-        if (client.preview_valid) {
+        if (wz_picking_start) {
+            client.fit_start    = aimed_end;
+            client.fit_vessel   = nearest->id;
+            client.build_status = aimed_end ? "" : "Aim at a free hull end to fit a corridor from it.";
+        } else if (client.preview_valid) {
             session.submit(weld_part_command{nearest->id, nearest->layout_revision, *client.preview});
             client.build_status.clear();
             client.fit_start.reset();

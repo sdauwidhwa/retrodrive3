@@ -57,7 +57,7 @@ When no player focuses the vessel, momentary commands are zero and maintained co
 
 ## Built so far
 
-- Hull sections, bulkheads, port covers, propeller engines, control surfaces, burners and gas envelopes, with the Parts panel and mount snapping; see [main.md](main.md#building-and-piloting-a-vessel).
+- Hull sections, bulkheads, port covers, propeller engines, control surfaces, burners and gas envelopes, with the Build window and mount snapping; see [main.md](main.md#building-and-piloting-a-vessel).
 - Stations on the propeller engine, control surface and burner. Getting on and off, one character per station, release when pushed away, saved with the world.
 - Propeller engines push only while manned, scaled by air density, and still follow the old pilot throttle (hold W), not vessel commands. The rocket engine needs no operator.
 - Gravity, pressure, temperature and air density from the blurred terrain ([main.md](main.md#environment)). Gravity pulls uncarried vessels and terrain colliders let them land ([main.md](main.md#gravity-and-orientation)); nothing applies buoyancy, drag or control-surface forces yet, so an airship falls.

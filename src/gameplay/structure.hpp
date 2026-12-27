@@ -180,7 +180,7 @@ struct connection_kind_definition {
 };
 constexpr auto game_data_notes(const connection_kind_definition*) {
     return std::array{
-        game_data_note{"category",            "",     "Groups the kind in the Parts panel."               },
+        game_data_note{"category",            "",     "Groups the kind in the Build window."               },
         game_data_note{"radius",              "m",    ""                                                  },
         game_data_note{"bend_radius_minimum", "m",    "Zero for shafts."                                  },
         game_data_note{"length_maximum",      "m",    ""                                                  },
@@ -296,7 +296,7 @@ struct structure_part_definition {
 constexpr auto serial_skip(const structure_part_definition*) { return std::array<std::string_view, 1>{"geometry"}; }
 constexpr auto game_data_notes(const structure_part_definition*) {
     return std::array{
-        game_data_note{"category", "",      "Groups the part in the Parts panel."},
+        game_data_note{"category", "",      "Groups the part in the Build window."},
         game_data_note{"density",  "kg/m³", "Of the part's pieces."              }
     };
 }
@@ -434,6 +434,7 @@ auto find_mount(const structure_layout& layout, structure_mount mount) -> std::o
 // Poses a straight or bent corridor on the first mount, its length or angle solved to meet the
 // second, or as near as its bounds allow. It meets it when it welds to the second mount's part.
 auto fit_between_mounts(const structure_part& candidate, const structure_mount_pose& first, const structure_mount_pose& second) -> std::optional<structure_part>;
+auto wz_fits_between_mounts(part_kind kind) -> bool;
 
 struct structure_socket_pose {
     glm::vec3       position{}, direction{}; // In structure coordinates.

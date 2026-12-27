@@ -15,7 +15,7 @@
 #include "perf/diagnostic_windows.hpp"
 #include "perf/zone_marker.hpp"
 #include "render_thread.hpp"
-#include "ui/build_palette.hpp"
+#include "ui/build_window.hpp"
 #include "ui/dom_interaction.hpp"
 #include "ui/dom_layout.hpp"
 #include "ui/dom_node.hpp"
@@ -328,7 +328,7 @@ void application::run() {
     gameplay_asset_explorer             explorer;
     inventory_window                    inventory;
     factions_window                     factions;
-    build_palette                       palette;
+    build_window                        build_options_window;
     std::vector<const floating_window*> v_game_windows_opened; // Least recently opened first.
     const auto                          opened = [&](const floating_window& window) {
         std::erase(v_game_windows_opened, &window);
@@ -560,7 +560,7 @@ void application::run() {
             explorer.hide(ui_tree, ui_interaction);
             inventory.hide(ui_tree, ui_interaction);
             factions.hide(ui_tree, ui_interaction);
-            palette.hide(ui_tree, ui_interaction);
+            build_options_window.hide(ui_tree, ui_interaction);
             close_session();
             slot.reset();
             mode_state = app_mode::main_menu;
@@ -690,25 +690,52 @@ void application::run() {
             hud_layer_style.wz_pointer_transparent      = menu.open;
             ui_tree.get(window_buttons)->style.position = glm::vec2{extent.x - k_hud_margin - k_window_button_width, k_hud_margin};
             if (client->focus.mode == player_game_control_mode::build && !wz_camera_detached(*client)) {
-                std::vector<std::string> slot_keys(build_palette_entries().size());
-                for (size_t slot = 0; slot < k_build_slot_keys && slot < slot_keys.size(); ++slot)
-                    slot_keys[slot] = player_input.keys_text(static_cast<act>(std::to_underlying(act::build_slot_1) + slot));
-                const auto& buttons    = *ui_tree.get(window_buttons);
-                const auto* p_part     = std::get_if<part_kind>(&client->build_choice);
-                const auto  parameters = p_part ? chosen_part_parameters(*client, *p_part) : std::vector<float>{};
-                palette.prepare(ui_tree, hud_layer, ui_renderer.atlas(), client->build_choice, parameters, p_part && client->build_rigid.contains(*p_part), slot_keys, {extent.x - k_hud_margin - 300, k_hud_margin + buttons.computed_size.y + 2 * ui_theme::k_gap});
-                if (auto changed = std::exchange(palette.chosen_parameters, std::nullopt); changed && p_part)
-                    client->build_parameters[*p_part] = std::move(*changed);
-                if (const auto rigid = std::exchange(palette.chosen_rigid, std::nullopt); rigid && p_part) {
-                    if (*rigid)
-                        client->build_rigid.insert(*p_part);
-                    else
-                        client->build_rigid.erase(*p_part);
+                if (player_input.fired(act::build_window))
+                    build_options_window.open = !build_options_window.open;
+                else if (build_options_window.window().wz_close_fired(player_input))
+                    build_options_window.open = false;
+            }
+            if (client->focus.mode == player_game_control_mode::build && !wz_camera_detached(*client) && build_options_window.open) {
+                build_window_keys keys{
+                    .slots  = std::vector<std::string>(build_palette_entries().size()),
+                    .pitch  = player_input.keys_text(act::build_spin_x),
+                    .yaw    = player_input.keys_text(act::build_spin_y),
+                    .roll   = player_input.keys_text(act::build_spin_z),
+                    .reset  = player_input.keys_text(act::build_reset),
+                    .center = player_input.keys_text(act::build_center),
+                    .fit    = player_input.keys_text(act::build_fit),
+                    .remove = player_input.keys_text(act::build_remove),
+                    .attach = player_input.keys_text(act::build_attach)};
+                for (size_t slot = 0; slot < k_build_slot_keys && slot < keys.slots.size(); ++slot)
+                    keys.slots[slot] = player_input.keys_text(static_cast<act>(std::to_underlying(act::build_slot_1) + slot));
+                const auto*         p_part = std::get_if<part_kind>(&client->build_choice);
+                const build_options options{
+                    .choice      = client->build_choice,
+                    .parameters  = p_part ? chosen_part_parameters(*client, *p_part) : std::vector<float>{},
+                    .rotation    = client->build_rotation,
+                    .wz_rigid    = p_part && client->build_rigid.contains(*p_part),
+                    .wz_centered = client->wz_build_centered,
+                    .wz_fit      = client->wz_build_fit};
+                if (!build_options_window.window().instance())
+                    opened(build_options_window.window());
+                build_options_window.prepare(ui_tree, hud_layer, ui_renderer.atlas(), options, keys, extent, ui_interaction);
+                if (const auto changed = std::exchange(build_options_window.changed, std::nullopt)) {
+                    if (const auto* p_kind = std::get_if<part_kind>(&changed->choice); p_kind && changed->choice == options.choice) {
+                        client->build_parameters[*p_kind] = changed->parameters;
+                        if (changed->wz_rigid)
+                            client->build_rigid.insert(*p_kind);
+                        else
+                            client->build_rigid.erase(*p_kind);
+                    }
+                    client->build_choice      = changed->choice;
+                    client->build_rotation    = changed->rotation;
+                    client->wz_build_centered = changed->wz_centered;
+                    client->wz_build_fit      = changed->wz_fit;
+                    if (!changed->wz_fit && options.wz_fit)
+                        client->fit_start.reset();
                 }
-                if (palette.chosen)
-                    client->build_choice = *std::exchange(palette.chosen, std::nullopt);
             } else
-                palette.hide(ui_tree, ui_interaction);
+                build_options_window.hide(ui_tree, ui_interaction);
             auto& keys_box          = *ui_tree.get(hud_keys);
             keys_box.style.position = glm::vec2{k_hud_margin, extent.y - k_hud_margin - keys_box.computed_size.y};
             for (const auto& item : v_window_buttons) {

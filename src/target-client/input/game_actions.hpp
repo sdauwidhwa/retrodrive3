@@ -114,6 +114,7 @@ enum class act : int {
     build_fit,
     build_remove,
     build_attach,
+    build_window,
     build_weld,
 
 

@@ -5,7 +5,7 @@
 #include "log/log.hpp"
 #include "network/session.hpp"
 #include "perf/zone_marker.hpp"
-#include "ui/build_palette.hpp"
+#include "ui/build_window.hpp"
 #include <numbers>
 
 namespace {

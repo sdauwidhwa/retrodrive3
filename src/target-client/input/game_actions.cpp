@@ -161,6 +161,7 @@ auto build() -> schema {
     action(act::build_fit, "build.fit", "mode.build", once, "Fit corridor between ends", keys({"G"}), 6);
     action(act::build_remove, "build.remove", "mode.build", once, "Remove aimed part or connection", keys({"Del"}), 7);
     action(act::build_attach, "build.attach", "mode.build", once, "Attach aimed loose part to the vessel, or detach aimed part", keys({"B"}), 5);
+    action(act::build_window, "build.window", "mode.build", once, "Show or hide the Build window", keys({"O"}), 4);
     action(act::build_weld, "build.weld", "mode.build", once, "Weld or connect", keys({"LMB"}), 15);
 
     action(act::pilot_throttle, "pilot.throttle", "mode.pilot", axis, "Main thrust", {.terms = {{1, {ref("general.up")}}}}, 19);

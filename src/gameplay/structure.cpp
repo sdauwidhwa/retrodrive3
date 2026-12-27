@@ -937,6 +937,11 @@ auto find_mount(const structure_layout& layout, structure_mount mount) -> std::o
     return structure_mount_pose{.position = part.position + part.rotation * found.position, .normal = part.rotation * found.normal, .up = part.rotation * found.up};
 }
 
+auto wz_fits_between_mounts(part_kind kind) -> bool {
+    const auto& shape = part_definition(kind).shape.kind;
+    return shape && (std::holds_alternative<straight_corridor_shape>(*shape) || std::holds_alternative<bent_corridor_shape>(*shape));
+}
+
 auto fit_between_mounts(const structure_part& candidate, const structure_mount_pose& first, const structure_mount_pose& second) -> std::optional<structure_part> {
     const auto& shape = part_definition(candidate.kind).shape.kind;
     if (!shape)
