@@ -57,6 +57,8 @@ public:
     auto armed(int action) const -> bool { return m_resolver.wz_armed(action); }
     auto axis(act action) const -> resolver::axis_value { return m_resolver.axis(index(action)); }
     auto scope_active(scope_id scope) const -> bool { return m_resolver.wz_scope_active(static_cast<int>(scope)); }
+    // On the pointer's hover chain: no UI in front of it under the pointer.
+    auto scope_hovered(scope_id scope) const -> bool { return m_resolver.wz_scope_hovered(static_cast<int>(scope)); }
     // A click on a button that names the action, reported as fired by the next update.
     auto trigger(int action) -> void { m_v_clicked.push_back(action); }
 

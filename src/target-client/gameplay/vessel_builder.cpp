@@ -222,7 +222,7 @@ auto update_vessel_builder(client_state& client, net::client_session& session, c
         client.build_rotation = glm::normalize(glm::angleAxis(dt * 1.6f, glm::normalize(spin)) * client.build_rotation);
     if (input.fired(act::build_reset))
         client.build_rotation = {1, 0, 0, 0};
-    if (input.active(act::view_look))
+    if (input.active(act::view_look) || !input.scope_hovered(input::scope_id::mode_build))
         return;
     const auto pointer_ray = cursor_ray(client, viewport, input.mouse_position());
     if (!pointer_ray)
