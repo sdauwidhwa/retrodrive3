@@ -331,6 +331,16 @@ auto run_fit_check() -> void {
     const auto    find            = [&](structure_part_id id) -> const structure_part& { return *std::ranges::find(built.parts, id, &structure_part::id); };
     const auto    fitted_straight = fit_between_mounts({.kind = part_named("straight_corridor"), .parameters = {1}}, meeting(built, hull, straight), meeting(built, bend, straight));
     const auto    fitted_bend     = fit_between_mounts({.kind = part_named("bent_corridor"), .parameters = {5}}, meeting(built, straight, bend), meeting(built, far_hull, bend));
+    // How upright a bend fitted from a level end turning a right angle to one side comes out.
+    const auto    upright         = [](float side) {
+        const auto bend = fit_between_mounts({
+                                                 .kind       = part_named("bent_corridor"),
+                                                 .parameters = {5}
+        },
+                                             {.normal = {0, 0, 1}, .up = {0, 1, 0}},
+                                             {.position = {side * 3, 0, 3}, .normal = {-side, 0, 0}, .up = {0, 1, 0}});
+        return bend ? glm::dot(bend->rotation * glm::vec3{0, 1, 0}, glm::vec3{0, 1, 0}) : 0.f;
+    };
 
     layout_welder loop;
     const auto    side     = loop.weld(place_on_surface({
@@ -362,11 +372,13 @@ auto run_fit_check() -> void {
         loop.weld(*closing);
     const auto restored = serial::from_binary<structure_layout>(serial::to_binary(loop.layout));
     fmt::print("Fitting: a straight corridor between a hull section and a bend {:.2f} m, {:.3f} m from the snapped one; a bend onto the far hull section {:.1f}°, {:.3f} m off; "
-               "a loop of four bends closed by a {:.2f} m corridor welded to both ends {}, kept through a save {}\n",
+               "bends fitted to either side upright {:.2f} and {:.2f}; a loop of four bends closed by a {:.2f} m corridor welded to both ends {}, kept through a save {}\n",
                fitted_straight ? fitted_straight->parameters.front() : 0.f,
                fitted_straight ? off(*fitted_straight, find(straight)) : INFINITY,
                fitted_bend ? fitted_bend->parameters.front() : 0.f,
                fitted_bend ? off(*fitted_bend, find(bend)) : INFINITY,
+               upright(1),
+               upright(-1),
                closing ? closing->parameters.front() : 0.f,
                wz_both,
                valid_welds(restored) && restored.welds == loop.layout.welds);

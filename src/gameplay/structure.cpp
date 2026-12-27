@@ -877,7 +877,9 @@ auto fit_between_mounts(const structure_part& candidate, const structure_mount_p
             const auto& other    = geometry->mounts[1 - i];
             const auto  rotation = glm::normalize(glm::quat_cast(mount_basis(-first.normal, up) * glm::transpose(mount_basis(mine.normal, mine.up))));
             const auto  position = first.position - rotation * mine.position;
-            const float score    = glm::distance(position + rotation * other.position, second.position) + 1 + glm::dot(rotation * other.normal, second.normal);
+            // A bend fits upright or upside down from its other end; the floor level with the first
+            // end's breaks the tie.
+            const float score    = glm::distance(position + rotation * other.position, second.position) + 1 + glm::dot(rotation * other.normal, second.normal) + 0.001f * (1 - glm::dot(up, first.up));
             if (score >= best_score)
                 continue;
             best           = fitted;
