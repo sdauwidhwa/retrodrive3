@@ -112,23 +112,26 @@ private:
         auto                      operator<=>(const actor_carrier&) const = default;
     };
     struct simulated_vessel {
-        faction_id                              faction{};
-        handle_rigid_body                       body;           // Body 0, the heaviest.
-        std::vector<handle_rigid_body>          v_other_bodies; // Bodies 1 onward.
-        std::vector<handle_hinge>               v_hinges;       // One per turning hinge, in turning_hinges order.
-        std::shared_ptr<const structure_layout> layout;
-        structure_body_map                      bodies;
-        std::shared_ptr<const structure_layout> posed;             // The layout as it stands in body 0's frame; see refresh_posed_layout.
-        std::map<structure_part_id, float>      hinge_targets;     // Degrees, by turning hinge.
-        float                                   throttle{};
-        uint64_t                                control_until{};   // Exclusive tick_game.
-        actor_carrier                           carrier;
-        float                                   support_debt{};    // See apply_carry.
-        glm::vec3                               known_force{};     // On every body, world space, this tick.
-        std::vector<glm::vec3>                  v_known_torques;   // By body, world space, this tick.
-        glm::vec3                               terrain_gravity{}; // Passed to carried actors this tick; see apply_terrain_gravity.
-        std::map<structure_part_id, uint64_t>   drill_progress;    // Ticks toward the next unit, by core drill.
-        auto                                    body_handle(uint32_t index) const -> handle_rigid_body { return index ? v_other_bodies.at(index - 1) : body; }
+        faction_id                                  faction{};
+        handle_rigid_body                           body;           // Body 0, the heaviest.
+        std::vector<handle_rigid_body>              v_other_bodies; // Bodies 1 onward.
+        std::vector<handle_hinge>                   v_hinges;       // One per turning hinge, in turning_hinges order.
+        std::shared_ptr<const structure_layout>     layout;
+        structure_body_map                          bodies;
+        std::shared_ptr<const structure_layout>     posed;             // The layout as it stands in body 0's frame; see refresh_posed_layout.
+        std::map<structure_part_id, float>          hinge_targets;     // Degrees, by turning hinge.
+        float                                       throttle{};
+        uint64_t                                    control_until{};   // Exclusive tick_game.
+        actor_carrier                               carrier;
+        float                                       support_debt{};    // See apply_carry.
+        glm::vec3                                   known_force{};     // On every body, world space, this tick.
+        std::vector<glm::vec3>                      v_known_torques;   // By body, world space, this tick.
+        glm::vec3                                   terrain_gravity{}; // Passed to carried actors this tick; see apply_terrain_gravity.
+        std::map<structure_part_id, uint64_t>       drill_progress;    // Ticks toward the next unit, by core drill.
+        // Replaced whole on change, so snapshots share it; null while nothing is stored.
+        std::shared_ptr<const vessel_contents_list> inventories;
+        uint32_t                                    inventory_revision{};
+        auto                                        body_handle(uint32_t index) const -> handle_rigid_body { return index ? v_other_bodies.at(index - 1) : body; }
     };
     // Creates the bodies, hinges and collision filter of a vessel whose layout is set; others
     // holds bodies 1 onward.
@@ -138,6 +141,10 @@ private:
     // The new layout's origin lies at offset in the old one's coordinates.
     static auto            relayout_vessel(physics_world& world, simulated_vessel& vessel, std::shared_ptr<const structure_layout> layout, uint32_t fallback_body, glm::vec3 offset) -> void;
     static auto            link_vessel_bodies(physics_world& world, simulated_vessel& vessel) -> void;
+    // What a body weighs beyond its parts: its cables and what its parts store.
+    static auto            body_added_mass(const simulated_vessel& vessel, uint32_t body) -> float;
+    // A dynamic body's mass, or zero for a static one.
+    static auto            vessel_body_mass(const simulated_vessel& vessel, uint32_t body) -> float;
     static auto            unlink_vessel_bodies(physics_world& world, simulated_vessel& vessel) -> void;
     static auto            destroy_vessel_bodies(physics_world& world, simulated_vessel& vessel) -> void;
     static auto            refresh_posed_layout(const physics_world& world, simulated_vessel& vessel) -> void;

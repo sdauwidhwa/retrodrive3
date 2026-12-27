@@ -1,6 +1,6 @@
 # Inventory
 
-Status: the first slice is implemented. Characters and crates hold inventories, only characters move items, contents count toward body mass, and an inventory window moves stacks by drag and drop.
+Status: the first slice is implemented. Characters, crates and parts with storage hold inventories, only characters move items, contents count toward body mass, and an inventory window moves stacks by drag and drop.
 
 | File | Contents |
 |---|---|
@@ -27,7 +27,7 @@ Inventory holds countable items: parts, tools, wearables, boxed goods. Fluids, g
 | `inventory_definition` | An inventory's props: name, volume capacity, item limit, allowed categories, worn. A character's and a crate's come from `data/vanilla_000/actors.json`, along with their masses and the character's movement and reach. |
 | `inventory_instance` | The data block of one inventory on one container. What other things reference: a machine's input and output, a crafting table's tool drawer and staging area. |
 | `inventory_content` | The stacks inside an `inventory_instance` (its `content` member) |
-| `container_ref` | A character, a crate or a container item, by ID |
+| `container_ref` | A character, a crate or a container item by ID, or a vessel part by vessel and part ID |
 | `inventory_address` | A `container_ref` plus the index of one of its inventories. Stable while the container exists. |
 
 Future item data goes into `item_traits` (or, for container items, beside their inventories), so merging, saving and the wire pick it up without new paths.
@@ -55,28 +55,29 @@ Future item data goes into `item_traits` (or, for container items, beside their 
 | `cargo_crate` | Hold, 450 L inside its 512 L |
 | Backpack | Main, 35 L of its 40 L |
 | Tactical vest | Four 1 L pockets, general only |
-| Structure part (later) | Cargo bay, machine input and output, crafting table drawer and staging area |
+| Part with a `gameplay_container` module | Its module's inventories, such as the cargo crate part's 450 L Hold; later cargo bays, machine input and output, a crafting table's drawer and staging area |
 
-Vessels have no shared pool. Storage belongs to parts, and moving items between parts is logistics (phase 5 in [simulation.md](simulation.md)). A worn vest sits in the character's Torso inventory; its pockets are reached through it and its mass counts toward the character.
+Vessels have no shared pool. Storage belongs to parts and is kept beside the vessel's layout, so moving an item never changes the layout. What a part stores counts toward the mass of the body holding it, and removing a part is refused while it holds anything (`storage_not_empty`). Storage belongs to parts, and moving items between parts is logistics (phase 5 in [simulation.md](simulation.md)). A worn vest sits in the character's Torso inventory; its pockets are reached through it and its mass counts toward the character.
 
 ## Moving items
 
 Only characters move items. `move_item_command` names the acting character, the source address, stack index, kind and count, and the destination address. The authority checks, in order:
 
 - the character exists and belongs to the player;
-- both addresses resolve, each in the acting character or in a crate whose centre is within 3 m;
+- both addresses resolve, each in the acting character, or in a crate or a vessel part with storage whose centre is within 3 m of the character's;
 - the stack still has that kind and at least that count (`stale_inventory`);
 - the item is not moved into itself;
 - after taking it out: the destination is not packed, admits the category, item limit and volume.
 
 The change is made on copies of the actors' inventories and committed whole: revisions increment, masses update. Plain stacks merge into the first equal stack, otherwise they are appended. Contents and revisions are part of `hash_state`.
 
-`spawn_item_command` is a spectator tool: it creates items in any inventory, under the same admission rules. Despawning a character or crate destroys its contents.
+`spawn_item_command` is a spectator tool: it creates items in any inventory, under the same admission rules. Despawning a character, crate or vessel destroys its contents.
 
 ## Saves and the wire
 
 - Saved characters and crates carry their inventories; the checkpoint holds `next_item`. Restore validates shapes, identities, categories, limits and capacities, and rejects duplicate item IDs. Older saves without inventories load as empty.
 - Snapshots carry each actor's inventory revision. The server sends `container_contents` reliably when a revision changes, before the snapshot naming it, like vessel layouts. Clients validate it and attach the contents to the snapshot's states.
+- Saved vessels carry the inventories of their parts that hold anything. A vessel's storage has one revision for all its parts, zero until something is first stored; when it changes the server sends `vessel_contents` with every part that holds anything, and the client checks it against the vessel's layout.
 
 ## Interaction and window
 

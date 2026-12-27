@@ -248,7 +248,7 @@ Cargo crates are loose 0.8 m, 60 kg boxes that nobody owns. `spawn_cargo_crate_c
 
 ### Inventory
 
-See docs/inventory.md. The inventory window (I, or T on a crate) lists your character and the crates within 3 m on the left, nested containers below the inventory holding them. The right side shows the selected inventory: its capacity, then each stack with quantity, volume and mass. Drag a stack onto any inventory in either pane, or onto a container row on the right; hold Shift while dropping to move half the stack. Click a container row to open it. Refusals show in the footer, next to the character's mass. Only your character moves items; carried mass counts in physics.
+See docs/inventory.md. The inventory window (I, or T on a crate or a part with storage) lists your character, the crates and the parts with storage within 3 m on the left, nested containers below the inventory holding them. The right side shows the selected inventory: its capacity, then each stack with quantity, volume and mass. Drag a stack onto any inventory in either pane, or onto a container row on the right; hold Shift while dropping to move half the stack. Click a container row to open it. Refusals show in the footer, next to the character's mass. Only your character moves items; carried mass counts in physics.
 
 ### Planned simulation architecture
 

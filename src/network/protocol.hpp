@@ -73,6 +73,12 @@ struct container_contents {
     uint32_t                        revision{};
     std::vector<inventory_instance> inventories;
 };
+// Sent reliably when a vessel's storage revision changes, before the snapshot naming it.
+struct vessel_contents {
+    vessel_id            vessel{};
+    uint32_t             revision{};
+    vessel_contents_list parts;
+};
 // Finite deposits changed since the last message, in revision order.
 struct deposit_states {
     std::vector<deposit_state> changed;
@@ -85,7 +91,8 @@ inline auto serial_valid(const game_data_offer& value) noexcept -> bool {
     return !value.data_patches.empty() && value.data_patches.size() <= 256 && std::ranges::all_of(value.data_patches, [](const auto& id) { return valid_data_patch_id(id); });
 }
 inline auto serial_valid(const vessel_layout& value) noexcept -> bool { return value.vessel != 0; }
-using message = std::variant<hello, host_status_request, host_status, rejected, welcome, ready, terrain_system::authoritative_region, chunk_request, terrain_system::authoritative_chunk, command_request, receipt, command_result, vessel_snapshot, vessel_layout, container_contents, deposit_states, game_data_offer, game_data_request, data_patch, identity_challenge, identity_proof, faction_roster>;
+inline auto serial_valid(const vessel_contents& value) noexcept -> bool { return value.vessel != 0 && value.revision != 0; }
+using message = std::variant<hello, host_status_request, host_status, rejected, welcome, ready, terrain_system::authoritative_region, chunk_request, terrain_system::authoritative_chunk, command_request, receipt, command_result, vessel_snapshot, vessel_layout, container_contents, deposit_states, game_data_offer, game_data_request, data_patch, identity_challenge, identity_proof, faction_roster, vessel_contents>;
 static_assert(std::is_same_v<std::variant_alternative_t<0, message>, hello> && std::is_same_v<std::variant_alternative_t<1, message>, host_status_request> && std::is_same_v<std::variant_alternative_t<2, message>, host_status> && std::is_same_v<std::variant_alternative_t<3, message>, rejected>);
 auto encode(const message& value) -> packet;
 auto decode(std::span<const uint8_t> bytes) -> message;

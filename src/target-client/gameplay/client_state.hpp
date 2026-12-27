@@ -119,6 +119,8 @@ auto submit_first_part(client_state& client, net::client_session& session, const
 auto request_character_walker_creation(client_state& client, net::client_session& session, const vessel_snapshot& latest) -> void;
 // The nearest crate on the view ray within the character's reach, or zero.
 auto aimed_cargo_crate(const client_state& client, const vessel_snapshot& latest) -> cargo_crate_id;
+// A vessel part with storage under the view ray, within the character's reach.
+auto aimed_storage(const client_state& client) -> std::optional<container_ref>;
 // The station handle the focused character looks at within reach, by vessel and part.
 auto aimed_station(const client_state& client) -> std::optional<std::pair<vessel_id, structure_part_id>>;
 auto update_client_deposits(client_state& client, const game_state& state) -> void;

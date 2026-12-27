@@ -21,6 +21,7 @@ struct saved_vessel {
     structure_layout                layout;
     std::vector<vessel_body_state>  bodies;
     std::vector<vessel_hinge_state> hinges;
+    vessel_contents_list            inventories;
 };
 
 struct saved_character_walker {

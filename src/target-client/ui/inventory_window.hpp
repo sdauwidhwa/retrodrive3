@@ -5,6 +5,7 @@
 #include "ui/dom_interaction.hpp"
 #include "ui/dom_scroll_view.hpp"
 #include "ui/floating_window.hpp"
+#include <deque>
 
 // Containers within the character's reach on the left, the selected inventory's content on the
 // right. Stacks are dragged onto any inventory in either pane; holding the split action drags half.
@@ -58,6 +59,7 @@ private:
     character_walker_id                             m_walker{};
     std::vector<std::pair<container_ref, uint32_t>> m_signature;
     std::vector<listed_inventory>                   m_v_listed;
+    std::deque<std::vector<inventory_instance>>     m_v_empty_parts; // Listed for storage parts that hold nothing.
     std::vector<drop_target>                        m_v_targets;
     std::optional<inventory_address>                m_selected;
     std::optional<dragged_stack>                    m_drag;

@@ -590,11 +590,14 @@ void application::run() {
                     session->submit(operate_station_command{.character = me->id});
                 else if (const auto station = aimed_station(*client))
                     session->submit(operate_station_command{.character = client->focus.character, .vessel = station->first, .part = station->second});
-                else if (const auto crate = aimed_cargo_crate(*client, latest)) {
+                else if (const auto storage = aimed_storage(*client)) {
+                    inventory.open   = true;
+                    inventory.reveal = *storage;
+                } else if (const auto crate = aimed_cargo_crate(*client, latest)) {
                     inventory.open   = true;
                     inventory.reveal = container_ref{container_kind::cargo_crate, crate};
                 } else
-                    client->build_status = "No station or crate within reach there.";
+                    client->build_status = "No station or storage within reach there.";
             }
             if (inventory.open && !inventory.window().instance())
                 opened(inventory.window());

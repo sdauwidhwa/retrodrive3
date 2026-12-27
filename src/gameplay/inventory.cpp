@@ -165,9 +165,8 @@ auto inventory_insert(inventory_instance& inventory, item_stack stack) -> void {
     inventory.content.push_back(std::move(stack));
 }
 
-auto locate_inventory(std::vector<inventory_instance>& inventories, container_ref actor, const inventory_address& address) -> std::optional<inventory_location> {
-    if (address.container == actor) {
-        const auto owners = inventory_definitions_of(actor.kind);
+auto locate_inventory(std::vector<inventory_instance>& inventories, std::span<const inventory_definition> owners, container_ref container, const inventory_address& address) -> std::optional<inventory_location> {
+    if (address.container == container) {
         if (address.index >= owners.size() || address.index >= inventories.size())
             return std::nullopt;
         return inventory_location{.p_inventory = &inventories[address.index], .p_definition = &owners[address.index]};
@@ -175,16 +174,16 @@ auto locate_inventory(std::vector<inventory_instance>& inventories, container_re
     if (address.container.kind != container_kind::item || !address.container.id)
         return std::nullopt;
     inventory_location location;
-    const auto         found = find_item(inventories, inventory_definitions_of(actor.kind), address.container.id, location.v_lineage);
+    const auto         found = find_item(inventories, owners, address.container.id, location.v_lineage);
     if (!found)
         return std::nullopt;
-    auto&       owner  = *found->p_stack;
-    const auto& owners = item_definition_of(owner.kind).inventories;
-    if (address.index >= owners.size() || address.index >= owner.inventories.size())
+    auto&       owner       = *found->p_stack;
+    const auto& definitions = item_definition_of(owner.kind).inventories;
+    if (address.index >= definitions.size() || address.index >= owner.inventories.size())
         return std::nullopt;
     location.v_lineage.push_back(owner.id);
     location.p_inventory      = &owner.inventories[address.index];
-    location.p_definition     = &owners[address.index];
+    location.p_definition     = &definitions[address.index];
     location.p_owner          = &owner;
     location.wz_owner_counted = found->wz_counted;
     return location;
@@ -215,11 +214,11 @@ auto deliver(std::span<const inventory_definition> definitions, std::vector<inve
 }
 }
 
-auto inventory_deliver(container_kind kind, std::vector<inventory_instance>& inventories, const item_stack& stack) -> bool {
-    return !wz_container(stack.kind) && deliver(inventory_definitions_of(kind), inventories, stack);
+auto inventory_deliver(std::span<const inventory_definition> owners, std::vector<inventory_instance>& inventories, const item_stack& stack) -> bool {
+    return !wz_container(stack.kind) && deliver(owners, inventories, stack);
 }
 
-auto valid_inventories(container_kind kind, const std::vector<inventory_instance>& inventories, item_id next_item, std::vector<item_id>& ids) -> bool {
+auto valid_inventories(std::span<const inventory_definition> owners, const std::vector<inventory_instance>& inventories, item_id next_item, std::vector<item_id>& ids) -> bool {
     size_t stacks{};
-    return kind != container_kind::item && valid_content(inventory_definitions_of(kind), inventories, next_item, ids, 0, stacks);
+    return valid_content(owners, inventories, next_item, ids, 0, stacks);
 }

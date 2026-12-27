@@ -148,6 +148,21 @@ auto interpolate_vessels(const vessel_snapshot& previous, const vessel_snapshot&
     return result;
 }
 
+auto find_part_inventories(const vessel_contents_list& contents, structure_part_id part) -> const part_inventories* {
+    const auto found = std::ranges::lower_bound(contents, part, {}, &part_inventories::part);
+    return found != contents.end() && found->part == part ? &*found : nullptr;
+}
+
+auto valid_vessel_contents(const structure_layout& layout, const vessel_contents_list& contents, item_id next_item, std::vector<item_id>& ids) -> bool {
+    for (size_t i = 0; i < contents.size(); ++i) {
+        const auto part = std::ranges::lower_bound(layout.parts, contents[i].part, {}, &structure_part::id);
+        if ((i && contents[i - 1].part >= contents[i].part) || part == layout.parts.end() || part->id != contents[i].part ||
+            !valid_inventories(part_inventory_definitions(part->kind), contents[i].inventories, next_item, ids))
+            return false;
+    }
+    return true;
+}
+
 auto vessel_posed_layout(const vessel_state& vessel) -> std::shared_ptr<const structure_layout> {
     if (!vessel.layout || vessel.bodies.empty())
         return vessel.layout;

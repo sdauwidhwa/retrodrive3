@@ -1,6 +1,7 @@
 #pragma once
 #include "gameplay/catalog_index.hpp"
 #include "gameplay/game_data_note.hpp"
+#include "gameplay/inventory.hpp"
 #include "pch.hpp"
 #include <optional>
 #include <variant>
@@ -252,6 +253,10 @@ struct compartment_module {
 };
 // Holds its body still in the world, making its vessel a building; docs/construction.md.
 struct foundation_module {};
+// Storage: the part's inventories, held beside the vessel's layout (docs/furniture.md#storage).
+struct gameplay_container_module {
+    std::vector<inventory_definition> inventories;
+};
 struct core_drill_module {
     double reach{};
     float  seconds_per_unit{};
@@ -272,7 +277,8 @@ constexpr auto serial_tag(const core_drill_module*) -> std::string_view { return
 constexpr auto serial_tag(const gearbox_module*) -> std::string_view { return "gearbox"; }
 constexpr auto serial_tag(const compartment_module*) -> std::string_view { return "compartment"; }
 constexpr auto serial_tag(const foundation_module*) -> std::string_view { return "foundation"; }
-using part_module = std::variant<thruster_module, station_module, core_drill_module, gearbox_module, compartment_module, foundation_module>;
+constexpr auto serial_tag(const gameplay_container_module*) -> std::string_view { return "gameplay_container"; }
+using part_module = std::variant<thruster_module, station_module, core_drill_module, gearbox_module, compartment_module, foundation_module, gameplay_container_module>;
 
 struct structure_part_definition {
     std::string                          id;                          // "<data patch>:<number>", permanent (docs/game_data.md#record-ids).
@@ -304,6 +310,8 @@ auto find_module(const structure_part_definition& definition) -> const Module* {
 // Checks the record and fills its compiled fields; throws std::runtime_error naming the problem.
 auto compile_part_definition(structure_part_definition& definition) -> void;
 auto part_definition(part_kind kind) -> const structure_part_definition&;
+// The inventories of a part's gameplay container module; none without one.
+auto part_inventory_definitions(part_kind kind) -> std::span<const inventory_definition>;
 
 // One float per parameter of the part's shape kind, in this order.
 struct part_parameter {

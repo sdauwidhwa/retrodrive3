@@ -367,7 +367,16 @@ auto compile_part_definition(structure_part_definition& definition) -> void {
             throw game_data_field_error(fmt::format("sockets/{}/direction", s), "has a socket without a direction");
         socket.direction /= length;
     }
+    if (std::ranges::count_if(definition.modules, [](const auto& module) { return std::holds_alternative<gameplay_container_module>(module); }) > 1)
+        throw game_data_field_error("modules", "has more than one gameplay container module");
     for (size_t m = 0; m < definition.modules.size(); ++m) {
+        if (const auto* p_storage = std::get_if<gameplay_container_module>(&definition.modules[m])) {
+            if (p_storage->inventories.empty() || p_storage->inventories.size() > UINT8_MAX)
+                throw game_data_field_error(fmt::format("modules/{}/inventories", m), "has a gameplay container without inventories, or more than 255");
+            for (size_t i = 0; i < p_storage->inventories.size(); ++i)
+                if (p_storage->inventories[i].wz_worn || !(p_storage->inventories[i].capacity_volume > 0) || !std::isfinite(p_storage->inventories[i].capacity_volume))
+                    throw game_data_field_error(fmt::format("modules/{}/inventories/{}", m, i), "needs a positive capacity and nothing worn");
+        }
         if (const auto* p_drill = std::get_if<core_drill_module>(&definition.modules[m])) {
             if (!(p_drill->seconds_per_unit > 0 && std::isfinite(p_drill->seconds_per_unit)))
                 throw game_data_field_error(fmt::format("modules/{}/seconds_per_unit", m), "has a core drill without a positive time per unit");
@@ -785,6 +794,11 @@ auto place_on_surface(const structure_hit& hit, const structure_part& candidate,
 }
 
 auto part_definition(part_kind kind) -> const structure_part_definition& { return game_content().parts.at(kind.value); }
+
+auto part_inventory_definitions(part_kind kind) -> std::span<const inventory_definition> {
+    const auto* p_storage = find_module<gameplay_container_module>(part_definition(kind));
+    return p_storage ? std::span{p_storage->inventories} : std::span<const inventory_definition>{};
+}
 
 auto wz_requires_mount(part_kind kind) -> bool {
     return std::ranges::any_of(part_definition(kind).mounts, [](const auto& mount) { return mount.kind == part_mount_kind::plug; });

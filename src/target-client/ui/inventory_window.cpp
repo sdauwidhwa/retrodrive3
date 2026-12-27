@@ -35,6 +35,15 @@ auto category_color(item_category category) -> glm::vec4 {
     }
 }
 
+// Each storage part of a vessel whose centre is within the character's reach.
+auto for_each_storage_in_reach(const vessel_snapshot& snapshot, glm::dvec3 position, auto visit) -> void {
+    for (const auto& vessel : snapshot.vessels)
+        if (vessel.posed)
+            for (const auto& part : vessel.posed->parts)
+                if (!part_inventory_definitions(part.kind).empty() && glm::length(vessel.position + glm::dvec3{vessel.rotation * part.position} - position) <= character_walker_capabilities_of().inventory_reach)
+                    visit(vessel, part);
+}
+
 auto item_label(const item_stack& stack, uint64_t tick, const world_engine_settings& engine) -> std::string {
     std::string label{item_definition_of(stack.kind).name};
     if (stack.traits.quality)
@@ -58,6 +67,7 @@ auto inventory_window::prepare(dom_tree& tree, handle_dom_node parent, const ves
         for (const auto& crate : snapshot.cargo_crates)
             if (glm::length(crate.position - walker->position) <= character_walker_capabilities_of().inventory_reach)
                 signature.emplace_back(container_ref{container_kind::cargo_crate, crate.id}, crate.inventory_revision);
+        for_each_storage_in_reach(snapshot, walker->position, [&](const vessel_state& vessel, const structure_part& part) { signature.emplace_back(container_ref{container_kind::vessel_part, vessel.id, part.id}, vessel.inventory_revision); });
     }
     if (reveal) {
         m_selected = inventory_address{*std::exchange(reveal, std::nullopt), 0};
@@ -118,6 +128,7 @@ auto inventory_window::rebuild(handle_dom_node parent, glm::vec2 extent, dom_int
     tree.destroy(m_ghost);
     m_window.cancel_drag();
     m_v_listed.clear();
+    m_v_empty_parts.clear();
     m_v_targets.clear();
     m_window.create(tree, parent, U"Inventory", std::nullopt, {.on_close = [this] { open = false; }});
     tree.get(m_window.content())->scope = static_cast<int>(input::scope_id::inventory);
@@ -143,6 +154,19 @@ auto inventory_window::rebuild(handle_dom_node parent, glm::vec2 extent, dom_int
         if (crate != snapshot->cargo_crates.end() && crate->inventories)
             list_container(fmt::format("Cargo crate {}", crate->id), ref, inventory_definitions_of(container_kind::cargo_crate), *crate->inventories, nullptr, false, 0, "", std::nullopt);
     }
+    for (const auto& [ref, revision] : m_signature) {
+        if (ref.kind != container_kind::vessel_part)
+            continue;
+        const auto vessel = std::ranges::find(snapshot->vessels, ref.id, &vessel_state::id);
+        if (vessel == snapshot->vessels.end() || !vessel->posed)
+            continue;
+        const auto part = std::ranges::lower_bound(vessel->posed->parts, ref.part, {}, &structure_part::id);
+        if (part == vessel->posed->parts.end() || part->id != ref.part)
+            continue;
+        const auto  definitions = part_inventory_definitions(part->kind);
+        const auto* p_held      = vessel->inventories ? find_part_inventories(*vessel->inventories, ref.part) : nullptr;
+        list_container(fmt::format("{} {} of vessel {}", part_definition(part->kind).name, part->id, vessel->id), ref, definitions, p_held ? p_held->inventories : m_v_empty_parts.emplace_back(definitions.size()), nullptr, false, 0, "", std::nullopt);
+    }
     if (!m_selected || std::ranges::find(m_v_listed, *m_selected, &listed_inventory::address) == m_v_listed.end())
         m_selected = m_v_listed.front().address;
     for (const auto& target : m_v_targets)
@@ -159,7 +183,7 @@ auto inventory_window::rebuild(handle_dom_node parent, glm::vec2 extent, dom_int
         const auto& stack      = shown.p_inventory->content[i];
         const auto& definition = item_definition_of(stack.kind);
         const auto  row        = dom_row(tree, m_content_view.content(), {.padding_left = 4, .padding_right = 4, .padding_top = 2, .padding_bottom = 2, .highlight_color = ui_theme::k_hover});
-        tree.get(row)->key     = dom_key(fmt::format("inventory/stack/{}/{}/{}/{}", std::to_underlying(shown.address.container.kind), shown.address.container.id, shown.address.index, i));
+        tree.get(row)->key     = dom_key(fmt::format("inventory/stack/{}/{}/{}/{}/{}", std::to_underlying(shown.address.container.kind), shown.address.container.id, shown.address.container.part, shown.address.index, i));
         tree.get(row)->tooltip = item_stack_tooltip(std::shared_ptr<const item_stack>(snapshot, &stack));
         const auto icon_box    = tree.create_box({.width_mode = dom_size_mode::fixed, .width = k_icon_size, .padding_top = (ui_theme::k_glyph_height - k_icon_size) / 2, .flex_shrink = 0}, row);
         tree.create_box({.width_mode = dom_size_mode::fixed, .width = k_icon_size, .height_mode = dom_size_mode::fixed, .height = k_icon_size, .background_color = category_color(definition.category)}, icon_box);

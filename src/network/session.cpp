@@ -107,6 +107,7 @@ struct server_session::impl {
         std::optional<uint64_t>                 vessel_tick;
         std::unordered_map<vessel_id, uint32_t> layout_revisions;
         std::map<container_ref, uint32_t>       inventory_revisions;
+        std::unordered_map<vessel_id, uint32_t> contents_revisions;
         void                                    send_deposits(const game_state& game) {
             auto changed = game.deposits_since(deposit_revision);
             if (changed.empty())
@@ -133,6 +134,10 @@ struct server_session::impl {
             for (const auto& c : snapshot.cargo_crates)
                 send_inventory({container_kind::cargo_crate, c.id}, c.inventory_revision, c.inventories);
             inventory_revisions = std::move(current);
+            std::erase_if(contents_revisions, [&](const auto& item) { return std::ranges::find(snapshot.vessels, item.first, &vessel_state::id) == snapshot.vessels.end(); });
+            for (const auto& v : snapshot.vessels)
+                if (v.inventory_revision && std::exchange(contents_revisions[v.id], v.inventory_revision) != v.inventory_revision)
+                    connection->queue(vessel_contents{v.id, v.inventory_revision, *v.inventories});
             std::erase_if(layout_revisions, [&](const auto& item) { return std::ranges::find(snapshot.vessels, item.first, &vessel_state::id) == snapshot.vessels.end(); });
             for (const auto& v : snapshot.vessels) {
                 if (layout_revisions[v.id] == v.layout_revision)
@@ -484,22 +489,27 @@ struct client_session::impl {
         std::shared_ptr<const std::vector<inventory_instance>> inventories;
     };
     std::map<container_ref, received_inventories> inventories;
-    std::optional<game_command>                   control;
-    std::chrono::steady_clock::time_point         next_control{};
-    std::vector<client_receipt>                   receipts;
-    std::vector<command_result>                   results;
-    terrain_system::chunk_id_set                  outstanding;
-    terrain_system::chunk_id_set                  explicit_requests;
-    uint64_t                                      seen_data{UINT64_MAX}, seen_edits{UINT64_MAX}, seen_requests{UINT64_MAX};
-    std::deque<terrain_system::chunk_id>          wanted;
-    bool                                          handshake_started{};
-    std::chrono::steady_clock::time_point         deadline{};
-    std::filesystem::path                         cache;
-    std::optional<client_signing_key>             key; // Proves identity to a TCP server.
-    player_identity                               identity;
-    std::optional<game_data_offer>                offer;
-    std::vector<data_patch>                       v_received;
-    bool                                          wz_game_data{}; // The offered game data is active.
+    struct received_contents {
+        uint32_t                                    revision{};
+        std::shared_ptr<const vessel_contents_list> parts;
+    };
+    std::unordered_map<vessel_id, received_contents> received_vessel_contents;
+    std::optional<game_command>                      control;
+    std::chrono::steady_clock::time_point            next_control{};
+    std::vector<client_receipt>                      receipts;
+    std::vector<command_result>                      results;
+    terrain_system::chunk_id_set                     outstanding;
+    terrain_system::chunk_id_set                     explicit_requests;
+    uint64_t                                         seen_data{UINT64_MAX}, seen_edits{UINT64_MAX}, seen_requests{UINT64_MAX};
+    std::deque<terrain_system::chunk_id>             wanted;
+    bool                                             handshake_started{};
+    std::chrono::steady_clock::time_point            deadline{};
+    std::filesystem::path                            cache;
+    std::optional<client_signing_key>                key; // Proves identity to a TCP server.
+    player_identity                                  identity;
+    std::optional<game_data_offer>                   offer;
+    std::vector<data_patch>                          v_received;
+    bool                                             wz_game_data{}; // The offered game data is active.
 };
 client_session::client_session(std::unique_ptr<impl> value)
     : m_impl(std::move(value)) {}
@@ -631,9 +641,11 @@ auto client_session::pump(thread_pool& workers) -> void {
             self.layouts[layout->vessel] = std::make_shared<structure_layout>(std::move(layout->layout));
         } else if (auto* contents = std::get_if<container_contents>(&value)) {
             std::vector<item_id> ids;
-            if (!valid_inventories(contents->container.kind, contents->inventories, UINT64_MAX, ids))
+            if (!valid_inventories(inventory_definitions_of(contents->container.kind), contents->inventories, UINT64_MAX, ids))
                 throw std::runtime_error("invalid container contents");
             self.inventories[contents->container] = {contents->revision, std::make_shared<const std::vector<inventory_instance>>(std::move(contents->inventories))};
+        } else if (auto* contents = std::get_if<net::vessel_contents>(&value)) {
+            self.received_vessel_contents[contents->vessel] = {contents->revision, std::make_shared<const vessel_contents_list>(std::move(contents->parts))};
         } else if (auto* roster = std::get_if<faction_roster>(&value)) {
             self.replica->apply_server_factions(std::move(*roster));
         } else if (const auto* deposits = std::get_if<deposit_states>(&value)) {
@@ -662,8 +674,18 @@ auto client_session::pump(thread_pool& workers) -> void {
                     throw std::runtime_error("missing vessel layout baseline");
                 v.layout = it->second;
                 v.posed  = vessel_posed_layout(v);
+                if (v.inventory_revision) {
+                    const auto found = self.received_vessel_contents.find(v.id);
+                    if (found == self.received_vessel_contents.end() || found->second.revision != v.inventory_revision)
+                        throw std::runtime_error("missing vessel contents baseline");
+                    std::vector<item_id> ids;
+                    if (!valid_vessel_contents(*v.layout, *found->second.parts, UINT64_MAX, ids))
+                        throw std::runtime_error("invalid vessel contents");
+                    v.inventories = found->second.parts;
+                }
             }
             std::erase_if(self.layouts, [&](const auto& item) { return std::ranges::find(vessels->vessels, item.first, &vessel_state::id) == vessels->vessels.end(); });
+            std::erase_if(self.received_vessel_contents, [&](const auto& item) { return std::ranges::find(vessels->vessels, item.first, &vessel_state::id) == vessels->vessels.end(); });
             self.replica->apply_server_vessels(std::move(*vessels));
         } else if (const auto* snapshot = std::get_if<terrain_system::authoritative_chunk>(&value)) {
             if (!self.outstanding.erase(snapshot->id))

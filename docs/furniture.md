@@ -1,6 +1,6 @@
 # Furniture
 
-Status: design only. Today a crate is only ever a loose `cargo_crate` actor, and parts never hold inventories.
+Status: part storage is built ([Order of work](#order-of-work), step 1); the rest is design only. A loose crate is still a `cargo_crate` actor.
 
 Furniture is anything that can be fixed to a vessel or a building, and also moved around: crates, chairs, tables, lockers, lamps, a stove. A folding table can be fixed in a cabin, unfixed and carried out by hand, set on the ground for a picnic, then folded into a backpack.
 
@@ -45,7 +45,7 @@ A piece of furniture keeps one identity, its contents and its condition through 
 
 Stages refer to [roadmap.md](roadmap.md): steps 1 and 2 are R5, steps 3 to 5 are R14 (after characters at work, R13), step 6 is R6, step 7 is R15.
 
-1. **Part storage.** The gameplay container module on parts, container addressing by structure and part, saves and the wire, the inventory window on fixed parts, and contents counting toward vessel mass.
+1. **Part storage (built).** The gameplay container module on parts, container addressing by structure and part, saves and the wire, the inventory window on fixed parts, and contents counting toward vessel mass.
 2. **Crates as parts.** A crate part kind, loose as a one-part vessel in place of the `cargo_crate` actor; fix and unfix commands merging its vessel into a structure and taking it off as its own; dismantling refused while it holds anything, and unfixing while it would cut its vessel in two.
 3. **Loose furniture.** Chairs and tables, loose as one-part vessels.
 4. **Held form.** Carrying by hand, with the character action state machine ([inventory.md](inventory.md#requirements-not-built-yet)).

@@ -168,7 +168,7 @@ auto build() -> schema {
     action(act::walker_move_y, "walker.move_y", "mode.walker", axis, "Jump / thrust", pair(held("Space"), held("LCtrl")), 17);
     action(act::walker_move_z, "walker.move_z", "mode.walker", axis, "Walk", pair(ref("general.up"), ref("general.down")), 19);
     action(act::walker_inventory, "walker.inventory", "mode.walker", once, "Inventory", keys({"I"}), 16);
-    action(act::walker_interact, "walker.interact", "mode.walker", once, "Use station or crate", keys({"T"}), 15);
+    action(act::walker_interact, "walker.interact", "mode.walker", once, "Use station or storage", keys({"T"}), 15);
     action(act::walker_extract, "walker.extract", "mode.walker", continuous, "Extract deposit", keys({"H"}), 14);
     action(act::walker_roll, "walker.roll", "walker.tools", axis, "Roll", pair(held("E"), held("Q")), 13);
     if (out.scopes.size() != static_cast<size_t>(scope_id::count) || out.actions.size() != static_cast<size_t>(act::count))

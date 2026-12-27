@@ -48,7 +48,7 @@ namespace {
 template <class Holder>
 auto deliver_unit(physics_world& world, Holder& holder, container_kind kind, float base_mass, item_kind item) -> bool {
     auto draft = *holder.inventories;
-    if (!inventory_deliver(kind, draft, new_item_stack(item, 1)))
+    if (!inventory_deliver(inventory_definitions_of(kind), draft, new_item_stack(item, 1)))
         return false;
     const auto mass    = base_mass + static_cast<float>(inventories_mass(draft));
     holder.inventories = std::make_shared<const std::vector<inventory_instance>>(std::move(draft));

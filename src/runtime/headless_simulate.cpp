@@ -948,6 +948,134 @@ auto run_airship_check(uint64_t seed) -> void {
                fall);
 }
 
+// A cargo crate welded onto a frame holds items for a character beside it, refuses removal while it
+// holds any and keeps them through a save; loaded with flour on the airship, it slows the airship's
+// start as its mass should.
+auto run_storage_check(uint64_t seed) -> void {
+    layout_welder     rig;
+    const auto        crate    = rig.weld(place_on_surface({
+                                                               .part        = 1,
+                                                               .point       = {0, 0.85f, 0},
+                                                               .normal      = {0, 1,     0},
+                                                               .face_center = {0, 0.85f, 0}
+    },
+                                                           {.kind = part_named("cargo_crate")},
+                                                           true));
+    const auto        crate_at = std::ranges::find(rig.layout.parts, crate, &structure_part::id)->position;
+    const glm::dvec3  where{0, 100000, 0};
+    game_state        state(seed);
+    vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 2, .next_cargo_crate = 1, .next_item = 1};
+    scenario.vessels.push_back({.id = 1, .faction = test_faction(1), .position = where, .layout = rig.layout});
+    scenario.character_walkers.push_back({
+        .id       = 1,
+        .faction  = test_faction(1),
+        .player   = 1,
+        .position = where + glm::dvec3{crate_at}
+            + glm::dvec3{2.2, 0, 0}
+    });
+    in_one_group_sim(scenario, where);
+    add_test_players(scenario, 1);
+    state.restore_world(scenario, {});
+    const auto player = state.register_player(test_identity(1));
+    uint64_t   sequence{};
+    const auto run = [&](game_command command) {
+        state.submit_command(player, {++sequence, std::move(command)});
+        gameplay_tick(state);
+        const auto results = state.take_command_results(player);
+        return results.empty() ? command_status::count : results.back().status;
+    };
+    const inventory_address hold{
+        {container_kind::vessel_part, 1, crate},
+        0
+    };
+    const inventory_address pockets{
+        {container_kind::character_walker, 1},
+        2
+    };
+    const auto coal = item_named("coal");
+    const auto held = [&](const game_state& from) {
+        const auto  vessels = from.vessels().vessels;
+        const auto* p_held  = vessels.front().inventories ? find_part_inventories(*vessels.front().inventories, crate) : nullptr;
+        return p_held ? inventory_item_count(p_held->inventories.front()) : 0;
+    };
+    std::vector<int> v_results;
+    v_results.push_back(static_cast<int>(run(spawn_item_command{.destination = hold, .kind = coal, .count = 3})));
+    v_results.push_back(static_cast<int>(run(move_item_command{.character = 1, .source = hold, .stack = 0, .kind = coal, .count = 1, .destination = pockets})));
+    v_results.push_back(static_cast<int>(run(remove_part_command{1, state.vessels().vessels.front().layout_revision, crate})));
+    const auto in_crate = held(state);
+    game_state restored(seed);
+    restored.restore_world(serial::from_tagged_binary<vessel_checkpoint>(serial::to_tagged_binary(state.save_vessels())), {});
+    const auto after_save = held(restored);
+    v_results.push_back(static_cast<int>(run(move_item_command{.character = 1, .source = hold, .stack = 0, .kind = coal, .count = 2, .destination = pockets})));
+    const bool wz_emptied = !state.vessels().vessels.front().inventories || state.vessels().vessels.front().inventories->empty();
+    v_results.push_back(static_cast<int>(run(remove_part_command{1, state.vessels().vessels.front().layout_revision, crate})));
+
+    // Under the same thrust in space, the speed gained beyond coasting goes as one over the mass.
+    layout_welder rocket;
+    const auto    stored = rocket.weld(place_on_surface({
+                                                            .part        = 1,
+                                                            .point       = {0, 0.85f, 0},
+                                                            .normal      = {0, 1,     0},
+                                                            .face_center = {0, 0.85f, 0}
+    },
+                                                        {.kind = part_named("cargo_crate")},
+                                                        true));
+    rocket.weld(place_on_surface({
+                                     .part        = 1,
+                                     .point       = {0, 0, 1},
+                                     .normal      = {0, 0, 1},
+                                     .face_center = {0, 0, 1}
+    },
+                                 {.kind = part_named("main_engine")},
+                                 true));
+    float mass{};
+    for (const auto& part : rocket.layout.parts)
+        mass += part_mass(part);
+    constexpr uint32_t sacks         = 10;
+    const auto         flour         = item_named("flour_sack");
+    const auto         velocity_with = [&](uint32_t load, float throttle) {
+        game_state        flying(seed);
+        vessel_checkpoint setup{.next_vessel = 2, .next_player = 2, .next_character_walker = 1, .next_cargo_crate = 1, .next_item = 1};
+        setup.vessels.push_back({.id = 1, .faction = test_faction(1), .position = where, .layout = rocket.layout});
+        in_one_group_sim(setup, where);
+        add_test_players(setup, 1);
+        flying.restore_world(setup, {});
+        const auto pilot = flying.register_player(test_identity(1));
+        uint64_t   order{};
+        if (load)
+            flying.submit_command(pilot, {
+                                             ++order,
+                                             spawn_item_command{.destination = {{container_kind::vessel_part, 1, stored}, 0}, .kind = flour, .count = load}
+            });
+        for (int tick = 0; tick < 60; ++tick) {
+            flying.submit_command(pilot, {
+                                             ++order,
+                                             control_vessel_command{1, throttle}
+            });
+            gameplay_tick(flying);
+        }
+        return glm::dvec3{flying.vessels().vessels.front().linear_velocity};
+    };
+    const auto coasting = velocity_with(0, 0);
+    const auto empty    = glm::length(velocity_with(0, 1) - coasting);
+    const auto loaded   = glm::length(velocity_with(sacks, 1) - coasting);
+    const auto added    = sacks * item_definition_of(flour).mass;
+    fmt::print("Storage: crate results {} (applied {}, storage not empty {}); {} coal left in the crate, {} after a save, emptied {}; a {:.0f} kg rocket with {:.0f} kg of flour in its crate gained {:.3f} m/s "
+               "against {:.3f} m/s empty, {:.4f} of it where {:.4f} is expected\n",
+               fmt::join(v_results, ", "),
+               static_cast<int>(command_status::applied),
+               static_cast<int>(command_status::storage_not_empty),
+               in_crate,
+               after_save,
+               wz_emptied,
+               mass,
+               added,
+               loaded,
+               empty,
+               loaded / empty,
+               mass / (mass + added));
+}
+
 // Two players found their factions. Station access follows the owner's stance, player factions
 // may not turn hostile without PVP, the player character limit holds, an invitation moves a
 // player and its characters, and the roster survives a save round trip. Then the identity proof
@@ -1314,7 +1442,7 @@ auto run_deposit_check(uint64_t seed) -> void {
         nearest.rotation * glm::vec3{0, 1, 0}
     };
     auto tools = *empty_inventories(container_kind::character_walker);
-    if (!inventory_deliver(container_kind::character_walker, tools, new_item_stack(item_named("hand_extractor"), 1)))
+    if (!inventory_deliver(inventory_definitions_of(container_kind::character_walker), tools, new_item_stack(item_named("hand_extractor"), 1)))
         throw std::logic_error("a character cannot hold a hand extractor");
 
     // The rig stands on the ground above the core, upright in its gravity, with the crate beside the drill.
@@ -1843,6 +1971,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     print_environment_profile(0xC0FFEE1234ULL);
     run_orientation_check();
     run_airship_check(0xC0FFEE1234ULL);
+    run_storage_check(0xC0FFEE1234ULL);
     run_corridor_check();
     run_hinge_check();
     run_fit_check();

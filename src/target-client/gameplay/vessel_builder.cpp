@@ -54,6 +54,8 @@ auto vessel_status_text(command_status status) -> std::string_view {
         return "That connection is gone.";
     case command_status::foundation_off_ground:
         return "A foundation must touch the ground.";
+    case command_status::storage_not_empty:
+        return "Empty it first: it holds items.";
     case command_status::hinge_turned:
         return "Straighten the hinge first: the part would join bodies that have turned apart.";
     case command_status::queue_full:

@@ -138,12 +138,14 @@ struct inventory_instance {
 enum class container_kind : uint8_t { character_walker,
                                       cargo_crate,
                                       item,
+                                      vessel_part,
                                       count };
 auto actor_definition_of(container_kind kind) -> const actor_definition&;
 auto character_walker_capabilities_of() -> const character_walker_capabilities&;
 struct container_ref {
     container_kind kind{};
-    uint64_t       id{};
+    uint64_t       id{};   // A vessel part's vessel.
+    uint32_t       part{}; // A vessel part's structure_part_id; zero for the other kinds.
     auto           operator==(const container_ref&) const -> bool = default;
     auto           operator<=>(const container_ref&) const        = default;
 };
@@ -173,9 +175,9 @@ enum class inventory_verdict : uint8_t { admitted,
 auto inventory_admits(const inventory_definition& definition, const inventory_instance& inventory, const item_stack& stack) -> inventory_verdict;
 // Merges a plain stack into the first equal one, otherwise appends.
 auto inventory_insert(inventory_instance& inventory, item_stack stack) -> void;
-// Puts a plain stack into the first inventory that admits it: the actor's own in order, then those
-// of the container items inside, depth first. Packed containers are skipped.
-auto inventory_deliver(container_kind kind, std::vector<inventory_instance>& inventories, const item_stack& stack) -> bool;
+// Puts a plain stack into the first inventory that admits it: the container's own in order, then
+// those of the container items inside, depth first. Packed containers are skipped.
+auto inventory_deliver(std::span<const inventory_definition> owners, std::vector<inventory_instance>& inventories, const item_stack& stack) -> bool;
 // The first module of the given type on any item in the inventories, depth first.
 template <class Module>
 auto held_module(const std::vector<inventory_instance>& inventories) -> const Module* {
@@ -196,8 +198,9 @@ struct inventory_location {
     bool                        wz_owner_counted{}; // The owner lies in an inventory that limits volume.
     std::vector<item_id>        v_lineage;          // Container items from the actor down to the owner.
 };
-// Finds an inventory of an actor or of a container item nested anywhere inside its inventories.
-auto locate_inventory(std::vector<inventory_instance>& inventories, container_ref actor, const inventory_address& address) -> std::optional<inventory_location>;
+// Finds an inventory of a container, whose inventories are given with their definitions, or of a
+// container item nested anywhere inside them.
+auto locate_inventory(std::vector<inventory_instance>& inventories, std::span<const inventory_definition> owners, container_ref container, const inventory_address& address) -> std::optional<inventory_location>;
 auto wz_holds_item(const std::vector<inventory_instance>& inventories, item_id id) -> bool;
 // Checks shapes, identities, categories, limits and capacities. Adds the container item IDs to ids.
-auto valid_inventories(container_kind kind, const std::vector<inventory_instance>& inventories, item_id next_item, std::vector<item_id>& ids) -> bool;
+auto valid_inventories(std::span<const inventory_definition> owners, const std::vector<inventory_instance>& inventories, item_id next_item, std::vector<item_id>& ids) -> bool;

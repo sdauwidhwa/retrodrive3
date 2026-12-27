@@ -2485,5 +2485,59 @@
         "type": "foundation"
       }
     ]
+  },
+  {
+    "id": 58,
+    "editor_name": "cargo_crate",
+    "engine_hardcoded_referenced": "",
+    "name": "Cargo crate",
+    "category": "Storage",
+    "description": "A 0.8 m box of 60 kg with a 450 L hold. Whatever it holds adds to the mass of the body it is welded into.",
+    "density": 117.1875,
+    "shape": {
+      "pieces": [
+        {
+          "vertices": [
+            [-0.4, -0.4, -0.4],
+            [0.4, -0.4, -0.4],
+            [0.4, 0.4, -0.4],
+            [-0.4, 0.4, -0.4],
+            [-0.4, -0.4, 0.4],
+            [0.4, -0.4, 0.4],
+            [0.4, 0.4, 0.4],
+            [-0.4, 0.4, 0.4]
+          ],
+          "faces": [
+            [3, 2, 1, 0],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7]
+          ]
+        }
+      ]
+    },
+    "appearance": {
+      "color": [0.56, 0.42, 0.24, 1],
+      "metalness": 0.05,
+      "roughness": 0.8
+    },
+    "mounts": [],
+    "sockets": [],
+    "modules": [
+      {
+        "type": "gameplay_container",
+        "inventories": [
+          {
+            "name": "Hold",
+            "capacity_volume": 0.45,
+            "item_limit": 0,
+            "categories": 7,
+            "wz_worn": false
+          }
+        ]
+      }
+    ]
   }
 ]
