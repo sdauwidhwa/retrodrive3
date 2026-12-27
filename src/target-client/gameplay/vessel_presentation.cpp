@@ -321,7 +321,7 @@ auto sync_character_walker_visuals(gameplay_world_rendering& rendering, const ga
 }
 
 auto sync_vessel_visuals(gameplay_world_rendering& rendering, const gameplay_world_frame& frame, graphics::renderer& engine, graphics::render_scene& scene) -> void {
-    if (!frame.vessels.empty() && rendering.part_meshes.empty()) {
+    if ((!frame.vessels.empty() || frame.preview) && rendering.part_meshes.empty()) {
         graphics::asset_manager assets(engine);
         for (const auto& definition : game_content().parts) {
             rendering.part_meshes.push_back(definition.geometry ? assets.upload_mesh(pieces_mesh(definition.geometry->pieces)) : handle_mesh_asset{});
