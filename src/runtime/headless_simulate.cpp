@@ -81,6 +81,8 @@ auto           add_test_players(vessel_checkpoint& scenario, uint8_t count) -> v
     }
 }
 
+auto frame_layout() -> structure_layout { return {.parts = {{.id = 1, .kind = *find_record_by_editor_name<structure_part_definition>(k_root_data_patch, "frame")}}}; }
+
 // Vessels 1 and 2 pass 8 m apart at a closing speed of 20 m/s while vessel 3 waits 100 km away,
 // and a crate is spawned another 100 km out. Serial and parallel stepping must hash equal.
 auto run_group_sim_check(thread_pool& workers) -> void {
@@ -97,20 +99,23 @@ auto run_group_sim_check(thread_pool& workers) -> void {
             .group_sim       = 1,
             .faction         = test_faction(1),
             .position        = {-200, 0, 0},
-            .linear_velocity = {10,   0, 0}
+            .linear_velocity = {10,   0, 0},
+            .layout          = frame_layout()
         });
         scenario.vessels.push_back({
             .id              = 2,
             .group_sim       = 2,
             .faction         = test_faction(2),
             .position        = {200, 0, 8},
-            .linear_velocity = {-10, 0, 0}
+            .linear_velocity = {-10, 0, 0},
+            .layout          = frame_layout()
         });
         scenario.vessels.push_back({
             .id        = 3,
             .group_sim = 3,
             .faction   = test_faction(3),
-            .position  = {100000, 0, 0}
+            .position  = {100000, 0, 0},
+            .layout    = frame_layout()
         });
         add_test_players(scenario, 3);
         state.restore_world(scenario, {});
@@ -142,11 +147,11 @@ auto vanilla_named(std::string_view editor_name) -> catalog_index<Record> {
 auto part_named(std::string_view editor_name) -> part_kind { return vanilla_named<structure_part_definition>(editor_name); }
 auto item_named(std::string_view editor_name) -> item_kind { return vanilla_named<item_definition>(editor_name); }
 
-// An airship assembled with the builder's snapping: two hull sections on the starter frame, a
+// An airship assembled with the builder's snapping: two hull sections on a frame, a
 // bulkhead, propellers, control surfaces, a burner, a port cover and an envelope.
 // Welds parts the way the builder snaps them.
 struct layout_welder {
-    structure_layout layout;
+    structure_layout layout = frame_layout();
     auto             weld(structure_part part) -> structure_part_id {
         part.id          = layout.revision + 1;
         const auto welds = weld_contacts(layout, part);
@@ -500,6 +505,91 @@ auto run_hinge_check() -> void {
                angle_of(again),
                static_cast<int>(command_status::applied),
                static_cast<int>(command_status::part_required));
+}
+
+// A vessel started from a hull section rather than a frame and grown with weld commands: after
+// each layout change its origin is body 0's centre of mass and its parts are where free fall
+// takes them; hull sections beyond a hinged corridor outweigh the near side and move body 0 there;
+// removing the hinge is refused; and removing the parts one by one deletes the vessel with the last.
+auto run_start_check() -> void {
+    constexpr uint64_t k_seed = 0xC0FFEE1234ULL;
+    game_state         state(k_seed);
+    vessel_checkpoint  scenario{.next_vessel = 1, .next_player = 2, .next_character_walker = 1, .next_cargo_crate = 1, .next_item = 1};
+    add_test_players(scenario, 1);
+    state.restore_world(scenario, {});
+    const auto player = state.register_player(test_identity(1));
+    uint64_t   sequence{};
+    const auto run = [&](game_command command) {
+        state.submit_command(player, {++sequence, std::move(command)});
+        gameplay_tick(state);
+        const auto results = state.take_command_results(player);
+        return results.empty() ? command_status::count : results.back().status;
+    };
+    const auto vessel = [&] { return state.vessels().vessels.front(); };
+    const auto world  = [](const vessel_state& v, structure_part_id id) { return v.position + glm::dvec3{v.rotation * std::ranges::find(v.posed->parts, id, &structure_part::id)->position}; };
+    float      off_center{}, off_fall{};
+    // Where a part would be after one more tick of free fall from the vessel as it was.
+    const auto track = [&](const vessel_state& before, const vessel_state& after, structure_part_id id) {
+        const auto gravity = glm::dvec3{terrain_system::environment_at(k_seed, before.position).gravity};
+        const auto dt      = static_cast<double>(state.engine.tick_seconds());
+        const auto fallen  = world(before, id) + (glm::dvec3{before.linear_velocity} + gravity * dt) * dt;
+        auto       copy    = *after.layout;
+        off_center         = std::max(off_center, glm::length(recenter_structure(copy)));
+        off_fall           = std::max(off_fall, static_cast<float>(glm::distance(world(after, id), fallen)));
+    };
+    const glm::dvec3 where{0, 100000, 0};
+    const auto       turned  = deterministic_math::angle_axis(0.5f, glm::vec3{0, 1, 0});
+    const auto       started = run(spawn_vessel_command{.position = where, .rotation = turned, .part = {.kind = part_named("hull_section")}});
+    if (state.vessels().vessels.empty())
+        throw std::logic_error("the vessel was not started");
+    const auto first = vessel().layout->parts.front().id;
+    {
+        auto copy  = *vessel().layout;
+        off_center = glm::length(recenter_structure(copy));
+    }
+    const auto spawned_off = glm::distance(world(vessel(), first), where);
+    // Welds onto a free end of the target part as the builder snaps.
+    const auto weld        = [&](part_kind kind, structure_part_id target, std::vector<float> parameters = {}) {
+        const auto  before = vessel();
+        const auto& owner  = *std::ranges::find(before.posed->parts, target, &structure_part::id);
+        for (const auto& mount : part_geometry_of(owner)->mounts) {
+            const auto position = owner.position + owner.rotation * mount.position;
+            const auto normal   = owner.rotation * mount.normal;
+            auto       part     = snap_to_mount(*before.posed, position + normal * 3.f, -normal, 20, {.kind = kind, .parameters = parameters});
+            if (!part)
+                continue;
+            part->id = before.layout_revision + 1;
+            if (std::ranges::none_of(weld_contacts(*before.posed, *part), [&](const auto& w) { return w.ends[1].part == target; }))
+                continue;
+            part->id = 0;
+            if (run(weld_part_command{before.id, before.layout_revision, *part}) != command_status::applied)
+                throw std::logic_error(fmt::format("{} was refused", part_definition(kind).name));
+            track(before, vessel(), first);
+            return vessel().layout->parts.back().id;
+        }
+        throw std::logic_error(fmt::format("{} has no free end for {}", target, part_definition(kind).name));
+    };
+    const auto       corridor    = weld(part_named("straight_corridor"), first, {1});
+    const auto       hinge       = weld(part_named("hinged_corridor"), corridor, {0});
+    const auto       middle_hull = weld(part_named("hull_section"), hinge);
+    const auto       end_hull    = weld(part_named("hull_section"), middle_hull);
+    const auto       grown       = vessel();
+    const auto       bodies      = map_structure_bodies(*grown.layout);
+    const bool       wz_moved    = bodies.count == 2 && bodies.body_of(end_hull) == 0 && bodies.body_of(first) == 1;
+    const auto       refused     = run(remove_part_command{grown.id, grown.layout_revision, hinge});
+    std::vector<int> v_removed;
+    for (const auto id : {end_hull, middle_hull, hinge, corridor, first})
+        v_removed.push_back(static_cast<int>(run(remove_part_command{vessel().id, vessel().layout_revision, id})));
+    fmt::print("Starting: a hull section started a vessel (result {}) {:.3f} m from where asked; after each weld the origin was at most {:.4f} m from body 0's centre of mass and the first hull section {:.4f} m "
+               "from where free fall takes it; hull sections past a hinge took body 0: {}; removing the hinge: result {}; removing the parts one by one: results {}, vessels left {}\n",
+               static_cast<int>(started),
+               spawned_off,
+               off_center,
+               off_fall,
+               wz_moved,
+               static_cast<int>(refused),
+               fmt::join(v_removed, ", "),
+               state.vessels().vessels.size());
 }
 
 auto run_host_status_check(uint64_t seed, thread_pool& workers) -> void {
@@ -1426,7 +1516,7 @@ auto run_game_data_rewrite_check(const std::vector<std::filesystem::path>& data_
     }
     fmt::print("Game data rewrite: {} of {} files unchanged\n", unchanged, files);
 
-    const std::string frame_id{engine_records::frame};
+    const std::string frame_id{part_definition(part_named("frame")).id};
     const auto        frame_entry            = [&](std::string_view members) { return fmt::format(R"({{"id":"{}"{}}})", frame_id, members); };
     const auto        override_frame_content = [&](std::string json) {
         data_patch check{
@@ -1541,14 +1631,16 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
             .faction          = test_faction(3),
             .position         = {-2, 0,    30},
             .linear_velocity  = drift + glm::vec3{2,  0,    0 },
-            .angular_velocity = {0,  0.5f, 0 }
+            .angular_velocity = {0,  0.5f, 0 },
+            .layout           = frame_layout()
         });
         scenario.vessels.push_back({
             .id               = 3,
             .faction          = test_faction(4),
             .position         = {6, 0,    30},
             .linear_velocity  = drift - glm::vec3{2, 0,    0 },
-            .angular_velocity = {0, 1.0f, 0 }
+            .angular_velocity = {0, 1.0f, 0 },
+            .layout           = frame_layout()
         });
         scenario.character_walkers.push_back({.id              = 1,
                                               .faction         = test_faction(2),
@@ -1649,6 +1741,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     run_hinge_check();
     run_fit_check();
     run_compartment_check();
+    run_start_check();
     run_faction_check(0xC0FFEE1234ULL);
     run_connection_check(0xC0FFEE1234ULL);
     run_biome_check(0xC0FFEE1234ULL);

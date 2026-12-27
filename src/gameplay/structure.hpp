@@ -121,6 +121,8 @@ struct part_geometry {
     std::optional<part_hinge>    hinge;
     float                        radius{};                       // The farthest vertex from the part origin.
     float                        volume{};
+    std::array<float, 2>         segment_volumes{};
+    std::array<glm::vec3, 2>     segment_centroids{};
     auto                         segments() const -> uint8_t { return hinge ? 2 : 1; }
 };
 
@@ -341,15 +343,17 @@ struct structure_weld {
     std::array<structure_segment, 2> ends;
     auto                             operator<=>(const structure_weld&) const = default;
 };
-// Every part reaches the root through welds and hinges; welds may form loops.
+// Every part reaches every other through welds and hinges; welds may form loops. The authority
+// keeps the origin at body 0's centre of mass.
 struct structure_layout {
     uint32_t                          revision{1};
-    std::vector<structure_part>       parts{{.id = 1}}; // Root followed by the others in creation order.
+    std::vector<structure_part>       parts;       // In creation order.
     std::vector<structure_weld>       welds;
-    std::vector<structure_connection> connections;      // At most one per socket, between sockets of one kind on different parts.
+    std::vector<structure_connection> connections; // At most one per socket, between sockets of one kind on different parts.
 };
 // Bodies are the sets of segments that welds join, also across the segments of a part unless it
-// is a hinged part not built rigid. Body 0 holds the root; the others follow by their first segment.
+// is a hinged part not built rigid. Body 0 is the heaviest by its parts, ties going to the one
+// with the lowest part; the others follow by their first segment.
 struct structure_body_map {
     std::vector<structure_segment> v_segments; // Every segment, in order.
     std::vector<uint32_t>          v_bodies;   // The body of each segment.
@@ -360,13 +364,13 @@ struct structure_body_map {
 auto map_structure_bodies(const structure_layout& layout) -> structure_body_map;
 // Hinged parts whose segments lie in different bodies.
 auto turning_hinges(const structure_layout& layout, const structure_body_map& bodies) -> std::vector<structure_part_id>;
-// Maps a body's as-built coordinates into the root body's.
+// Maps a body's as-built coordinates into body 0's.
 struct structure_body_pose {
     glm::vec3 position{};
     glm::quat rotation{1, 0, 0, 0};
 };
 // The layout as it stands: each part moved by its body's pose, and each turning hinge's angle
-// parameter set to its current angle within its limits. Poses hold one per body, the root's first.
+// parameter set to its current angle within its limits. Poses hold one per body, body 0's first.
 auto        posed_layout(const structure_layout& layout, const structure_body_map& bodies, std::span<const structure_body_pose> poses) -> structure_layout;
 // A hinge's current angle from its two bodies' poses, in degrees, unclamped.
 auto        hinge_angle(const structure_part& part, const structure_body_pose& first, const structure_body_pose& second) -> float;
@@ -383,8 +387,10 @@ auto        weld_contacts(const structure_layout& layout, const structure_part& 
 inline auto can_weld(const structure_layout& layout, const structure_part& candidate) -> bool { return !weld_contacts(layout, candidate).empty(); }
 // Whether each weld's segments touch and no two segments of one body overlap, as built.
 auto        valid_welds(const structure_layout& layout) -> bool;
-// Whether every part would still reach the root without the part.
+// Whether the other parts would all still reach each other without the part.
 auto        can_remove(const structure_layout& layout, structure_part_id part) -> bool;
+// Moves the origin to body 0's centre of mass and returns that point in the old coordinates.
+auto        recenter_structure(structure_layout& layout) -> glm::vec3;
 
 struct structure_hit {
     structure_part_id part{};

@@ -5,6 +5,7 @@
 #include "log/log.hpp"
 #include "network/session.hpp"
 #include "perf/zone_marker.hpp"
+#include "ui/build_palette.hpp"
 #include <numbers>
 
 namespace {
@@ -368,8 +369,19 @@ auto leave_for_creation(client_state& client) -> void {
 auto request_vessel_creation(client_state& client, net::client_session& session, const vessel_snapshot& latest) -> void {
     if (client.build_on_spawn)
         return;
+    // The vessel starts from the chosen part, or the palette's first part while laying connections.
+    const auto& palette = build_palette_entries();
+    const auto* p_part  = std::get_if<part_kind>(&client.build_choice);
+    const auto  first   = std::ranges::find_if(palette, [](const auto& entry) { return std::holds_alternative<part_kind>(entry); });
+    if (!p_part && first == palette.end())
+        return;
+    const auto kind = p_part ? *p_part : std::get<part_kind>(*first);
     leave_for_creation(client);
-    session.submit(spawn_vessel_command{client.camera.position});
+    session.submit(spawn_vessel_command{
+        .position = client.camera.position,
+        .rotation = client.build_rotation,
+        .part     = {.kind = kind, .parameters = chosen_part_parameters(client, kind), .wz_rigid = client.build_rigid.contains(kind)}
+    });
     client.build_on_spawn = highest_id(latest.vessels);
     client.build_status   = "Creating vessel here...";
 }

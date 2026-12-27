@@ -125,15 +125,27 @@ auto part_gap(const structure_part& a, const structure_part& b) -> float {
 auto measure(part_geometry& geometry) -> void {
     geometry.piece_segments.resize(geometry.pieces.size());
     geometry.mount_segments.resize(geometry.mounts.size());
-    geometry.radius = 0;
-    geometry.volume = 0;
-    for (const auto& piece : geometry.pieces) {
+    geometry.radius          = 0;
+    geometry.volume          = 0;
+    geometry.segment_volumes = {};
+    std::array<glm::vec3, 2> moments{};
+    for (size_t p = 0; p < geometry.pieces.size(); ++p) {
+        const auto& piece   = geometry.pieces[p];
+        const auto  segment = geometry.piece_segments[p];
         for (const auto vertex : piece.vertices)
             geometry.radius = std::max(geometry.radius, glm::length(vertex));
+        // Tetrahedra from the part origin to each face triangle.
         for (const auto& face : piece.faces)
-            for (size_t i = 2; i < face.size(); ++i)
-                geometry.volume += glm::dot(piece.vertices[face[0]], glm::cross(piece.vertices[face[i - 1]], piece.vertices[face[i]])) / 6;
+            for (size_t i = 2; i < face.size(); ++i) {
+                const auto  a = piece.vertices[face[0]], b = piece.vertices[face[i - 1]], c = piece.vertices[face[i]];
+                const float volume                 = glm::dot(a, glm::cross(b, c)) / 6;
+                geometry.volume                   += volume;
+                geometry.segment_volumes[segment] += volume;
+                moments[segment]                  += volume * (a + b + c) / 4.f;
+            }
     }
+    for (size_t s = 0; s < 2; ++s)
+        geometry.segment_centroids[s] = geometry.segment_volumes[s] > 0 ? moments[s] / geometry.segment_volumes[s] : glm::vec3{};
 }
 // Corners indexed by their x, y and z bits, in a right-handed arrangement.
 auto hexahedron(const auto& corner) -> convex_piece {
@@ -475,25 +487,28 @@ auto part_index(const structure_layout& layout, structure_part_id id) -> std::op
         return std::nullopt;
     return static_cast<uint32_t>(found - layout.parts.begin());
 }
-// Whether every part but the one skipped reaches the root through welds; a hinge holds its
+// Whether every part but the one skipped reaches every other through welds; a hinge holds its
 // segments together here.
 auto wz_connected(const structure_layout& layout, structure_part_id skipped) -> bool {
     disjoint_sets sets(layout.parts.size());
     for (const auto& weld : layout.welds)
         if (weld.ends[0].part != skipped && weld.ends[1].part != skipped)
             sets.join(*part_index(layout, weld.ends[0].part), *part_index(layout, weld.ends[1].part));
-    for (uint32_t i = 0; i < layout.parts.size(); ++i)
-        if (layout.parts[i].id != skipped && sets.find(i) != sets.find(0))
+    std::optional<uint32_t> first;
+    for (uint32_t i = 0; i < layout.parts.size(); ++i) {
+        if (layout.parts[i].id == skipped)
+            continue;
+        if (!first)
+            first = sets.find(i);
+        else if (sets.find(i) != *first)
             return false;
-    return layout.parts.front().id != skipped;
+    }
+    return true;
 }
 }
 
 auto valid_structure(const structure_layout& layout) -> bool {
     if (!layout.revision || layout.parts.empty())
-        return false;
-    const auto& root = layout.parts.front();
-    if (root.id != 1 || root.kind != game_content().root_part || root.position != glm::vec3{} || root.rotation != glm::quat{1, 0, 0, 0})
         return false;
     structure_part_id last{};
     for (const auto& p : layout.parts) {
@@ -594,6 +609,25 @@ auto weld_contacts(const structure_layout& layout, const structure_part& candida
     return welds;
 }
 auto can_remove(const structure_layout& layout, structure_part_id part) -> bool { return wz_connected(layout, part); }
+auto recenter_structure(structure_layout& layout) -> glm::vec3 {
+    const auto bodies = map_structure_bodies(layout);
+    float      mass{};
+    glm::vec3  moment{};
+    for (size_t i = 0; i < bodies.v_segments.size(); ++i) {
+        if (bodies.v_bodies[i])
+            continue;
+        const auto& part      = *std::ranges::lower_bound(layout.parts, bodies.v_segments[i].part, {}, &structure_part::id);
+        const auto  geometry  = part_geometry_of(part);
+        const auto  segment   = bodies.v_segments[i].segment;
+        const float added     = geometry->segment_volumes[segment] * part_definition(part.kind).density;
+        mass                 += added;
+        moment               += added * (part.position + part.rotation * geometry->segment_centroids[segment]);
+    }
+    const auto center = mass > 0 ? moment / mass : glm::vec3{};
+    for (auto& part : layout.parts)
+        part.position -= center;
+    return center;
+}
 auto valid_welds(const structure_layout& layout) -> bool {
     const auto bodies = map_structure_bodies(layout);
     size_t     touching{};
@@ -641,6 +675,15 @@ auto map_structure_bodies(const structure_layout& layout) -> structure_body_map 
     for (uint32_t i = 0; i < map.v_segments.size(); ++i)
         map.v_bodies.push_back(v_numbers.try_emplace(sets.find(i), static_cast<uint32_t>(v_numbers.size())).first->second);
     map.count = static_cast<uint32_t>(v_numbers.size());
+    std::vector<float> v_masses(map.count);
+    for (uint32_t i = 0; i < map.v_segments.size(); ++i) {
+        const auto& part           = *std::ranges::lower_bound(layout.parts, map.v_segments[i].part, {}, &structure_part::id);
+        v_masses[map.v_bodies[i]] += part_geometry_of(part)->segment_volumes[map.v_segments[i].segment] * part_definition(part.kind).density;
+    }
+    const auto heaviest = static_cast<uint32_t>(std::ranges::max_element(v_masses, std::less{}) - v_masses.begin());
+    for (auto& body : map.v_bodies)
+        body = body == heaviest ? 0 : body < heaviest ? body + 1
+                                                      : body;
     return map;
 }
 auto turning_hinges(const structure_layout& layout, const structure_body_map& bodies) -> std::vector<structure_part_id> {

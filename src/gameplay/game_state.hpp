@@ -113,7 +113,7 @@ private:
     };
     struct simulated_vessel {
         faction_id                              faction{};
-        handle_rigid_body                       body;           // Body 0, which holds the root.
+        handle_rigid_body                       body;           // Body 0, the heaviest.
         std::vector<handle_rigid_body>          v_other_bodies; // Bodies 1 onward.
         std::vector<handle_hinge>               v_hinges;       // One per turning hinge, in turning_hinges order.
         std::shared_ptr<const structure_layout> layout;
@@ -135,7 +135,8 @@ private:
     static auto            build_vessel_bodies(physics_world& world, simulated_vessel& vessel, const vessel_body_state& first, std::span<const vessel_body_state> others) -> void;
     // Moves a vessel to a new layout. Each body takes the pose and motion of the old body its first
     // remaining segment was in, or of the fallback body when it has none.
-    static auto            relayout_vessel(physics_world& world, simulated_vessel& vessel, std::shared_ptr<const structure_layout> layout, uint32_t fallback_body) -> void;
+    // The new layout's origin lies at offset in the old one's coordinates.
+    static auto            relayout_vessel(physics_world& world, simulated_vessel& vessel, std::shared_ptr<const structure_layout> layout, uint32_t fallback_body, glm::vec3 offset) -> void;
     static auto            link_vessel_bodies(physics_world& world, simulated_vessel& vessel) -> void;
     static auto            unlink_vessel_bodies(physics_world& world, simulated_vessel& vessel) -> void;
     static auto            destroy_vessel_bodies(physics_world& world, simulated_vessel& vessel) -> void;

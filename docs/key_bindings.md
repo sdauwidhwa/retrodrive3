@@ -93,7 +93,7 @@ Start sprint (a toggle) has no default key.
 | G | Choose the aimed free hull end, then fit the chosen straight or bent corridor from it to the end aimed at; G again cancels ([construction.md](construction.md#parametric-parts)) |
 | Hold R / F, Z / X, Q / E | Rotate the part about the vessel's pitch, yaw and roll axes |
 | 0 | Restore the original rotation |
-| Del | Remove the aimed part with its pipes, cables and shafts, unless another part reaches the first part only through it. Removing the last frame dismantles the vessel. |
+| Del | Remove the aimed part with its pipes, cables and shafts, unless that would cut the vessel in two. Removing the last part removes the vessel. |
 
 Pipes, cables and shafts are chosen in the Parts panel like parts, after them. With one chosen, its kind's free sockets show as small cubes in its colour. LMB on a socket starts a connection and LMB on a matching socket lays it; the preview is red, with the reason, when the building rules refuse it. LMB on the first socket again, or away from sockets, cancels. Del removes the aimed connection of that kind.
 

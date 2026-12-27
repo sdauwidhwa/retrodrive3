@@ -119,7 +119,7 @@ auto game_state::build_vessel_bodies(physics_world& world, simulated_vessel& ves
     refresh_posed_layout(world, vessel);
 }
 
-auto game_state::relayout_vessel(physics_world& world, simulated_vessel& vessel, std::shared_ptr<const structure_layout> layout, uint32_t fallback_body) -> void {
+auto game_state::relayout_vessel(physics_world& world, simulated_vessel& vessel, std::shared_ptr<const structure_layout> layout, uint32_t fallback_body, glm::vec3 offset) -> void {
     struct body_source {
         physics_world::rigid_body_world_transform pose;
         physics_world::rigid_body_motion          motion;
@@ -144,22 +144,27 @@ auto game_state::relayout_vessel(physics_world& world, simulated_vessel& vessel,
     vessel.v_other_bodies.clear();
     vessel.layout = std::move(layout);
     vessel.bodies = bodies;
+    // Each body takes the pose of the old body its parts come from, moved to the new origin, and
+    // that body's velocity at its new centre of mass.
     for (uint32_t b = 0; b < bodies.count; ++b) {
-        const auto  shape  = body_shape(*vessel.layout, bodies, b);
-        const float cables = body_cable_mass(*vessel.layout, bodies, b);
+        const auto  shape    = body_shape(*vessel.layout, bodies, b);
+        const float cables   = body_cable_mass(*vessel.layout, bodies, b);
+        const auto& from     = v_sources.at(v_from[b]);
+        const auto  position = from.pose.position + glm::dvec3{from.pose.rotation * offset};
+        auto        handle   = vessel.body;
         if (!b) {
             world.replace_dynamic_shape(vessel.body, shape);
             if (cables > 0)
                 world.set_mass(vessel.body, shape->GetMassProperties().mMass + cables);
-            continue;
+            world.set_state(handle, position, from.pose.rotation, from.motion.linear_velocity, from.motion.angular_velocity);
+        } else {
+            handle = world.create_rigid_body_world(shape, shape->GetMassProperties().mMass + cables, position, from.pose.rotation);
+            if (!handle)
+                throw std::runtime_error("could not create vessel rigid body");
+            vessel.v_other_bodies.push_back(handle);
         }
-        const auto& from   = v_sources.at(v_from[b]);
-        const auto  handle = world.create_rigid_body_world(shape, shape->GetMassProperties().mMass + cables, from.pose.position, from.pose.rotation);
-        if (!handle)
-            throw std::runtime_error("could not create vessel rigid body");
         const auto center = world.motion(handle).center_of_mass;
-        world.set_state(handle, from.pose.position, from.pose.rotation, from.motion.linear_velocity + glm::dvec3{glm::cross(from.motion.angular_velocity, glm::vec3{center - from.motion.center_of_mass})}, from.motion.angular_velocity);
-        vessel.v_other_bodies.push_back(handle);
+        world.set_state(handle, position, from.pose.rotation, from.motion.linear_velocity + glm::dvec3{glm::cross(from.motion.angular_velocity, glm::vec3{center - from.motion.center_of_mass})}, from.motion.angular_velocity);
     }
     link_vessel_bodies(world, vessel);
     refresh_posed_layout(world, vessel);
@@ -269,16 +274,19 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
         }
         if (!m_next_vessel)
             throw std::overflow_error("vessel identities exhausted");
-        const auto      layout  = std::make_shared<structure_layout>();
-        auto&           target  = group_sim_for(create->position, structure_radius(*layout) + k_vessel_group_margin, {});
-        auto&           physics = *target.world;
-        const glm::quat rotation{1, 0, 0, 0};
-        if (placement_blocked(target, 0, layout->parts.front(), create->position, rotation)) {
+        auto       layout   = std::make_shared<structure_layout>(structure_layout{
+            .parts = {{.id = 1, .kind = create->part.kind, .parameters = create->part.parameters, .wz_rigid = create->part.wz_rigid}}});
+        const auto rotation = glm::normalize(create->rotation);
+        const auto position = create->position + glm::dvec3{rotation * recenter_structure(*layout)};
+        auto&      target   = group_sim_for(position, structure_radius(*layout) + k_vessel_group_margin, {});
+        auto&      physics  = *target.world;
+        if (placement_blocked(target, 0, layout->parts.front(), position, rotation)) {
             result.status = command_status::occupied_space;
             return;
         }
-        simulated_vessel vessel{.faction = faction_of_player(player), .layout = layout};
-        build_vessel_bodies(physics, vessel, {.position = create->position, .rotation = rotation}, {});
+        simulated_vessel                     vessel{.faction = faction_of_player(player), .layout = layout};
+        const std::vector<vessel_body_state> others(map_structure_bodies(*layout).count - 1, {.position = position, .rotation = rotation});
+        build_vessel_bodies(physics, vessel, {.position = position, .rotation = rotation}, others);
         result.vessel = m_next_vessel++;
         target.vessels.emplace(result.vessel, std::move(vessel));
         return;
@@ -382,7 +390,8 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
                     }
                     layout->connections.erase(found);
                 }
-                relayout_vessel(*physics.world, vessel, std::move(layout), fallback_body);
+                const auto offset = recenter_structure(*layout);
+                relayout_vessel(*physics.world, vessel, std::move(layout), fallback_body, offset);
             }
         }
     },

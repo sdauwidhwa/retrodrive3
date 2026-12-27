@@ -21,7 +21,6 @@ struct compiled_game_content {
     std::vector<biome_definition>                  biomes;
     std::vector<tree_species_definition>           tree_species;
     // Records the code relies on (engine_records).
-    part_kind                                      root_part;
     catalog_index<actor_definition>                character_walker, cargo_crate;
     uint64_t                                       hash{}; // Of every catalog; saves and peers must match it.
     // The data patches it was compiled from, outside the hash; a server sends them to joining peers.
@@ -34,7 +33,6 @@ inline const std::vector<std::string> k_vanilla_data_patches{"vanilla_000"};
 // Records of vanilla_000 that engine code names (docs/game_data.md#engine-references). All but
 // main_engine are required.
 namespace engine_records {
-inline constexpr std::string_view frame            = "vanilla_000:1";
 inline constexpr std::string_view main_engine      = "vanilla_000:2";
 inline constexpr std::string_view character_walker = "vanilla_000:36";
 inline constexpr std::string_view cargo_crate      = "vanilla_000:37";

@@ -2,7 +2,7 @@
   {
     "id": 1,
     "editor_name": "frame",
-    "engine_hardcoded_referenced": "Required. The engine makes it the root part of every vessel: the first part, at the vessel's origin, that every other part is welded to (compile_game_content in game_content.cpp, valid_structure in structure.cpp).",
+    "engine_hardcoded_referenced": "",
     "name": "Frame",
     "category": "Structure",
     "description": "Solid block. Every vessel starts from one.",

@@ -15,6 +15,8 @@ auto valid_command(const game_command& command) -> bool {
             for (int i = 0; i < 3; ++i)
                 if (!std::isfinite(value.position[i]) || std::abs(value.position[i]) > 1.0e12)
                     return false;
+            if constexpr (std::is_same_v<T, spawn_vessel_command>)
+                return valid_part_pose({.kind = value.part.kind, .rotation = value.rotation, .parameters = value.part.parameters, .wz_rigid = value.part.wz_rigid});
             return true;
         } else if constexpr (std::is_same_v<T, control_vessel_command>) {
             return value.vessel && value.throttle >= 0 && value.throttle <= 1;

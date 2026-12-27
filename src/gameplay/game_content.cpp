@@ -112,7 +112,6 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
             resolve(content, record.trees[t].species, fmt::format("trees/{}/species", t));
     });
     check_biome_catalog(content.biomes);
-    content.root_part        = required<structure_part_definition>(content, engine_records::frame);
     content.character_walker = required<actor_definition>(content, engine_records::character_walker);
     content.cargo_crate      = required<actor_definition>(content, engine_records::cargo_crate);
     if (!content.actors[content.character_walker.value].walker)

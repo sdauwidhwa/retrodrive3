@@ -21,8 +21,11 @@ struct extract_terrain_command {
     double     radius{};
     uint32_t   samples_per_axis{24};
 };
+// The part's kind, parameters and rigidity start the vessel, with its origin at position.
 struct spawn_vessel_command {
-    glm::dvec3 position{};
+    glm::dvec3     position{};
+    glm::quat      rotation{1, 0, 0, 0};
+    structure_part part;
 };
 struct despawn_vessel_command {
     vessel_id vessel{};
