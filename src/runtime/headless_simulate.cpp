@@ -28,8 +28,6 @@ auto in_one_group_sim(vessel_checkpoint& scenario, glm::dvec3 origin = {}) -> vo
         v.group_sim = 1;
     for (auto& w : scenario.character_walkers)
         w.group_sim = 1;
-    for (auto& c : scenario.cargo_crates)
-        c.group_sim = 1;
 }
 
 // A view rolled past upside down levels in gravity without changing where it looks, pitch stops
@@ -82,13 +80,14 @@ auto           add_test_players(vessel_checkpoint& scenario, uint8_t count) -> v
 }
 
 auto frame_layout() -> structure_layout { return {.parts = {{.id = 1, .kind = *find_record_by_editor_name<structure_part_definition>(k_root_data_patch, "frame")}}}; }
+auto crate_layout() -> structure_layout { return {.parts = {{.id = 1, .kind = *find_record_by_editor_name<structure_part_definition>(k_root_data_patch, "cargo_crate")}}}; }
 
 // Vessels 1 and 2 pass 8 m apart at a closing speed of 20 m/s while vessel 3 waits 100 km away,
-// and a crate is spawned another 100 km out. Serial and parallel stepping must hash equal.
+// and a crate is spawned as a vessel another 100 km out. Serial and parallel stepping must hash equal.
 auto run_group_sim_check(thread_pool& workers) -> void {
     const auto run = [&](thread_pool* p_workers) {
         game_state        state(0xC0FFEE1234ULL);
-        vessel_checkpoint scenario{.next_vessel = 4, .next_player = 4, .next_character_walker = 1, .next_cargo_crate = 1, .next_item = 1, .next_group_sim = 4};
+        vessel_checkpoint scenario{.next_vessel = 4, .next_player = 4, .next_character_walker = 1, .next_item = 1, .next_group_sim = 4};
         scenario.groups_sim = {
             {.id = 1, .origin = {-200, 0, 0}  },
             {.id = 2, .origin = {200, 0, 8}   },
@@ -119,7 +118,10 @@ auto run_group_sim_check(thread_pool& workers) -> void {
         });
         add_test_players(scenario, 3);
         state.restore_world(scenario, {});
-        state.submit_command(state.register_player(test_identity(4)), {1, spawn_cargo_crate_command{.position = {0, 0, 100000}}});
+        state.submit_command(state.register_player(test_identity(4)), {
+                                                                          1,
+                                                                          spawn_vessel_command{.position = {0, 0, 100000}, .part = crate_layout().parts.front()}
+        });
         std::string counts;
         size_t      last{};
         for (int tick = 0; tick < 3600; ++tick) {
@@ -130,11 +132,11 @@ auto run_group_sim_check(thread_pool& workers) -> void {
             }
         }
         const auto snapshot = state.vessels();
-        return std::tuple{state.hash_state(), counts, snapshot.cargo_crates.size()};
+        return std::tuple{state.hash_state(), counts, snapshot.vessels.size()};
     };
-    const auto [serial_hash, counts, crates]                     = run(nullptr);
-    const auto [parallel_hash, parallel_counts, parallel_crates] = run(&workers);
-    fmt::print("Simulation groups: {}; {} crate spawned 100 km out; serial {:016x}, parallel {:016x} ({})\n", counts, crates, serial_hash, parallel_hash, serial_hash == parallel_hash && counts == parallel_counts ? "equal" : "DIFFER");
+    const auto [serial_hash, counts, vessels]                     = run(nullptr);
+    const auto [parallel_hash, parallel_counts, parallel_vessels] = run(&workers);
+    fmt::print("Simulation groups: {}; {} vessels with a crate spawned 100 km out; serial {:016x}, parallel {:016x} ({})\n", counts, vessels, serial_hash, parallel_hash, serial_hash == parallel_hash && counts == parallel_counts ? "equal" : "DIFFER");
 }
 
 namespace {
@@ -202,7 +204,7 @@ auto run_carry_check(carry_model model, std::string_view label) -> void {
     };
     const auto run = [&](glm::dvec3 walker_position, auto steer, int ticks) {
         game_state        state(1, false, {}, model);
-        vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 2, .next_cargo_crate = 1, .next_item = 1};
+        vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 2, .next_item = 1};
         scenario.vessels.push_back({.id      = 1,
                                     .faction = test_faction(1),
                                     .layout  = hall.layout});
@@ -399,7 +401,7 @@ auto run_compartment_check() -> void {
     const auto&       built      = *std::ranges::find(layout.layout.parts, rolled, &structure_part::id);
     const auto        floor      = [](const structure_part& part) { return part.position + part.rotation * glm::vec3{0, -1.17f + 0.92f, 0}; };
     game_state        state(0xC0FFEE1234ULL);
-    vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 4, .next_cargo_crate = 1, .next_item = 1};
+    vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 4, .next_item = 1};
     scenario.vessels.push_back({.id = 1, .faction = test_faction(1), .layout = layout.layout, .bodies = {{}}, .hinges = {{hinge, 45}}});
     for (const auto& [id, position] : {
              std::pair{character_walker_id{1}, glm::dvec3{floor(*std::ranges::find(layout.layout.parts, first_hull, &structure_part::id))}},
@@ -447,7 +449,7 @@ auto run_hinge_check() -> void {
     std::ranges::find(rigid.parts, hinge, &structure_part::id)->wz_rigid = true;
     const auto        bodies                                             = map_structure_bodies(layout.layout);
     game_state        state(0xC0FFEE1234ULL);
-    vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 1, .next_cargo_crate = 1, .next_item = 1};
+    vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 1, .next_item = 1};
     scenario.vessels.push_back({.id = 1, .faction = test_faction(1), .layout = layout.layout, .bodies = {{}}, .hinges = {{hinge, 45}}});
     in_one_group_sim(scenario);
     add_test_players(scenario, 1);
@@ -514,7 +516,7 @@ auto run_hinge_check() -> void {
 auto run_start_check() -> void {
     constexpr uint64_t k_seed = 0xC0FFEE1234ULL;
     game_state         state(k_seed);
-    vessel_checkpoint  scenario{.next_vessel = 1, .next_player = 2, .next_character_walker = 1, .next_cargo_crate = 1, .next_item = 1};
+    vessel_checkpoint  scenario{.next_vessel = 1, .next_player = 2, .next_character_walker = 1, .next_item = 1};
     add_test_players(scenario, 1);
     state.restore_world(scenario, {});
     const auto player = state.register_player(test_identity(1));
@@ -616,7 +618,7 @@ auto run_foundation_check(uint64_t seed) -> void {
     const auto        ground = surface - up * drop;
     const auto        turn   = view_toward(glm::vec3{along}, glm::vec3{up});
     game_state        state(seed);
-    vessel_checkpoint scenario{.next_vessel = 1, .next_player = 2, .next_character_walker = 1, .next_cargo_crate = 1, .next_item = 1};
+    vessel_checkpoint scenario{.next_vessel = 1, .next_player = 2, .next_character_walker = 1, .next_item = 1};
     add_test_players(scenario, 1);
     state.restore_world(scenario, {});
     const auto player = state.register_player(test_identity(1));
@@ -775,7 +777,7 @@ auto run_connection_check(uint64_t seed) -> void {
                weld(welded));
 
     game_state        state(seed);
-    vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 1, .next_cargo_crate = 1, .next_item = 1};
+    vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 1, .next_item = 1};
     scenario.vessels.push_back({.id      = 1,
                                 .faction = test_faction(1),
                                 .layout  = welded});
@@ -845,7 +847,7 @@ auto run_connection_check(uint64_t seed) -> void {
     with_shaft.connections.push_back(straight);
     with_shaft.connections.push_back({{{{feeding, 1}, {offset, 2}}}});
     game_state        shaft_state(seed);
-    vessel_checkpoint shaft_scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 1, .next_cargo_crate = 1, .next_item = 1};
+    vessel_checkpoint shaft_scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 1, .next_item = 1};
     shaft_scenario.vessels.push_back({.id      = 1,
                                       .faction = test_faction(1),
                                       .layout  = with_shaft});
@@ -892,7 +894,7 @@ auto run_airship_check(uint64_t seed) -> void {
         mass += part_mass(part);
     const auto run = [&](bool manned) {
         game_state        state(seed);
-        vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 2, .next_cargo_crate = 1, .next_item = 1};
+        vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 2, .next_item = 1};
         scenario.vessels.push_back({.id       = 1,
                                     .faction  = test_faction(1),
                                     .position = location,
@@ -948,6 +950,130 @@ auto run_airship_check(uint64_t seed) -> void {
                fall);
 }
 
+// A loose crate of coal floating beside a spinning frame is fixed to it, squared up from where it
+// floats, keeping its coal; fixing it again is refused once it is gone, and so is fixing a vessel of
+// several parts. Unfixing the frame that holds everything is refused, unfixing the crate splits it
+// off with its coal at the speed the frame had there, and a one-part vessel is already loose. A crate
+// spawned in the hull section takes the hull's speed there.
+auto run_fix_check(uint64_t seed) -> void {
+    layout_welder rig;
+    rig.hull_on_frame();
+    rig.weld(place_on_surface({
+                                  .part        = 1,
+                                  .point       = {0, 0.85f, 0},
+                                  .normal      = {0, 1,     0},
+                                  .face_center = {0, 0.85f, 0}
+    },
+                              {.kind = part_named("cargo_crate")},
+                              true));
+    const auto        crate    = part_named("cargo_crate");
+    const auto        side     = pick_structure(rig.layout, {5, 0, 0}, {-1, 0, 0}, 10);
+    const auto        flush    = place_on_surface(*side, {.kind = crate}, true);
+    const glm::vec3   loose_at = flush.position + glm::vec3{0.15f, 0.05f, 0};
+    const auto        tilt     = glm::angleAxis(glm::radians(10.f), glm::vec3{0, 0, 1});
+    const glm::dvec3  where{0, 100000, 0};
+    const glm::vec3   drift{20, 0, 0}, spin{0, 0.5f, 0};
+    const auto        coal = item_named("coal");
+    game_state        state(seed);
+    vessel_checkpoint scenario{.next_vessel = 3, .next_player = 2, .next_character_walker = 1, .next_item = 1};
+    scenario.vessels.push_back({.id = 1, .faction = test_faction(1), .position = where, .linear_velocity = drift, .angular_velocity = spin, .layout = rig.layout});
+    scenario.vessels.push_back({.id               = 2,
+                                .faction          = test_faction(1),
+                                .position         = where + glm::dvec3{loose_at},
+                                .rotation         = tilt,
+                                .linear_velocity  = drift + glm::cross(spin, loose_at),
+                                .angular_velocity = spin,
+                                .layout           = crate_layout(),
+                                .inventories      = {{.part = 1, .inventories = {{.content = {new_item_stack(coal, 3)}}}}}});
+    in_one_group_sim(scenario, where);
+    add_test_players(scenario, 1);
+    state.restore_world(scenario, {});
+    const auto player = state.register_player(test_identity(1));
+    uint64_t   sequence{};
+    const auto run = [&](game_command command) {
+        state.submit_command(player, {++sequence, std::move(command)});
+        gameplay_tick(state);
+        const auto results = state.take_command_results(player);
+        return results.empty() ? command_status::count : results.back().status;
+    };
+    const auto find = [&](vessel_id id) {
+        const auto vessels = state.vessels().vessels;
+        const auto found   = std::ranges::find(vessels, id, &vessel_state::id);
+        if (found == vessels.end())
+            throw std::logic_error(fmt::format("vessel {} is gone", id));
+        return *found;
+    };
+    const auto coal_in = [&](const vessel_state& v, structure_part_id part) {
+        const auto* p_held = v.inventories ? find_part_inventories(*v.inventories, part) : nullptr;
+        return p_held ? inventory_item_count(p_held->inventories.front()) : 0;
+    };
+    // Where the client would fix the loose vessel: as it stands in the target's frame, made flush.
+    const auto fixing = [&](vessel_id target, vessel_id loose) {
+        const auto t = find(target), l = find(loose);
+        auto       part = l.posed->parts.front();
+        part.position   = glm::conjugate(t.rotation) * glm::vec3{l.position + glm::dvec3{l.rotation * part.position} - t.position};
+        part.rotation   = glm::normalize(glm::conjugate(t.rotation) * l.rotation * part.rotation);
+        part.id         = 0;
+        const auto made = flush_against(*t.posed, part, 0.3f);
+        if (!made)
+            throw std::logic_error("nothing to fix against");
+        return fix_part_command{.vessel = target, .revision = t.layout_revision, .loose = loose, .position = made->position, .rotation = made->rotation};
+    };
+    const auto world_of = [](const vessel_state& v, structure_part_id id) {
+        const auto& part = *std::ranges::find(v.posed->parts, id, &structure_part::id);
+        return std::pair{v.position + glm::dvec3{v.rotation * part.position}, glm::normalize(v.rotation * part.rotation)};
+    };
+    gameplay_tick(state);
+    std::vector<int> v_results;
+    const auto       floating = world_of(find(2), 1);
+    const auto       fix      = fixing(1, 2);
+    v_results.push_back(static_cast<int>(run(fix)));
+    const auto fixed_part = find(1).layout->parts.back().id;
+    const auto fixed_at   = world_of(find(1), fixed_part);
+    const auto fixed_coal = coal_in(find(1), fixed_part);
+    v_results.push_back(static_cast<int>(run(fix_part_command{fix.vessel, find(1).layout_revision, fix.loose, fix.position, fix.rotation})));
+    v_results.push_back(static_cast<int>(run(unfix_part_command{1, find(1).layout_revision, 1})));
+    const auto before = find(1);
+    v_results.push_back(static_cast<int>(run(unfix_part_command{1, before.layout_revision, fixed_part})));
+    const auto  after    = state.vessels();
+    const auto& split    = after.vessels.back();
+    const auto& carrier  = *std::ranges::find(after.vessels, vessel_id{1}, &vessel_state::id);
+    const auto  expected = carrier.linear_velocity + glm::cross(carrier.angular_velocity, glm::vec3{split.position - carrier.position});
+    const auto  off      = glm::length(split.linear_velocity - expected);
+    v_results.push_back(static_cast<int>(run(fixing(split.id, 1))));
+    v_results.push_back(static_cast<int>(run(unfix_part_command{split.id, split.layout_revision, 1})));
+
+    const auto hull     = find(1);
+    const auto hull_id  = std::ranges::find(hull.posed->parts, part_named("hull_section"), &structure_part::kind)->id;
+    const auto in_hull  = world_of(hull, hull_id);
+    const auto spawn_at = in_hull.first + glm::dvec3{
+                                              in_hull.second * glm::vec3{-0.8f, -1.17f + 0.42f, 0}
+    };
+    v_results.push_back(static_cast<int>(run(spawn_vessel_command{.position = spawn_at, .rotation = in_hull.second, .part = {.kind = crate}})));
+    const auto  spawned   = state.vessels();
+    const auto& made      = spawned.vessels.back();
+    const auto& ship      = *std::ranges::find(spawned.vessels, vessel_id{1}, &vessel_state::id);
+    const auto  there     = ship.linear_velocity + glm::cross(ship.angular_velocity, glm::vec3{made.position - ship.position});
+    const auto  by_origin = glm::length(spawned.groups_sim_physics.front().origin_velocity - glm::dvec3{there});
+    // In the hull's frame, whose floor pulls down.
+    const auto  relative  = glm::conjugate(ship.rotation) * (made.linear_velocity - there);
+    fmt::print("Fix: results {} (applied {}, not loose {}, part required {}, already loose {}); the floating crate moved {:.3f} m and turned {:.1f} degrees into place, holding {} coal, "
+               "split off holding {} coal at {:.4f} m/s from the frame's speed there; a crate spawned in the hull section moves {:.4f} m/s across the hull from its speed there and falls {:.3f} m/s to its floor, the group's origin {:.3f} m/s from it\n",
+               fmt::join(v_results, ", "),
+               static_cast<int>(command_status::applied),
+               static_cast<int>(command_status::not_loose),
+               static_cast<int>(command_status::part_required),
+               static_cast<int>(command_status::already_loose),
+               glm::distance(floating.first, fixed_at.first),
+               glm::degrees(2 * std::acos(std::min(1.f, std::abs(glm::dot(floating.second, fixed_at.second))))),
+               fixed_coal,
+               coal_in(split, 1),
+               off,
+               glm::length(glm::vec2{relative.x, relative.z}),
+               -relative.y,
+               by_origin);
+}
+
 // A cargo crate welded onto a frame holds items for a character beside it, refuses removal while it
 // holds any and keeps them through a save; loaded with flour on the airship, it slows the airship's
 // start as its mass should.
@@ -964,7 +1090,7 @@ auto run_storage_check(uint64_t seed) -> void {
     const auto        crate_at = std::ranges::find(rig.layout.parts, crate, &structure_part::id)->position;
     const glm::dvec3  where{0, 100000, 0};
     game_state        state(seed);
-    vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 2, .next_cargo_crate = 1, .next_item = 1};
+    vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 2, .next_item = 1};
     scenario.vessels.push_back({.id = 1, .faction = test_faction(1), .position = where, .layout = rig.layout});
     scenario.character_walkers.push_back({
         .id       = 1,
@@ -1035,7 +1161,7 @@ auto run_storage_check(uint64_t seed) -> void {
     const auto         flour         = item_named("flour_sack");
     const auto         velocity_with = [&](uint32_t load, float throttle) {
         game_state        flying(seed);
-        vessel_checkpoint setup{.next_vessel = 2, .next_player = 2, .next_character_walker = 1, .next_cargo_crate = 1, .next_item = 1};
+        vessel_checkpoint setup{.next_vessel = 2, .next_player = 2, .next_character_walker = 1, .next_item = 1};
         setup.vessels.push_back({.id = 1, .faction = test_faction(1), .position = where, .layout = rocket.layout});
         in_one_group_sim(setup, where);
         add_test_players(setup, 1);
@@ -1087,7 +1213,7 @@ auto run_faction_check(uint64_t seed) -> void {
     const auto        layout    = airship_layout();
     const auto        propeller = std::ranges::find(layout.parts, part_named("propeller_engine"), &structure_part::kind)->id;
     game_state        state(seed);
-    vessel_checkpoint scenario{.next_vessel = 2, .next_player = 3, .next_character_walker = 2, .next_cargo_crate = 1, .next_item = 1};
+    vessel_checkpoint scenario{.next_vessel = 2, .next_player = 3, .next_character_walker = 2, .next_item = 1};
     scenario.vessels.push_back({.id = 1, .faction = test_faction(1), .position = *found, .layout = layout});
     scenario.character_walkers.push_back({
         .id       = 1,
@@ -1462,23 +1588,23 @@ auto run_deposit_check(uint64_t seed) -> void {
                                             rig_turn * (drill.position - drill.rotation * glm::vec3{0, 0, 1.0f})};
 
     game_state        state(seed);
-    vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 2, .next_cargo_crate = 2, .next_item = 1};
+    vessel_checkpoint scenario{.next_vessel = 3, .next_player = 2, .next_character_walker = 2, .next_item = 1};
     scenario.vessels.push_back({.id       = 1,
                                 .faction  = test_faction(1),
                                 .position = rig_at,
                                 .rotation = rig_turn,
                                 .layout   = rig.layout});
+    scenario.vessels.push_back({.id = 2, .faction = test_faction(1), .position = crate_at, .rotation = rig_turn, .layout = crate_layout()});
     scenario.character_walkers.push_back({.id          = 1,
                                           .faction     = test_faction(1),
                                           .player      = 1,
                                           .position    = nearest.center + up * (static_cast<double>(nearest.radius) + 1.0),
                                           .inventories = tools});
-    scenario.cargo_crates.push_back({.id = 1, .position = crate_at});
     in_one_group_sim(scenario, nearest.center);
     scenario.groups_sim.push_back({.id = 2, .origin = rig_at});
-    scenario.next_group_sim            = 3;
-    scenario.vessels[0].group_sim      = 2;
-    scenario.cargo_crates[0].group_sim = 2;
+    scenario.next_group_sim       = 3;
+    scenario.vessels[0].group_sim = 2;
+    scenario.vessels[1].group_sim = 2;
     add_test_players(scenario, 1);
     state.restore_world(scenario, {});
     const auto player = state.register_player(test_identity(1));
@@ -1495,18 +1621,18 @@ auto run_deposit_check(uint64_t seed) -> void {
     const auto saved    = state.save_vessels();
     game_state restored(seed);
     restored.restore_world(saved, {});
-    fmt::print("Deposits: by hand, {} of {} {} taken, {} carried; core drill put {} {} in the crate; after a save round trip {} taken, deposits, characters and crates saved again {}\n",
+    fmt::print("Deposits: by hand, {} of {} {} taken, {} carried; core drill put {} {} in the crate; after a save round trip {} taken, deposits, characters and vessels saved again {}\n",
                state.deposit_taken(nearest.id),
                nearest.content.count,
                item_definition_of(ore).name,
                count_kind(*after.character_walkers.front().inventories, ore),
-               count_kind(*after.cargo_crates.front().inventories, core_ore),
+               after.vessels.back().inventories ? count_kind(after.vessels.back().inventories->front().inventories, core_ore) : 0,
                item_definition_of(core_ore).name,
                restored.deposit_taken(nearest.id),
                [&] {
                    const auto again = restored.save_vessels();
                    return serial::to_binary(again.deposits) == serial::to_binary(saved.deposits) && serial::to_binary(again.character_walkers) == serial::to_binary(saved.character_walkers) &&
-                          serial::to_binary(again.cargo_crates) == serial::to_binary(saved.cargo_crates);
+                          serial::to_binary(again.vessels) == serial::to_binary(saved.vessels);
                }()
                    ? "equal"
                    : "differ");
@@ -1544,17 +1670,17 @@ auto run_terrain_gravity_check(uint64_t seed, thread_pool& workers) -> void {
 
     const auto run = [&](thread_pool* p_workers) {
         game_state        state(seed);
-        vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 2, .next_cargo_crate = 2, .next_item = 1};
+        vessel_checkpoint scenario{.next_vessel = 3, .next_player = 2, .next_character_walker = 2, .next_item = 1};
         scenario.vessels.push_back({.id       = 1,
                                     .faction  = test_faction(1),
                                     .position = surface + up * 6.0 - side * 8.0,
                                     .rotation = turn,
                                     .layout   = rig.layout});
+        scenario.vessels.push_back({.id = 2, .faction = test_faction(1), .position = surface + up * 3.0 + side * 3.0, .rotation = turn, .layout = crate_layout()});
         scenario.character_walkers.push_back({.id       = 1,
                                               .faction  = test_faction(1),
                                               .player   = 1,
                                               .position = surface + up * 3.0});
-        scenario.cargo_crates.push_back({.id = 1, .position = surface + up * 3.0 + side * 3.0});
         in_one_group_sim(scenario, surface);
         add_test_players(scenario, 1);
         state.restore_world(scenario, {});
@@ -1564,7 +1690,7 @@ auto run_terrain_gravity_check(uint64_t seed, thread_pool& workers) -> void {
         const auto rested = state.vessels();
         state.submit_command(player, {
                                          1,
-                                         extract_terrain_command{.center = rested.cargo_crates.front().position - up * 1.0, .radius = 1.5}
+                                         extract_terrain_command{.center = rested.vessels.back().position - up * 1.0, .radius = 1.5}
         });
         for (int tick = 0; tick < 120; ++tick)
             gameplay_tick(state, p_workers);
@@ -1577,7 +1703,7 @@ auto run_terrain_gravity_check(uint64_t seed, thread_pool& workers) -> void {
     const auto [serial_hash, rested, dug, serial_removed]         = run(nullptr);
     const auto [parallel_hash, unused, ignored, parallel_removed] = run(&workers);
     const auto& walker                                            = rested.character_walkers.front();
-    const auto& crate                                             = rested.cargo_crates.front();
+    const auto& crate                                             = rested.vessels.back();
     const auto& vessel                                            = rested.vessels.front();
     fmt::print("Terrain gravity: {:.2f} m/s2 at a link surface; after 5 s the character is {} {:.2f} m above rock at {:.3f} m/s, the crate {:.2f} m above at {:.3f} m/s, "
                "the vessel {:.3f} m/s; digging {:.3f} m3 under the crate drops it {:.2f} m; serial {:016x}, parallel {:016x} ({})\n",
@@ -1589,7 +1715,7 @@ auto run_terrain_gravity_check(uint64_t seed, thread_pool& workers) -> void {
                glm::length(crate.linear_velocity),
                glm::length(vessel.linear_velocity),
                serial_removed,
-               glm::dot(crate.position - dug.cargo_crates.front().position, up),
+               glm::dot(crate.position - dug.vessels.back().position, up),
                serial_hash,
                parallel_hash,
                serial_hash == parallel_hash && serial_removed == parallel_removed ? "equal" : "DIFFER");
@@ -1839,7 +1965,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
         const glm::vec3 drift{3000, 0, 0};
         const glm::vec3 spin{0, 0.3f, 0};
         const glm::vec3 deck{1.0f, -1.17f + 0.92f, -2.5f};
-        const glm::vec3 crate_deck{-0.8f, -1.17f + k_cargo_crate_half_extent + 0.02f, -2.5f};
+        const glm::vec3 crate_deck{-0.8f, -1.17f + 0.4f + 0.02f, -2.5f};
         layout_welder   welder;
         welder.weld(place_on_surface({
                                          .part        = 1,
@@ -1854,7 +1980,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
             .position = {0, 0, 1.55f}
         });
         const auto&       thruster = welder.layout;
-        vessel_checkpoint scenario{.next_vessel = 4, .next_player = 5, .next_character_walker = 2, .next_cargo_crate = 2, .next_item = 2};
+        vessel_checkpoint scenario{.next_vessel = 5, .next_player = 5, .next_character_walker = 2, .next_item = 2};
         scenario.vessels.push_back({.id               = 1,
                                     .faction          = test_faction(1),
                                     .linear_velocity  = drift,
@@ -1881,13 +2007,15 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
                                               .player          = 2,
                                               .position        = glm::dvec3{deck},
                                               .linear_velocity = drift + glm::cross(spin, deck)});
-        scenario.cargo_crates.push_back({.id               = 1,
-                                         .position         = glm::dvec3{crate_deck},
-                                         .linear_velocity  = drift + glm::cross(spin, crate_deck),
-                                         .angular_velocity = spin});
         auto backpack = new_item_stack(item_named("backpack"), 1, 1);
         backpack.inventories[0].content.push_back(new_item_stack(item_named("ration_pack"), 1));
-        scenario.cargo_crates.back().inventories = {{.content = {std::move(backpack), new_item_stack(item_named("flour_sack"), 1), new_item_stack(item_named("ration_pack"), 6)}}};
+        scenario.vessels.push_back({.id               = 4,
+                                    .faction          = test_faction(2),
+                                    .position         = glm::dvec3{crate_deck},
+                                    .linear_velocity  = drift + glm::cross(spin, crate_deck),
+                                    .angular_velocity = spin,
+                                    .layout           = crate_layout(),
+                                    .inventories      = {{.part = 1, .inventories = {{.content = {std::move(backpack), new_item_stack(item_named("flour_sack"), 1), new_item_stack(item_named("ration_pack"), 6)}}}}}});
         in_one_group_sim(scenario);
         add_test_players(scenario, 4);
         state.restore_world(scenario, {});
@@ -1897,13 +2025,16 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
             const auto snapshot = state.vessels();
             return snapshot.character_walkers.front().carrier ? snapshot.character_walkers.front().carrier_position : glm::vec3{NAN};
         };
-        const auto crate_position = [&] {
-            const auto snapshot = state.vessels();
-            return snapshot.cargo_crates.front().carrier ? snapshot.cargo_crates.front().carrier_position : glm::vec3{NAN};
+        // The crate's place in the frame of the vessel carrying it.
+        const auto crate_on_deck = [](const vessel_snapshot& snapshot) {
+            const auto crate   = std::ranges::find(snapshot.vessels, vessel_id{4}, &vessel_state::id);
+            const auto carrier = std::ranges::find(snapshot.vessels, crate->carrier, &vessel_state::id);
+            return carrier != snapshot.vessels.end() ? glm::conjugate(carrier->rotation) * glm::vec3{crate->position - carrier->position} : glm::vec3{NAN};
         };
+        const auto              crate_position = [&] { return crate_on_deck(state.vessels()); };
         // The walker puts on the backpack, fills it, then tries a sack too big for it.
         const inventory_address hold{
-            {container_kind::cargo_crate, 1},
+            {container_kind::vessel_part, 4, 1},
             0
         },
             back{{container_kind::character_walker, 1}, 0}, backpack_main{{container_kind::item, 1}, 0};
@@ -1944,17 +2075,18 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
                    glm::length(snapshot.vessels.front().linear_velocity),
                    snapshot.character_walkers.front().carrier,
                    glm::length(deck_position() - settled),
-                   snapshot.cargo_crates.front().carrier,
+                   std::ranges::find(snapshot.vessels, vessel_id{4}, &vessel_state::id)->carrier,
                    glm::length(crate_position() - crate_settled),
                    glm::length(snapshot.groups_sim_physics.front().origin_velocity),
                    snapshot.groups_sim_tick.size(),
                    terrain_system::k_chunk_size_in_cells,
                    build_identity::id);
-        const auto  mass_of = [](float base, const auto& actor) { return base + inventories_mass(*actor.inventories); };
+        const auto  mass_of        = [](float base, const auto& actor) { return base + inventories_mass(*actor.inventories); };
+        const auto  crate_contents = [](const vessel_snapshot& from) { return std::ranges::find(from.vessels, vessel_id{4}, &vessel_state::id)->inventories->front().inventories; };
         std::string results;
         for (const auto status : move_results)
             results += fmt::format("{}{}", results.empty() ? "" : ", ", static_cast<int>(status));
-        fmt::print("{}Inventory: walker {:.1f} kg, crate {:.1f} kg, move results {} (applied {}, full {})\n", label, mass_of(actor_definition_of(container_kind::character_walker).mass, snapshot.character_walkers.front()), mass_of(actor_definition_of(container_kind::cargo_crate).mass, snapshot.cargo_crates.front()), results, static_cast<int>(command_status::applied), static_cast<int>(command_status::container_full));
+        fmt::print("{}Inventory: walker {:.1f} kg, crate {:.1f} kg, move results {} (applied {}, full {})\n", label, mass_of(actor_definition_of(container_kind::character_walker).mass, snapshot.character_walkers.front()), part_mass(crate_layout().parts.front()) + inventories_mass(crate_contents(snapshot)), results, static_cast<int>(command_status::applied), static_cast<int>(command_status::container_full));
         game_state restored(0xC0FFEE1234ULL, false, {}, model);
         restored.restore_world(serial::from_tagged_binary<vessel_checkpoint>(serial::to_tagged_binary(state.save_vessels())), {});
         const auto before = state.vessels().character_walkers.front();
@@ -1962,9 +2094,13 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
         gameplay_tick(restored);
         const auto expected = state.vessels().character_walkers.front(), actual = restored.vessels().character_walkers.front();
         fmt::print("{}Save round trip: walker carried by {}, deck offset {:.6f} m from the unsaved run, moved {:.6f} m on deck in one tick\n", label, actual.carrier, glm::length(actual.carrier_position - expected.carrier_position), glm::length(expected.carrier_position - before.carrier_position));
-        const auto expected_crate = state.vessels().cargo_crates.front(), actual_crate = restored.vessels().cargo_crates.front();
-        const auto same = [](const auto& a, const auto& b) { return serial::to_binary(*a.inventories) == serial::to_binary(*b.inventories); };
-        fmt::print("{}Save round trip: crate carried by {}, deck offset {:.6f} m from the unsaved run, inventories {}\n", label, actual_crate.carrier, glm::length(actual_crate.carrier_position - expected_crate.carrier_position), same(actual, expected) && same(actual_crate, expected_crate) ? "equal" : "differ");
+        const auto expected_crate = state.vessels(), actual_crate = restored.vessels();
+        const auto same = [](const auto& a, const auto& b) { return serial::to_binary(a) == serial::to_binary(b); };
+        fmt::print("{}Save round trip: crate carried by {}, deck offset {:.6f} m from the unsaved run, inventories {}\n",
+                   label,
+                   std::ranges::find(actual_crate.vessels, vessel_id{4}, &vessel_state::id)->carrier,
+                   glm::length(crate_on_deck(actual_crate) - crate_on_deck(expected_crate)),
+                   same(*actual.inventories, *expected.inventories) && same(crate_contents(actual_crate), crate_contents(expected_crate)) ? "equal" : "differ");
     };
     run_deck(carry_model::deferred_reaction, "");
     run_deck(carry_model::resting_reaction, "[resting reaction] ");
@@ -1978,6 +2114,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     run_compartment_check();
     run_start_check();
     run_foundation_check(0xC0FFEE1234ULL);
+    run_fix_check(0xC0FFEE1234ULL);
     run_faction_check(0xC0FFEE1234ULL);
     run_connection_check(0xC0FFEE1234ULL);
     run_biome_check(0xC0FFEE1234ULL);

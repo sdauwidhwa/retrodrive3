@@ -10,7 +10,7 @@
 // be chosen for a new world and are read-only for a saved one; the rest can change before loading.
 class world_menu_page {
 public:
-    static constexpr size_t k_engine_field_count = 9;
+    static constexpr size_t k_engine_field_count = 8;
     enum class page : uint8_t { create,
                                 load };
     struct request {

@@ -41,7 +41,7 @@ struct world_checkpoint_header {
     uint64_t                 game_content{}; // compiled_game_content::hash
     world_options            options;
     uint64_t                 tick{};
-    uint64_t                 vessels{}, character_walkers{}, cargo_crates{};
+    uint64_t                 vessels{}, character_walkers{};
 };
 // An intact checkpoint (valid checksum) written by a different build or with different game data.
 struct checkpoint_build_mismatch : std::runtime_error {

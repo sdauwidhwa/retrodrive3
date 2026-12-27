@@ -131,8 +131,6 @@ struct server_session::impl {
             };
             for (const auto& w : snapshot.character_walkers)
                 send_inventory({container_kind::character_walker, w.id}, w.inventory_revision, w.inventories);
-            for (const auto& c : snapshot.cargo_crates)
-                send_inventory({container_kind::cargo_crate, c.id}, c.inventory_revision, c.inventories);
             inventory_revisions = std::move(current);
             std::erase_if(contents_revisions, [&](const auto& item) { return std::ranges::find(snapshot.vessels, item.first, &vessel_state::id) == snapshot.vessels.end(); });
             for (const auto& v : snapshot.vessels)
@@ -257,7 +255,6 @@ auto server_session::inspect_world(const std::filesystem::path& directory) -> wo
         out.tick              = header.tick;
         out.vessels           = header.vessels;
         out.character_walkers = header.character_walkers;
-        out.cargo_crates      = header.cargo_crates;
     } catch (const checkpoint_build_mismatch&) {
         out.problem = "Saved by a different game build.";
     } catch (const std::exception& error) {
@@ -661,13 +658,7 @@ auto client_session::pump(thread_pool& workers) -> void {
             };
             for (auto& w : vessels->character_walkers)
                 w.inventories = resolve({container_kind::character_walker, w.id}, w.inventory_revision);
-            for (auto& c : vessels->cargo_crates)
-                c.inventories = resolve({container_kind::cargo_crate, c.id}, c.inventory_revision);
-            std::erase_if(self.inventories, [&](const auto& item) {
-                const auto& ref = item.first;
-                return ref.kind == container_kind::character_walker ? std::ranges::find(vessels->character_walkers, ref.id, &character_walker_state::id) == vessels->character_walkers.end()
-                                                                    : std::ranges::find(vessels->cargo_crates, ref.id, &cargo_crate_state::id) == vessels->cargo_crates.end();
-            });
+            std::erase_if(self.inventories, [&](const auto& item) { return std::ranges::find(vessels->character_walkers, item.first.id, &character_walker_state::id) == vessels->character_walkers.end(); });
             for (auto& v : vessels->vessels) {
                 auto it = self.layouts.find(v.id);
                 if (it == self.layouts.end() || it->second->revision != v.layout_revision)

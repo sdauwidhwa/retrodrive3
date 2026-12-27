@@ -127,7 +127,6 @@ auto write_world_checkpoint(const std::filesystem::path& path, const world_check
         .tick              = checkpoint.simulation.tick,
         .vessels           = checkpoint.simulation.vessels.size(),
         .character_walkers = checkpoint.simulation.character_walkers.size(),
-        .cargo_crates      = checkpoint.simulation.cargo_crates.size(),
     });
     serial::append_binary(bytes, uint64_t{header.size()});
     bytes.insert(bytes.end(), header.begin(), header.end());

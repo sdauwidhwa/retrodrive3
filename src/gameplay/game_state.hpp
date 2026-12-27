@@ -79,7 +79,6 @@ struct game_state {
     auto sample_vessels(double server_time) const -> std::vector<vessel_state>;
     // vessels must be the result of sample_vessels for the same time.
     auto sample_character_walkers(double server_time, std::span<const vessel_state> vessels) const -> std::vector<character_walker_state>;
-    auto sample_cargo_crates(double server_time, std::span<const vessel_state> vessels) const -> std::vector<cargo_crate_state>;
 
 private:
     friend auto gameplay_tick(game_state&, thread_pool*) -> void;
@@ -87,7 +86,6 @@ private:
     auto        apply_tick_commands(thread_pool* p_workers) -> bool;
     auto        apply_vessel_command(player_id player, const game_command& command, command_result& result) -> void;
     auto        apply_character_walker_command(player_id player, const game_command& command, command_result& result) -> void;
-    auto        apply_cargo_crate_command(const game_command& command, command_result& result) -> void;
     auto        apply_inventory_command(player_id player, const game_command& command, command_result& result) -> void;
     auto        apply_faction_command(player_id player, const game_command& command, command_result& result) -> void;
     auto        faction_of_player(player_id player) const -> faction_id;
@@ -145,6 +143,8 @@ private:
     static auto            body_added_mass(const simulated_vessel& vessel, uint32_t body) -> float;
     // A dynamic body's mass, or zero for a static one.
     static auto            vessel_body_mass(const simulated_vessel& vessel, uint32_t body) -> float;
+    // Replaces what a part stores and updates its body's mass.
+    static auto            store_part_inventories(physics_world& world, simulated_vessel& vessel, structure_part_id part, std::vector<inventory_instance> inventories) -> void;
     static auto            unlink_vessel_bodies(physics_world& world, simulated_vessel& vessel) -> void;
     static auto            destroy_vessel_bodies(physics_world& world, simulated_vessel& vessel) -> void;
     static auto            refresh_posed_layout(const physics_world& world, simulated_vessel& vessel) -> void;
@@ -171,13 +171,6 @@ private:
         uint32_t                                               inventory_revision{1};
         std::optional<deposit_id>                              extract;
         uint64_t                                               extract_progress{};
-    };
-    struct simulated_cargo_crate {
-        handle_rigid_body                                      body;
-        actor_carrier                                          carrier;
-        float                                                  support_debt{};
-        std::shared_ptr<const std::vector<inventory_instance>> inventories;
-        uint32_t                                               inventory_revision{1};
     };
     struct chunk_order {
         auto operator()(const terrain_system::chunk_id& a, const terrain_system::chunk_id& b) const -> bool {
@@ -208,7 +201,6 @@ private:
         std::unique_ptr<physics_world>                                    world; // Created on first use.
         std::map<vessel_id, simulated_vessel>                             vessels;
         std::map<character_walker_id, simulated_character_walker>         character_walkers;
-        std::map<cargo_crate_id, simulated_cargo_crate>                   cargo_crates;
         // LOD0 terrain near the actors. A static collider cannot follow a moving frame, so the frame
         // rests while any exist.
         std::map<terrain_system::chunk_id, terrain_collider, chunk_order> terrain_colliders;
@@ -216,7 +208,7 @@ private:
         std::map<tree_id, tree_collider>                                  tree_colliders;     // Near the actors, like terrain colliders.
         std::pair<uint64_t, uint64_t>                                     terrain_revisions;  // Edit and volumes revisions last checked.
 
-        auto wz_empty() const -> bool { return vessels.empty() && character_walkers.empty() && cargo_crates.empty(); }
+        auto wz_empty() const -> bool { return vessels.empty() && character_walkers.empty(); }
         // The frame rests while any static collider or building body exists.
         auto wz_static_colliders() const -> bool {
             return !terrain_colliders.empty() || !monolith_colliders.empty() || !tree_colliders.empty() || std::ranges::any_of(vessels, [](const auto& item) { return std::ranges::contains(item.second.bodies.v_fixed, true); });
@@ -236,10 +228,6 @@ private:
         group_sim_physics*          p_physics{};
         simulated_character_walker* p_walker{};
     };
-    struct located_cargo_crate {
-        group_sim_physics*     p_physics{};
-        simulated_cargo_crate* p_crate{};
-    };
     // An actor as grouping sees it: a bounding sphere, its velocity, and the vessels it must stay
     // with (its carrier and the vessel whose station it mans).
     struct group_sim_member {
@@ -251,10 +239,8 @@ private:
     auto request_world(group_sim_physics& physics) -> physics_world&;
     auto find_vessel(vessel_id id) -> located_vessel;
     auto find_character_walker(character_walker_id id) -> located_character_walker;
-    auto find_cargo_crate(cargo_crate_id id) -> located_cargo_crate;
     auto vessel_count() const -> size_t;
     auto character_walker_count() const -> size_t;
-    auto cargo_crate_count() const -> size_t;
     auto find_group_sim(group_sim_tick_id id) -> group_sim_physics*;
     auto create_group_sim(glm::dvec3 origin, glm::dvec3 origin_velocity) -> group_sim_physics&;
     // The group a new actor at position joins: every group within merging distance merged into one,
@@ -298,10 +284,9 @@ private:
     auto                                              read_carrier(const group_sim_physics& physics, const actor_carrier& carrier, const glm::dvec3& point) const -> std::optional<carrier_reading>;
     auto                                              apply_carry(group_sim_physics& physics) -> void;
     auto                                              apply_terrain_gravity(group_sim_physics& physics) -> void;
-    // Actor keys: a vessel's ID, or a walker's or crate's ID plus its kind.
-    static constexpr uint64_t                         k_walker_key = uint64_t{1} << 62, k_crate_key = uint64_t{2} << 62;
+    // Actor keys: a vessel's ID, or a walker's ID plus its kind.
+    static constexpr uint64_t                         k_walker_key                       = uint64_t{1} << 62;
     static constexpr double                           k_character_walker_bounding_radius = k_character_walker_cylinder_half + k_character_walker_radius;
-    static constexpr double                           k_cargo_crate_bounding_radius      = k_cargo_crate_half_extent * 1.7320508075688772;
     auto                                              control_character_walkers(group_sim_physics& physics, uint64_t tick) -> void;
     auto                                              character_walker_reference(const group_sim_physics& physics, const simulated_character_walker& walker) const -> glm::quat;
     // The gravity the carrier gives, or the terrain's while free.
@@ -309,12 +294,11 @@ private:
     auto                                              turn_hinge(group_sim_physics& physics, vessel_id vessel, structure_part_id part, float degrees) -> void;
     auto                                              station_world_position(const group_sim_physics& physics, vessel_id vessel, structure_part_id part) const -> std::optional<glm::dvec3>;
     auto                                              wz_manned(const group_sim_physics& physics, vessel_id vessel, structure_part_id part) const -> bool;
-    auto                                              placement_blocked(const group_sim_physics& physics, vessel_id ignore, const structure_part& part, glm::dvec3 origin, glm::quat rotation) const -> bool;
+    auto                                              placement_blocked(const group_sim_physics& physics, vessel_id ignore, const structure_part& part, glm::dvec3 origin, glm::quat rotation, vessel_id also_ignore = 0) const -> bool;
     std::vector<group_sim_tick>                       m_v_group_sim_tick; // Sorted by ID.
     group_sim_tick_id                                 m_next_group_sim{1};
     vessel_id                                         m_next_vessel{1};
     character_walker_id                               m_next_character_walker{1};
-    cargo_crate_id                                    m_next_cargo_crate{1};
     item_id                                           m_next_item{1};
     vessel_snapshot                                   m_vessel_snapshot;
     std::deque<vessel_snapshot>                       m_vessel_history;
@@ -390,5 +374,4 @@ auto gameplay_tick(game_state& state, thread_pool* p_workers = nullptr) -> void;
 auto foundation_touches_terrain(const terrain_system::world& terrain, const structure_part& part, glm::dvec3 origin, glm::quat rotation) -> bool;
 auto update_terrain_loading(game_state& state, thread_pool& workers) -> void;
 auto character_walker_shape() -> const JPH::Shape*;
-auto cargo_crate_shape() -> const JPH::Shape*;
 auto empty_inventories(container_kind kind) -> std::shared_ptr<const std::vector<inventory_instance>>;

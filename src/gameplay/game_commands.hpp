@@ -40,13 +40,6 @@ struct spawn_character_walker_command {
 struct despawn_character_walker_command {
     character_walker_id character{};
 };
-// Inside a compartment the crate starts aligned with the compartment's body and moving with it.
-struct spawn_cargo_crate_command {
-    glm::dvec3 position{};
-};
-struct despawn_cargo_crate_command {
-    cargo_crate_id crate{};
-};
 // Moves count items of the source stack. kind must match the stack, so a stale index fails safely.
 struct move_item_command {
     character_walker_id character{};
@@ -78,6 +71,22 @@ struct weld_part_command {
     structure_part part; // The authority assigns the new ID.
 };
 struct remove_part_command {
+    vessel_id         vessel{};
+    uint32_t          revision{};
+    structure_part_id part{};
+};
+// Welds a loose one-part vessel into the vessel, at a pose in the vessel's body 0 frame close to
+// where it is; what it stores comes along (docs/furniture.md).
+struct fix_part_command {
+    vessel_id vessel{};
+    uint32_t  revision{};
+    vessel_id loose{};
+    glm::vec3 position{};
+    glm::quat rotation{1, 0, 0, 0};
+};
+// Splits a part off where it stands as a one-part vessel with what it stores, unless that would cut
+// the vessel in two.
+struct unfix_part_command {
     vessel_id         vessel{};
     uint32_t          revision{};
     structure_part_id part{};
@@ -114,7 +123,7 @@ struct set_faction_stance_command {
     faction_id     faction{};
     faction_stance stance{};
 };
-using game_command = std::variant<terraform_command, extract_terrain_command, spawn_vessel_command, despawn_vessel_command, control_vessel_command, weld_part_command, remove_part_command, spawn_character_walker_command, despawn_character_walker_command, control_character_walker_command, spawn_cargo_crate_command, despawn_cargo_crate_command, move_item_command, spawn_item_command, operate_station_command, connect_sockets_command, disconnect_socket_command, invite_to_faction_command, accept_faction_invitation_command, leave_faction_command, set_faction_stance_command>;
+using game_command = std::variant<terraform_command, extract_terrain_command, spawn_vessel_command, despawn_vessel_command, control_vessel_command, weld_part_command, remove_part_command, spawn_character_walker_command, despawn_character_walker_command, control_character_walker_command, move_item_command, spawn_item_command, operate_station_command, connect_sockets_command, disconnect_socket_command, invite_to_faction_command, accept_faction_invitation_command, leave_faction_command, set_faction_stance_command, fix_part_command, unfix_part_command>;
 inline auto is_faction_command(const game_command& c) -> bool {
     return std::holds_alternative<invite_to_faction_command>(c) || std::holds_alternative<accept_faction_invitation_command>(c) || std::holds_alternative<leave_faction_command>(c) || std::holds_alternative<set_faction_stance_command>(c);
 }
@@ -143,8 +152,6 @@ enum class command_status { queued,
                             part_required,
                             unknown_character,
                             character_limit,
-                            unknown_crate,
-                            crate_limit,
                             unknown_container,
                             out_of_reach,
                             item_refused,
@@ -162,6 +169,8 @@ enum class command_status { queued,
                             hinge_turned,
                             foundation_off_ground,
                             storage_not_empty,
+                            not_loose,
+                            already_loose,
                             count };
 struct command_receipt {
     command_status    status;
@@ -177,5 +186,4 @@ struct command_result {
     std::optional<terrain_system::terrain_extraction_result> extraction;
     vessel_id                                                vessel{};
     character_walker_id                                      character{};
-    cargo_crate_id                                           crate{};
 };

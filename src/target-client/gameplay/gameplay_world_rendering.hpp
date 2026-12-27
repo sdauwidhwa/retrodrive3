@@ -31,7 +31,6 @@ struct gameplay_world_frame {
     float                                                     camera_far_z{500000.0f};
     std::vector<vessel_state>                                 vessels;
     std::vector<character_walker_state>                       character_walkers;
-    std::vector<cargo_crate_state>                            cargo_crates;
     std::vector<displayed_deposit>                            deposits;
     std::vector<faction_monolith>                             faction_monoliths;
     gameplay_focus                                            focus;
@@ -77,9 +76,6 @@ struct gameplay_world_rendering {
     std::unordered_map<character_walker_id, character_walker_visual>     character_walker_visuals;
     handle_mesh_asset                                                    character_walker_mesh, character_walker_arm_mesh;
     handle_primary_pbr_material                                          character_walker_material;
-    std::unordered_map<cargo_crate_id, handle_rendered_object_primary>   cargo_crate_visuals;
-    handle_mesh_asset                                                    cargo_crate_mesh;
-    handle_primary_pbr_material                                          cargo_crate_material;
     std::unordered_map<vessel_id, vessel_visual>                         vessel_visuals;
     std::vector<handle_mesh_asset>                                       part_meshes;          // By part kind; empty for kinds with parameters.
     std::vector<handle_primary_pbr_material>                             part_materials;       // By part kind.

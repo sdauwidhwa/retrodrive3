@@ -64,9 +64,6 @@ auto inventory_window::prepare(dom_tree& tree, handle_dom_node parent, const ves
     std::vector<std::pair<container_ref, uint32_t>> signature;
     if (walker != snapshot.character_walkers.end()) {
         signature.emplace_back(container_ref{container_kind::character_walker, walker->id}, walker->inventory_revision);
-        for (const auto& crate : snapshot.cargo_crates)
-            if (glm::length(crate.position - walker->position) <= character_walker_capabilities_of().inventory_reach)
-                signature.emplace_back(container_ref{container_kind::cargo_crate, crate.id}, crate.inventory_revision);
         for_each_storage_in_reach(snapshot, walker->position, [&](const vessel_state& vessel, const structure_part& part) { signature.emplace_back(container_ref{container_kind::vessel_part, vessel.id, part.id}, vessel.inventory_revision); });
     }
     if (reveal) {
@@ -147,13 +144,6 @@ auto inventory_window::rebuild(handle_dom_node parent, glm::vec2 extent, dom_int
     const auto body = dom_row(tree, content, {.flex_grow = 1});
     m_tree_view.create(tree, body, {.width_mode = dom_size_mode::fixed, .width = k_tree_width, .flex_shrink = 0, .background_color = ui_theme::k_inset});
     list_container(fmt::format("Character {}", walker->id), {container_kind::character_walker, walker->id}, inventory_definitions_of(container_kind::character_walker), *walker->inventories, nullptr, false, 0, "", std::nullopt);
-    for (const auto& [ref, revision] : m_signature) {
-        if (ref.kind != container_kind::cargo_crate)
-            continue;
-        const auto crate = std::ranges::find(snapshot->cargo_crates, ref.id, &cargo_crate_state::id);
-        if (crate != snapshot->cargo_crates.end() && crate->inventories)
-            list_container(fmt::format("Cargo crate {}", crate->id), ref, inventory_definitions_of(container_kind::cargo_crate), *crate->inventories, nullptr, false, 0, "", std::nullopt);
-    }
     for (const auto& [ref, revision] : m_signature) {
         if (ref.kind != container_kind::vessel_part)
             continue;

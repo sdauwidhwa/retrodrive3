@@ -1538,7 +1538,7 @@
         "reach": 60,
         "seconds_per_unit": 1,
         "rest_speed": 1,
-        "crate_reach": 3
+        "storage_reach": 3
       }
     ]
   },

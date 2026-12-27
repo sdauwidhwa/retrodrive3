@@ -19,7 +19,7 @@ struct world_summary {
     std::vector<std::string>     data_patches;
     std::string                  problem;
     uint64_t                     tick{};
-    size_t                       vessels{}, character_walkers{}, cargo_crates{};
+    size_t                       vessels{}, character_walkers{};
 };
 // Owns the authority in both the combined executable and the headless executable.
 class server_session {

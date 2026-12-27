@@ -136,7 +136,6 @@ struct inventory_instance {
 };
 
 enum class container_kind : uint8_t { character_walker,
-                                      cargo_crate,
                                       item,
                                       vessel_part,
                                       count };

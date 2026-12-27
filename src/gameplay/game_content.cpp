@@ -113,7 +113,6 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
     });
     check_biome_catalog(content.biomes);
     content.character_walker = required<actor_definition>(content, engine_records::character_walker);
-    content.cargo_crate      = required<actor_definition>(content, engine_records::cargo_crate);
     if (!content.actors[content.character_walker.value].walker)
         throw game_data_error(std::string{engine_records::character_walker}, "walker", "needs walker capabilities", fmt::format("{} (the character walker) needs walker capabilities", engine_records::character_walker));
 

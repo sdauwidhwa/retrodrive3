@@ -46,11 +46,11 @@ auto game_state::apply_server_deposits(std::span<const deposit_state> changed) -
 
 namespace {
 template <class Holder>
-auto deliver_unit(physics_world& world, Holder& holder, container_kind kind, float base_mass, item_kind item) -> bool {
+auto deliver_unit(physics_world& world, Holder& holder, item_kind item) -> bool {
     auto draft = *holder.inventories;
-    if (!inventory_deliver(inventory_definitions_of(kind), draft, new_item_stack(item, 1)))
+    if (!inventory_deliver(inventory_definitions_of(container_kind::character_walker), draft, new_item_stack(item, 1)))
         return false;
-    const auto mass    = base_mass + static_cast<float>(inventories_mass(draft));
+    const auto mass    = actor_definition_of(container_kind::character_walker).mass + static_cast<float>(inventories_mass(draft));
     holder.inventories = std::make_shared<const std::vector<inventory_instance>>(std::move(draft));
     ++holder.inventory_revision;
     world.set_mass(holder.body, mass);
@@ -82,7 +82,7 @@ auto game_state::extract_deposits() -> void {
                 if (++walker.extract_progress < engine.seconds_to_ticks(p_extractor->seconds_per_unit))
                     continue;
                 walker.extract_progress = 0;
-                if (deliver_unit(world, walker, container_kind::character_walker, actor_definition_of(container_kind::character_walker).mass, found->content.kind))
+                if (deliver_unit(world, walker, found->content.kind))
                     take_from_deposit(*target);
             }
             for (auto& [id, vessel] : physics.vessels) {
@@ -111,11 +111,26 @@ auto game_state::extract_deposits() -> void {
                     }
                     if (++progress < engine.seconds_to_ticks(p_drill->seconds_per_unit))
                         continue;
-                    progress = 0;
-                    for (auto& [crate_id, crate] : physics.cargo_crates)
-                        if (glm::distance(world.get_world_transform(crate.body).position, at) <= p_drill->crate_reach &&
-                            deliver_unit(world, crate, container_kind::cargo_crate, actor_definition_of(container_kind::cargo_crate).mass, core->content.kind))
+                    progress        = 0;
+                    const auto unit = new_item_stack(core->content.kind, 1);
+                    bool       wz_delivered{};
+                    for (auto& [other_id, other] : physics.vessels) {
+                        const auto frame = world.get_world_transform(other.body);
+                        for (const auto& stored : other.posed->parts) {
+                            const auto owners = part_inventory_definitions(stored.kind);
+                            if (owners.empty() || glm::distance(frame.position + glm::dvec3{frame.rotation * stored.position}, at) > p_drill->storage_reach)
+                                continue;
+                            const auto* p_held = other.inventories ? find_part_inventories(*other.inventories, stored.id) : nullptr;
+                            auto        draft  = p_held ? p_held->inventories : std::vector<inventory_instance>(owners.size());
+                            if (inventory_deliver(owners, draft, unit)) {
+                                store_part_inventories(world, other, stored.id, std::move(draft));
+                                wz_delivered = true;
+                                break;
+                            }
+                        }
+                        if (wz_delivered)
                             break;
+                    }
                 }
                 std::erase_if(vessel.drill_progress, [&](const auto& item) { return std::ranges::none_of(vessel.layout->parts, [&](const auto& part) { return part.id == item.first; }); });
             }

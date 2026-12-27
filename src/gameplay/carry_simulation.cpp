@@ -83,8 +83,6 @@ auto game_state::follow_physics_origin(group_sim_physics& physics) -> void {
     }
     for (const auto& [id, walker] : physics.character_walkers)
         add(walker.body);
-    for (const auto& [id, crate] : physics.cargo_crates)
-        add(crate.body);
     if (mass_sum <= 0)
         return;
     const auto velocity = !physics.wz_static_colliders() ? momentum / mass_sum : glm::dvec3{};
@@ -191,10 +189,6 @@ auto game_state::update_carriers(group_sim_physics& physics) -> void {
             carrier = station;
         walker_carriers[id] = carrier;
     }
-    constexpr float                         crate_volume = 8 * k_cargo_crate_half_extent * k_cargo_crate_half_extent * k_cargo_crate_half_extent;
-    std::map<cargo_crate_id, actor_carrier> crate_carriers;
-    for (const auto& [id, crate] : physics.cargo_crates)
-        crate_carriers[id] = choose(crate.carrier, world.motion(crate.body).center_of_mass, 0, crate_volume);
     // Leaving every compartment pays what local gravity gave the actor to the body it leaves, so
     // momentum is kept by actors that pass through without landing.
     const auto release = [&](const actor_carrier& old, const actor_carrier& carrier, handle_rigid_body body, float& debt) {
@@ -210,10 +204,6 @@ auto game_state::update_carriers(group_sim_physics& physics) -> void {
     for (auto& [id, vessel] : physics.vessels) {
         release(vessel.carrier, vessel_carriers.at(id), vessel.body, vessel.support_debt);
         vessel.carrier = vessel_carriers.at(id);
-    }
-    for (auto& [id, crate] : physics.cargo_crates) {
-        release(crate.carrier, crate_carriers.at(id), crate.body, crate.support_debt);
-        crate.carrier = crate_carriers.at(id);
     }
     for (auto& [id, walker] : physics.character_walkers) {
         const auto carrier = walker_carriers.at(id);
@@ -267,9 +257,6 @@ auto game_state::apply_terrain_gravity(group_sim_physics& physics) -> void {
     for (auto& [id, walker] : physics.character_walkers)
         if (!walker.carrier.vessel)
             pull(walker.body);
-    for (auto& [id, crate] : physics.cargo_crates)
-        if (!crate.carrier.vessel)
-            pull(crate.body);
 }
 
 // Carried actors follow the controlled motion of their carrier's body: its vessel's thrust and
@@ -295,7 +282,7 @@ auto game_state::apply_carry(group_sim_physics& physics) -> void {
     }
     // What each carried actor rests on, from bodies within 5 cm of it or a walker's ground: a body of
     // its carrier's vessel or of one of that vessel's carriers, a free vessel, or an actor that rests
-    // on something itself (a crate stack). Touching only floating things is not rest.
+    // on something itself (a stack of crates). Touching only floating things is not rest.
     struct carried_body {
         handle_rigid_body              body;
         vessel_id                      carrier;
@@ -307,9 +294,6 @@ auto game_state::apply_carry(group_sim_physics& physics) -> void {
     for (auto& [id, vessel] : physics.vessels)
         if (vessel.carrier.vessel)
             carried.push_back({vessel.body, vessel.carrier.vessel, &vessel.support_debt, world.touching(vessel.body, k_support_margin)});
-    for (auto& [id, crate] : physics.cargo_crates)
-        if (crate.carrier.vessel)
-            carried.push_back({crate.body, crate.carrier.vessel, &crate.support_debt, world.touching(crate.body, k_support_margin)});
     for (auto& [id, walker] : physics.character_walkers)
         if (walker.carrier.vessel) {
             carried.push_back({walker.body, walker.carrier.vessel, &walker.support_debt, world.touching(walker.body, k_support_margin)});
@@ -411,15 +395,6 @@ auto game_state::apply_carry(group_sim_physics& physics) -> void {
             world.add_velocity(vessel.body_handle(index), linear * engine.tick_seconds(), angular * engine.tick_seconds());
         }
         react(reading->gravity, root, vessel.body, vessel.known_force);
-    }
-    for (auto& [id, crate] : physics.cargo_crates) {
-        const auto motion  = world.motion(crate.body);
-        const auto reading = read_carrier(physics, crate.carrier, motion.center_of_mass);
-        if (!reading)
-            continue;
-        const auto [linear, angular] = accelerate(crate.carrier.vessel, reading->index, motion.center_of_mass, motion.linear_velocity, reading->gravity);
-        world.add_velocity(crate.body, linear * engine.tick_seconds(), angular * engine.tick_seconds());
-        react(reading->gravity, motion, crate.body, {});
     }
     for (auto& [id, walker] : physics.character_walkers) {
         const auto motion  = world.motion(walker.body);

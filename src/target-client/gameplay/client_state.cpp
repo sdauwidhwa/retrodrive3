@@ -199,7 +199,6 @@ auto extract_gameplay_world_frame(client_state& client, const game_state& state,
         .camera_far_z            = client.camera.far_z,
         .vessels                 = client.displayed_vessels,
         .character_walkers       = client.displayed_character_walkers,
-        .cargo_crates            = client.displayed_cargo_crates,
         .deposits                = client.displayed_deposits,
         .faction_monoliths       = client.faction_monoliths,
         .focus                   = client.focus,
@@ -244,7 +243,6 @@ auto update_client_gameplay(client_state& client, const game_state& state, net::
     }
     client.displayed_vessels           = state.sample_vessels(client.vessel_render_time);
     client.displayed_character_walkers = state.sample_character_walkers(client.vessel_render_time, client.displayed_vessels);
-    client.displayed_cargo_crates      = state.sample_cargo_crates(client.vessel_render_time, client.displayed_vessels);
     update_client_deposits(client, state);
     if (!allows_focus(state.allowed_control_modes, client.player, client.faction, latest, client.focus))
         client.focus = default_gameplay_focus(state.allowed_control_modes);
@@ -387,28 +385,6 @@ auto request_character_walker_creation(client_state& client, net::client_session
     client.build_status  = "Creating character here...";
 }
 
-auto aimed_cargo_crate(const client_state& client, const vessel_snapshot& latest) -> cargo_crate_id {
-    const auto walker = std::ranges::find(latest.character_walkers, client.focus.character, &character_walker_state::id);
-    const auto ahead  = client.camera.target - client.camera.position;
-    if (walker == latest.character_walkers.end() || glm::length(ahead) <= 0)
-        return 0;
-    const auto     direction = glm::normalize(ahead);
-    cargo_crate_id aimed{};
-    double         nearest = std::numeric_limits<double>::infinity();
-    for (const auto& shown : client.displayed_cargo_crates) {
-        const auto crate = std::ranges::find(latest.cargo_crates, shown.id, &cargo_crate_state::id);
-        if (crate == latest.cargo_crates.end() || glm::length(crate->position - walker->position) > character_walker_capabilities_of().inventory_reach)
-            continue;
-        const auto offset = shown.position - client.camera.position;
-        const auto along  = glm::dot(offset, direction);
-        if (along > 0 && along < nearest && glm::length(offset - direction * along) <= 1.5 * k_cargo_crate_half_extent) {
-            nearest = along;
-            aimed   = shown.id;
-        }
-    }
-    return aimed;
-}
-
 auto cursor_ray(const client_state& client, glm::vec2 viewport, glm::vec2 point) -> std::optional<glm::vec3> {
     if (viewport.x <= 0 || viewport.y <= 0)
         return std::nullopt;
@@ -438,7 +414,7 @@ auto hovered_world_object_at(const client_state& client, glm::vec2 viewport, glm
             hovered = hovered_vessel_part{v.id, hit->part};
         }
     }
-    // Crates and characters by bounding spheres; the camera sits inside the focused character.
+    // Characters by bounding spheres; the camera sits inside the focused character.
     const auto sphere_distance = [&](glm::dvec3 center, float radius) -> std::optional<float> {
         const auto offset = glm::vec3{center - client.camera.position};
         const auto along  = glm::dot(offset, *ray);
@@ -446,11 +422,6 @@ auto hovered_world_object_at(const client_state& client, glm::vec2 viewport, glm
             return std::nullopt;
         return along;
     };
-    for (const auto& crate : client.displayed_cargo_crates)
-        if (const auto distance = sphere_distance(crate.position, k_cargo_crate_half_extent * std::numbers::sqrt3_v<float>); distance && *distance < nearest) {
-            nearest = *distance;
-            hovered = hovered_cargo_crate{crate.id};
-        }
     for (const auto& walker : client.displayed_character_walkers)
         if (const auto distance = walker.id == client.focus.character ? std::nullopt : sphere_distance(walker.position, k_character_walker_cylinder_half + k_character_walker_radius); distance && *distance < nearest) {
             nearest = *distance;

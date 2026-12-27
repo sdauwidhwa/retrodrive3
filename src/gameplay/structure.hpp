@@ -261,14 +261,14 @@ struct core_drill_module {
     double reach{};
     float  seconds_per_unit{};
     float  rest_speed{};
-    float  crate_reach{};
+    float  storage_reach{};
 };
 constexpr auto game_data_notes(const core_drill_module*) {
     return std::array{
-        game_data_note{"reach",            "m",   "From the drill to a core's surface."              },
-        game_data_note{"seconds_per_unit", "s",   ""                                                 },
-        game_data_note{"rest_speed",       "m/s", "The vessel drills only below this speed."         },
-        game_data_note{"crate_reach",      "m",   "From the drill to the centre of a crate it fills."},
+        game_data_note{"reach",            "m",   "From the drill to a core's surface."                           },
+        game_data_note{"seconds_per_unit", "s",   ""                                                              },
+        game_data_note{"rest_speed",       "m/s", "The vessel drills only below this speed."                      },
+        game_data_note{"storage_reach",    "m",   "From the drill to the centre of a part whose storage it fills."},
     };
 }
 constexpr auto serial_tag(const thruster_module*) -> std::string_view { return "thruster"; }
@@ -412,6 +412,9 @@ struct structure_hit {
 auto pick_structure(const structure_layout& layout, glm::vec3 origin, glm::vec3 unit_direction, float reach) -> std::optional<structure_hit>;
 // The candidate's kind, parameters and rotation are kept.
 auto place_on_surface(const structure_hit& hit, const structure_part& candidate, bool center) -> structure_part;
+// The part turned so the face nearest the layout lies flat against it, its twist about that face
+// kept, and moved along the face's normal to touch; none if no face is within reach of the part.
+auto flush_against(const structure_layout& layout, structure_part part, float reach) -> std::optional<structure_part>;
 // Snaps a part to the compatible mount nearest the view ray, up to just behind the first surface
 // hit. The twist of the candidate's rotation about its own mount normal picks one of four quarter turns.
 auto snap_to_mount(const structure_layout& layout, glm::vec3 origin, glm::vec3 unit_direction, float reach, const structure_part& candidate) -> std::optional<structure_part>;

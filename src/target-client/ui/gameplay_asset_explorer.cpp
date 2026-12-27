@@ -50,7 +50,7 @@ auto group_sim_lines(const vessel_snapshot& snapshot) -> std::vector<std::string
                 continue;
             // Rounded so the panel only rebuilds when the origin speed visibly changes.
             lines.push_back(fmt::format("  Physics group {}: origin moving {:.0f} m/s", physics.id, glm::length(physics.origin_velocity)));
-            for (auto line : {member_line("Vessels", snapshot.vessels, physics.id), member_line("Characters", snapshot.character_walkers, physics.id), member_line("Crates", snapshot.cargo_crates, physics.id)})
+            for (auto line : {member_line("Vessels", snapshot.vessels, physics.id), member_line("Characters", snapshot.character_walkers, physics.id)})
                 if (!line.empty())
                     lines.push_back(std::move(line));
         }

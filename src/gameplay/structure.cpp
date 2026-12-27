@@ -380,8 +380,8 @@ auto compile_part_definition(structure_part_definition& definition) -> void {
         if (const auto* p_drill = std::get_if<core_drill_module>(&definition.modules[m])) {
             if (!(p_drill->seconds_per_unit > 0 && std::isfinite(p_drill->seconds_per_unit)))
                 throw game_data_field_error(fmt::format("modules/{}/seconds_per_unit", m), "has a core drill without a positive time per unit");
-            if (!(p_drill->crate_reach > 0))
-                throw game_data_field_error(fmt::format("modules/{}/crate_reach", m), "has a core drill without a positive crate reach");
+            if (!(p_drill->storage_reach > 0))
+                throw game_data_field_error(fmt::format("modules/{}/storage_reach", m), "has a core drill without a positive storage reach");
         }
         if (const auto* p_gearbox = std::get_if<gearbox_module>(&definition.modules[m])) {
             if (p_gearbox->ports.size() < 2)
@@ -791,6 +791,40 @@ auto place_on_surface(const structure_hit& hit, const structure_part& candidate,
     placed.id       = 0;
     placed.position = (center ? hit.face_center : hit.point) - hit.normal * support;
     return placed;
+}
+
+auto flush_against(const structure_layout& layout, structure_part part, float reach) -> std::optional<structure_part> {
+    const auto geometry = part_geometry_of(part);
+    const auto extent   = [&](glm::vec3 direction) {
+        float most = -INFINITY;
+        for (const auto& piece : geometry->pieces)
+            for (auto p : piece.vertices)
+                most = std::max(most, glm::dot(part.rotation * p, direction));
+        return most;
+    };
+    std::optional<structure_hit> touch;
+    glm::vec3                    face{};
+    float                        gap = INFINITY;
+    for (int axis = 0; axis < 3; ++axis)
+        for (const float sign : {-1.f, 1.f}) {
+            glm::vec3 local{};
+            local[axis]       = sign;
+            const auto toward = part.rotation * local;
+            const auto inside = extent(toward);
+            if (const auto hit = pick_structure(layout, part.position, toward, inside + reach); hit && hit->distance - inside < gap) {
+                touch = hit;
+                face  = toward;
+                gap   = hit->distance - inside;
+            }
+        }
+    if (!touch)
+        return std::nullopt;
+    if (const auto d = glm::dot(face, -touch->normal); d > -0.999f) {
+        const auto c  = glm::cross(face, -touch->normal);
+        part.rotation = glm::normalize(glm::normalize(glm::quat{1 + d, c.x, c.y, c.z}) * part.rotation);
+    }
+    part.position += touch->normal * (glm::dot(touch->point - part.position, touch->normal) + extent(-touch->normal));
+    return part;
 }
 
 auto part_definition(part_kind kind) -> const structure_part_definition& { return game_content().parts.at(kind.value); }

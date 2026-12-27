@@ -75,8 +75,6 @@ auto identity_of(const hovered_world_object& object) -> std::uint64_t {
             using hovered_type = std::decay_t<decltype(hovered)>;
             if constexpr (std::is_same_v<hovered_type, hovered_vessel_part>)
                 return {hovered.vessel, hovered.part};
-            else if constexpr (std::is_same_v<hovered_type, hovered_cargo_crate>)
-                return {hovered.crate, 0};
             else if constexpr (std::is_same_v<hovered_type, hovered_faction_monolith>)
                 return {hovered.faction, 0};
             else
@@ -115,7 +113,11 @@ auto world_object_tooltip(const client_state& client, const hovered_world_object
         const auto part = std::ranges::find(vessel->layout->parts, p_part->part, &structure_part::id);
         if (part == vessel->layout->parts.end())
             return {};
-        source.build = [part = *part, vessel_id = vessel->id, parts = vessel->layout->parts.size(), relation = relation_of(client, vessel->faction)](dom_tree& tree, handle_dom_node box) {
+        std::shared_ptr<const std::vector<inventory_instance>> p_stored;
+        if (vessel->inventories)
+            if (const auto* p_entry = find_part_inventories(*vessel->inventories, part->id))
+                p_stored = {vessel->inventories, &p_entry->inventories};
+        source.build = [part = *part, vessel_id = vessel->id, parts = vessel->layout->parts.size(), relation = relation_of(client, vessel->faction), p_stored](dom_tree& tree, handle_dom_node box) {
             const auto& definition = part_definition(part.kind);
             line(tree, box, definition.name, ui_theme::k_text);
             line(tree, box, fmt::format("{} · {}", definition.category, kilograms(part_mass(part))));
@@ -123,18 +125,7 @@ auto world_object_tooltip(const client_state& client, const hovered_world_object
                 line(tree, box, definition.description);
             line(tree, box, fmt::format("Vessel {} · {} part{}", vessel_id, parts, parts == 1 ? "" : "s"));
             add_relation(tree, box, relation);
-        };
-    } else if (const auto* p_crate = std::get_if<hovered_cargo_crate>(&object)) {
-        const auto crate = std::ranges::find(client.displayed_cargo_crates, p_crate->crate, &cargo_crate_state::id);
-        if (crate == client.displayed_cargo_crates.end())
-            return {};
-        source.build = [crate = *crate](dom_tree& tree, handle_dom_node box) {
-            const auto& definition = actor_definition_of(container_kind::cargo_crate);
-            line(tree, box, fmt::format("Cargo crate {}", crate.id), ui_theme::k_text);
-            line(tree, box, crate.inventories ? kilograms(definition.mass + inventories_mass(*crate.inventories)) : kilograms(definition.mass));
-            if (crate.carrier)
-                line(tree, box, fmt::format("Carried by vessel {}", crate.carrier));
-            add_inventories(tree, box, definition.inventories, crate.inventories);
+            add_inventories(tree, box, part_inventory_definitions(part.kind), p_stored);
         };
     } else if (const auto* p_walker = std::get_if<hovered_character_walker>(&object)) {
         const auto walker = std::ranges::find(client.displayed_character_walkers, p_walker->character, &character_walker_state::id);

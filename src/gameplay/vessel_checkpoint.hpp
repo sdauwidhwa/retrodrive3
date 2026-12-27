@@ -37,15 +37,6 @@ struct saved_character_walker {
     uint32_t                        station_part{};
 };
 
-struct saved_cargo_crate {
-    cargo_crate_id                  id{};
-    group_sim_tick_id               group_sim{};
-    glm::dvec3                      position{};
-    glm::quat                       rotation{1, 0, 0, 0};
-    glm::vec3                       linear_velocity{}, angular_velocity{};
-    std::vector<inventory_instance> inventories;
-};
-
 struct saved_player {
     player_id       id{};
     player_identity identity;
@@ -59,7 +50,7 @@ struct saved_faction {
 };
 
 struct vessel_checkpoint {
-    uint64_t                            tick{}, next_vessel{1}, next_player{1}, next_character_walker{1}, next_cargo_crate{1}, next_item{1};
+    uint64_t                            tick{}, next_vessel{1}, next_player{1}, next_character_walker{1}, next_item{1};
     faction_id                          next_faction{k_first_player_faction};
     std::vector<saved_player>           players;
     std::vector<saved_faction>          factions;
@@ -68,6 +59,5 @@ struct vessel_checkpoint {
     std::vector<saved_group_sim>        groups_sim;
     std::vector<saved_vessel>           vessels;
     std::vector<saved_character_walker> character_walkers;
-    std::vector<saved_cargo_crate>      cargo_crates;
     std::vector<deposit_state>          deposits; // Finite deposits something was taken from.
 };

@@ -30,7 +30,7 @@ A deposit's ID is its class and grid cell. The client finds deposits near the ca
 ## Extraction
 
 - **By hand.** A character holding an item with a `hand_extractor` module anywhere in its inventories (the hand extractor: 2.5 m reach, 30 ticks a unit), within its reach of a finite deposit's surface, holds `walker.extract` (H) while aiming at it. One unit goes into the character's inventories each time its pace elapses: its own inventories first, then container items inside them, depth first. A full inventory wastes the unit's work but takes nothing from the deposit. An emptied deposit disappears. A deposit shrinks as it empties.
-- **Core drill.** A vessel part with a `core_drill` module, fitted in a hull port. Its module sets the rest speed, reach and pace; the core drill's are 1 m/s, 60 m and one unit a second. While the vessel moves slower than its rest speed and the drill is within its reach of a core's surface, it puts a unit into a cargo crate within 3 m of the drill, in the same simulation group. Without such a crate, the unit is lost.
+- **Core drill.** A vessel part with a `core_drill` module, fitted in a hull port. Its module sets the rest speed, reach and pace; the core drill's are 1 m/s, 60 m and one unit a second. While the vessel moves slower than its rest speed and the drill is within its reach of a core's surface, it puts a unit into the first part with storage whose centre is within the drill's storage reach (3 m), in the same simulation group, loose or fixed, by vessel and then part ID. Without one, the unit is lost.
 
 Both run in the authority's tick, between commands and physics, in group and ID order.
 

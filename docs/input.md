@@ -153,9 +153,9 @@ app                      perf keys, settings
       ├─ view.look       activated by look: mouse motion turns or orbits the camera
       ├─ camera.free     group drive: free camera movement, sprint, speed
       ├─ mode.pilot      group drive: throttle
-      ├─ mode.walker     group drive: walk, inventory, open aimed crate
+      ├─ mode.walker     group drive: walk, inventory, open aimed storage
       ├─ mode.spectator  group tools: dig, fill
-      └─ mode.build      group tools: parts, rotation, weld, remove
+      └─ mode.build      group tools: parts, rotation, weld, remove, fix and unfix
 ```
 
 `drive` holds what WASD moves: the free camera, the vessel or the character. Detaching the camera from a vessel or character requests `camera.free` in place of `mode.pilot` or `mode.walker`; build keeps `mode.build` beside it. `app`, `ui` and `hud` are declared `hover_one_child`: the pointer is over the UI or the game, over one UI tree, and over one HUD window.

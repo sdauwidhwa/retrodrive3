@@ -5,10 +5,10 @@ Status: phases 0 and 3 and the phase 1 smoke prototype are implemented.
 - `game_state` holds simulation groups, merged and split by [Grouping](#grouping) and stepped in parallel; each `group_sim_tick` has one `group_sim_physics`. Time is stored only as `tick_game`.
 - Each group's physics origin moves with it, and actors are carried by vessels.
 - `character_walker` walks and uses an EVA backpack.
-- `cargo_crate` is a loose box, carried like a vessel but never a carrier.
-- Characters and crates hold inventories (docs/inventory.md); their contents add to body mass.
+- Loose parts, such as the cargo crate, are one-part vessels.
+- Characters and parts with storage hold inventories (docs/inventory.md); their contents add to body mass.
 - `game_state::hash_state()` digests the simulation, and `headless-simulate` prints it. Windows and Linux builds of the same sources print the same hashes ([Deterministic math](#deterministic-math)).
-- Snapshots carry group membership, carriers, walkers and crates. The F2 explorer shows them.
+- Snapshots carry group membership, carriers and walkers. The F2 explorer shows them.
 
 Names follow semantic big-endian order: the family comes first (`tick_game_glide`, `group_sim_physics`). Avoid the words listed under [Reserved words](#reserved-words) for anything here.
 
@@ -131,11 +131,9 @@ The rules above are one of two carry models under comparison. A world picks one 
 
 The carry integrates the rotating-frame terms explicitly once per tick. In the headless scenario a walker standing 2.7 m off-axis in a hull section on a vessel spinning at 0.3 rad/s under thrust at 3 km/s drifts about 1.7 cm in 9 s. The walker controller absorbs this while grounded.
 
-## cargo_crate
+## Loose parts
 
-A cargo crate is a 0.8 m box of 60 kg with default friction and free rotation. It has no owner; any player allowed to build may create or remove one. Its carrier is chosen like a vessel's, with the crate's own volume, and it receives the carrier's linear and angular frame acceleration and local gravity with its reaction, exactly like a carried vessel. It is never a carrier.
-
-A new crate whose position lies in a compartment starts with the rotation of the compartment's body and its velocity at that point, so it does not hit the walls. Creation is refused when the box would overlap any body or terrain. On the wire a carried crate's position and rotation are relative to its carrier's body, like a walker's.
+A loose part, such as a cargo crate, is a one-part vessel: carried, grouped, saved and sent like any vessel. A new vessel whose position lies in a compartment starts with the velocity of the compartment's body at that point, so it doesn't slam into the walls; its rotation is the one asked for. Fixing merges a loose one-part vessel into a structure, and unfixing splits a part off as one, moving as its body did at that point ([furniture.md](furniture.md)).
 
 ## character_walker
 
@@ -305,7 +303,7 @@ Immutable shapes are shared across worlds. Each world has its own temp allocator
 
 ### Grouping
 
-Each actor is a bounding sphere: a vessel's structure radius plus 2 m, a walker's capsule, a crate's box diagonal. Two actors are linked when the gap between their spheres is less than a margin plus twice their relative speed over a horizon:
+Each actor is a bounding sphere: a vessel's structure radius plus 2 m, or a walker's capsule. Two actors are linked when the gap between their spheres is less than a margin plus twice their relative speed over a horizon:
 
 | Check | When | Margin | Horizon |
 |---|---|---|---|
@@ -352,7 +350,7 @@ Only groups where something ticks keep the world around them alive. Each group i
 | Phase | Work | Done when |
 |---|---|---|
 | 0. Extract | Time as `tick_game`, one `group_sim_tick` with one `group_sim_physics`, state hashing | Done |
-| 1. Carry | Moving origin, compartments and carriers, carry, `character_walker` with EVA, `cargo_crate` | Smoke prototype done. Remaining: airlocks as compartments (needs phase 2 pressure), carry tuning |
+| 1. Carry | Moving origin, compartments and carriers, carry, `character_walker` with EVA, loose parts as one-part vessels | Smoke prototype done. Remaining: airlocks as compartments (needs phase 2 pressure), carry tuning |
 | 2. Machine stratum | `group_sim_circuit`, implicit flow and heat, sensors, triggers, cadence, controllers | Same results at forced 1-cadence steps and at chosen steps, within tolerance |
 | 3. Many tick groups | Per-group origin (removes the 32 km limit), `tick_game_grouping`, merge and split, parallel stepping, saved groups | Done: serial and parallel hashes equal in `headless-simulate`. Envelopes wait for phase 4. |
 | G. Gravity | Field from world generation, per-body force | Field and force done. Remaining: free-fall paths match between Jolt and glide within tolerance, with phase 4 |

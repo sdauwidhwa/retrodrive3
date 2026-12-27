@@ -290,9 +290,9 @@ auto game_state::vessel_count() const -> size_t {
     return count;
 }
 
-auto game_state::placement_blocked(const group_sim_physics& physics, vessel_id ignore, const structure_part& part, glm::dvec3 origin, glm::quat rotation) const -> bool {
+auto game_state::placement_blocked(const group_sim_physics& physics, vessel_id ignore, const structure_part& part, glm::dvec3 origin, glm::quat rotation, vessel_id also_ignore) const -> bool {
     for (const auto& [id, other] : physics.vessels) {
-        if (id == ignore)
+        if (id == ignore || id == also_ignore)
             continue;
         const auto pose = physics.world->get_world_transform(other.body);
         if (overlaps_structure(part, origin, rotation, *other.posed, pose.position, pose.rotation))
@@ -327,9 +327,16 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
             result.status = command_status::foundation_off_ground;
             return;
         }
-        simulated_vessel                     vessel{.faction = faction_of_player(player), .layout = layout};
-        const std::vector<vessel_body_state> others(map_structure_bodies(*layout).count - 1, {.position = position, .rotation = rotation});
-        build_vessel_bodies(physics, vessel, {.position = position, .rotation = rotation}, others);
+        // Inside a compartment, it starts moving with the compartment's body.
+        const auto carrier  = carrier_at(target, position);
+        glm::vec3  velocity = glm::vec3{physics.origin_velocity()};
+        if (const auto reading = read_carrier(target, carrier, position)) {
+            const auto motion = physics.motion(reading->body);
+            velocity          = glm::vec3{motion.linear_velocity} + glm::cross(motion.angular_velocity, glm::vec3{position - motion.center_of_mass});
+        }
+        simulated_vessel                     vessel{.faction = faction_of_player(player), .layout = layout, .carrier = carrier};
+        const std::vector<vessel_body_state> others(map_structure_bodies(*layout).count - 1, {.position = position, .rotation = rotation, .linear_velocity = velocity});
+        build_vessel_bodies(physics, vessel, {.position = position, .rotation = rotation, .linear_velocity = velocity}, others);
         result.vessel = m_next_vessel++;
         target.vessels.emplace(result.vessel, std::move(vessel));
         return;
@@ -374,12 +381,45 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
                 }
                 auto layout = std::make_shared<structure_layout>(*vessel.layout);
                 ++layout->revision;
-                uint32_t fallback_body{};
-                if constexpr (std::is_same_v<T, weld_part_command>) {
+                uint32_t                                       fallback_body{};
+                // What a fixed part brings along, and a part split off, once the layout is changed.
+                std::optional<std::vector<inventory_instance>> fixed_contents;
+                std::optional<structure_part>                  split_part;
+                std::vector<inventory_instance>                split_contents;
+                vessel_body_state                              split_state;
+                if constexpr (std::is_same_v<T, weld_part_command> || std::is_same_v<T, fix_part_command>) {
                     // The part arrives in body 0's frame, against the layout as it stands, and is
                     // stored as built in the frame of the bodies it touches.
-                    auto part        = edit.part;
-                    part.rotation    = glm::normalize(part.rotation);
+                    structure_part part;
+                    if constexpr (std::is_same_v<T, fix_part_command>) {
+                        const auto loose = physics.vessels.find(edit.loose);
+                        if (loose == physics.vessels.end() || loose->second.layout->parts.size() != 1) {
+                            result.status = command_status::not_loose;
+                            return;
+                        }
+                        if (loose->second.faction != vessel.faction) {
+                            result.status = command_status::not_owner;
+                            return;
+                        }
+                        // Fixing may square it up against the surface it rests on, not move it.
+                        const auto target = physics.world->get_world_transform(vessel.body);
+                        const auto there  = physics.world->get_world_transform(loose->second.body);
+                        part              = loose->second.layout->parts.front();
+                        const auto now    = there.position + glm::dvec3{there.rotation * part.position};
+                        part.position     = edit.position;
+                        part.rotation     = glm::normalize(edit.rotation);
+                        if (glm::distance(now, target.position + glm::dvec3{target.rotation * part.position}) > 0.5 ||
+                            std::abs(glm::dot(glm::normalize(there.rotation * loose->second.layout->parts.front().rotation), glm::normalize(target.rotation * part.rotation))) < std::cos(glm::radians(22.5f))) {
+                            result.status = command_status::invalid_weld;
+                            return;
+                        }
+                        if (loose->second.inventories)
+                            if (const auto* p_held = find_part_inventories(*loose->second.inventories, part.id))
+                                fixed_contents = p_held->inventories;
+                    } else {
+                        part          = edit.part;
+                        part.rotation = glm::normalize(part.rotation);
+                    }
                     part.id          = layout->revision;
                     const auto welds = layout->parts.size() < engine.parts_per_vessel ? weld_contacts(*vessel.posed, part) : std::vector<structure_weld>{};
                     if (welds.empty()) {
@@ -387,7 +427,10 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
                         return;
                     }
                     const auto pose = physics.world->get_world_transform(vessel.body);
-                    if (placement_blocked(physics, edit.vessel, part, pose.position, pose.rotation)) {
+                    vessel_id  loose{};
+                    if constexpr (std::is_same_v<T, fix_part_command>)
+                        loose = edit.loose;
+                    if (placement_blocked(physics, edit.vessel, part, pose.position, pose.rotation, loose)) {
                         result.status = command_status::occupied_space;
                         return;
                     }
@@ -409,6 +452,49 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
                     part.rotation = glm::normalize(glm::conjugate(held.rotation) * part.rotation);
                     layout->parts.push_back(part);
                     layout->welds.insert(layout->welds.end(), welds.begin(), welds.end());
+                    if (loose) {
+                        destroy_vessel_bodies(*physics.world, physics.vessels.at(loose));
+                        physics.vessels.erase(loose);
+                    }
+                } else if constexpr (std::is_same_v<T, unfix_part_command>) {
+                    const auto part = std::ranges::find(layout->parts, edit.part, &structure_part::id);
+                    if (part == layout->parts.end()) {
+                        result.status = command_status::part_required;
+                        return;
+                    }
+                    if (layout->parts.size() == 1) {
+                        result.status = command_status::already_loose;
+                        return;
+                    }
+                    if (!can_remove(*layout, edit.part)) {
+                        result.status = command_status::part_required;
+                        return;
+                    }
+                    if (vessel_count() >= engine.vessels) {
+                        result.status = command_status::vessel_limit;
+                        return;
+                    }
+                    if (!m_next_vessel)
+                        throw std::overflow_error("vessel identities exhausted");
+                    const auto handle            = vessel.body_handle(vessel.bodies.body_of(edit.part));
+                    const auto frame             = physics.world->get_world_transform(handle);
+                    const auto motion            = physics.world->motion(handle);
+                    split_state                  = {.position = frame.position + glm::dvec3{frame.rotation * part->position}, .rotation = glm::normalize(frame.rotation * part->rotation)};
+                    split_state.linear_velocity  = glm::vec3{motion.linear_velocity} + glm::cross(motion.angular_velocity, glm::vec3{split_state.position - motion.center_of_mass});
+                    split_state.angular_velocity = motion.angular_velocity;
+                    split_part                   = structure_part{.id = 1, .kind = part->kind, .parameters = part->parameters, .wz_rigid = part->wz_rigid};
+                    if (vessel.inventories)
+                        if (const auto* p_held = find_part_inventories(*vessel.inventories, edit.part)) {
+                            split_contents = p_held->inventories;
+                            auto kept      = *vessel.inventories;
+                            std::erase_if(kept, [&](const auto& entry) { return entry.part == edit.part; });
+                            vessel.inventories = std::make_shared<const vessel_contents_list>(std::move(kept));
+                            ++vessel.inventory_revision;
+                        }
+                    fallback_body = vessel.bodies.body_of(edit.part);
+                    layout->parts.erase(part);
+                    std::erase_if(layout->welds, [&](const auto& weld) { return weld.ends[0].part == edit.part || weld.ends[1].part == edit.part; });
+                    std::erase_if(layout->connections, [&](const auto& connection) { return connection.ends[0].part == edit.part || connection.ends[1].part == edit.part; });
                 } else if constexpr (std::is_same_v<T, remove_part_command>) {
                     const auto part = std::ranges::find(layout->parts, edit.part, &structure_part::id);
                     if (part == layout->parts.end() || (layout->parts.size() > 1 && !can_remove(*layout, edit.part))) {
@@ -442,7 +528,24 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
                     layout->connections.erase(found);
                 }
                 const auto offset = recenter_structure(*layout);
+                const auto added  = layout->parts.back().id;
                 relayout_vessel(*physics.world, vessel, std::move(layout), fallback_body, offset);
+                if (fixed_contents)
+                    store_part_inventories(*physics.world, vessel, added, std::move(*fixed_contents));
+                if (split_part) {
+                    structure_layout built{.parts = {*split_part}};
+                    split_state.position += glm::dvec3{split_state.rotation * recenter_structure(built)};
+                    simulated_vessel split{.faction = vessel.faction, .layout = std::make_shared<structure_layout>(std::move(built))};
+                    if (!split_contents.empty()) {
+                        split.inventories        = std::make_shared<const vessel_contents_list>(vessel_contents_list{
+                            {.part = split_part->id, .inventories = std::move(split_contents)}
+                        });
+                        split.inventory_revision = 1;
+                    }
+                    const std::vector<vessel_body_state> others(map_structure_bodies(*split.layout).count - 1, split_state);
+                    build_vessel_bodies(*physics.world, split, split_state, others);
+                    physics.vessels.emplace(m_next_vessel++, std::move(split));
+                }
             }
         }
     },
@@ -499,25 +602,11 @@ auto game_state::publish_vessels() -> void {
                     .inventories        = walker.inventories,
                 });
             }
-            for (const auto& [id, crate] : physics.cargo_crates) {
-                const auto pose              = physics.world->get_world_transform(crate.body);
-                const auto [linear, angular] = physics.world->velocities(crate.body);
-                cargo_crate_state state{.id = id, .position = pose.position, .rotation = pose.rotation, .linear_velocity = linear, .angular_velocity = angular, .group_sim_tick = tick_group.id, .group_sim_physics = physics.id, .inventory_revision = crate.inventory_revision, .inventories = crate.inventories};
-                if (const auto reading = read_carrier(physics, crate.carrier, pose.position)) {
-                    const auto frame       = physics.world->get_world_transform(reading->body);
-                    state.carrier          = crate.carrier.vessel;
-                    state.carrier_body     = reading->index;
-                    state.carrier_position = glm::conjugate(frame.rotation) * glm::vec3{pose.position - frame.position};
-                    state.carrier_rotation = glm::normalize(glm::conjugate(frame.rotation) * pose.rotation);
-                }
-                snapshot.cargo_crates.push_back(state);
-            }
         }
     }
     std::ranges::sort(snapshot.groups_sim_physics, {}, &group_sim_physics_state::id);
     std::ranges::sort(snapshot.vessels, {}, &vessel_state::id);
     std::ranges::sort(snapshot.character_walkers, {}, &character_walker_state::id);
-    std::ranges::sort(snapshot.cargo_crates, {}, &cargo_crate_state::id);
     std::scoped_lock lock(m_command_mutex);
     m_vessel_snapshot = std::move(snapshot);
 }
@@ -614,19 +703,6 @@ auto game_state::hash_state() const -> uint64_t {
                 mix(pose.rotation);
                 mix(linear);
             }
-            for (const auto& [id, crate] : physics.cargo_crates) {
-                const auto pose              = physics.world->get_world_transform(crate.body);
-                const auto [linear, angular] = physics.world->velocities(crate.body);
-                mix(id);
-                mix_carrier(crate.carrier);
-                mix(crate.support_debt);
-                mix(crate.inventory_revision);
-                mix_inventories(*crate.inventories);
-                mix(pose.position);
-                mix(pose.rotation);
-                mix(linear);
-                mix(angular);
-            }
         }
     }
     for (const auto& [id, state] : m_deposits) {
@@ -643,7 +719,6 @@ auto game_state::save_vessels() const -> vessel_checkpoint {
                           .next_vessel           = m_next_vessel,
                           .next_player           = m_next_player,
                           .next_character_walker = m_next_character_walker,
-                          .next_cargo_crate      = m_next_cargo_crate,
                           .next_item             = m_next_item,
                           .next_group_sim        = m_next_group_sim};
     for (const auto& tick_group : m_v_group_sim_tick)
@@ -659,8 +734,6 @@ auto game_state::save_vessels() const -> vessel_checkpoint {
         out.vessels.push_back({v.id, v.group_sim_tick, v.faction, v.position, v.rotation, v.linear_velocity, v.angular_velocity, *v.layout, v.bodies, v.hinges, v.inventories ? *v.inventories : vessel_contents_list{}});
     for (const auto& w : m_vessel_snapshot.character_walkers)
         out.character_walkers.push_back({w.id, w.group_sim_tick, w.faction, w.player, w.position, w.linear_velocity, glm::normalize(w.reference * w.look), *w.inventories, w.station_vessel, w.station_part});
-    for (const auto& c : m_vessel_snapshot.cargo_crates)
-        out.cargo_crates.push_back({c.id, c.group_sim_tick, c.position, c.rotation, c.linear_velocity, c.angular_velocity, *c.inventories});
     for (const auto& [id, state] : m_deposits)
         out.deposits.push_back({id, state.taken, state.revision});
     return out;
@@ -669,7 +742,7 @@ auto game_state::save_vessels() const -> vessel_checkpoint {
 auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const terrain_system::terrain_edit> edits, terrain_system::terrain_volumes volumes, terrain_system::terrain_edit_id next_edit_id) -> void {
     if (m_replica || m_tick_game_head || m_terrain_world.edit_revision() || vessel_count() || !m_players.empty() || !m_v_group_sim_tick.empty())
         throw std::logic_error("restore requires an inactive authority");
-    if (!saved.next_player || !saved.next_vessel || !saved.next_character_walker || !saved.next_cargo_crate || !saved.next_item || !saved.next_group_sim || saved.next_faction < k_first_player_faction || saved.tick == UINT64_MAX)
+    if (!saved.next_player || !saved.next_vessel || !saved.next_character_walker || !saved.next_item || !saved.next_group_sim || saved.next_faction < k_first_player_faction || saved.tick == UINT64_MAX)
         throw std::runtime_error("invalid saved simulation clocks or IDs");
     auto groups = saved.groups_sim;
     std::ranges::sort(groups, {}, &saved_group_sim::id);
@@ -729,11 +802,6 @@ auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const t
             throw std::runtime_error("invalid saved character identity");
         poses.character_walkers.push_back({.id = w.id, .faction = w.faction, .player = w.player, .position = w.position, .linear_velocity = w.linear_velocity, .look = w.look, .group_sim_tick = w.group_sim, .group_sim_physics = w.group_sim});
     }
-    for (const auto& c : saved.cargo_crates) {
-        if (!c.id || c.id >= saved.next_cargo_crate)
-            throw std::runtime_error("invalid saved crate identity");
-        poses.cargo_crates.push_back({.id = c.id, .position = c.position, .rotation = c.rotation, .linear_velocity = c.linear_velocity, .angular_velocity = c.angular_velocity, .group_sim_tick = c.group_sim, .group_sim_physics = c.group_sim});
-    }
     std::vector<item_id> item_ids;
     for (const auto& v : saved.vessels)
         if (!valid_vessel_contents(v.layout, v.inventories, saved.next_item, item_ids))
@@ -741,9 +809,6 @@ auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const t
     for (const auto& w : saved.character_walkers)
         if (!w.inventories.empty() && !valid_inventories(inventory_definitions_of(container_kind::character_walker), w.inventories, saved.next_item, item_ids))
             throw std::runtime_error("invalid saved character inventory");
-    for (const auto& c : saved.cargo_crates)
-        if (!c.inventories.empty() && !valid_inventories(inventory_definitions_of(container_kind::cargo_crate), c.inventories, saved.next_item, item_ids))
-            throw std::runtime_error("invalid saved crate inventory");
     std::ranges::sort(item_ids);
     if (std::ranges::adjacent_find(item_ids) != item_ids.end())
         throw std::runtime_error("duplicate saved item");
@@ -751,9 +816,6 @@ auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const t
     std::ranges::sort(poses.character_walkers, {}, &character_walker_state::id);
     if (std::ranges::adjacent_find(poses.character_walkers, {}, &character_walker_state::id) != poses.character_walkers.end())
         throw std::runtime_error("duplicate saved character");
-    std::ranges::sort(poses.cargo_crates, {}, &cargo_crate_state::id);
-    if (std::ranges::adjacent_find(poses.cargo_crates, {}, &cargo_crate_state::id) != poses.cargo_crates.end())
-        throw std::runtime_error("duplicate saved crate");
     if (!valid_vessel_snapshot(poses))
         throw std::runtime_error("invalid saved vessel motion");
     std::map<deposit_id, taken_deposit> deposits;
@@ -769,7 +831,7 @@ auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const t
     m_next_group_sim = saved.next_group_sim;
     for (const auto& group : groups) {
         const auto wz_used = [&](const auto& actors) { return std::ranges::contains(actors, group.id, [](const auto& actor) { return actor.group_sim; }); };
-        if (!wz_used(saved.vessels) && !wz_used(saved.character_walkers) && !wz_used(saved.cargo_crates))
+        if (!wz_used(saved.vessels) && !wz_used(saved.character_walkers))
             continue;
         auto& tick_group = m_v_group_sim_tick.emplace_back(group_sim_tick{.id = group.id, .tick = saved.tick});
         auto& physics    = request_world(tick_group.v_group_sim_physics.emplace_back(group_sim_physics{.id = group.id}));
@@ -806,15 +868,6 @@ auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const t
             walker.station_part   = static_cast<structure_part_id>(w.station_part);
         }
     }
-    for (const auto& c : saved.cargo_crates) {
-        auto&      target = *find_group_sim(c.group_sim);
-        const auto mass   = actor_definition_of(container_kind::cargo_crate).mass + static_cast<float>(inventories_mass(c.inventories));
-        const auto body   = target.world->create_rigid_body_world(cargo_crate_shape(), mass, c.position, glm::normalize(c.rotation), c.linear_velocity);
-        if (!body)
-            throw std::runtime_error("could not restore crate body");
-        target.world->set_angular_velocity(body, c.angular_velocity);
-        target.cargo_crates.emplace(c.id, simulated_cargo_crate{.body = body, .inventories = c.inventories.empty() ? empty_inventories(container_kind::cargo_crate) : std::make_shared<const std::vector<inventory_instance>>(c.inventories)});
-    }
     for (const auto& group : groups)
         if (auto* p_physics = find_group_sim(group.id))
             p_physics->world->set_origin_velocity(group.origin_velocity);
@@ -836,7 +889,6 @@ auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const t
     m_next_vessel           = saved.next_vessel;
     m_next_player           = saved.next_player;
     m_next_character_walker = saved.next_character_walker;
-    m_next_cargo_crate      = saved.next_cargo_crate;
     m_next_item             = saved.next_item;
     for (auto& tick_group : m_v_group_sim_tick)
         tick_group.tick = saved.tick;

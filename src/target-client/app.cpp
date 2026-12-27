@@ -593,9 +593,6 @@ void application::run() {
                 else if (const auto storage = aimed_storage(*client)) {
                     inventory.open   = true;
                     inventory.reveal = *storage;
-                } else if (const auto crate = aimed_cargo_crate(*client, latest)) {
-                    inventory.open   = true;
-                    inventory.reveal = container_ref{container_kind::cargo_crate, crate};
                 } else
                     client->build_status = "No station or storage within reach there.";
             }
@@ -905,14 +902,14 @@ void application::run() {
             for (const auto& result : session->take_results()) {
                 if (result.status != command_status::applied) {
                     client->build_status = vessel_status_text(result.status);
-                    if (!result.vessel && !result.character && !result.crate) {
+                    if (!result.vessel && !result.character) {
                         client->build_on_spawn.reset();
                         client->walk_on_spawn.reset();
                     }
                     log_gameplay(log_level::error, "Command {} failed (status {})", result.id, static_cast<int>(result.status));
                     continue;
                 }
-                if (result.vessel || result.character || result.crate)
+                if (result.vessel || result.character)
                     continue; // Continuous controls have no per-frame log output.
                 if (result.extraction)
                     log_gameplay(log_level::message, "Terrain extraction {} applied on tick {}: {:.2f} m^3", result.edit, result.tick, result.extraction->estimated_removed_volume_m3);

@@ -76,7 +76,6 @@ struct client_state {
     double                                       vessel_render_time{};
     std::vector<vessel_state>                    displayed_vessels;
     std::vector<character_walker_state>          displayed_character_walkers;
-    std::vector<cargo_crate_state>               displayed_cargo_crates;
     // Deposits are found from the seed near the camera, a few cells per frame.
     std::map<deposit_id, std::optional<deposit>> deposit_cache;
     std::vector<deposit_id>                      deposit_scan;
@@ -117,8 +116,6 @@ auto update_client_gameplay(client_state& client, const game_state& state, net::
 auto request_vessel_creation(client_state& client, const game_state& state) -> void;
 auto submit_first_part(client_state& client, net::client_session& session, const vessel_snapshot& latest, glm::dvec3 position, glm::quat rotation, const structure_part& part) -> void;
 auto request_character_walker_creation(client_state& client, net::client_session& session, const vessel_snapshot& latest) -> void;
-// The nearest crate on the view ray within the character's reach, or zero.
-auto aimed_cargo_crate(const client_state& client, const vessel_snapshot& latest) -> cargo_crate_id;
 // A vessel part with storage under the view ray, within the character's reach.
 auto aimed_storage(const client_state& client) -> std::optional<container_ref>;
 // The station handle the focused character looks at within reach, by vessel and part.
@@ -137,16 +134,13 @@ struct hovered_vessel_part {
     vessel_id         vessel{};
     structure_part_id part{};
 };
-struct hovered_cargo_crate {
-    cargo_crate_id crate{};
-};
 struct hovered_character_walker {
     character_walker_id character{};
 };
 struct hovered_faction_monolith {
     faction_id faction{};
 };
-using hovered_world_object = std::variant<hovered_vessel_part, hovered_cargo_crate, hovered_character_walker, hovered_faction_monolith>;
-// The nearest displayed part, crate or character on the view ray through a viewport point.
+using hovered_world_object = std::variant<hovered_vessel_part, hovered_character_walker, hovered_faction_monolith>;
+// The nearest displayed part or character on the view ray through a viewport point.
 auto hovered_world_object_at(const client_state& client, glm::vec2 viewport, glm::vec2 point) -> std::optional<hovered_world_object>;
 auto vessel_status_text(command_status status) -> std::string_view;

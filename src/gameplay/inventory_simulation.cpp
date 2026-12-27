@@ -1,11 +1,26 @@
 #include "gameplay/game_state.hpp"
 
+auto game_state::store_part_inventories(physics_world& world, simulated_vessel& vessel, structure_part_id part, std::vector<inventory_instance> inventories) -> void {
+    auto contents = vessel.inventories ? *vessel.inventories : vessel_contents_list{};
+    auto entry    = std::ranges::lower_bound(contents, part, {}, &part_inventories::part);
+    if (entry == contents.end() || entry->part != part)
+        entry = contents.insert(entry, {.part = part});
+    entry->inventories = std::move(inventories);
+    if (std::ranges::all_of(entry->inventories, [](const auto& inventory) { return inventory.content.empty(); }))
+        contents.erase(entry);
+    vessel.inventories = std::make_shared<const vessel_contents_list>(std::move(contents));
+    ++vessel.inventory_revision;
+    const auto body   = vessel.bodies.body_of(part);
+    const auto handle = vessel.body_handle(body);
+    if (world.wz_dynamic(handle))
+        world.set_mass(handle, vessel_body_mass(vessel, body));
+}
+
 auto empty_inventories(container_kind kind) -> std::shared_ptr<const std::vector<inventory_instance>> {
     return std::make_shared<const std::vector<inventory_instance>>(inventory_definitions_of(kind).size());
 }
 
 namespace {
-auto base_mass(container_kind kind) -> float { return kind == container_kind::character_walker ? actor_definition_of(container_kind::character_walker).mass : actor_definition_of(container_kind::cargo_crate).mass; }
 
 // An empty flexible container lying in a volume-limited inventory is folded and must be taken out to fill.
 auto wz_packed(const inventory_location& location) -> bool {
@@ -25,7 +40,7 @@ auto verdict_status(inventory_verdict verdict) -> command_status {
 }
 
 auto game_state::apply_inventory_command(player_id player, const game_command& command, command_result& result) -> void {
-    // A container at the top of its nesting: a character, a crate or a vessel part with storage.
+    // A container at the top of its nesting: a character or a vessel part with storage.
     struct holder {
         container_ref                         ref;
         group_sim_physics*                    p_physics{};
@@ -37,9 +52,6 @@ auto game_state::apply_inventory_command(player_id player, const game_command& c
         if (ref.kind == container_kind::character_walker)
             if (const auto [p_physics, p_walker] = find_character_walker(ref.id); p_walker)
                 return holder{ref, p_physics, p_physics->world->get_world_transform(p_walker->body).position, inventory_definitions_of(ref.kind), *p_walker->inventories};
-        if (ref.kind == container_kind::cargo_crate)
-            if (const auto [p_physics, p_crate] = find_cargo_crate(ref.id); p_crate)
-                return holder{ref, p_physics, p_physics->world->get_world_transform(p_crate->body).position, inventory_definitions_of(ref.kind), *p_crate->inventories};
         if (ref.kind == container_kind::vessel_part)
             if (const auto [p_physics, p_vessel] = find_vessel(ref.id); p_vessel) {
                 const auto part = std::ranges::lower_bound(p_vessel->posed->parts, ref.part, {}, &structure_part::id);
@@ -60,9 +72,6 @@ auto game_state::apply_inventory_command(player_id player, const game_command& c
                 for (const auto& [id, walker] : physics.character_walkers)
                     if (wz_holds_item(*walker.inventories, address.container.id))
                         return find_actor({container_kind::character_walker, id});
-                for (const auto& [id, crate] : physics.cargo_crates)
-                    if (wz_holds_item(*crate.inventories, address.container.id))
-                        return find_actor({container_kind::cargo_crate, id});
                 for (const auto& [id, vessel] : physics.vessels)
                     if (vessel.inventories)
                         for (const auto& entry : *vessel.inventories)
@@ -74,39 +83,17 @@ auto game_state::apply_inventory_command(player_id player, const game_command& c
     const auto commit = [&](holder& actor) {
         auto& world = *actor.p_physics->world;
         if (actor.ref.kind == container_kind::vessel_part) {
-            auto& vessel   = *find_vessel(actor.ref.id).p_vessel;
-            auto  contents = vessel.inventories ? *vessel.inventories : vessel_contents_list{};
-            auto  entry    = std::ranges::lower_bound(contents, actor.ref.part, {}, &part_inventories::part);
-            if (entry == contents.end() || entry->part != actor.ref.part)
-                entry = contents.insert(entry, {.part = actor.ref.part});
-            entry->inventories = std::move(actor.draft);
-            if (std::ranges::all_of(entry->inventories, [](const auto& inventory) { return inventory.content.empty(); }))
-                contents.erase(entry);
-            vessel.inventories = std::make_shared<const vessel_contents_list>(std::move(contents));
-            ++vessel.inventory_revision;
-            const auto body   = vessel.bodies.body_of(actor.ref.part);
-            const auto handle = vessel.body_handle(body);
-            if (world.wz_dynamic(handle))
-                world.set_mass(handle, vessel_body_mass(vessel, body));
+            store_part_inventories(world, *find_vessel(actor.ref.id).p_vessel, actor.ref.part, std::move(actor.draft));
             return;
         }
-        const auto mass = base_mass(actor.ref.kind) + inventories_mass(actor.draft);
-        if (actor.ref.kind == container_kind::character_walker) {
-            auto& walker       = *find_character_walker(actor.ref.id).p_walker;
-            walker.inventories = std::make_shared<const std::vector<inventory_instance>>(std::move(actor.draft));
-            ++walker.inventory_revision;
-            world.set_mass(walker.body, static_cast<float>(mass));
-        } else {
-            auto& crate       = *find_cargo_crate(actor.ref.id).p_crate;
-            crate.inventories = std::make_shared<const std::vector<inventory_instance>>(std::move(actor.draft));
-            ++crate.inventory_revision;
-            world.set_mass(crate.body, static_cast<float>(mass));
-        }
+        auto&      walker  = *find_character_walker(actor.ref.id).p_walker;
+        const auto mass    = actor_definition_of(container_kind::character_walker).mass + inventories_mass(actor.draft);
+        walker.inventories = std::make_shared<const std::vector<inventory_instance>>(std::move(actor.draft));
+        ++walker.inventory_revision;
+        world.set_mass(walker.body, static_cast<float>(mass));
     };
     const auto name_actor = [&](const holder& actor) {
-        if (actor.ref.kind == container_kind::cargo_crate)
-            result.crate = actor.ref.id;
-        else if (actor.ref.kind == container_kind::vessel_part)
+        if (actor.ref.kind == container_kind::vessel_part)
             result.vessel = actor.ref.id;
         else
             result.character = actor.ref.id;

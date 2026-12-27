@@ -87,7 +87,6 @@ constexpr std::array k_engine_fields{
     engine_field{"Tick rate", "Simulation steps per second, 30 to 240.", &world_engine_settings::tick_game_per_second},
     engine_field{"Vessel limit", "Creating more stops at a limit; lowering one keeps what exists.", &world_engine_settings::vessels},
     engine_field{"Character limit", "", &world_engine_settings::character_walkers},
-    engine_field{"Crate limit", "", &world_engine_settings::cargo_crates},
     engine_field{"Parts per vessel", "", &world_engine_settings::parts_per_vessel},
     engine_field{"Connections per vessel", "Pipes, cables and shafts on one vessel.", &world_engine_settings::connections_per_vessel},
     engine_field{"Grouping interval", "Ticks between checks for splitting simulation groups.", &world_engine_settings::tick_game_grouping},
@@ -294,7 +293,7 @@ auto world_menu_page::fill() -> void {
         return;
     }
     const auto& summary = shown.summary;
-    text(tree, m_detail, fmt::format("Played {}: {}, {}, {}.", played(summary.tick, summary.options->engine), counted(summary.vessels, "vessel", "vessels"), counted(summary.character_walkers, "character", "characters"), counted(summary.cargo_crates, "crate", "crates")), ui_theme::k_text_muted);
+    text(tree, m_detail, fmt::format("Played {}: {}, {}.", played(summary.tick, summary.options->engine), counted(summary.vessels, "vessel", "vessels"), counted(summary.character_walkers, "character", "characters")), ui_theme::k_text_muted);
     add_options(m_detail, false);
 }
 
@@ -355,7 +354,7 @@ auto world_menu_page::add_options(handle_dom_node parent, bool wz_fixed_editable
         });
         dom_caption(tree, row, detail, ui_theme::k_text_muted);
     };
-    toggle("Spectating and building", "Free camera, building, and creating vessels, characters, crates and items.", m_options.allowed_control_modes.spectator);
+    toggle("Spectating and building", "Free camera, building, and creating vessels, characters and items.", m_options.allowed_control_modes.spectator);
     toggle("Piloting", "Players fly their vessels, walk their characters and move their items.", m_options.allowed_control_modes.piloting);
     toggle("Player versus player", "Player factions may set each other hostile.", m_options.rules.wz_player_versus_player);
     const auto characters = dom_row(tree, parent);

@@ -1,5 +1,4 @@
 #pragma once
-#include "gameplay/cargo_crate.hpp"
 #include "gameplay/character_walker.hpp"
 #include "gameplay/group_sim.hpp"
 #include "gameplay/structure.hpp"
@@ -49,7 +48,6 @@ struct vessel_snapshot {
     std::vector<group_sim_physics_state> groups_sim_physics; // Sorted by ID.
     std::vector<vessel_state>            vessels;            // Complete membership, sorted by server ID; absence means despawn.
     std::vector<character_walker_state>  character_walkers;  // Same rules as vessels.
-    std::vector<cargo_crate_state>       cargo_crates;       // Same rules as vessels.
 };
 constexpr auto serial_skip(const vessel_state*) { return std::array<std::string_view, 3>{"layout", "posed", "inventories"}; }
 // The part's entry, or null when it holds nothing.
@@ -66,4 +64,3 @@ auto           vessel_body_frame(const vessel_state& vessel, uint32_t body) -> s
 // Places carried walkers on their carriers as given in vessels, which callers interpolate first.
 auto           interpolate_character_walkers(const vessel_snapshot& previous, const vessel_snapshot& next, double time, std::span<const vessel_state> vessels, const world_engine_settings& engine)
     -> std::vector<character_walker_state>;
-auto interpolate_cargo_crates(const vessel_snapshot& previous, const vessel_snapshot& next, double time, std::span<const vessel_state> vessels, const world_engine_settings& engine) -> std::vector<cargo_crate_state>;

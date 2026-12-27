@@ -39,27 +39,11 @@ auto game_state::find_character_walker(character_walker_id id) -> located_charac
     return {};
 }
 
-auto game_state::find_cargo_crate(cargo_crate_id id) -> located_cargo_crate {
-    for (auto& tick_group : m_v_group_sim_tick)
-        for (auto& physics : tick_group.v_group_sim_physics)
-            if (const auto found = physics.cargo_crates.find(id); found != physics.cargo_crates.end())
-                return {&physics, &found->second};
-    return {};
-}
-
 auto game_state::character_walker_count() const -> size_t {
     size_t count{};
     for (const auto& tick_group : m_v_group_sim_tick)
         for (const auto& physics : tick_group.v_group_sim_physics)
             count += physics.character_walkers.size();
-    return count;
-}
-
-auto game_state::cargo_crate_count() const -> size_t {
-    size_t count{};
-    for (const auto& tick_group : m_v_group_sim_tick)
-        for (const auto& physics : tick_group.v_group_sim_physics)
-            count += physics.cargo_crates.size();
     return count;
 }
 
@@ -101,14 +85,6 @@ auto game_state::group_sim_members(const group_sim_physics& physics) const -> st
             .radius     = k_character_walker_bounding_radius,
             .v_bound_to = {walker.carrier.vessel, walker.station_vessel}
         });
-    for (const auto& [id, crate] : physics.cargo_crates)
-        members.push_back({
-            .key        = k_crate_key + id,
-            .position   = world.get_world_transform(crate.body).position,
-            .velocity   = world.motion(crate.body).linear_velocity,
-            .radius     = k_cargo_crate_bounding_radius,
-            .v_bound_to = {crate.carrier.vessel, 0}
-        });
     return members;
 }
 
@@ -122,11 +98,7 @@ auto game_state::move_to_group_sim(group_sim_tick_id from_id, group_sim_tick_id 
             throw std::runtime_error("could not move a body between simulation groups");
     };
     for (const auto key : keys) {
-        if (key >= k_crate_key) {
-            auto node = from.cargo_crates.extract(key - k_crate_key);
-            transfer(node.mapped().body);
-            to.cargo_crates.insert(std::move(node));
-        } else if (key >= k_walker_key) {
+        if (key >= k_walker_key) {
             auto node = from.character_walkers.extract(key - k_walker_key);
             transfer(node.mapped().body);
             to.character_walkers.insert(std::move(node));

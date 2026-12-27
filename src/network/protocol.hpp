@@ -84,7 +84,7 @@ struct deposit_states {
     std::vector<deposit_state> changed;
 };
 inline auto serial_valid(const container_contents& value) noexcept -> bool {
-    return value.container.id && value.revision && (value.container.kind == container_kind::character_walker || value.container.kind == container_kind::cargo_crate);
+    return value.container.id && value.revision && value.container.kind == container_kind::character_walker;
 }
 inline auto serial_valid(const welcome& value) noexcept -> bool { return value.player != 0; }
 inline auto serial_valid(const game_data_offer& value) noexcept -> bool {

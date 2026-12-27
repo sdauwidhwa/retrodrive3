@@ -35,20 +35,5 @@
       "station_reach": 1.6,
       "inventory_reach": 3
     }
-  },
-  {
-    "id": 37,
-    "editor_name": "cargo_crate",
-    "engine_hardcoded_referenced": "Required. The engine spawns every cargo crate as this actor, so its mass and inventories are the crate's (compile_game_content in game_content.cpp, inventory.cpp).",
-    "mass": 60,
-    "inventories": [
-      {
-        "name": "Hold",
-        "capacity_volume": 0.45,
-        "item_limit": 0,
-        "categories": 7,
-        "wz_worn": false
-      }
-    ]
   }
 ]

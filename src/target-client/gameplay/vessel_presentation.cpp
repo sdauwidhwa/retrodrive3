@@ -121,13 +121,6 @@ auto character_walker_arm_mesh() -> graphics::cpu_mesh {
     return pieces_mesh(pieces);
 }
 
-// Straps around the box show how it turns.
-auto cargo_crate_mesh() -> graphics::cpu_mesh {
-    constexpr float  h = k_cargo_crate_half_extent;
-    const std::array pieces{box_piece({}, glm::vec3{h}), box_piece({0, 0, -h / 2}, {h + 0.01f, h + 0.01f, 0.05f}), box_piece({0, 0, h / 2}, {h + 0.01f, h + 0.01f, 0.05f})};
-    return pieces_mesh(pieces);
-}
-
 auto create_rendered(graphics::render_scene& scene, handle_mesh_asset mesh, handle_primary_pbr_material material) -> handle_rendered_object_primary {
     return scene.create_primary({
         .simple_mesh = {.mesh = mesh, .mesh_state = graphics::render_asset_state::ready},
@@ -217,26 +210,6 @@ auto destroy_character_walker_visual(graphics::render_scene& scene, gameplay_wor
     destroy_rendered(scene, visual.body);
     for (auto& arm : visual.arms)
         destroy_rendered(scene, arm);
-}
-
-auto sync_cargo_crate_visuals(gameplay_world_rendering& rendering, const gameplay_world_frame& frame, graphics::renderer& engine, graphics::render_scene& scene) -> void {
-    if (!frame.cargo_crates.empty() && !rendering.cargo_crate_mesh) {
-        graphics::asset_manager assets(engine);
-        rendering.cargo_crate_mesh     = assets.upload_mesh(cargo_crate_mesh());
-        rendering.cargo_crate_material = assets.upload_solid_material({.62f, .42f, .22f, 1}, 0, .8f);
-    }
-    std::erase_if(rendering.cargo_crate_visuals, [&](auto& item) {
-        if (std::ranges::find(frame.cargo_crates, item.first, &cargo_crate_state::id) != frame.cargo_crates.end())
-            return false;
-        destroy_rendered(scene, item.second);
-        return true;
-    });
-    for (const auto& crate : frame.cargo_crates) {
-        auto& render = rendering.cargo_crate_visuals[crate.id];
-        if (!render)
-            render = create_rendered(scene, rendering.cargo_crate_mesh, rendering.cargo_crate_material);
-        place_rendered(scene, render, crate.position, glm::mat4_cast(crate.rotation));
-    }
 }
 
 auto deposit_model_file(deposit_resource resource, deposit_class kind) -> std::string {
@@ -467,7 +440,6 @@ auto render_gameplay_world(gameplay_world_rendering& rendering, const gameplay_w
     perf_zone_cpu zone("render_gameplay_world");
     sync_vessel_visuals(rendering, frame, engine, scene);
     sync_character_walker_visuals(rendering, frame, engine, scene);
-    sync_cargo_crate_visuals(rendering, frame, engine, scene);
     sync_deposit_visuals(rendering, frame, engine, scene);
     sync_monolith_visuals(rendering, frame, engine, scene);
     auto& terrain = rendering.terrain_renderer;
@@ -507,12 +479,6 @@ auto close_gameplay_world_rendering(gameplay_world_rendering& rendering, graphic
             engine.destroy_primary_mesh(*p_mesh);
         *p_mesh = {};
     }
-    for (auto& [id, render] : rendering.cargo_crate_visuals)
-        destroy_rendered(scene, render);
-    rendering.cargo_crate_visuals.clear();
-    if (rendering.cargo_crate_mesh)
-        engine.destroy_primary_mesh(rendering.cargo_crate_mesh);
-    rendering.cargo_crate_mesh = {};
     for (auto& [id, renders] : rendering.deposit_visuals)
         for (auto& render : renders)
             destroy_rendered(scene, render);

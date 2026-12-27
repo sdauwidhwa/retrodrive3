@@ -11,19 +11,21 @@ auto valid_item_kind(item_kind kind) -> bool { return serial_valid(kind); }
 auto valid_command(const game_command& command) -> bool {
     return std::visit([](const auto& value) {
         using T = std::decay_t<decltype(value)>;
-        if constexpr (std::is_same_v<T, spawn_vessel_command> || std::is_same_v<T, spawn_cargo_crate_command>) {
+        if constexpr (std::is_same_v<T, spawn_vessel_command>) {
             for (int i = 0; i < 3; ++i)
                 if (!std::isfinite(value.position[i]) || std::abs(value.position[i]) > 1.0e12)
                     return false;
-            if constexpr (std::is_same_v<T, spawn_vessel_command>)
-                return valid_part_pose({.kind = value.part.kind, .rotation = value.rotation, .parameters = value.part.parameters, .wz_rigid = value.part.wz_rigid});
-            return true;
+            return valid_part_pose({.kind = value.part.kind, .rotation = value.rotation, .parameters = value.part.parameters, .wz_rigid = value.part.wz_rigid});
         } else if constexpr (std::is_same_v<T, control_vessel_command>) {
             return value.vessel && value.throttle >= 0 && value.throttle <= 1;
         } else if constexpr (std::is_same_v<T, weld_part_command>) {
             return value.vessel && value.revision && !value.part.id && valid_part_pose(value.part);
-        } else if constexpr (std::is_same_v<T, remove_part_command>) {
+        } else if constexpr (std::is_same_v<T, remove_part_command> || std::is_same_v<T, unfix_part_command>) {
             return value.vessel && value.revision && value.part;
+        } else if constexpr (std::is_same_v<T, fix_part_command>) {
+            const float length = glm::dot(value.rotation, value.rotation);
+            return value.vessel && value.revision && value.loose && value.loose != value.vessel && std::isfinite(value.position.x + value.position.y + value.position.z) && std::abs(value.position.x) < 1e6f &&
+                   std::abs(value.position.y) < 1e6f && std::abs(value.position.z) < 1e6f && std::isfinite(length) && length > 0.5f && length < 2.0f;
         } else if constexpr (std::is_same_v<T, connect_sockets_command>) {
             return value.vessel && value.revision && value.connection.ends[0].part && value.connection.ends[1].part;
         } else if constexpr (std::is_same_v<T, disconnect_socket_command>) {
@@ -37,8 +39,6 @@ auto valid_command(const game_command& command) -> bool {
             return true;
         } else if constexpr (std::is_same_v<T, despawn_character_walker_command>) {
             return value.character != 0;
-        } else if constexpr (std::is_same_v<T, despawn_cargo_crate_command>) {
-            return value.crate != 0;
         } else if constexpr (std::is_same_v<T, move_item_command>) {
             return value.character && valid_address(value.source) && valid_address(value.destination) && valid_item_kind(value.kind) && value.count && value.count <= k_item_stack_limit;
         } else if constexpr (std::is_same_v<T, spawn_item_command>) {
@@ -173,8 +173,6 @@ auto game_state::apply_tick_commands(thread_pool* p_workers) -> bool {
         if (std::holds_alternative<spawn_character_walker_command>(payload) || std::holds_alternative<despawn_character_walker_command>(payload) ||
             std::holds_alternative<control_character_walker_command>(payload) || std::holds_alternative<operate_station_command>(payload)) {
             apply_character_walker_command(command.player, payload, result);
-        } else if (std::holds_alternative<spawn_cargo_crate_command>(payload) || std::holds_alternative<despawn_cargo_crate_command>(payload)) {
-            apply_cargo_crate_command(payload, result);
         } else if (std::holds_alternative<move_item_command>(payload) || std::holds_alternative<spawn_item_command>(payload)) {
             apply_inventory_command(command.player, payload, result);
         } else if (is_faction_command(payload)) {
@@ -202,7 +200,7 @@ auto game_state::apply_tick_commands(thread_pool* p_workers) -> bool {
         }
         if (!std::holds_alternative<control_vessel_command>(payload) && !std::holds_alternative<control_character_walker_command>(payload)) {
             const auto level = result.status == command_status::applied ? log_level::message : log_level::error;
-            log_gameplay(level, "Command {} from player {} at tick {} (result {}, vessel {}, character {}, crate {}, terrain edit {})", result.id, result.player, tick, static_cast<int>(result.status), result.vessel, result.character, result.crate, result.edit);
+            log_gameplay(level, "Command {} from player {} at tick {} (result {}, vessel {}, character {}, terrain edit {})", result.id, result.player, tick, static_cast<int>(result.status), result.vessel, result.character, result.edit);
         }
         std::scoped_lock lock(m_command_mutex);
         if (region)
@@ -227,7 +225,6 @@ auto game_state::close() noexcept -> void {
         for (auto& physics : tick_group.v_group_sim_physics) {
             physics.vessels.clear();
             physics.character_walkers.clear();
-            physics.cargo_crates.clear();
             physics.world.reset();
         }
     m_vessel_history.clear();

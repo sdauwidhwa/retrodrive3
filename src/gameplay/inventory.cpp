@@ -81,8 +81,6 @@ auto actor_definition_of(container_kind kind) -> const actor_definition& {
     switch (kind) {
     case container_kind::character_walker:
         return content.actors.at(content.character_walker.value);
-    case container_kind::cargo_crate:
-        return content.actors.at(content.cargo_crate.value);
     default:
         throw std::logic_error("not an actor container");
     }
@@ -91,7 +89,7 @@ auto actor_definition_of(container_kind kind) -> const actor_definition& {
 auto character_walker_capabilities_of() -> const character_walker_capabilities& { return *actor_definition_of(container_kind::character_walker).walker; }
 
 auto inventory_definitions_of(container_kind kind) -> std::span<const inventory_definition> {
-    if (kind != container_kind::character_walker && kind != container_kind::cargo_crate)
+    if (kind != container_kind::character_walker)
         return {};
     return actor_definition_of(kind).inventories;
 }

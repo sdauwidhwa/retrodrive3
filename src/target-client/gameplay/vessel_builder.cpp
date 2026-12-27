@@ -28,10 +28,6 @@ auto vessel_status_text(command_status status) -> std::string_view {
         return "This character no longer exists.";
     case command_status::character_limit:
         return "The session has reached its character limit.";
-    case command_status::unknown_crate:
-        return "This crate no longer exists.";
-    case command_status::crate_limit:
-        return "The session has reached its crate limit.";
     case command_status::unknown_container:
         return "That container is gone.";
     case command_status::out_of_reach:
@@ -56,6 +52,10 @@ auto vessel_status_text(command_status status) -> std::string_view {
         return "A foundation must touch the ground.";
     case command_status::storage_not_empty:
         return "Empty it first: it holds items.";
+    case command_status::not_loose:
+        return "Only a loose single part can be fixed.";
+    case command_status::already_loose:
+        return "It is already loose.";
     case command_status::hinge_turned:
         return "Straighten the hinge first: the part would join bodies that have turned apart.";
     case command_status::queue_full:
@@ -166,6 +166,34 @@ auto update_first_part_placement(client_state& client, net::client_session& sess
 }
 }
 
+auto update_fix_builder(client_state& client, net::client_session& session, const input::controls& input, const vessel_state& focused, const vessel_state& loose) -> void {
+    if (!loose.posed || loose.posed->parts.size() != 1 || loose.faction != focused.faction)
+        return;
+    const auto& layout  = *focused.posed;
+    const auto  inverse = glm::conjugate(focused.rotation);
+    const auto& name    = part_definition(loose.posed->parts.front().kind).name;
+    auto        part    = loose.posed->parts.front();
+    part.position       = inverse * glm::vec3{loose.position + glm::dvec3{loose.rotation * part.position} - focused.position};
+    part.rotation       = glm::normalize(inverse * loose.rotation * part.rotation);
+    part.id             = 0;
+    const auto flush    = flush_against(layout, part, 0.3f);
+    if (!flush) {
+        client.build_hint = fmt::format("Bring the {} against this vessel to fix it.", name);
+        return;
+    }
+    part                 = *flush;
+    client.preview       = part;
+    client.preview_valid = can_weld(layout, part);
+    client.build_hint    = fmt::format("{} fixes the {} to this vessel.", input.keys_text(input::act::build_fix), name);
+    if (!input.fired(input::act::build_fix))
+        return;
+    if (client.preview_valid) {
+        session.submit(fix_part_command{.vessel = focused.id, .revision = focused.layout_revision, .loose = loose.id, .position = part.position, .rotation = part.rotation});
+        client.build_status.clear();
+    } else
+        client.build_status = vessel_status_text(command_status::invalid_weld);
+}
+
 auto chosen_part_parameters(const client_state& client, part_kind kind) -> std::vector<float> {
     const auto found = client.build_parameters.find(kind);
     return found != client.build_parameters.end() ? found->second : minimum_part_parameters(kind);
@@ -233,8 +261,13 @@ auto update_vessel_builder(client_state& client, net::client_session& session, c
             local_ray    = inv * ray;
         }
     }
-    if (!nearest || nearest->id != client.focus.vessel)
+    if (!nearest)
         return;
+    if (nearest->id != client.focus.vessel) {
+        if (const auto focused = std::ranges::find(client.displayed_vessels, client.focus.vessel, &vessel_state::id); focused != client.displayed_vessels.end() && focused->posed)
+            update_fix_builder(client, session, input, *focused, *nearest);
+        return;
+    }
     const auto&          layout = *nearest->posed;
     const structure_part candidate{.kind = build_part, .rotation = client.build_rotation, .parameters = chosen_part_parameters(client, build_part), .wz_rigid = client.build_rigid.contains(build_part)};
     const auto           aimed_end = pick_free_end(layout, local_origin, local_ray, reach);
@@ -260,6 +293,9 @@ auto update_vessel_builder(client_state& client, net::client_session& session, c
     client.preview_valid = client.preview && (client.fit_start ? wz_fitted : snapped || !wz_requires_mount(build_part)) && layout.parts.size() < session.state().engine.parts_per_vessel && can_weld(layout, *client.preview) && std::ranges::none_of(client.displayed_vessels, [&](const auto& v) { return v.id != nearest->id && overlaps_structure(*client.preview, nearest->position, nearest->rotation, *v.posed, v.position, v.rotation); });
     if (input.fired(act::build_remove)) {
         session.submit(remove_part_command{nearest->id, nearest->layout_revision, hit->part});
+        client.build_status.clear();
+    } else if (input.fired(act::build_fix)) {
+        session.submit(unfix_part_command{nearest->id, nearest->layout_revision, hit->part});
         client.build_status.clear();
     } else if (input.fired(act::build_weld)) {
         if (client.preview_valid) {
