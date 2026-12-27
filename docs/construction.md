@@ -1,6 +1,6 @@
 # Construction
 
-Status: design only, except the corridors of [Parametric parts](#parametric-parts) and the bodies and hinges of [Joints](#joints). [Starting vessels and buildings](#starting-vessels-and-buildings-plan) is built except foundations. Today construction is free: welding creates a part from nothing and removing one destroys it (see [main.md](main.md#building-and-piloting-a-vessel)).
+Status: design only, except the corridors of [Parametric parts](#parametric-parts) and the bodies and hinges of [Joints](#joints). [Starting vessels and buildings](#starting-vessels-and-buildings) is built. Today construction is free: welding creates a part from nothing and removing one destroys it (see [main.md](main.md#building-and-piloting-a-vessel)).
 
 Construction is how parts join and leave structures: vessels now, buildings later ([furniture.md](furniture.md#order-of-work), step 7).
 
@@ -34,7 +34,7 @@ Two build mode toggles decide what removing does. The player sets them, and they
 Rules carried over from [furniture.md](furniture.md#storage):
 - Dismantling a part that holds items is refused.
 - Detaching keeps the part's contents.
-- Removing a part is refused while it would cut the vessel in two ([Starting vessels and buildings](#starting-vessels-and-buildings-plan)).
+- Removing a part is refused while it would cut the vessel in two ([Starting vessels and buildings](#starting-vessels-and-buildings)).
 
 ## Assembled parts
 
@@ -63,7 +63,7 @@ Welding, building in place, dismantling and detaching are instant once their inp
 ## Joints
 
 - **One flat layout (built).** A vessel's `structure_layout` is one list of parts at their poses as built, with no groups. A weld records every pair of part segments that touch when a part is welded, so welds form a graph that may hold loops. A hinged part has two segments, its halves; every other part has one.
-- **Bodies (built).** Bodies follow from the layout and are never stored: segments joined by welds move together, and so do a hinged part's two halves when it was built rigid. A hinged part not built rigid splits them. Body 0 is the heaviest ([Starting vessels and buildings](#starting-vessels-and-buildings-plan)); the others follow in the order of their first segment. Each body has its own pose and velocities, on the wire and in saves.
+- **Bodies (built).** Bodies follow from the layout and are never stored: segments joined by welds move together, and so do a hinged part's two halves when it was built rigid. A hinged part not built rigid splits them. Body 0 is the heaviest ([Starting vessels and buildings](#starting-vessels-and-buildings)); the others follow in the order of their first segment. Each body has its own pose and velocities, on the wire and in saves.
 - **Rigid or flexible (built).** A hinged corridor is chosen rigid or flexible in the Parts panel before welding. Its angle parameter is then fixed for a rigid one, and the starting angle and first target for a flexible one.
 - **Hinges (built).** Each flexible hinged part becomes a Jolt hinge with limits from its record, and the two bodies it joins don't collide with each other.
 - **Drive (built).** Until hydraulics exist, a hinge holds a target angle with a motor of limited torque from the record. A character on its station turns the target with A and D, 30° a second. Hydraulic cylinders replace the motor ([simulation.md](simulation.md#fluids-plan)).
@@ -73,16 +73,16 @@ Welding, building in place, dismantling and detaching are instant once their inp
 - **Connections** stay within one body for now; one that would cross a hinge is refused. Later they pass through the sockets of the hinged part, as through a pass-through.
 - **Carriers (built).** A character or crate is carried by the compartment it is in, and so by that compartment's body, with the compartment's floor as down ([simulation.md](simulation.md#carry)). Each half of a hinged corridor is its own compartment.
 
-## Starting vessels and buildings (plan)
+## Starting vessels and buildings
 
-- **Any first part (built).** The part chosen in the Parts panel starts a new vessel at the camera when **Create vessel here** is pressed, turned by the build rotation and with its chosen parameters. The frame is an ordinary part that nothing requires.
+- **Any first part (built).** **Build new vessel or building** enters build mode without a vessel, flying the camera as a free spectator. The part chosen in the Parts panel follows the pointer, standing on local gravity, facing away from the camera and turned by the build rotation: on terrain the pointer aims at within 60 m, it rests on it, and otherwise it floats 12 m ahead. Clicking starts a vessel from it with its chosen parameters, and build mode carries on with that vessel. The frame is an ordinary part that nothing requires.
 - **Origin at the heaviest body (built).** A vessel's origin is the centre of mass of its heaviest body by its parts' mass, with ties going to the body holding the lowest part id. It is recomputed on every layout change and only translates: every part's stored pose moves by the same offset, the vessel keeps its orientation and every body keeps its place in the world. That body is body 0, and the vessel's radius, and with it its simulation group's bounds, stays tight.
 - **Removing the last part (built)** deletes the vessel.
 - **No splitting by removal.** Removing, dismantling, detaching or unfixing a part is refused while it would cut the vessel in two, across welds and hinges alike. Only damage splits vessels (roadmap R6).
-- **Foundations.** A part record may be a foundation. A body holding a foundation is static and never moves; a vessel with one is a building. Bodies of a building beyond a flexible hinge swing on it unless they hold a foundation too.
-- **Foundations touch terrain when placed or welded**, as a first part or onto anything, so a landed ship can become a base but a flying one can't anchor. Afterwards a foundation stays where it is whatever happens to the terrain: dug away, it floats in place.
-- **Removing a foundation** frees its body. A building left without one becomes a free vessel and falls as any vessel does.
-- **Simulation.** A building is a vessel at rest: it joins simulation groups as a landed vessel does and, unattended, holds its pose as landed vessels do ([simulation.md](simulation.md#gravity)). A group holding a building keeps its origin at rest, as for terrain colliders.
+- **Foundations (built).** A part record with a `foundation` module is a foundation; vanilla's is a 3 × 3 m concrete slab 0.6 m thick. A body holding a foundation is static and never moves; a vessel with one is a building. Bodies of a building beyond a flexible hinge swing on it unless they hold a foundation too. A hinged part can't be a foundation, as both its halves would be held still.
+- **Foundations touch terrain when placed or welded (built)**, within 0.1 m at a vertex or face centre, as a first part or onto anything, so a landed ship can become a base but a flying one can't anchor. Afterwards a foundation stays where it is whatever happens to the terrain: dug away, it floats in place.
+- **Removing a foundation (built)** frees its body. A building left without one becomes a free vessel and falls as any vessel does.
+- **Simulation (built).** A building is a vessel at rest: it joins simulation groups as a landed vessel does and, unattended, holds its pose as landed vessels do ([simulation.md](simulation.md#gravity)). A group holding a building keeps its origin at rest, as for terrain colliders.
 
 ## Order of work for structures
 
@@ -90,7 +90,7 @@ Welding, building in place, dismantling and detaching are instant once their inp
 2. **Bodies and joints (built).** Vessels of several bodies, carriers by compartment and body, the hinged corridor with its motor and station.
 3. **Fitting (built)** between two ends.
 4. **Any first part (built)**, the origin at the heaviest body and removing the last part.
-5. **Foundations.**
+5. **Foundations (built).**
 
 ## Building fairly (plan)
 

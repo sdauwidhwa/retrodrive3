@@ -83,6 +83,7 @@ struct client_state {
     std::optional<glm::dvec3>                    deposit_scan_center;
     std::vector<displayed_deposit>               displayed_deposits;
     std::optional<structure_part>                preview;
+    std::optional<glm::dvec3>                    preview_anchor; // While placing a first part: where it goes in the world, turned by its own rotation.
     bool                                         preview_valid{};
     build_palette_entry                          build_choice{find_record<structure_part_definition>(engine_records::main_engine).value_or(part_kind{})};
     glm::quat                                    build_rotation{1, 0, 0, 0};
@@ -112,7 +113,9 @@ auto extract_gameplay_world_frame(client_state& client, const game_state& state,
 
 auto update_client_gameplay(client_state& client, const game_state& state, net::client_session& session, const input::controls& input, float dt) -> void;
 
-auto request_vessel_creation(client_state& client, net::client_session& session, const vessel_snapshot& latest) -> void;
+// Enters build mode without a vessel, where the first part is placed.
+auto request_vessel_creation(client_state& client, const game_state& state) -> void;
+auto submit_first_part(client_state& client, net::client_session& session, const vessel_snapshot& latest, glm::dvec3 position, glm::quat rotation, const structure_part& part) -> void;
 auto request_character_walker_creation(client_state& client, net::client_session& session, const vessel_snapshot& latest) -> void;
 // The nearest crate on the view ray within the character's reach, or zero.
 auto aimed_cargo_crate(const client_state& client, const vessel_snapshot& latest) -> cargo_crate_id;

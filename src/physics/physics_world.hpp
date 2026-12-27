@@ -708,7 +708,12 @@ public:
     }
 
     auto set_angular_velocity(handle_rigid_body handle, glm::vec3 velocity) -> void {
-        m_body_interface->SetAngularVelocity(m_bodies.get(handle)->id, {velocity.x, velocity.y, velocity.z});
+        if (const auto* entry = m_bodies.get(handle); entry && entry->dynamic)
+            m_body_interface->SetAngularVelocity(entry->id, {velocity.x, velocity.y, velocity.z});
+    }
+    auto wz_dynamic(handle_rigid_body handle) const -> bool {
+        const auto* entry = m_bodies.get(handle);
+        return entry && entry->dynamic;
     }
 
     // Absolute linear velocity of the body origin's center of mass, and angular velocity.
@@ -719,12 +724,36 @@ public:
         return {glm::vec3{m_origin_velocity + glm::dvec3{to_glm(linear)}}, to_glm(angular)};
     }
 
-    // Recreates a dynamic body in target with the same absolute pose, motion, mass and inertia,
-    // converting through double precision, and destroys the original. Contacts are not carried.
+    // Recreates a body in target with the same absolute pose and, if dynamic, the same motion,
+    // mass and inertia, converting through double precision, and destroys the original. Contacts
+    // are not carried. A static body needs a target frame at rest.
     auto transfer_rigid_body(handle_rigid_body handle, physics_world& target) -> handle_rigid_body {
         const auto* entry = m_bodies.get(handle);
-        if (!entry || !entry->dynamic || !m_physics_system || !target.m_physics_system)
+        if (!entry || !m_physics_system || !target.m_physics_system)
             return {};
+        if (!entry->dynamic) {
+            if (target.m_origin_velocity != glm::dvec3{})
+                return {};
+            JPH::RefConst<JPH::Shape> shape;
+            glm::dvec3                world_position;
+            glm::quat                 rotation;
+            float                     friction{};
+            {
+                JPH::BodyLockRead lock(m_physics_system->GetBodyLockInterface(), entry->id);
+                if (!lock.Succeeded())
+                    return {};
+                const JPH::Body& body = lock.GetBody();
+                const JPH::Quat  q    = body.GetRotation();
+                shape                 = body.GetShape();
+                world_position        = local_to_world_unchecked(to_glm(body.GetPosition()));
+                rotation              = glm::quat{q.GetW(), q.GetX(), q.GetY(), q.GetZ()};
+                friction              = body.GetFriction();
+            }
+            const auto moved = target.create_rigid_body_world(shape.GetPtr(), 0, world_position, rotation, {}, false, friction);
+            if (moved)
+                destroy(handle);
+            return moved;
+        }
         JPH::RefConst<JPH::Shape> shape;
         glm::dvec3                world_position, linear_velocity;
         glm::quat                 rotation;

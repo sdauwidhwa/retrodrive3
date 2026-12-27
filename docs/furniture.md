@@ -25,7 +25,7 @@ A piece of furniture keeps one identity, its contents and its condition through 
 - **Modules work in every form where they make sense.** A crate's storage holds the same items fixed, loose or held. A chair's seat works fixed or loose. A stove may require being fixed. Each module says which forms it works in.
 - **Loose objects with interactions are one-part vessels.** A loose part or piece of furniture is a vessel of that one part, so its modules work loose as they do fixed, and it is carried, grouped, saved and sent as any vessel. The crate becomes a part and the `cargo_crate` actor goes away. The world's vessel limit then has to grow or count parts, and one-part vessels skip work that only several bodies need.
 - **Items stay items.** Items that exist only for crafting are not parts: dropped, they become loose items, an actor of their own with no modules ([inventory.md](inventory.md#requirements-not-built-yet)).
-- **Buildings** are vessels with a foundation part ([construction.md](construction.md#starting-vessels-and-buildings-plan)). Fixing furniture to a house is the same command as fixing it to a vessel. Furniture set on the ground for a picnic is loose, not fixed.
+- **Buildings** are vessels with a foundation part ([construction.md](construction.md#starting-vessels-and-buildings)). Fixing furniture to a house is the same command as fixing it to a vessel. Furniture set on the ground for a picnic is loose, not fixed.
 
 ## Storage
 
@@ -51,7 +51,7 @@ Stages refer to [roadmap.md](roadmap.md): steps 1 and 2 are R5, steps 3 to 5 are
 4. **Held form.** Carrying by hand, with the character action state machine ([inventory.md](inventory.md#requirements-not-built-yet)).
 5. **Packed form and loose items.** Folding furniture into inventories; dropped items as loose items.
 6. **Damage.** Breaches, leaking and capped disintegration, with the damage system.
-7. **Buildings.** Fixing furniture to buildings ([construction.md](construction.md#starting-vessels-and-buildings-plan)).
+7. **Buildings.** Fixing furniture to buildings ([construction.md](construction.md#starting-vessels-and-buildings)).
 
 ## Open questions
 

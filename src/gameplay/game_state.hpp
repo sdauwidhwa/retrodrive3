@@ -210,8 +210,10 @@ private:
         std::pair<uint64_t, uint64_t>                                     terrain_revisions;  // Edit and volumes revisions last checked.
 
         auto wz_empty() const -> bool { return vessels.empty() && character_walkers.empty() && cargo_crates.empty(); }
-        // The frame rests while any static collider exists.
-        auto wz_static_colliders() const -> bool { return !terrain_colliders.empty() || !monolith_colliders.empty() || !tree_colliders.empty(); }
+        // The frame rests while any static collider or building body exists.
+        auto wz_static_colliders() const -> bool {
+            return !terrain_colliders.empty() || !monolith_colliders.empty() || !tree_colliders.empty() || std::ranges::any_of(vessels, [](const auto& item) { return std::ranges::contains(item.second.bodies.v_fixed, true); });
+        }
     };
     // Holds exactly one group_sim_physics, with the same ID.
     struct group_sim_tick {
@@ -375,6 +377,10 @@ inline constexpr size_t k_terrain_shape_cache        = 1024;
 // Advances the head by one tick_game and brings every group_sim_tick to it. With workers, groups
 // step in parallel; the result is the same either way.
 auto gameplay_tick(game_state& state, thread_pool* p_workers = nullptr) -> void;
+// Whether a foundation in a structure at origin and rotation touches terrain at any of its vertices
+// or face centres. A replica throws terrain_system::authoritative_chunk_pending while it lacks a
+// chunk there.
+auto foundation_touches_terrain(const terrain_system::world& terrain, const structure_part& part, glm::dvec3 origin, glm::quat rotation) -> bool;
 auto update_terrain_loading(game_state& state, thread_pool& workers) -> void;
 auto character_walker_shape() -> const JPH::Shape*;
 auto cargo_crate_shape() -> const JPH::Shape*;

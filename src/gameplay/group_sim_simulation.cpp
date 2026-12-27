@@ -133,6 +133,9 @@ auto game_state::move_to_group_sim(group_sim_tick_id from_id, group_sim_tick_id 
         } else {
             auto  node   = from.vessels.extract(key);
             auto& vessel = node.mapped();
+            // A building's static bodies need a frame at rest.
+            if (std::ranges::contains(vessel.bodies.v_fixed, true) && !target.set_origin_velocity({}))
+                throw std::runtime_error("could not stop a simulation group's frame for a building");
             unlink_vessel_bodies(*from.world, vessel);
             transfer(vessel.body);
             for (auto& body : vessel.v_other_bodies)

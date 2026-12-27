@@ -1,4 +1,5 @@
 #include "gameplay/client_state.hpp"
+#include "gameplay/orientation.hpp"
 #include "input/controls.hpp"
 #include "network/session.hpp"
 #include "ui/build_palette.hpp"
@@ -51,6 +52,8 @@ auto vessel_status_text(command_status status) -> std::string_view {
         return "That connection breaks the building rules.";
     case command_status::unknown_connection:
         return "That connection is gone.";
+    case command_status::foundation_off_ground:
+        return "A foundation must touch the ground.";
     case command_status::hinge_turned:
         return "Straighten the hinge first: the part would join bodies that have turned apart.";
     case command_status::queue_full:
@@ -101,6 +104,64 @@ auto update_connection_builder(client_state& client, net::client_session& sessio
         }
     }
 }
+
+// Sphere-traced, so a field that overstates distance could step past thin terrain.
+auto trace_terrain(const terrain_system::world& terrain, glm::dvec3 origin, glm::vec3 ray, double reach) -> std::optional<glm::dvec3> {
+    double travelled{};
+    for (int step = 0; step < 256 && travelled < reach; ++step) {
+        const auto   point    = origin + glm::dvec3{ray} * travelled;
+        const double distance = terrain.sample_signed_distance(point);
+        if (distance <= 0.02)
+            return point;
+        travelled += std::clamp(distance * 0.9, 0.02, 8.0);
+    }
+    return std::nullopt;
+}
+
+// A new vessel's first part stands on gravity, faces away from the camera and turns by the build
+// rotation. Aimed at nearby terrain, it rests on it; otherwise it floats ahead of the camera.
+auto update_first_part_placement(client_state& client, net::client_session& session, const input::controls& input, glm::vec3 ray, structure_part candidate) -> void {
+    using input::act;
+    constexpr double          ground_reach = 60, float_distance = 12;
+    const auto&               state    = session.state();
+    const auto&               terrain  = state.terrain_world();
+    const auto                gravity  = glm::vec3{terrain_system::environment_at(terrain.seed(), client.camera.position).gravity};
+    const auto                up       = glm::length(gravity) > 1e-6f ? -glm::normalize(gravity) : glm::vec3{0, 1, 0};
+    const auto                rotation = glm::normalize(view_toward(glm::vec3{client.camera.target - client.camera.position}, up) * client.build_rotation);
+    std::optional<glm::dvec3> ground;
+    bool                      wz_terrain_known = true;
+    try {
+        ground = trace_terrain(terrain, client.camera.position, ray, ground_reach);
+    } catch (const terrain_system::authoritative_chunk_pending&) {
+        wz_terrain_known = false;
+    }
+    glm::dvec3 anchor = client.camera.position + glm::dvec3{ray} * float_distance;
+    if (ground) {
+        float lowest = std::numeric_limits<float>::max();
+        for (const auto& piece : part_geometry_of(candidate)->pieces)
+            for (const auto& vertex : piece.vertices)
+                lowest = std::min(lowest, glm::dot(rotation * vertex, up));
+        anchor = *ground - glm::dvec3{up * lowest};
+    }
+    const bool foundation = find_module<foundation_module>(part_definition(candidate.kind)) != nullptr;
+    bool       touches    = false;
+    if (foundation && wz_terrain_known)
+        try {
+            touches = foundation_touches_terrain(terrain, candidate, anchor, rotation);
+        } catch (const terrain_system::authoritative_chunk_pending&) {
+        }
+    client.preview           = candidate;
+    client.preview->rotation = rotation;
+    client.preview_anchor    = anchor;
+    client.preview_valid     = (!foundation || touches) && std::ranges::none_of(client.displayed_vessels, [&](const auto& v) { return v.posed && overlaps_structure(candidate, anchor, rotation, *v.posed, v.position, v.rotation); });
+    client.build_hint        = foundation ? "Click to lay the foundation where it touches the ground." : "Click to place the first part.";
+    if (input.fired(act::build_weld)) {
+        if (client.preview_valid)
+            submit_first_part(client, session, state.vessels(), anchor, rotation, candidate);
+        else
+            client.build_status = foundation && !touches ? vessel_status_text(command_status::foundation_off_ground) : vessel_status_text(command_status::occupied_space);
+    }
+}
 }
 
 auto chosen_part_parameters(const client_state& client, part_kind kind) -> std::vector<float> {
@@ -111,6 +172,7 @@ auto chosen_part_parameters(const client_state& client, part_kind kind) -> std::
 auto update_vessel_builder(client_state& client, net::client_session& session, const input::controls& input, glm::vec2 viewport, float dt) -> void {
     using input::act;
     client.preview.reset();
+    client.preview_anchor.reset();
     client.preview_connection.reset();
     client.aimed_socket.reset();
     client.build_hint.clear();
@@ -136,6 +198,13 @@ auto update_vessel_builder(client_state& client, net::client_session& session, c
     if (!pointer_ray)
         return;
     const auto ray = *pointer_ray;
+    if (!client.focus.vessel) {
+        if (p_laid_kind)
+            client.build_hint = "Choose a part to start a vessel or building.";
+        else if (const auto kind = std::get<part_kind>(client.build_choice); !client.build_on_spawn)
+            update_first_part_placement(client, session, input, ray, {.kind = kind, .parameters = chosen_part_parameters(client, kind), .wz_rigid = client.build_rigid.contains(kind)});
+        return;
+    }
     if (p_laid_kind) {
         const auto focused = std::ranges::find(client.displayed_vessels, client.focus.vessel, &vessel_state::id);
         if (focused != client.displayed_vessels.end() && focused->posed) {

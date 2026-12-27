@@ -592,6 +592,112 @@ auto run_start_check() -> void {
                state.vessels().vessels.size());
 }
 
+// A foundation laid on the ground at a link surface becomes a building that never moves: with a
+// hull section welded on, beside a falling vessel, through a save and with the ground dug out from
+// under it, until removing the foundation frees the hull to fall.
+auto run_foundation_check(uint64_t seed) -> void {
+    const auto junctions = terrain_system::generate_junctions_near(seed, glm::dvec3{-200000}, glm::dvec3{200000});
+    const auto links     = terrain_system::generate_links(seed, junctions);
+    if (links.links.empty())
+        return;
+    const auto& link   = links.links.front();
+    const auto  axis   = (link[0] + link[1]) * 0.5;
+    const auto  along  = glm::normalize(link[1] - link[0]);
+    const auto  out    = glm::normalize(glm::cross(along, std::abs(along.y) < 0.9 ? glm::dvec3{0, 1, 0} : glm::dvec3{1, 0, 0}));
+    const auto  solid  = [&](glm::dvec3 point) { return terrain_system::generated_signed_distance(seed, point, 0) < 0; };
+    double      radius = 0;
+    while (radius < 40000 && solid(axis + out * radius))
+        radius += 1;
+    const auto surface = axis + out * radius;
+    const auto up      = -glm::normalize(terrain_system::environment_at(seed, surface).gravity);
+    double     drop    = 0;
+    while (drop < 50 && !solid(surface - up * drop))
+        drop += 0.01;
+    const auto        ground = surface - up * drop;
+    const auto        turn   = view_toward(glm::vec3{along}, glm::vec3{up});
+    game_state        state(seed);
+    vessel_checkpoint scenario{.next_vessel = 1, .next_player = 2, .next_character_walker = 1, .next_cargo_crate = 1, .next_item = 1};
+    add_test_players(scenario, 1);
+    state.restore_world(scenario, {});
+    const auto player = state.register_player(test_identity(1));
+    uint64_t   sequence{};
+    const auto run = [&](game_command command) {
+        state.submit_command(player, {++sequence, std::move(command)});
+        gameplay_tick(state);
+        const auto results = state.take_command_results(player);
+        return results.empty() ? command_status::count : results.back().status;
+    };
+    const auto foundation = part_named("foundation");
+    const auto in_air     = run(spawn_vessel_command{.position = ground + up * 5.3, .rotation = turn, .part = {.kind = foundation}});
+    const auto laid       = run(spawn_vessel_command{.position = ground + up * 0.3, .rotation = turn, .part = {.kind = foundation}});
+    if (state.vessels().vessels.size() != 1)
+        throw std::logic_error("the foundation was not laid");
+    const auto building = state.vessels().vessels.front().id;
+    const auto find     = [&](vessel_id id) {
+        const auto vessels = state.vessels().vessels;
+        return *std::ranges::find(vessels, id, &vessel_state::id);
+    };
+    const auto world       = [](const vessel_state& v, structure_part_id id) { return v.position + glm::dvec3{v.rotation * std::ranges::find(v.posed->parts, id, &structure_part::id)->position}; };
+    const auto slab        = find(building).layout->parts.front().id;
+    const auto laid_at     = world(find(building), slab);
+    // Welds onto whatever the vessel shows straight down from above its origin.
+    const auto weld_on_top = [&](vessel_id id, part_kind kind) {
+        const auto v   = find(id);
+        const auto hit = pick_structure(*v.posed, glm::conjugate(v.rotation) * glm::vec3{up} * 30.f, glm::conjugate(v.rotation) * -glm::vec3{up}, 60);
+        if (!hit)
+            throw std::logic_error("nothing to weld onto");
+        return run(weld_part_command{v.id, v.layout_revision, place_on_surface(*hit, {.kind = kind}, true)});
+    };
+    const auto hulled = weld_on_top(building, part_named("hull_section"));
+    const auto side   = glm::dvec3{glm::cross(glm::vec3{up}, glm::vec3{along})};
+    run(spawn_vessel_command{.position = ground + up * 50.0 + side * 30.0, .rotation = turn, .part = {.kind = part_named("frame")}});
+    const auto block   = state.vessels().vessels.back().id;
+    const auto stacked = weld_on_top(block, foundation);
+    run(remove_part_command{block, find(block).layout_revision, find(block).layout->parts.front().id});
+    const auto vessels_after_block = state.vessels().vessels.size();
+    const auto hull                = find(building).layout->parts.back().id;
+    const auto welded_off          = glm::distance(world(find(building), slab), laid_at);
+    const auto falling             = run(spawn_vessel_command{.position = ground + up * 12.0 + side * 10.0, .rotation = turn, .part = {.kind = part_named("hull_section")}});
+    for (int tick = 0; tick < 300; ++tick)
+        gameplay_tick(state);
+    const auto rested      = state.vessels();
+    const auto other       = std::ranges::find_if(rested.vessels, [&](const auto& v) { return v.id != building; });
+    const auto rested_off  = glm::distance(world(find(building), slab), laid_at);
+    const auto other_speed = other != rested.vessels.end() ? glm::length(other->linear_velocity) : -1.f;
+    game_state restored(seed);
+    restored.restore_world(serial::from_tagged_binary<vessel_checkpoint>(serial::to_tagged_binary(state.save_vessels())), {});
+    for (int tick = 0; tick < 120; ++tick)
+        gameplay_tick(restored);
+    const auto restored_vessels = restored.vessels().vessels;
+    const auto saved            = *std::ranges::find(restored_vessels, building, &vessel_state::id);
+    const auto saved_off        = glm::distance(world(saved, slab), laid_at);
+    const auto dug              = run(extract_terrain_command{.center = ground - up * 1.0, .radius = 3.0});
+    for (int tick = 0; tick < 120; ++tick)
+        gameplay_tick(state);
+    const auto dug_off = glm::distance(world(find(building), slab), laid_at);
+    const auto hull_at = world(find(building), hull);
+    const auto removed = run(remove_part_command{building, find(building).layout_revision, slab});
+    for (int tick = 0; tick < 60; ++tick)
+        gameplay_tick(state);
+    const auto hull_fell = glm::dot(hull_at - world(find(building), hull), glm::dvec3{up});
+    fmt::print("Foundations: laid in the air result {}, on the ground result {}; a hull section welded on top result {}, a foundation on a block in the air result {}, vessels after removing the block {}; the slab moved {:.4f} m through the weld, "
+               "{:.4f} m after 5 s beside a vessel that fell to {:.3f} m/s (result {}), {:.4f} m after a save, {:.4f} m with the ground dug out from under it (result {}); removing it: result {}, the hull fell {:.2f} m in 1 s\n",
+               static_cast<int>(in_air),
+               static_cast<int>(laid),
+               static_cast<int>(hulled),
+               static_cast<int>(stacked),
+               vessels_after_block,
+               welded_off,
+               rested_off,
+               other_speed,
+               static_cast<int>(falling),
+               saved_off,
+               dug_off,
+               static_cast<int>(dug),
+               static_cast<int>(removed),
+               hull_fell);
+}
+
 auto run_host_status_check(uint64_t seed, thread_pool& workers) -> void {
     net::server_session server(seed);
     server.name = "Status check";
@@ -1742,6 +1848,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     run_fit_check();
     run_compartment_check();
     run_start_check();
+    run_foundation_check(0xC0FFEE1234ULL);
     run_faction_check(0xC0FFEE1234ULL);
     run_connection_check(0xC0FFEE1234ULL);
     run_biome_check(0xC0FFEE1234ULL);

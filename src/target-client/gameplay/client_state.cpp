@@ -205,6 +205,7 @@ auto extract_gameplay_world_frame(client_state& client, const game_state& state,
         .focus                   = client.focus,
         .wz_camera_detached      = client.wz_camera_detached,
         .preview                 = client.preview,
+        .preview_anchor          = client.preview_anchor,
         .wz_preview_valid        = client.preview_valid,
         .shown_socket_kind       = client.focus.mode == player_game_control_mode::build && std::holds_alternative<connection_kind>(client.build_choice) ? std::optional{std::get<connection_kind>(client.build_choice)} : std::nullopt,
         .connection_start        = client.connection_start,
@@ -343,7 +344,7 @@ auto update_client_gameplay(client_state& client, const game_state& state, net::
         client.camera_view     = view;
     } else if (followed) {
         update_orbit_camera(client, input, mouse_delta, *followed, radius, terrain_gravity(*followed), dt);
-    } else if (client.focus.mode == player_game_control_mode::spectator) {
+    } else if (client.focus.mode == player_game_control_mode::spectator || (client.focus.mode == player_game_control_mode::build && !client.focus.vessel)) {
         update_spectator_camera(client, input, mouse_delta, terrain_gravity(client.camera.position), dt);
     }
     if (followed)
@@ -366,24 +367,15 @@ auto leave_for_creation(client_state& client) -> void {
 }
 }
 
-auto request_vessel_creation(client_state& client, net::client_session& session, const vessel_snapshot& latest) -> void {
-    if (client.build_on_spawn)
-        return;
-    // The vessel starts from the chosen part, or the palette's first part while laying connections.
-    const auto& palette = build_palette_entries();
-    const auto* p_part  = std::get_if<part_kind>(&client.build_choice);
-    const auto  first   = std::ranges::find_if(palette, [](const auto& entry) { return std::holds_alternative<part_kind>(entry); });
-    if (!p_part && first == palette.end())
-        return;
-    const auto kind = p_part ? *p_part : std::get<part_kind>(*first);
-    leave_for_creation(client);
-    session.submit(spawn_vessel_command{
-        .position = client.camera.position,
-        .rotation = client.build_rotation,
-        .part     = {.kind = kind, .parameters = chosen_part_parameters(client, kind), .wz_rigid = client.build_rigid.contains(kind)}
-    });
+auto request_vessel_creation(client_state& client, const game_state& state) -> void {
+    if (!client.build_on_spawn)
+        select_gameplay_focus(client, state, {player_game_control_mode::build});
+}
+
+auto submit_first_part(client_state& client, net::client_session& session, const vessel_snapshot& latest, glm::dvec3 position, glm::quat rotation, const structure_part& part) -> void {
+    session.submit(spawn_vessel_command{.position = position, .rotation = rotation, .part = part});
     client.build_on_spawn = highest_id(latest.vessels);
-    client.build_status   = "Creating vessel here...";
+    client.build_status   = "Placing the first part...";
 }
 
 auto request_character_walker_creation(client_state& client, net::client_session& session, const vessel_snapshot& latest) -> void {

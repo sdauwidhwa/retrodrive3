@@ -366,7 +366,32 @@ auto sync_vessel_visuals(gameplay_world_rendering& rendering, const gameplay_wor
         destroy_vessel_visual(engine, scene, item.second);
         return true;
     });
-    bool wz_show_preview = false;
+    bool       wz_show_preview = false;
+    const auto show_preview    = [&](glm::dvec3 anchor, const glm::mat4& part_to_anchor) {
+        wz_show_preview  = true;
+        const auto& part = *frame.preview;
+        const auto  look = frame.wz_preview_valid ? rendering.valid_preview_material : rendering.invalid_preview_material;
+        auto        mesh = rendering.part_meshes[part.kind.value];
+        if (!mesh) {
+            if (!rendering.preview_part_mesh || rendering.preview_part_mesh_shape != std::pair{part.kind, part.parameters}) {
+                destroy_rendered(scene, rendering.preview_render);
+                if (rendering.preview_part_mesh)
+                    engine.destroy_primary_mesh(rendering.preview_part_mesh);
+                rendering.preview_part_mesh       = graphics::asset_manager(engine).upload_mesh(pieces_mesh(part_geometry_of(part)->pieces));
+                rendering.preview_part_mesh_shape = {part.kind, part.parameters};
+            }
+            mesh = rendering.preview_part_mesh;
+        }
+        if (!rendering.preview_render)
+            rendering.preview_render = create_rendered(scene, mesh, look);
+        if (auto* p_object = scene.get(rendering.preview_render)) {
+            p_object->simple_mesh.mesh           = mesh;
+            p_object->simple_pbr.material.handle = look;
+        }
+        place_rendered(scene, rendering.preview_render, anchor, part_to_anchor);
+    };
+    if (frame.preview && frame.preview_anchor)
+        show_preview(*frame.preview_anchor, pose_matrix(frame.preview->position, frame.preview->rotation));
     for (const auto& vessel : frame.vessels) {
         auto& visual = rendering.vessel_visuals[vessel.id];
         if (visual.layout_revision != vessel.layout_revision) {
@@ -427,29 +452,8 @@ auto sync_vessel_visuals(gameplay_world_rendering& rendering, const gameplay_wor
                 p_object->simple_pbr.material.handle = frame.wz_preview_valid ? rendering.valid_preview_material : rendering.invalid_preview_material;
             place_rendered(scene, rendering.preview_connection_render, vessel.position, vessel_to_anchor);
         }
-        if (frame.focus.vessel == vessel.id && frame.preview) {
-            wz_show_preview  = true;
-            const auto& part = *frame.preview;
-            const auto  look = frame.wz_preview_valid ? rendering.valid_preview_material : rendering.invalid_preview_material;
-            auto        mesh = rendering.part_meshes[part.kind.value];
-            if (!mesh) {
-                if (!rendering.preview_part_mesh || rendering.preview_part_mesh_shape != std::pair{part.kind, part.parameters}) {
-                    destroy_rendered(scene, rendering.preview_render);
-                    if (rendering.preview_part_mesh)
-                        engine.destroy_primary_mesh(rendering.preview_part_mesh);
-                    rendering.preview_part_mesh       = graphics::asset_manager(engine).upload_mesh(pieces_mesh(part_geometry_of(part)->pieces));
-                    rendering.preview_part_mesh_shape = {part.kind, part.parameters};
-                }
-                mesh = rendering.preview_part_mesh;
-            }
-            if (!rendering.preview_render)
-                rendering.preview_render = create_rendered(scene, mesh, look);
-            if (auto* p_object = scene.get(rendering.preview_render)) {
-                p_object->simple_mesh.mesh           = mesh;
-                p_object->simple_pbr.material.handle = look;
-            }
-            place_rendered(scene, rendering.preview_render, vessel.position, vessel_to_anchor * pose_matrix(part.position, part.rotation));
-        }
+        if (frame.focus.vessel == vessel.id && frame.preview && !frame.preview_anchor)
+            show_preview(vessel.position, vessel_to_anchor * pose_matrix(frame.preview->position, frame.preview->rotation));
     }
     if (!wz_show_preview)
         destroy_rendered(scene, rendering.preview_render);

@@ -250,6 +250,8 @@ constexpr auto game_data_notes(const part_compartment*) {
 struct compartment_module {
     std::vector<part_compartment> compartments;
 };
+// Holds its body still in the world, making its vessel a building; docs/construction.md.
+struct foundation_module {};
 struct core_drill_module {
     double reach{};
     float  seconds_per_unit{};
@@ -269,7 +271,8 @@ constexpr auto serial_tag(const station_module*) -> std::string_view { return "s
 constexpr auto serial_tag(const core_drill_module*) -> std::string_view { return "core_drill"; }
 constexpr auto serial_tag(const gearbox_module*) -> std::string_view { return "gearbox"; }
 constexpr auto serial_tag(const compartment_module*) -> std::string_view { return "compartment"; }
-using part_module = std::variant<thruster_module, station_module, core_drill_module, gearbox_module, compartment_module>;
+constexpr auto serial_tag(const foundation_module*) -> std::string_view { return "foundation"; }
+using part_module = std::variant<thruster_module, station_module, core_drill_module, gearbox_module, compartment_module, foundation_module>;
 
 struct structure_part_definition {
     std::string                          id;                          // "<data patch>:<number>", permanent (docs/game_data.md#record-ids).
@@ -357,6 +360,7 @@ struct structure_layout {
 struct structure_body_map {
     std::vector<structure_segment> v_segments; // Every segment, in order.
     std::vector<uint32_t>          v_bodies;   // The body of each segment.
+    std::vector<bool>              v_fixed;    // Per body: whether it holds a foundation.
     uint32_t                       count{};
     auto                           body_of(structure_segment segment) const -> uint32_t;
     auto                           body_of(structure_part_id part) const -> uint32_t { return body_of({part, 0}); }

@@ -282,7 +282,7 @@ auto game_state::apply_carry(group_sim_physics& physics) -> void {
         carrier_acceleration             acceleration;
     };
     std::map<std::pair<vessel_id, uint32_t>, body_frame> frames;
-    std::map<vessel_id, float>                           v_inverse_masses; // Of all a vessel's bodies.
+    std::map<vessel_id, float>                           v_inverse_masses; // Of all a vessel's bodies; zero for a building, which does not move as a whole.
     for (const auto& [id, vessel] : physics.vessels) {
         double mass{};
         for (uint32_t index = 0; index < vessel.bodies.count; ++index) {
@@ -291,7 +291,7 @@ auto game_state::apply_carry(group_sim_physics& physics) -> void {
             if (motion.inverse_mass > 0)
                 mass += 1.0 / motion.inverse_mass;
         }
-        v_inverse_masses[id] = mass > 0 ? static_cast<float>(1.0 / mass) : 0.f;
+        v_inverse_masses[id] = mass > 0 && !std::ranges::contains(vessel.bodies.v_fixed, true) ? static_cast<float>(1.0 / mass) : 0.f;
     }
     // What each carried actor rests on, from bodies within 5 cm of it or a walker's ground: a body of
     // its carrier's vessel or of one of that vessel's carriers, a free vessel, or an actor that rests

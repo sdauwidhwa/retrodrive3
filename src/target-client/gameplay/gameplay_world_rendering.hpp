@@ -37,6 +37,7 @@ struct gameplay_world_frame {
     gameplay_focus                                            focus;
     bool                                                      wz_camera_detached{};
     std::optional<structure_part>                             preview;
+    std::optional<glm::dvec3>                                 preview_anchor;
     bool                                                      wz_preview_valid{};
     // The pipes and cables tool shows the focused vessel's free sockets and the connection laid next.
     std::optional<connection_kind>                            shown_socket_kind;

@@ -116,7 +116,7 @@ auto gameplay_asset_explorer::prepare(dom_tree& tree, handle_dom_node parent, pl
     for (size_t i = 0; i < m_views.size(); ++i)
         dom_button_set(tree, m_view_buttons[i], {.label = to_u32string(focus_label(m_views[i])), .on_click = [this, view = m_views[i]] { selection = view; }, .wz_selected = m_views[i] == active});
     if (m_can_create_vessel) {
-        dom_button_set(tree, m_create_vessel, {.label = *m_can_create_vessel ? U"Create vessel here" : U"Vessel limit reached", .on_click = [this] { create_requested = true; }, .wz_enabled = *m_can_create_vessel});
+        dom_button_set(tree, m_create_vessel, {.label = *m_can_create_vessel ? U"Build new vessel or building" : U"Vessel limit reached", .on_click = [this] { create_requested = true; }, .wz_enabled = *m_can_create_vessel});
         dom_button_set(tree, m_create_character, {.label = *m_can_create_character ? U"Create character here" : U"Character limit reached", .on_click = [this] { create_character_requested = true; }, .wz_enabled = *m_can_create_character});
     }
     if (auto* p_empty = tree.get(m_empty))

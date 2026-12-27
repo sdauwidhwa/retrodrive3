@@ -98,8 +98,9 @@ auto to_body_state(const physics_world& world, handle_rigid_body body) -> vessel
     const auto [linear, angular] = world.velocities(body);
     return {pose.position, pose.rotation, linear, angular};
 }
+constexpr double k_foundation_contact = 0.1; // How far above terrain a foundation still touches it, in metres.
 // A direction across the axis, for measuring angles about it.
-auto across(glm::vec3 axis) -> glm::vec3 { return glm::normalize(glm::cross(axis, std::abs(axis.x) < 0.9f ? glm::vec3{1, 0, 0} : glm::vec3{0, 0, 1})); }
+auto             across(glm::vec3 axis) -> glm::vec3 { return glm::normalize(glm::cross(axis, std::abs(axis.x) < 0.9f ? glm::vec3{1, 0, 0} : glm::vec3{0, 0, 1})); }
 }
 
 auto game_state::build_vessel_bodies(physics_world& world, simulated_vessel& vessel, const vessel_body_state& first, std::span<const vessel_body_state> others) -> void {
@@ -109,7 +110,8 @@ auto game_state::build_vessel_bodies(physics_world& world, simulated_vessel& ves
     for (uint32_t b = 0; b < vessel.bodies.count; ++b) {
         const auto& state = b ? others[b - 1] : first;
         const auto  shape = body_shape(*vessel.layout, vessel.bodies, b);
-        const auto  body  = world.create_rigid_body_world(shape, shape->GetMassProperties().mMass + body_cable_mass(*vessel.layout, vessel.bodies, b), state.position, state.rotation, state.linear_velocity);
+        const auto  mass  = vessel.bodies.v_fixed[b] ? 0 : shape->GetMassProperties().mMass + body_cable_mass(*vessel.layout, vessel.bodies, b);
+        const auto  body  = world.create_rigid_body_world(shape, mass, state.position, state.rotation, state.linear_velocity);
         if (!body)
             throw std::runtime_error("could not create vessel rigid body");
         world.set_angular_velocity(body, state.angular_velocity);
@@ -145,29 +147,51 @@ auto game_state::relayout_vessel(physics_world& world, simulated_vessel& vessel,
     vessel.layout = std::move(layout);
     vessel.bodies = bodies;
     // Each body takes the pose of the old body its parts come from, moved to the new origin, and
-    // that body's velocity at its new centre of mass.
+    // that body's velocity at its new centre of mass. Body 0 keeps its handle while it stays
+    // dynamic; a body holding a foundation is static.
     for (uint32_t b = 0; b < bodies.count; ++b) {
         const auto  shape    = body_shape(*vessel.layout, bodies, b);
         const float cables   = body_cable_mass(*vessel.layout, bodies, b);
+        const float mass     = bodies.v_fixed[b] ? 0 : shape->GetMassProperties().mMass + cables;
         const auto& from     = v_sources.at(v_from[b]);
         const auto  position = from.pose.position + glm::dvec3{from.pose.rotation * offset};
         auto        handle   = vessel.body;
-        if (!b) {
+        if (!b && mass > 0 && world.wz_dynamic(vessel.body)) {
             world.replace_dynamic_shape(vessel.body, shape);
             if (cables > 0)
-                world.set_mass(vessel.body, shape->GetMassProperties().mMass + cables);
+                world.set_mass(vessel.body, mass);
             world.set_state(handle, position, from.pose.rotation, from.motion.linear_velocity, from.motion.angular_velocity);
         } else {
-            handle = world.create_rigid_body_world(shape, shape->GetMassProperties().mMass + cables, position, from.pose.rotation);
+            if (!b)
+                world.destroy(vessel.body);
+            handle = world.create_rigid_body_world(shape, mass, position, from.pose.rotation);
             if (!handle)
                 throw std::runtime_error("could not create vessel rigid body");
-            vessel.v_other_bodies.push_back(handle);
+            (b ? vessel.v_other_bodies.emplace_back() : vessel.body) = handle;
         }
-        const auto center = world.motion(handle).center_of_mass;
-        world.set_state(handle, position, from.pose.rotation, from.motion.linear_velocity + glm::dvec3{glm::cross(from.motion.angular_velocity, glm::vec3{center - from.motion.center_of_mass})}, from.motion.angular_velocity);
+        if (mass > 0) {
+            const auto center = world.motion(handle).center_of_mass;
+            world.set_state(handle, position, from.pose.rotation, from.motion.linear_velocity + glm::dvec3{glm::cross(from.motion.angular_velocity, glm::vec3{center - from.motion.center_of_mass})}, from.motion.angular_velocity);
+        }
     }
     link_vessel_bodies(world, vessel);
     refresh_posed_layout(world, vessel);
+}
+
+auto foundation_touches_terrain(const terrain_system::world& terrain, const structure_part& part, glm::dvec3 origin, glm::quat rotation) -> bool {
+    const auto touches = [&](glm::vec3 point) { return terrain.sample_signed_distance(origin + glm::dvec3{rotation * (part.position + part.rotation * point)}) <= k_foundation_contact; };
+    for (const auto& piece : part_geometry_of(part)->pieces) {
+        if (std::ranges::any_of(piece.vertices, touches))
+            return true;
+        for (const auto& face : piece.faces) {
+            glm::vec3 center{};
+            for (const auto index : face)
+                center += piece.vertices[index];
+            if (touches(center / static_cast<float>(face.size())))
+                return true;
+        }
+    }
+    return false;
 }
 
 auto game_state::link_vessel_bodies(physics_world& world, simulated_vessel& vessel) -> void {
@@ -180,8 +204,10 @@ auto game_state::link_vessel_bodies(physics_world& world, simulated_vessel& vess
         const auto& hinge  = *part_geometry_of(part)->hinge;
         const auto  first  = vessel.bodies.body_of({id, 0});
         const auto  second = vessel.bodies.body_of({id, 1});
-        const auto  axis   = part.rotation * hinge.axis;
-        const auto  handle = world.create_hinge(v_handles[first], v_handles[second], part.position + part.rotation * hinge.point, axis, across(axis), glm::radians(hinge.minimum - hinge.angle), glm::radians(hinge.maximum - hinge.angle), hinge.motor_torque);
+        if (vessel.bodies.v_fixed[first] && vessel.bodies.v_fixed[second])
+            continue;
+        const auto axis   = part.rotation * hinge.axis;
+        const auto handle = world.create_hinge(v_handles[first], v_handles[second], part.position + part.rotation * hinge.point, axis, across(axis), glm::radians(hinge.minimum - hinge.angle), glm::radians(hinge.maximum - hinge.angle), hinge.motor_torque);
         if (!handle)
             throw std::runtime_error("could not create a vessel hinge");
         const auto found  = vessel.hinge_targets.find(id);
@@ -284,6 +310,10 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
             result.status = command_status::occupied_space;
             return;
         }
+        if (find_module<foundation_module>(part_definition(create->part.kind)) && !foundation_touches_terrain(m_terrain_world, layout->parts.front(), position, rotation)) {
+            result.status = command_status::foundation_off_ground;
+            return;
+        }
         simulated_vessel                     vessel{.faction = faction_of_player(player), .layout = layout};
         const std::vector<vessel_body_state> others(map_structure_bodies(*layout).count - 1, {.position = position, .rotation = rotation});
         build_vessel_bodies(physics, vessel, {.position = position, .rotation = rotation}, others);
@@ -346,6 +376,10 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
                     const auto pose = physics.world->get_world_transform(vessel.body);
                     if (placement_blocked(physics, edit.vessel, part, pose.position, pose.rotation)) {
                         result.status = command_status::occupied_space;
+                        return;
+                    }
+                    if (find_module<foundation_module>(part_definition(part.kind)) && !foundation_touches_terrain(m_terrain_world, part, pose.position, pose.rotation)) {
+                        result.status = command_status::foundation_off_ground;
                         return;
                     }
                     const auto poses = body_poses(*physics.world, vessel);

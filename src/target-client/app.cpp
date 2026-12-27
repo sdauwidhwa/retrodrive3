@@ -210,7 +210,7 @@ auto mode_scopes(const client_state& client) -> std::vector<input::scope_id> {
             return {camera_free, mode_spectator};
         return {detached ? camera_free : game_view};
     case player_game_control_mode::build:
-        return detached ? std::vector{camera_free, mode_build} : std::vector{mode_build};
+        return detached || !client.focus.vessel ? std::vector{camera_free, mode_build} : std::vector{mode_build};
     case player_game_control_mode::pilot:
         return {detached ? camera_free : mode_pilot};
     case player_game_control_mode::walker:
@@ -774,7 +774,7 @@ void application::run() {
         }
         if (mode_state == app_mode::in_game) {
             if (std::exchange(explorer.create_requested, false)) {
-                request_vessel_creation(*client, *session, state->vessels());
+                request_vessel_creation(*client, *state);
                 explorer.open = false;
             }
             for (auto& request : std::exchange(inventory.requests, {}))

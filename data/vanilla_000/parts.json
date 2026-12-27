@@ -5,7 +5,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Frame",
     "category": "Structure",
-    "description": "Solid block. Every vessel starts from one.",
+    "description": "Solid block.",
     "density": 120,
     "shape": {
       "pieces": [
@@ -2438,6 +2438,51 @@
       {
         "type": "station",
         "handle": [1.1, -0.2, -1]
+      }
+    ]
+  },
+  {
+    "id": 57,
+    "editor_name": "foundation",
+    "engine_hardcoded_referenced": "",
+    "name": "Foundation",
+    "category": "Structure",
+    "description": "Concrete slab, 3 x 3 m like a hull section's floor and 0.6 m thick. It must touch the ground when placed and then never moves, making whatever is welded to it a building; dug out from under, it stays where it is.",
+    "density": 2400,
+    "shape": {
+      "pieces": [
+        {
+          "vertices": [
+            [-1.5, -0.3, -1.5],
+            [1.5, -0.3, -1.5],
+            [1.5, 0.3, -1.5],
+            [-1.5, 0.3, -1.5],
+            [-1.5, -0.3, 1.5],
+            [1.5, -0.3, 1.5],
+            [1.5, 0.3, 1.5],
+            [-1.5, 0.3, 1.5]
+          ],
+          "faces": [
+            [3, 2, 1, 0],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7]
+          ]
+        }
+      ]
+    },
+    "appearance": {
+      "color": [0.55, 0.55, 0.52, 1],
+      "metalness": 0,
+      "roughness": 0.9
+    },
+    "mounts": [],
+    "sockets": [],
+    "modules": [
+      {
+        "type": "foundation"
       }
     ]
   }

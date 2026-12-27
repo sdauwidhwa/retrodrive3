@@ -5,7 +5,7 @@
 
 struct gameplay_focus {
     player_game_control_mode mode{player_game_control_mode::spectator};
-    vessel_id                vessel{}; // Spectator may follow a vessel. Pilot requires one.
+    vessel_id                vessel{}; // Spectator may follow a vessel. Pilot requires one; build without one places a new vessel's first part.
     character_walker_id      character{};
     bool                     operator==(const gameplay_focus&) const = default;
 };
@@ -35,6 +35,8 @@ inline auto allows_focus(player_game_control_mode_allowed allowed_control_modes,
             return allowed_control_modes.piloting && faction && vessel->faction == faction;
         return focus.mode == player_game_control_mode::spectator && allowed_control_modes.spectator;
     }
+    if (focus.mode == player_game_control_mode::build)
+        return allowed_control_modes.spectator && faction;
     return (focus.mode == player_game_control_mode::spectator && allowed_control_modes.spectator) || focus.mode == player_game_control_mode::fixed;
 }
 
@@ -43,7 +45,7 @@ inline auto focus_label(gameplay_focus focus) -> std::string {
     case player_game_control_mode::spectator:
         return focus.vessel ? fmt::format("Observe vessel {}", focus.vessel) : "Free spectator";
     case player_game_control_mode::build:
-        return fmt::format("Build vessel {}", focus.vessel);
+        return focus.vessel ? fmt::format("Build vessel {}", focus.vessel) : "Build a new vessel or building";
     case player_game_control_mode::pilot:
         return fmt::format("Pilot vessel {}", focus.vessel);
     case player_game_control_mode::fixed:

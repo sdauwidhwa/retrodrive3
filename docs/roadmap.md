@@ -31,7 +31,7 @@ Status: agreed. The order of implementation across the design docs. Each stage l
 | R16 | **Data patches and scripting.** Wasmtime patchers, server scripts. | [game_data.md](game_data.md#order-of-work), steps 3 to 6 |
 | R17 | **NPC factions at large, and PVP combat.** NPC behaviour on gameplay colony jobs and AI, and what fighting between factions needs. | [Factions](#factions) |
 
-In progress ahead of R3: parametric corridors and joints, since damage, furniture, docking and wheels all build on how a vessel's bodies are laid out, then starting vessels from any part and foundations, which make buildings vessels with a static body ([construction.md](construction.md#order-of-work-for-structures)).
+Built ahead of R3: parametric corridors and joints, since damage, furniture, docking and wheels all build on how a vessel's bodies are laid out, then starting vessels from any part and foundations, which make buildings vessels with a static body ([construction.md](construction.md#order-of-work-for-structures)).
 
 Planned but not yet staged: crafting and the first material chains ([crafting.md](crafting.md)), construction from materials with dismantling and detaching ([construction.md](construction.md)), and felled trees as structures ([natural_resources.md](natural_resources.md#planned)). Biomes are built ([natural_resources.md](natural_resources.md#biomes)).
 

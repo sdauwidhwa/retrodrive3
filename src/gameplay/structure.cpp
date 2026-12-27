@@ -323,6 +323,8 @@ auto compile_part_definition(structure_part_definition& definition) -> void {
         }
         if (find_module<compartment_module>(definition))
             throw game_data_field_error("modules", "has a compartment module besides a shape kind, which makes its compartments");
+        if (std::holds_alternative<hinged_corridor_shape>(*kind) && find_module<foundation_module>(definition))
+            throw game_data_field_error("modules", "has a foundation module on a hinged part, whose halves would both be held still");
         definition.geometry.reset();
     } else if (definition.shape.pieces.empty())
         throw game_data_field_error("shape/pieces", "has no pieces");
@@ -681,9 +683,14 @@ auto map_structure_bodies(const structure_layout& layout) -> structure_body_map 
         v_masses[map.v_bodies[i]] += part_geometry_of(part)->segment_volumes[map.v_segments[i].segment] * part_definition(part.kind).density;
     }
     const auto heaviest = static_cast<uint32_t>(std::ranges::max_element(v_masses, std::less{}) - v_masses.begin());
-    for (auto& body : map.v_bodies)
-        body = body == heaviest ? 0 : body < heaviest ? body + 1
-                                                      : body;
+    map.v_fixed.resize(map.count);
+    for (uint32_t i = 0; i < map.v_segments.size(); ++i) {
+        auto& body = map.v_bodies[i];
+        body       = body == heaviest ? 0 : body < heaviest ? body + 1
+                                                            : body;
+        if (find_module<foundation_module>(part_definition(std::ranges::lower_bound(layout.parts, map.v_segments[i].part, {}, &structure_part::id)->kind)))
+            map.v_fixed[body] = true;
+    }
     return map;
 }
 auto turning_hinges(const structure_layout& layout, const structure_body_map& bodies) -> std::vector<structure_part_id> {
