@@ -31,7 +31,7 @@ A piece of furniture keeps one identity, its contents and its condition through 
 
 - **Storage is a part module.** A `gameplay container` module lists inventories, as `actors.json` does for crates today. Fixed furniture and other parts, such as cargo bays and machine input and output buffers, use the same module.
 - **Contents stay through every form.** Fixing, unfixing, picking up and putting down never move items.
-- **No dismantling with contents.** Removing furniture from the world, as by Del in build mode, is refused while it holds anything: the contents may be larger than the furniture itself and have nowhere to go. Unfixing is always allowed, so players can push and carry a full crate around.
+- **No dismantling with contents.** Removing furniture from the world, as by Del in build mode, is refused while it holds anything: the contents may be larger than the furniture itself and have nowhere to go. Unfixing is allowed with contents, so players can push and carry a full crate around.
 - **Folding** follows the existing container item rules: a folded container can't hold anything, so only empty furniture folds. Unfolded, it can be stored with its contents in an inventory big enough.
 - **Mass.** Contents count toward the mass of whatever holds the furniture: the vessel or building when fixed, the loose body, or the character carrying it.
 
@@ -46,7 +46,7 @@ A piece of furniture keeps one identity, its contents and its condition through 
 Stages refer to [roadmap.md](roadmap.md): steps 1 and 2 are R5, steps 3 to 5 are R14 (after characters at work, R13), step 6 is R6, step 7 is R15.
 
 1. **Part storage.** The gameplay container module on parts, container addressing by structure and part, saves and the wire, the inventory window on fixed parts, and contents counting toward vessel mass.
-2. **Crates as parts.** A crate part kind, loose as a one-part vessel in place of the `cargo_crate` actor; fix and unfix commands merging and splitting vessels; dismantling refused while it holds anything. Unfixing a part that others reach only through it waits for splitting (R6).
+2. **Crates as parts.** A crate part kind, loose as a one-part vessel in place of the `cargo_crate` actor; fix and unfix commands merging its vessel into a structure and taking it off as its own; dismantling refused while it holds anything, and unfixing while it would cut its vessel in two.
 3. **Loose furniture.** Chairs and tables, loose as one-part vessels.
 4. **Held form.** Carrying by hand, with the character action state machine ([inventory.md](inventory.md#requirements-not-built-yet)).
 5. **Packed form and loose items.** Folding furniture into inventories; dropped items as loose items.

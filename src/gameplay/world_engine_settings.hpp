@@ -7,7 +7,7 @@
 // what the world already has.
 struct world_engine_settings {
     uint32_t tick_game_per_second{60};
-    uint32_t vessels{64}, character_walkers{64}, cargo_crates{64};
+    uint32_t vessels{4096}, character_walkers{64}, cargo_crates{64};
     uint32_t parts_per_vessel{64}, connections_per_vessel{256};
     // Groups are checked for merging every tick and split every tick_game_grouping. Two actors share
     // a group when the gap between their bounding spheres is under a margin, in metres, plus what
