@@ -93,7 +93,7 @@ The change is made on copies of the actors' inventories and committed whole: rev
 - **Character action state machine.** Carrying, picking up, dropping and using items become states of the character, with transitions and timings.
 - **An editor UI** for that state machine and for item definitions.
 - **A player-facing wiki UI** that explains items, containers and actions.
-- Loose items: a dropped item becomes an actor, carried like a crate; picking it up turns it back into data. Crates, chairs and tables become furniture that can be fixed, loose, held or packed; see [furniture.md](furniture.md).
+- Loose items: a dropped item becomes an actor of its own, carried as vessels are; picking it up turns it back into data. Only items that exist for crafting drop this way: anything with interactions is a part, loose as a one-part vessel. Crates, chairs and tables become furniture that can be fixed, loose, held or packed; see [furniture.md](furniture.md).
 
 ## Open questions
 

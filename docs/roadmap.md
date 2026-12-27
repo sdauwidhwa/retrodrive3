@@ -119,6 +119,7 @@ The game is mostly cooperative against the environment and NPC factions, with pl
 Two kinds: part damage and module damage. A part contains its modules.
 
 - **Part damage** is structural: impacts, explosions, extreme heat. It weakens and then breaches the part, letting contents leak, and finally disintegrates it, removing it from the structure. Parts welded only through it come loose as a new vessel. Storage furniture loses integrity at a capped rate ([furniture.md](furniture.md#damage-planned-with-the-damage-system)).
+- **Debris.** Small debris can't be dismantled: it is collected as items. Large debris is a vessel of one or more parts, dismantled in place.
 - **Module damage** is functional: overheating, overspeed, overload, running outside a rated band, wear. It lowers a module's performance and then stops it, without harming the part around it, and is repaired in place. A part whose structure is badly damaged also stops its modules.
 - **Pipes, cables and shafts** take part damage: they have no modules. A pipe bursts past its pressure rating and a shaft snaps past its torque rating; once broken, the connection is removed, splitting its network.
 - **Character health** is separate and belongs with factions and combat.

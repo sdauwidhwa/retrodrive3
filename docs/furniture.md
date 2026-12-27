@@ -11,19 +11,20 @@ A piece of furniture keeps one identity, its contents and its condition through 
 | Form | What it is | Simulated as |
 |---|---|---|
 | Fixed | Welded to a vessel or a building | A part in the structure's layout; part of that rigid body |
-| Loose | Resting on a deck, the ground or a table, pushed and carried by vessels | Its own physics body, like `cargo_crate` today |
+| Loose | Resting on a deck, the ground or a table, pushed and carried by vessels | A one-part vessel |
 | Held | In a character's hands | Attached to the character; counts toward its mass; in no inventory |
 | Packed | Stored in an inventory big enough, such as a crate, folded if its record has a folded form | A part stack ([construction.md](construction.md#assembled-parts)) |
 
 - **Transitions** are commands checked by the authority:
-  - fix: loose to fixed, by the weld rules: contact, clearance, part limit;
-  - unfix: fixed to loose, at the part's pose and with its structure's velocity;
+  - fix: loose to fixed, by the weld rules: contact, clearance, part limit; its vessel merges into the structure;
+  - unfix: fixed to loose, split off as a one-part vessel at the part's pose and with its structure's velocity;
   - pick up and put down: loose to held and back;
   - pack and unpack: held or loose to packed and back.
 - **The loose and packed forms are not furniture's alone.** Any part can be detached, loose or stored, and any part or item record can have a folded form ([construction.md](construction.md#assembled-parts)). Unfixing is detaching with detached parts allowed to fall loose. What furniture adds is the held form and being unfixed in everyday use.
 - **Furniture kinds are part records** with an extra `furniture` block that says which forms they allow: whether they can be unfixed and how many hands carry them (one, two, or a lifter, see [gameplay_colony_jobs.md](gameplay_colony_jobs.md)). Shape, mass, look and modules come from the part record in every form.
 - **Modules work in every form where they make sense.** A crate's storage holds the same items fixed, loose or held. A chair's seat works fixed or loose. A stove may require being fixed. Each module says which forms it works in.
-- **Loose furniture replaces `cargo_crate`.** The loose actor becomes general: any furniture kind, carried and grouped as crates are today. Small dropped items become loose objects the same way ([inventory.md](inventory.md#requirements-not-built-yet)). Loose objects count toward the world's crate limit, which becomes a loose object limit.
+- **Loose objects with interactions are one-part vessels.** A loose part or piece of furniture is a vessel of that one part, so its modules work loose as they do fixed, and it is carried, grouped, saved and sent as any vessel. The crate becomes a part and the `cargo_crate` actor goes away. The world's vessel limit then has to grow or count parts, and one-part vessels skip work that only several bodies need.
+- **Items stay items.** Items that exist only for crafting are not parts: dropped, they become loose items, an actor of their own with no modules ([inventory.md](inventory.md#requirements-not-built-yet)).
 - **Buildings** are vessels with a foundation part ([construction.md](construction.md#starting-vessels-and-buildings-plan)). Fixing furniture to a house is the same command as fixing it to a vessel. Furniture set on the ground for a picnic is loose, not fixed.
 
 ## Storage
@@ -45,12 +46,12 @@ A piece of furniture keeps one identity, its contents and its condition through 
 Stages refer to [roadmap.md](roadmap.md): steps 1 and 2 are R5, steps 3 to 5 are R14 (after characters at work, R13), step 6 is R6, step 7 is R15.
 
 1. **Part storage.** The gameplay container module on parts, container addressing by structure and part, saves and the wire, the inventory window on fixed parts, and contents counting toward vessel mass.
-2. **Fixed crates.** A crate part kind; fix and unfix commands converting between the loose crate actor and the part; dismantling refused while it holds anything.
-3. **Loose furniture.** The loose actor generalised to any furniture kind; chairs and tables.
+2. **Crates as parts.** A crate part kind, loose as a one-part vessel in place of the `cargo_crate` actor; fix and unfix commands merging and splitting vessels; dismantling refused while it holds anything. Unfixing a part that others reach only through it waits for splitting (R6).
+3. **Loose furniture.** Chairs and tables, loose as one-part vessels.
 4. **Held form.** Carrying by hand, with the character action state machine ([inventory.md](inventory.md#requirements-not-built-yet)).
-5. **Packed form and loose items.** Folding furniture into inventories; dropped items as loose objects.
+5. **Packed form and loose items.** Folding furniture into inventories; dropped items as loose items.
 6. **Damage.** Breaches, leaking and capped disintegration, with the damage system.
-7. **Buildings.** Fixing to structures anchored to terrain.
+7. **Buildings.** Fixing furniture to buildings ([construction.md](construction.md#starting-vessels-and-buildings-plan)).
 
 ## Open questions
 

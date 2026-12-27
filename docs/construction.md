@@ -8,7 +8,7 @@ Construction is how parts join and leave structures: vessels now, buildings late
 
 | Term | Meaning |
 |---|---|
-| assembled part | A whole part that is not in a structure: stored in a gameplay container big enough, or loose |
+| assembled part | A whole part that is not in a structure: stored in a gameplay container big enough, or loose as a one-part vessel |
 | welding | Attaching an assembled part to a structure |
 | building in place | Running a construction recipe at the site; its part appears welded |
 | dismantling | Taking a part apart in place, by recipe ([Open questions](#open-questions)) |
@@ -29,7 +29,7 @@ Two build mode toggles decide what removing does. The player sets them, and they
 - **Dismantle or detach.**
   - Dismantling takes the part apart in place. What it yields goes to the material sources.
   - Detaching keeps the part whole, as an assembled part, and stores it in a gameplay container within reach that has room for it.
-- **Detached parts may fall loose.** When this is off, a detach is refused if no gameplay container in reach has room. When it is on, the part becomes a loose object instead ([furniture.md](furniture.md#one-object-four-forms)), at its pose and with its structure's velocity.
+- **Detached parts may fall loose.** When this is off, a detach is refused if no gameplay container in reach has room. When it is on, the part becomes a one-part vessel instead ([furniture.md](furniture.md#one-object-four-forms)), at its pose and with its structure's velocity.
 
 Rules carried over from [furniture.md](furniture.md#storage):
 - Dismantling a part that holds items is refused.
@@ -40,7 +40,7 @@ Rules carried over from [furniture.md](furniture.md#storage):
 
 - **Any part can be stored** in a gameplay container big enough. Its stack names the part kind, and its volume and mass come from the part record.
 - **Folding is a property of the record**, not of furniture: a part or item record may have a folded form with a smaller volume. Today's container item rule stays: only an empty container folds.
-- **Any part can be loose.** The loose object that replaces the cargo crate covers every part kind, not just furniture ([furniture.md](furniture.md#one-object-four-forms)).
+- **Any part can be loose**, as a one-part vessel, not just furniture. Welding it merges its vessel into the structure ([furniture.md](furniture.md#one-object-four-forms)).
 
 ## Timing
 
@@ -112,11 +112,10 @@ These steps are not on the [roadmap](roadmap.md) yet.
 1. **Recipes and crafting environments** ([crafting.md](crafting.md)).
 2. **Building in place and dismantling** from the material sources.
 3. **Assembled parts in storage**: the part stack, folded part forms, welding from storage, and detaching into storage. This needs part storage (R5).
-4. **Loose parts**: detaching into the world, and welding a loose part. This needs loose objects (R14).
+4. **Loose parts**: detaching into the world as a one-part vessel, and welding a loose part by merging its vessel. Detaching a part that others reach only through it waits for splitting (R6).
 
 ## Open questions
 
 - **What dismantling yields when a part has several recipes.** One option is that a part remembers the recipe that built it and dismantling returns that recipe's inputs. Another is that each part record names a dismantling recipe.
 - **Whether free construction stays** as a world setting for creative play and tests.
-- **Whether a lone part is a loose object.** When removing parts leaves a vessel of one part, it stays a one-part vessel for now. A loose object is a generalised crate actor ([furniture.md](furniture.md#one-object-four-forms)); whether the two become one is open.
 - **Who may dismantle or detach** parts of someone else's vessel or building ([roadmap.md](roadmap.md#factions)).
