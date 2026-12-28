@@ -32,7 +32,9 @@ endfunction()
 
 # Compiles one C++ source into a WebAssembly module with the reflection compiler's wasm32 target.
 function(retrodrive_add_webassembly_module target output source)
+  get_filename_component(output_directory "${output}" DIRECTORY)
   add_custom_command(OUTPUT "${output}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${output_directory}"
     COMMAND "${CMAKE_CXX_COMPILER}" --target=wasm32 -std=c++23 -O2 -nostdlib -fno-exceptions -fno-rtti
       "-I${PROJECT_SOURCE_DIR}/sdk/include" -Wl,--no-entry -Wl,--strip-all -o "${output}" "${source}"
     DEPENDS "${source}" "${PROJECT_SOURCE_DIR}/sdk/include/retrodrive.h" VERBATIM)

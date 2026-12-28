@@ -3,6 +3,7 @@
 #include "gameplay/game_content.hpp"
 #include "gameplay/world_checkpoint.hpp"
 #include "log/log.hpp"
+#include "network/server_scripts.hpp"
 #include "perf/zone_marker.hpp"
 #include "utils/defer.hpp"
 #include "utils/platform_specific.hpp"
@@ -108,7 +109,7 @@ struct server_session::impl {
         std::unordered_map<vessel_id, uint32_t> layout_revisions;
         std::map<container_ref, uint32_t>       inventory_revisions;
         std::unordered_map<vessel_id, uint32_t> contents_revisions;
-        std::string                             profile; // Once registered.
+        player_identity                         identity; // Once registered.
         std::chrono::steady_clock::time_point   last_chat;
         void                                    send_deposits(const game_state& game) {
             auto changed = game.deposits_since(deposit_revision);
@@ -154,6 +155,7 @@ struct server_session::impl {
         std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds{10};
     };
     std::vector<std::unique_ptr<peer>> peers;
+    server_scripts                     scripts;
     auto                               broadcast(const chat_line& line) -> void {
         for (auto& other : peers)
             if (other->connection && other->player && !other->rejected)
@@ -253,6 +255,7 @@ auto server_session::create_world(const std::filesystem::path& directory, const 
     auto game  = std::make_unique<server_session>(options.seed, options.allowed_control_modes, options.carry, std::move(content), options.engine, options.rules);
     game->name = options.name;
     game->save_world(directory);
+    game->m_impl->scripts.load(directory);
     return game;
 }
 auto server_session::inspect_world(const std::filesystem::path& directory) -> world_summary {
@@ -275,7 +278,11 @@ auto server_session::inspect_world(const std::filesystem::path& directory) -> wo
     return out;
 }
 auto server_session::load_world(const std::filesystem::path& directory, std::optional<uint64_t> new_world_seed, bool wipe_incompatible_build, const std::optional<world_options>& changes, std::span<const std::string> new_world_data_patches) -> std::unique_ptr<server_session> {
-    const auto    new_world = [&] { return std::make_unique<server_session>(*new_world_seed, player_game_control_mode_allowed{}, carry_model{}, load_game_content(new_world_data_patches)); };
+    const auto new_world = [&] {
+        auto result = std::make_unique<server_session>(*new_world_seed, player_game_control_mode_allowed{}, carry_model{}, load_game_content(new_world_data_patches));
+        result->m_impl->scripts.load(directory);
+        return result;
+    };
     perf_zone_cpu zone("server:load_world");
     const auto    primary = directory / "world.bin";
     const auto    backup  = directory / "world.bin.bak";
@@ -321,6 +328,7 @@ auto server_session::load_world(const std::filesystem::path& directory, std::opt
     result->m_impl->volumes_directory = directory;
     result->m_impl->volumes_revision  = game.terrain_world().volumes_revision();
     result->m_impl->volumes_file      = checkpoint.terrain_volumes;
+    result->m_impl->scripts.load(directory);
     return result;
 }
 auto server_session::pump(thread_pool& workers) -> void {
@@ -401,7 +409,7 @@ auto server_session::pump(thread_pool& workers) -> void {
                         }
                     }
                     const auto greeting = *std::exchange(peer.greeting, std::nullopt);
-                    peer.profile        = greeting.identity.profile;
+                    peer.identity       = greeting.identity;
                     if (!self.next_connection_id)
                         throw std::overflow_error("connection identities exhausted");
                     peer.connection_id = self.next_connection_id++;
@@ -423,7 +431,7 @@ auto server_session::pump(thread_pool& workers) -> void {
                         ++peer.region_cursor;
                     }
                     peer.connection->queue(ready{});
-                    self.broadcast({.text = fmt::format("{} joined.", peer.profile)});
+                    self.broadcast({.text = fmt::format("{} joined.", peer.identity.profile)});
                 } else if (!peer.rejected) {
                     if (const auto* command = std::get_if<command_request>(&value))
                         peer.connection->queue(receipt{command->sequence, self.game.submit_command(peer.player, *command)});
@@ -431,10 +439,27 @@ auto server_session::pump(thread_pool& workers) -> void {
                         const auto now = std::chrono::steady_clock::now();
                         if (now - peer.last_chat < std::chrono::milliseconds{500})
                             peer.connection->queue(chat_line{.text = "Wait a moment before saying more."});
-                        else {
+                        else if (say->text.starts_with('/')) {
+                            peer.last_chat       = now;
+                            const auto command   = std::string_view{say->text}.substr(1);
+                            const auto name      = command.substr(0, command.find(' '));
+                            const auto rest      = command.substr(name.size());
+                            const auto arguments = rest.substr(std::min(rest.size(), rest.find_first_not_of(' ')));
+                            log_info("chat {}: {}", peer.identity.profile, say->text);
+                            if (name.empty()) {
+                                const auto names = self.scripts.names();
+                                peer.connection->queue(chat_line{.text = names.empty() ? "This world has no server scripts." : fmt::format("Server scripts: /{}", fmt::join(names, ", /"))});
+                            } else
+                                for (auto& line : self.scripts.run(name, server_script_caller(peer.identity), arguments, self.game)) {
+                                    if (line.wz_broadcast)
+                                        self.broadcast({.text = std::move(line.text)});
+                                    else
+                                        peer.connection->queue(chat_line{.text = std::move(line.text)});
+                                }
+                        } else {
                             peer.last_chat = now;
-                            log_info("chat {}: {}", peer.profile, say->text);
-                            self.broadcast({.sender = peer.player, .sender_name = peer.profile, .text = std::move(say->text)});
+                            log_info("chat {}: {}", peer.identity.profile, say->text);
+                            self.broadcast({.sender = peer.player, .sender_name = peer.identity.profile, .text = std::move(say->text)});
                         }
                     } else if (const auto* request = std::get_if<chunk_request>(&value)) {
                         if (peer.pending.size() + peer.running.size() >= max_requests && !peer.running.contains(request->id) && !peer.pending.contains(request->id))
@@ -490,7 +515,7 @@ auto server_session::pump(thread_pool& workers) -> void {
             peer.connection.reset();
             if (peer.player) {
                 self.game.disconnect_player(peer.player);
-                self.broadcast({.text = fmt::format("{} left.", peer.profile)});
+                self.broadcast({.text = fmt::format("{} left.", peer.identity.profile)});
             }
         }
     }

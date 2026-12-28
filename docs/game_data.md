@@ -148,7 +148,7 @@ As in xEdit, a record's identity never names its data patch inside that patch's 
 
 ### Runtime
 
-Built: `webassembly_module` (`webassembly/webassembly_runtime.hpp`) compiles a module once and runs an export in a fresh instance per call, with host functions as imports. CTest's `webassembly` test checks imports, fuel, the memory limit, canonical NaNs and traps. Host functions read and write the calling module's memory with bounds checks and charge fuel for their own work. Nothing in the game calls it yet.
+Built: `webassembly_module` (`webassembly/webassembly_runtime.hpp`) compiles a module once and runs an export in a fresh instance per call, with host functions as imports. CTest's `webassembly` test checks imports, fuel, the memory limit, canonical NaNs and traps. Host functions read and write the calling module's memory with bounds checks and charge fuel for their own work. [Server scripts](#server-scripts-built) are its first use in the game.
 
 - **Wasmtime** 52.0.1, its official prebuilt C library for Windows and Linux x64, fetched by CMake with its SHA-256 and linked statically.
 - **Deterministic configuration:**
@@ -169,6 +169,17 @@ Built: `webassembly_module` (`webassembly/webassembly_runtime.hpp`) compiles a m
 | controller | In `tick_game_logic`, at the controller cadence when a trigger is pending (see [simulation.md](simulation.md)) | Its circuit's sensors and actuators, and its vessel's data | Hover hold, door sequencing, a drill rig cycle |
 
 Replicas never run server scripts or controllers; they receive results as they receive any state. In a single-player game the in-process authority runs them.
+
+### Server scripts (built)
+
+The firing test of the runtime: chat commands that run a server script.
+
+- **Where.** A server script is a `.wasm` file in the world's `server_scripts/` folder, beside `world.bin`. The server owner puts it there: written themselves, compiled from source they trust, or a module from someone they may not trust. The file name is the command name: 1 to 32 of `a-z`, `0-9` and `_`, at most 16 MiB. Scripts load with the world; a file that is not a valid module is left out and logged.
+- **Permissions.** A script reads no game information until the owner grants it. `server_scripts/permissions.json` maps script names to permissions, for example `{"factions": ["read_factions"]}`. A host API whose permission is missing stops the call, and the caller is told which permission is needed and where it is granted. Changes apply when the world loads again.
+- **Invoking.** Every player may invoke every script by typing `/name arguments` in chat. `/` alone lists the scripts. Authentication is the script's business: it gets the caller as a player profile (see [Players](#runtime)) and decides what to allow. Commands share chat's rate limit and run while the server handles chat, between ticks.
+- **Host API** (`sdk/include/retrodrive.h`): the export `retrodrive_command`; `retrodrive_caller` (`<public key hex>/<profile>`) and `retrodrive_arguments` fill a buffer; `retrodrive_reply` sends a chat line to the caller alone and `retrodrive_broadcast` to everyone, as server lines, at most 8 lines a call; `retrodrive_player_faction_count` needs `read_factions`.
+- **Faults.** A trap, running out of fuel or an invalid chat line discards every line of the call, disables the script until the world loads again, logs it and tells the caller.
+- **Examples.** `sdk/examples/hello.cpp` broadcasts "Hello, <profile>!" and the arguments; `sdk/examples/factions.cpp` broadcasts the number of player factions. The build compiles them with the reflection clang into `sdk_examples/` beside the executables, and the headless simulation copies them into a saved world and runs them through chat.
 
 ### State and concurrency
 
@@ -191,7 +202,7 @@ Replicas never run server scripts or controllers; they receive results as they r
 - **Shipped compiler.** Packages include the reflection compiler's `clang` and `wasm-ld` with clang's own headers in `compiler/`, and the SDK header in `sdk/include/retrodrive.h`. `scripts/build_reflection_toolchain.py` builds them; `scripts/package_release.py` ships them. Any other compiler targeting wasm32 works too.
 - **Rust (planned).** The game looks for `rustc` and `cargo` on the system. When they are missing it points the player to https://www.google.com/search?q=how+to+install+rust+and+cargo; when present it helps run them for `wasm32-unknown-unknown` and adds the SDK.
 
-Patchers and server scripts are written outside the game in any language that compiles to WebAssembly, then placed in a data patch. Player controllers start the same way: the editor loads a `.wasm` file and shows which game functions it imports and which entry points it exports. A built-in language that compiles inside the game is later work; until then, controllers without code (PID, timers, logic gates) stay as data in circuits.
+Patchers and server scripts are written outside the game in any language that compiles to WebAssembly, then placed in a data patch or, for server scripts, a world's `server_scripts/` folder. Player controllers start the same way: the editor loads a `.wasm` file and shows which game functions it imports and which entry points it exports. A built-in language that compiles inside the game is later work; until then, controllers without code (PID, timers, logic gates) stay as data in circuits.
 
 ### Safety
 
@@ -217,7 +228,7 @@ How:
 3. **Data patches (built).** Manifests, selection and load order, per-field overrides, choosing them for a new world.
 4. **Editor (built, see [above](#editor-built)).** Main menu entry, record tree, layer view, writing to the data patches opened for editing, live validation with errors at the field, test games, layer columns, reference pickers. Previews are left.
 5. **Wasmtime (built), then patchers.** The runtime and the shipped compiler come first. Load-time scripts need neither concurrency nor budgets per tick.
-6. **Server scripts.** First a firing test, before any game step relies on scripts: a hello-world community server script in a data patch that, when a player profile connects, counts the player factions through a host API and broadcasts the count to every connected player as a server message, which clients show. It proves the shipped compiler, loading a script from a data patch, an event, host APIs and a new server-to-client message. Then host APIs, the concurrency rules above, faults.
+6. **Server scripts.** The firing test is built ([Server scripts](#server-scripts-built)): chat commands run scripts from the world's folder, with permissions granted by the owner, proving the shipped compiler, loading, host APIs, permissions and faults. Then game events and a cadence, more host APIs and the concurrency rules above.
 7. **Controllers.** Once the machine stratum and `group_sim_circuit` exist.
 8. **Later.**
    - The server sends scripts and assets on join.

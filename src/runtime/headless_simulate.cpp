@@ -17,6 +17,7 @@
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <fmt/std.h>
+#include <fstream>
 #include <ranges>
 
 // Places every actor of a hand-built checkpoint in simulation group 1, framed at origin.
@@ -768,6 +769,56 @@ auto run_chat_check(uint64_t seed, thread_pool& workers) -> void {
                heard(heard_alice, "Wait a moment before saying more.", true) && !heard(heard_bob, "Wait a moment before saying more.", true),
                !heard(heard_bob, "Too soon", false),
                wz_empty_refused);
+}
+
+// Server scripts are the SDK examples built beside the executables, copied into a saved world's
+// server_scripts folder and invoked through chat; factions is refused until permissions.json
+// grants it read_factions, then allowed after the world loads again.
+auto run_server_script_check(thread_pool& workers) -> void {
+    const auto directory = std::filesystem::temp_directory_path() / fmt::format("retrodrive-server-script-check-{}", process_run_id());
+    const auto scripts   = directory / "server_scripts";
+    defer      cleanup{[&] { std::filesystem::remove_all(directory); }};
+    net::server_session::create_world(directory, {.seed = 0xC0FFEE1234ULL});
+    std::filesystem::create_directories(scripts);
+    for (const auto* name : {"hello.wasm", "factions.wasm"})
+        std::filesystem::copy_file(executable_directory() / "sdk_examples" / name, scripts / name);
+    std::ofstream{scripts / "not_webassembly.wasm"} << "not webassembly";
+    const auto converse = [&](net::server_session& server, std::span<const std::string_view> said) {
+        server.listen(0);
+        const auto                  endpoint = fmt::format("127.0.0.1:{}", server.port());
+        auto                        alice    = net::client_session::connect(endpoint, {.seed = {1}}, "alice");
+        auto                        bob      = net::client_session::connect(endpoint, {.seed = {2}}, "bob");
+        std::vector<net::chat_line> heard_alice, heard_bob;
+        const auto                  pump_for = [&](auto done, std::chrono::milliseconds duration) {
+            const auto deadline = std::chrono::steady_clock::now() + duration;
+            while (!done() && std::chrono::steady_clock::now() < deadline) {
+                server.pump(workers);
+                alice->pump(workers);
+                bob->pump(workers);
+                std::ranges::move(alice->take_chat_lines(), std::back_inserter(heard_alice));
+                std::ranges::move(bob->take_chat_lines(), std::back_inserter(heard_bob));
+                std::this_thread::sleep_for(std::chrono::milliseconds{1});
+            }
+        };
+        pump_for([&] { return alice->ready() && bob->ready(); }, std::chrono::seconds{10});
+        for (const auto text : said) {
+            alice->say(std::string{text});
+            pump_for([] { return false; }, std::chrono::milliseconds{600});
+        }
+        const auto server_lines = [](const std::vector<net::chat_line>& lines) {
+            return lines | std::views::filter([](const net::chat_line& line) { return line.sender == 0 && !line.text.ends_with(" joined."); }) | std::views::transform(&net::chat_line::text) | std::ranges::to<std::vector>();
+        };
+        return std::pair{server_lines(heard_alice), server_lines(heard_bob)};
+    };
+    auto                                      first_load = net::server_session::load_world(directory);
+    constexpr std::array<std::string_view, 5> first{"/", "/hello", "/hello the world", "/factions", "/nope"};
+    const auto [alice_before, bob_before] = converse(*first_load, first);
+    first_load.reset();
+    std::ofstream{scripts / "permissions.json"} << R"({"factions": ["read_factions"]})";
+    auto                                      loaded = net::server_session::load_world(directory);
+    constexpr std::array<std::string_view, 1> second{"/factions"};
+    const auto [alice_after, bob_after] = converse(*loaded, second);
+    fmt::print("Server scripts: alice heard {}; bob heard {}; after permission alice heard {}; bob heard {}\n", alice_before, bob_before, alice_after, bob_after);
 }
 
 // Pipes and cables inside a hull: the building rules, the commands, removal with a part, and a
@@ -2220,6 +2271,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     run_group_sim_check(workers);
     run_host_status_check(0xC0FFEE1234ULL, workers);
     run_chat_check(0xC0FFEE1234ULL, workers);
+    run_server_script_check(workers);
     run_terrain_gravity_check(0xC0FFEE1234ULL, workers);
     return 0;
 }

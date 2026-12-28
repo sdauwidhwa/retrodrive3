@@ -19,6 +19,7 @@ CONTENT = [
     ("assets/deposits", "*.gltf", "assets/deposits"),
     ("data", "*/*.json", "data"),
     ("sdk", "include/*.h", "sdk"),
+    ("sdk", "examples/*.cpp", "sdk"),
 ]
 # The reflection compiler's WebAssembly tools, so players can compile scripts without installing anything.
 COMPILER_TOOLS = ("clang", "wasm-ld")

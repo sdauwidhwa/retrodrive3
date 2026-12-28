@@ -41,7 +41,14 @@ include(cmake/targets.cmake)
 
 retrodrive_add_executable(server)
 retrodrive_add_executable(client)
-# Only shared libraries are staged beside the executables. Development runs read shaders, assets
+# The SDK's example server scripts, beside the executables (docs/game_data.md#server-scripts).
+foreach(example hello factions)
+  retrodrive_add_webassembly_module(sdk_example_${example} "${RETRODRIVE_ARTIFACT_DIRECTORY}/sdk_examples/${example}.wasm" "${PROJECT_SOURCE_DIR}/sdk/examples/${example}.cpp")
+  add_dependencies(server sdk_example_${example})
+  add_dependencies(client sdk_example_${example})
+endforeach()
+# Only shared libraries are staged beside the executables, besides what the build compiles there,
+# such as the SDK examples above. Development runs read shaders, assets
 # and data patches from the checkout through the RETRODRIVE_PATH_* environment variables;
 # scripts/package_release.py assembles them.
 set(runtime_outputs)
