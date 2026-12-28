@@ -84,13 +84,25 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
             for (size_t i = 0; i < names->size(); ++i)
                 if ((*names)[i].empty())
                     throw game_data_field_error(fmt::format("{}/{}", field, i), "needs a name");
+        const auto positive = [](float value) { return value > 0 && std::isfinite(value); };
         for (size_t b = 0; b < record.behaviours.size(); ++b)
             std::visit(
-                [&](const seat_behaviour_turn_hinge& turn) {
-                    if (turn.axis >= record.axes.size())
-                        throw game_data_field_error(fmt::format("behaviours/{}/axis", b), "needs one of the seat kind's axes");
-                    if (!(turn.degrees_per_second > 0 && std::isfinite(turn.degrees_per_second)))
-                        throw game_data_field_error(fmt::format("behaviours/{}/degrees_per_second", b), "needs a positive rate");
+                [&]<class B>(const B& value) {
+                    if constexpr (std::is_same_v<B, seat_behaviour_turn_hinge>) {
+                        if (value.axis >= record.axes.size())
+                            throw game_data_field_error(fmt::format("behaviours/{}/axis", b), "needs one of the seat kind's axes");
+                        if (!positive(value.degrees_per_second))
+                            throw game_data_field_error(fmt::format("behaviours/{}/degrees_per_second", b), "needs a positive rate");
+                    } else {
+                        for (size_t c = 0; c < value.commands.size(); ++c) {
+                            if (value.commands[c].axis >= record.axes.size())
+                                throw game_data_field_error(fmt::format("behaviours/{}/commands/{}/axis", b, c), "needs one of the seat kind's axes");
+                            if (std::ranges::count(value.commands, value.commands[c].command, &seat_vessel_command::command) > 1)
+                                throw game_data_field_error(fmt::format("behaviours/{}/commands/{}/command", b, c), "is given twice");
+                        }
+                        if (!positive(value.maintained_per_second))
+                            throw game_data_field_error(fmt::format("behaviours/{}/maintained_per_second", b), "needs a positive rate");
+                    }
                 },
                 record.behaviours[b]);
     });

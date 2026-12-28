@@ -16,8 +16,6 @@ auto valid_command(const game_command& command) -> bool {
                 if (!std::isfinite(value.position[i]) || std::abs(value.position[i]) > 1.0e12)
                     return false;
             return valid_part_pose({.kind = value.part.kind, .rotation = value.rotation, .parameters = value.part.parameters, .wz_rigid = value.part.wz_rigid});
-        } else if constexpr (std::is_same_v<T, control_vessel_command>) {
-            return value.vessel && value.throttle >= 0 && value.throttle <= 1;
         } else if constexpr (std::is_same_v<T, weld_part_command>) {
             return value.vessel && value.revision && !value.part.id && valid_part_pose(value.part);
         } else if constexpr (std::is_same_v<T, remove_part_command> || std::is_same_v<T, detach_part_command>) {
@@ -198,7 +196,7 @@ auto game_state::apply_tick_commands(thread_pool* p_workers) -> bool {
             },
                        command.request.payload);
         }
-        if (!std::holds_alternative<control_vessel_command>(payload) && !std::holds_alternative<control_character_walker_command>(payload)) {
+        if (!std::holds_alternative<control_character_walker_command>(payload)) {
             const auto level = result.status == command_status::applied ? log_level::message : log_level::error;
             log_gameplay(level, "Command {} from player {} at tick {} (result {}, vessel {}, character {}, terrain edit {})", result.id, result.player, tick, static_cast<int>(result.status), result.vessel, result.character, result.edit);
         }

@@ -280,6 +280,16 @@ auto airship_layout() -> structure_layout {
     },
                           {.kind = part_named("gas_envelope")},
                           true));
+    const auto& aft   = *std::ranges::find(welded.parts, back, &structure_part::id);
+    const auto  floor = aft.position + aft.rotation * glm::vec3{0, -1.17f, 0};
+    weld(place_on_surface({
+                              .part        = back,
+                              .point       = floor,
+                              .normal      = aft.rotation * glm::vec3{0, 1, 0},
+                              .face_center = floor
+    },
+                          {.kind = part_named("helm")},
+                          false));
     return welded;
 }
 
@@ -1043,7 +1053,8 @@ auto run_airship_check(uint64_t seed) -> void {
         scenario.vessels.push_back({.id       = 1,
                                     .faction  = test_faction(1),
                                     .position = location,
-                                    .layout   = layout});
+                                    .layout   = layout,
+                                    .commands = {.throttle = 1}});
         scenario.character_walkers.push_back({
             .id       = 1,
             .faction  = test_faction(1),
@@ -1062,10 +1073,6 @@ auto run_airship_check(uint64_t seed) -> void {
             });
         command_status seat = command_status::applied;
         for (int tick = 0; tick < 120; ++tick) {
-            state.submit_command(player, {
-                                             ++sequence,
-                                             control_vessel_command{1, 1.0f}
-            });
             gameplay_tick(state);
             for (const auto& result : state.take_command_results(player))
                 if (result.status != command_status::applied)
@@ -1346,7 +1353,7 @@ auto run_storage_check(uint64_t seed) -> void {
     const auto         velocity_with = [&](uint32_t load, float throttle) {
         game_state        flying(seed);
         vessel_checkpoint setup{.next_vessel = 2, .next_player = 2, .next_character_walker = 1, .next_item = 1};
-        setup.vessels.push_back({.id = 1, .faction = test_faction(1), .position = where, .layout = rocket.layout});
+        setup.vessels.push_back({.id = 1, .faction = test_faction(1), .position = where, .layout = rocket.layout, .commands = {.throttle = throttle}});
         in_one_group_sim(setup, where);
         add_test_players(setup, 1);
         flying.restore_world(setup, {});
@@ -1357,13 +1364,8 @@ auto run_storage_check(uint64_t seed) -> void {
                                              ++order,
                                              spawn_item_command{.destination = {{container_kind::vessel_part, 1, stored}, 0}, .kind = flour, .count = load}
             });
-        for (int tick = 0; tick < 60; ++tick) {
-            flying.submit_command(pilot, {
-                                             ++order,
-                                             control_vessel_command{1, throttle}
-            });
+        for (int tick = 0; tick < 60; ++tick)
             gameplay_tick(flying);
-        }
         return glm::dvec3{flying.vessels().vessels.front().linear_velocity};
     };
     const auto coasting = velocity_with(0, 0);
@@ -1384,6 +1386,60 @@ auto run_storage_check(uint64_t seed) -> void {
                empty,
                loaded / empty,
                mass / (mass + added));
+}
+
+// A character at the airship's helm holds Throttle for 1 s, then Pitch for 0.5 s and lets go:
+// throttle is maintained and stays, pitch is momentary and returns to zero; both reach the vessel
+// the tick after the helm is operated.
+auto run_helm_check(uint64_t seed) -> void {
+    const auto found = airship_check_location(seed);
+    if (!found)
+        return;
+    const auto        layout = airship_layout();
+    const auto&       helm   = *std::ranges::find(layout.parts, part_named("helm"), &structure_part::kind);
+    const auto        handle = *seat_position(helm, 0);
+    game_state        state(seed);
+    vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 2, .next_item = 1};
+    scenario.vessels.push_back({.id = 1, .faction = test_faction(1), .position = *found, .layout = layout});
+    scenario.character_walkers.push_back({.id = 1, .faction = test_faction(1), .player = 1, .position = *found + glm::dvec3{handle + glm::vec3{0, 0, 0.4f}}});
+    in_one_group_sim(scenario, *found);
+    add_test_players(scenario, 1);
+    state.restore_world(scenario, {});
+    const auto player = state.register_player(test_identity(1));
+    uint64_t   sequence{};
+    state.submit_command(player, {
+                                     ++sequence,
+                                     take_seat_command{.character = 1, .vessel = 1, .part = helm.id}
+    });
+    gameplay_tick(state);
+    const auto seated   = state.take_command_results(player).back().status;
+    const auto commands = [&] { return state.vessels().vessels.front().commands; };
+    const auto hold     = [&](int ticks, seat_input_values inputs) {
+        for (int tick = 0; tick < ticks; ++tick) {
+            state.submit_command(player, {
+                                             ++sequence,
+                                             control_character_walker_command{.character = 1, .seat_inputs = inputs}
+            });
+            gameplay_tick(state);
+        }
+    };
+    hold(60, {
+                 .axes = {0, 1, 0, 0}
+    });
+    const auto throttled = commands();
+    hold(30, {
+                 .axes = {0, 0, 0, 1}
+    });
+    const auto pitched = commands();
+    hold(1, {});
+    const auto released = commands();
+    fmt::print("Helm: taking it: result {}; after holding Throttle 1 s throttle {:.3f}; holding Pitch, pitch {:.2f} and throttle {:.3f}; let go, pitch {:.2f} and throttle {:.3f}\n",
+               static_cast<int>(seated),
+               throttled.throttle,
+               pitched.pitch,
+               pitched.throttle,
+               released.pitch,
+               released.throttle);
 }
 
 // Two players found their factions. Seat access follows the owner's stance, player factions
@@ -2169,7 +2225,8 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
                                     .faction          = test_faction(1),
                                     .linear_velocity  = drift,
                                     .angular_velocity = spin,
-                                    .layout           = thruster});
+                                    .layout           = thruster,
+                                    .commands         = {.throttle = 1}});
         scenario.vessels.push_back({
             .id               = 2,
             .faction          = test_faction(3),
@@ -2203,7 +2260,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
         in_one_group_sim(scenario);
         add_test_players(scenario, 4);
         state.restore_world(scenario, {});
-        const auto pilot         = state.register_player(test_identity(1));
+        state.register_player(test_identity(1));
         const auto walker        = state.register_player(test_identity(2));
         const auto deck_position = [&] {
             const auto snapshot = state.vessels();
@@ -2233,10 +2290,6 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
         for (uint64_t tick = 0; tick < command.ticks; ++tick) {
             if (tick >= 30 && tick < 30 + moves.size())
                 state.submit_command(walker, {++walker_sequence, moves[tick - 30]});
-            state.submit_command(pilot, {
-                                            tick + 1,
-                                            control_vessel_command{1, 1.0f}
-            });
             state.submit_command(walker, {
                                              ++walker_sequence,
                                              control_character_walker_command{.character = 1, .reference_epoch = 1}
@@ -2291,6 +2344,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     print_environment_profile(0xC0FFEE1234ULL);
     run_orientation_check();
     run_airship_check(0xC0FFEE1234ULL);
+    run_helm_check(0xC0FFEE1234ULL);
     run_storage_check(0xC0FFEE1234ULL);
     run_corridor_check();
     run_hinge_check();

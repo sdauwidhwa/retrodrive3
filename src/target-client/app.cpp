@@ -215,8 +215,6 @@ auto mode_scopes(const client_state& client) -> std::vector<input::scope_id> {
         return {detached ? camera_free : game_view};
     case player_game_control_mode::build:
         return detached || !client.focus.vessel ? std::vector{camera_free, mode_build} : std::vector{mode_build};
-    case player_game_control_mode::pilot:
-        return {detached ? camera_free : mode_pilot};
     case player_game_control_mode::walker: {
         if (detached)
             return {camera_free};
@@ -669,17 +667,7 @@ void application::run() {
             bool                                     roll_hidden = false;
             std::vector<act>                         hidden;
             std::vector<std::pair<act, std::string>> labels;
-            if (client->focus.mode == player_game_control_mode::pilot) {
-                const auto shown = std::ranges::find(client->displayed_vessels, client->focus.vessel, &vessel_state::id);
-                if (shown != client->displayed_vessels.end()) {
-                    const auto engines = std::ranges::count_if(shown->layout->parts, [](const auto& part) { return find_module<thruster_module>(part_definition(part.kind)) != nullptr; });
-                    const auto motion  = unit_motion(*client, *state, shown->position, shown->linear_velocity, shown->carrier, 0, std::nullopt);
-                    status             = fmt::format("{}{} | {:.1f} deg/s spin",
-                                                     engines ? "" : fmt::format("No engine installed. Open {} and select Build. ", player_input.keys_text(act::game_explorer)),
-                                                     unit_readout(motion.velocity, motion.gravity, motion.air_density),
-                                                     glm::degrees(glm::length(shown->angular_velocity)));
-                }
-            } else if (client->focus.mode == player_game_control_mode::build)
+            if (client->focus.mode == player_game_control_mode::build)
                 status = fmt::format("{} selected", build_palette_entry_name(client->build_choice));
             else if (client->focus.mode == player_game_control_mode::walker) {
                 const auto shown = std::ranges::find(client->displayed_character_walkers, client->focus.character, &character_walker_state::id);
@@ -703,6 +691,11 @@ void application::run() {
                         };
                         slots(act::seat_axis_1, k_seat_axes, p_kind ? &p_kind->axes : nullptr);
                         slots(act::seat_button_1, k_seat_buttons, p_kind ? &p_kind->buttons : nullptr);
+                        if (p_kind && std::ranges::any_of(p_kind->behaviours, [](const seat_behaviour& behaviour) { return std::holds_alternative<seat_behaviour_command_vessel>(behaviour); })) {
+                            const auto& vessel  = *seat->first;
+                            const auto  ship    = unit_motion(*client, *state, vessel.position, vessel.linear_velocity, vessel.carrier, 0, std::nullopt);
+                            status             += fmt::format("\nVessel {}: throttle {:.0f}%, buoyancy {:.0f}% | {} | {:.1f} deg/s spin", vessel.id, vessel.commands.throttle * 100, vessel.commands.buoyancy * 100, unit_readout(ship.velocity, ship.gravity, ship.air_density), glm::degrees(glm::length(vessel.angular_velocity)));
+                        }
                     } else if (const auto* p_deposit = aimed_deposit(*client))
                         status += fmt::format(" | {}, {} {} of {} left, {}", deposit_name(p_deposit->value), p_deposit->remaining, item_definition_of(p_deposit->value.content.kind).name, p_deposit->value.content.count, shown->inventories && held_module<hand_extractor_module>(*shown->inventories) ? fmt::format("hold {} to extract", player_input.keys_text(act::walker_extract)) : std::string{"needs a hand extractor"});
                 }

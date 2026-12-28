@@ -66,7 +66,6 @@ auto build() -> schema {
     scope(scope_id::view_look, "view.look", "game.view", {}, {.label = "Looking"});
     // What WASD drives, and which tools the view offers.
     scope(scope_id::camera_free, "camera.free", "game.view", "drive", {.label = "Free camera"});
-    scope(scope_id::mode_pilot, "mode.pilot", "game.view", "drive", {.label = "Piloting"});
     scope(scope_id::mode_walker, "mode.walker", "game.view", "drive", {.label = "Character"});
     scope(scope_id::mode_spectator, "mode.spectator", "game.view", "tools", {.label = "Spectator"});
     scope(scope_id::mode_build, "mode.build", "game.view", "tools", {.label = "Build"});
@@ -168,8 +167,6 @@ auto build() -> schema {
     action(act::build_attach, "build.attach", "mode.build", once, "Attach aimed loose part to the vessel, or detach aimed part", keys({"B"}), 5);
     action(act::build_window, "build.window", "mode.build", once, "Show or hide the Build window", keys({"O"}), 4);
     action(act::build_weld, "build.weld", "mode.build", once, "Weld or connect", keys({"LMB"}), 15);
-
-    action(act::pilot_throttle, "pilot.throttle", "mode.pilot", axis, "Main thrust", {.terms = {{1, {ref("general.up")}}}}, 19);
 
     action(act::walker_move_x, "walker.move_x", "mode.walker", axis, "Strafe", pair(ref("general.right"), ref("general.left")), 18);
     action(act::walker_move_y, "walker.move_y", "mode.walker", axis, "Jump / thrust", pair(held("Space"), held("LCtrl")), 17);

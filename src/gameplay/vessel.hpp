@@ -22,6 +22,11 @@ struct vessel_hinge_state {
     structure_part_id part{};
     float             target{}; // Degrees.
 };
+// See docs/flight.md#vessel-commands. Every helm on the vessel adds to them.
+struct vessel_commands {
+    float pitch{}, yaw{}, roll{}; // Momentary, -1..1: positive raises the nose, turns right, rolls right.
+    float throttle{}, buoyancy{}; // Maintained, 0..1.
+};
 // Wire/gameplay values, never Jolt IDs or client render handles. The vessel's own pose and
 // velocities are body 0's.
 struct vessel_state {
@@ -41,6 +46,7 @@ struct vessel_state {
     uint32_t                                    inventory_revision{}; // Zero while no part has ever held anything.
     // Resolved from the reliable contents message before presentation.
     std::shared_ptr<const vessel_contents_list> inventories;
+    vessel_commands                             commands;
 };
 struct vessel_snapshot {
     uint64_t                             tick{};             // Head tick_game.

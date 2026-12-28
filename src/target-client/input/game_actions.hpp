@@ -19,7 +19,6 @@ enum class scope_id : int {
     game_view,
     view_look,
     camera_free,
-    mode_pilot,
     mode_walker,
     mode_spectator,
     mode_build,
@@ -120,7 +119,6 @@ enum class act : int {
     build_weld,
 
 
-    pilot_throttle,
 
     walker_move_x,
     walker_move_y,

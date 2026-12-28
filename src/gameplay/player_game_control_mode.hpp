@@ -7,7 +7,6 @@ enum class player_game_control_mode {
     fixed,
     spectator,
     build,
-    pilot,
     walker
 };
 

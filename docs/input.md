@@ -116,7 +116,7 @@ Motion (mouse) is reported separately as `delta`, scaled by its own scale, sensi
 Scopes are declared in code with:
 
 - a `parent`: a scope is active only while its parent is;
-- an optional `exclusive_group`: siblings in one group are never active together (walker, pilot, build, spectator);
+- an optional `exclusive_group`: siblings in one group are never active together (walker, build, spectator);
 - a `blocks` list: while active, the listed scopes and their descendants are inactive. UI scopes never block the game; keys they don't claim keep reaching it;
 - `hover_only`: the scope is active only from the hover chain, and key-only requests for it are ignored. The diagnostics panes use it.
 
@@ -149,17 +149,16 @@ app                      perf keys, settings
 │  ├─ settings           blocks hud and game while open
 │  └─ text               a focused text field; blocks hud and game
 └─ game                  assets, debug overlays
-   └─ game.view          save, create, pilot, character, look, free camera, zoom
+   └─ game.view          save, create, character, look, free camera, zoom
       ├─ view.look       activated by look: mouse motion turns or orbits the camera
       ├─ camera.free     group drive: free camera movement, sprint, speed
-      ├─ mode.pilot      group drive: throttle
       ├─ mode.walker     group drive: walk, inventory, open aimed storage
       │  └─ mode.seat    seated: seat axes and buttons; blocks mode.build and mode.spectator
       ├─ mode.spectator  group tools: dig, fill
       └─ mode.build      group tools: parts, rotation, weld, remove, attach and detach, Build window
 ```
 
-`drive` holds what WASD moves: the free camera, the vessel or the character. Detaching the camera from a vessel or character requests `camera.free` in place of `mode.pilot` or `mode.walker`; build keeps `mode.build` beside it. `app`, `ui` and `hud` are declared `hover_one_child`: the pointer is over the UI or the game, over one UI tree, and over one HUD window.
+`drive` holds what WASD moves: the free camera or the character, and through a seat a part or the vessel. Detaching the camera from a character requests `camera.free` in place of `mode.walker`; build keeps `mode.build` beside it. `app`, `ui` and `hud` are declared `hover_one_child`: the pointer is over the UI or the game, over one UI tree, and over one HUD window.
 
 Every `floating_window` frame declares the `window` scope; scopes of the window's own go on its content box. `window.close` (Esc) fires in one window instance, and each window checks whether it is its own. The instance comes from the first request naming the scope: Settings while open (it is modal), then the hovered window, then the window holding focus, then the window opened last. Instances carry a per-tree serial, so windows of the diagnostics tree and the HUD tree never collide. Below `game.view` the hover chain branches, so the free camera and the build tools both receive the pointer.
 

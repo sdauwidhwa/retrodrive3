@@ -22,21 +22,22 @@ auto game_state::tick_game_physics(group_sim_tick& tick_group, group_sim_physics
     update_terrain_colliders(physics, tick);
     follow_physics_origin(physics);
     for (auto& [id, vessel] : physics.vessels) {
+        bool wz_attended{};
         {
             std::scoped_lock lock(m_command_mutex);
-            if (!wz_faction_attended(vessel.faction))
-                vessel.throttle = 0;
+            wz_attended = wz_faction_attended(vessel.faction);
         }
         vessel.known_force = {};
         vessel.v_known_torques.assign(vessel.bodies.count, {});
-        if (tick < vessel.control_until && vessel.throttle > 0) {
+        // Engines idle while no player of the faction is connected; the throttle keeps its setting.
+        if (wz_attended && vessel.commands.throttle > 0) {
             std::optional<double>  air;
             std::vector<glm::vec3> v_forces(vessel.bodies.count);
             for (const auto& part : vessel.layout->parts) {
                 const auto* p_thruster = find_module<thruster_module>(part_definition(part.kind));
                 if (!p_thruster || p_thruster->force == glm::vec3{} || (p_thruster->wz_operated && !wz_manned(physics, id, part.id)))
                     continue;
-                float scale = vessel.throttle;
+                float scale = vessel.commands.throttle;
                 if (p_thruster->wz_air_breathing) {
                     if (!air)
                         air = terrain_system::environment_at(m_terrain_world.seed(), physics.world->get_world_transform(vessel.body).position).air_density;

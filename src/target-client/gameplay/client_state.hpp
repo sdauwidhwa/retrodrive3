@@ -64,7 +64,6 @@ struct client_state {
     // While a creation is pending: the highest ID known when it was requested.
     std::optional<vessel_id>                     build_on_spawn;
     std::optional<character_walker_id>           walk_on_spawn;
-    vessel_id                                    last_controlled_vessel{};
     character_walker_id                          last_controlled_character{};
     // Look relative to the displayed walker's reference frame, which trails the newest snapshot. When
     // the displayed frame changes, the look is re-expressed in it, keeping the view where it was.

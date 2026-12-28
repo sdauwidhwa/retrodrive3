@@ -356,14 +356,7 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
                 result.status = command_status::not_owner;
                 return;
             }
-            if constexpr (std::is_same_v<T, control_vessel_command>) {
-                if (!allowed_control_modes.piloting) {
-                    result.status = command_status::piloting_disabled;
-                    return;
-                }
-                vessel.throttle      = edit.throttle;
-                vessel.control_until = m_tick_game_head + engine.tick_game_per_second / 4;
-            } else if constexpr (std::is_same_v<T, despawn_vessel_command>) {
+            if constexpr (std::is_same_v<T, despawn_vessel_command>) {
                 if (!allowed_control_modes.spectator) {
                     result.status = command_status::building_disabled;
                     return;
@@ -569,6 +562,7 @@ auto game_state::publish_vessels() -> void {
                 published.posed              = vessel.posed;
                 published.inventory_revision = vessel.inventory_revision;
                 published.inventories        = vessel.inventories;
+                published.commands           = vessel.commands;
             }
             for (const auto& [id, walker] : physics.character_walkers) {
                 const auto position  = physics.world->get_world_transform(walker.body).position;
@@ -647,8 +641,11 @@ auto game_state::hash_state() const -> uint64_t {
                 const auto [linear, angular] = physics.world->velocities(vessel.body);
                 mix(id);
                 mix(vessel.faction);
-                mix(vessel.throttle);
-                mix(vessel.control_until);
+                mix(vessel.commands.pitch);
+                mix(vessel.commands.yaw);
+                mix(vessel.commands.roll);
+                mix(vessel.commands.throttle);
+                mix(vessel.commands.buoyancy);
                 mix(vessel.layout->revision);
                 mix(pose.position);
                 mix(pose.rotation);
@@ -743,7 +740,7 @@ auto game_state::save_vessels() const -> vessel_checkpoint {
         out.factions.push_back({id, faction.name, faction.stances});
     out.faction_invitations.assign(m_faction_invitations.begin(), m_faction_invitations.end());
     for (const auto& v : m_vessel_snapshot.vessels)
-        out.vessels.push_back({v.id, v.group_sim_tick, v.faction, v.position, v.rotation, v.linear_velocity, v.angular_velocity, *v.layout, v.bodies, v.hinges, v.inventories ? *v.inventories : vessel_contents_list{}});
+        out.vessels.push_back({v.id, v.group_sim_tick, v.faction, v.position, v.rotation, v.linear_velocity, v.angular_velocity, *v.layout, v.bodies, v.hinges, v.inventories ? *v.inventories : vessel_contents_list{}, v.commands});
     for (const auto& w : m_vessel_snapshot.character_walkers)
         out.character_walkers.push_back({w.id, w.group_sim_tick, w.faction, w.player, w.position, w.linear_velocity, glm::normalize(w.reference * w.look), *w.inventories, w.seat_vessel, w.seat_part, w.seat_index, w.action_states});
     for (const auto& [id, state] : m_deposits)
@@ -852,7 +849,7 @@ auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const t
     }
     for (const auto& v : saved.vessels) {
         auto&            target = *find_group_sim(v.group_sim);
-        simulated_vessel vessel{.faction = v.faction, .layout = std::make_shared<structure_layout>(v.layout)};
+        simulated_vessel vessel{.faction = v.faction, .layout = std::make_shared<structure_layout>(v.layout), .commands = v.commands};
         if (!v.inventories.empty()) {
             vessel.inventories        = std::make_shared<const vessel_contents_list>(v.inventories);
             vessel.inventory_revision = 1;

@@ -116,10 +116,9 @@ private:
         std::vector<handle_hinge>                   v_hinges;       // One per turning hinge, in turning_hinges order.
         std::shared_ptr<const structure_layout>     layout;
         structure_body_map                          bodies;
-        std::shared_ptr<const structure_layout>     posed;             // The layout as it stands in body 0's frame; see refresh_posed_layout.
-        std::map<structure_part_id, float>          hinge_targets;     // Degrees, by turning hinge.
-        float                                       throttle{};
-        uint64_t                                    control_until{};   // Exclusive tick_game.
+        std::shared_ptr<const structure_layout>     posed;         // The layout as it stands in body 0's frame; see refresh_posed_layout.
+        std::map<structure_part_id, float>          hinge_targets; // Degrees, by turning hinge.
+        vessel_commands                             commands;
         actor_carrier                               carrier;
         float                                       support_debt{};    // See apply_carry.
         glm::vec3                                   known_force{};     // On every body, world space, this tick.

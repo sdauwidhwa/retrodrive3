@@ -1,12 +1,12 @@
 # Flight
 
-Status: design. Today a vessel flies in vacuum with main engines only, thrust held on a key (see [key_bindings.md](key_bindings.md#piloting)).
+Status: partly built; see [Built so far](#built-so-far).
 
 Players start on land, in atmosphere. Vessels progress from crewed airships to wired high-altitude craft to automated space vessels. Crew per tonnage falls along the way. That is the progression, not better autopilots.
 
 ## Operating parts
 
-The player commands the vessel as a whole. Real-time parts (engines, burners, valves, control surfaces, later thrusters) are live or idle depending on whether they are operated:
+The character at the vessel's helm commands it as a whole. Real-time parts (engines, burners, valves, control surfaces, later thrusters) are live or idle depending on whether they are operated:
 
 | State | Live because | Follows |
 |---|---|---|
@@ -28,7 +28,7 @@ Control wires and signal wires form separate, unconnected nets, both laid with t
 - **What the engine knows.** A seated character holds one seat: which vessel, which part and which of the part's seats, whose kind follows from the part. Every seat puts the character in the same Seated action state ([character_action_state_machine.md](character_action_state_machine.md)); clients pose it by the seat's kind.
 - **Manned.** A seat is manned while its character is in an action state with the `operate_seat` behaviour, so the action states decide, not the claim alone.
 - **Inputs (built).** A seat kind names up to 4 axes and 4 buttons, such as traverse, elevate and fire. While seated, the player's keys feed them through generic rebindable seat slots (seat axis 1 to 4, seat button 1 to 4; [key_bindings.md](key_bindings.md#seat)), and the HUD labels each slot with the kind's name and hides the slots it doesn't name. The values travel in the character's control command and lapse with it, as its movement does: hashed, not saved. So a seat's own inputs work only while a player focuses the character on it, until gameplay colony jobs or scripts can work it.
-- **Behaviours.** Until scripts, a seat kind lists behaviours built into the engine, which run while the seat is operated: `turn_hinge` turns its part's hinge target with one of the kind's axes at a rate from the record (the Hinge lever's Turn, 30° a second). Every operated seat also makes its part follow the vessel's commands. Later, server scripts get hooks for a character taking a seat, leaving it and each tick on it, and read the seat's buttons and axes ([game_data.md](game_data.md#server-scripts-built)).
+- **Behaviours.** Until scripts, a seat kind lists behaviours built into the engine, which run while the seat is operated: `turn_hinge` turns its part's hinge target with one of the kind's axes at a rate from the record (the Hinge lever's Turn, 30° a second). `command_vessel` sets the [vessel commands](#vessel-commands) (the Helm). Every operated seat also makes its part follow the vessel's commands. Later, server scripts get hooks for a character taking a seat, leaving it and each tick on it, and read the seat's buttons and axes ([game_data.md](game_data.md#server-scripts-built)).
 - With a character in focus, the player walks to a seat and gets on, like sitting in a chair. When focus moves elsewhere, the character stays on the seat.
 - With the crew seated, the player focuses the vessel and commands it as a whole: pitch, yaw, roll, throttle, buoyancy. Every operated part follows those commands; unmanned parts stay idle, so an undermanned vessel responds weakly or not at all on some axes.
 - How a part answers each command follows from its kind and placement: a rudder at the stern yaws, an elevator pitches, a burner trims buoyancy. It is computed from the layout and cannot be edited. A different answer, such as differential thrust for steering or split rudders used as air brakes, is built with signal wires.
@@ -42,7 +42,10 @@ Control wires and signal wires form separate, unconnected nets, both laid with t
 | Momentary | Fast; acts while the key is held and falls back to zero on release | Pitch, yaw, roll, translation |
 | Maintained | Slow; stays where it was set, like a lever | Throttle, buoyancy |
 
-When no player focuses the vessel, momentary commands are zero and maintained commands keep their last values, so a trimmed airship keeps cruising straight.
+- **Built: from a helm.** Commands come only from a seat whose kind has the `command_vessel` behaviour, the Helm. It maps the kind's axes to commands; momentary ones take the axis each tick it is operated, maintained ones move by it at `maintained_per_second` from 0 to 1. Several helms add up. Nothing else sets commands: no direct piloting and no central control without a character, as with the [object inspector](roadmap.md#object-inspector).
+- The commands are kept on the vessel, saved and hashed; the forces of the next tick read them. When no player works the helm, momentary commands are zero and maintained commands keep their last values, so a trimmed airship keeps cruising straight. Signs: positive pitch raises the nose, positive yaw turns right, in the frame of the vessel's first part, whose forward is −z.
+- The crew on the other seats stands for orders passed by voice or an engine-order telegraph; control wires replace them in later tiers.
+- Translation commands come with thrusters in the space tier.
 
 ## Tiers
 
@@ -65,7 +68,7 @@ When no player focuses the vessel, momentary commands are zero and maintained co
 - Hull sections, bulkheads, port covers, propeller engines, control surfaces, burners and gas envelopes, with the Build window and mount snapping; see [main.md](main.md#building-and-piloting-a-vessel).
 - Seats on the propeller engine, control surface and burner. Getting on and off, one character per seat, release when pushed away, saved with the world.
 - Seat kinds (Lever, Hinge lever), several seats per part, and the one Seated action state; a seat is manned and carries its character only while that state operates it, from the tick after the character takes it. Seat inputs on generic slots, and the `turn_hinge` behaviour driving the hinged corridor's Hinge lever. Script hooks are next.
-- Propeller engines push only while manned, scaled by air density, and still follow the old pilot throttle (hold W), not vessel commands. The rocket engine needs no operator.
+- The Helm: a character on it sets the vessel commands with its seat keys; direct piloting is gone. Propeller engines push only while manned, scaled by air density and the throttle. The rocket engine follows the throttle without an operator; it stays as an off-tier test part until the space tier.
 - Gravity, pressure, temperature and air density from the blurred terrain ([main.md](main.md#environment)). Gravity pulls uncarried vessels and terrain colliders let them land ([main.md](main.md#gravity-and-orientation)); nothing applies buoyancy, drag or control-surface forces yet, so an airship falls.
 
 ## First slice

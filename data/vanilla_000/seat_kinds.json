@@ -22,5 +22,37 @@
         "degrees_per_second": 30
       }
     ]
+  },
+  {
+    "id": 70,
+    "editor_name": "helm",
+    "engine_hardcoded_referenced": "",
+    "name": "Helm",
+    "axes": ["Yaw", "Throttle", "Buoyancy", "Pitch"],
+    "buttons": [],
+    "behaviours": [
+      {
+        "type": "command_vessel",
+        "commands": [
+          {
+            "command": "yaw",
+            "axis": 0
+          },
+          {
+            "command": "throttle",
+            "axis": 1
+          },
+          {
+            "command": "buoyancy",
+            "axis": 2
+          },
+          {
+            "command": "pitch",
+            "axis": 3
+          }
+        ],
+        "maintained_per_second": 0.5
+      }
+    ]
   }
 ]

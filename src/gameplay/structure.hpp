@@ -246,7 +246,29 @@ constexpr auto game_data_notes(const seat_behaviour_turn_hinge*) {
     };
 }
 constexpr auto serial_tag(const seat_behaviour_turn_hinge*) -> std::string_view { return "turn_hinge"; }
-using seat_behaviour = std::variant<seat_behaviour_turn_hinge>;
+// See docs/flight.md#vessel-commands.
+enum class vessel_command_axis : uint8_t { pitch, yaw, roll, throttle, buoyancy };
+struct seat_vessel_command {
+    vessel_command_axis command{};
+    uint8_t             axis{};
+};
+constexpr auto game_data_notes(const seat_vessel_command*) {
+    return std::array{
+        game_data_note{"axis", "", "Into the seat kind's axes."},
+    };
+}
+// Momentary commands take the axis; maintained ones move by it.
+struct seat_behaviour_command_vessel {
+    std::vector<seat_vessel_command> commands;
+    float                            maintained_per_second{};
+};
+constexpr auto game_data_notes(const seat_behaviour_command_vessel*) {
+    return std::array{
+        game_data_note{"maintained_per_second", "1/s", "How fast throttle and buoyancy move at full deflection, from 0 to 1."},
+    };
+}
+constexpr auto serial_tag(const seat_behaviour_command_vessel*) -> std::string_view { return "command_vessel"; }
+using seat_behaviour = std::variant<seat_behaviour_turn_hinge, seat_behaviour_command_vessel>;
 struct seat_kind_definition {
     std::string                 id;                          // "<data patch>:<number>", permanent (docs/game_data.md#record-ids).
     std::string                 editor_name;                 // Renamable; never referenced.

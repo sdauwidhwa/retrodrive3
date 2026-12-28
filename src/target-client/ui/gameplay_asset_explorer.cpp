@@ -9,7 +9,7 @@ struct column {
     float            width;
 };
 constexpr std::array k_columns{
-    column{"Pilot",   64},
+    column{"Walk",    64},
     column{"Build",   64},
     column{"Observe", 80}
 };
@@ -69,8 +69,6 @@ auto gameplay_asset_explorer::prepare(dom_tree& tree, handle_dom_node parent, pl
     std::vector<asset_row> asset_rows;
     for (const auto& vessel : snapshot.vessels) {
         auto& row = asset_rows.emplace_back(fmt::format("Vessel {}{}", vessel.id, carried(vessel.carrier)));
-        if (allowed_control_modes.piloting && faction && vessel.faction == faction)
-            row.cells[0] = {player_game_control_mode::pilot, vessel.id};
         if (allowed_control_modes.spectator && faction && vessel.faction == faction)
             row.cells[1] = {player_game_control_mode::build, vessel.id};
         if (allowed_control_modes.spectator)

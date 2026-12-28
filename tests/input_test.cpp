@@ -621,9 +621,8 @@ auto test_game_keymap() -> void {
     settings.overrides["general.up"] = bind({on("Up")});
     harness test(game_schema(), settings);
     for (const auto [mode, axis] : {
-             std::pair{"camera.free", "camera.move_z" },
-             {"mode.pilot",  "pilot.throttle"},
-             {"mode.walker", "walker.move_z" }
+             std::pair{"camera.free", "camera.move_z"},
+             {"mode.walker", "walker.move_z"}
     }) {
         test.press("Up");
         test.frame({test.request(mode, 0, false)});
@@ -635,6 +634,11 @@ auto test_game_keymap() -> void {
     test.frame({test.request("mode.walker", 0, false)});
     check(test.value("walker.move_z").value == 0, "the old key no longer walks");
     test.release("W");
+    test.press("Up");
+    test.frame({test.request("mode.walker", 0, false), test.request("mode.seat", 0, false)});
+    check(test.value("seat.axis_2").value == 1 && test.value("walker.move_z").value == 0, "seated, the walking keys feed the seat instead");
+    test.release("Up");
+    test.frame({test.request("mode.walker", 0, false)});
 
     test.press("LMB");
     test.frame({test.request("hud"), test.request("mode.spectator", 0, false)});

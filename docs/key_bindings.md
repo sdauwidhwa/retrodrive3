@@ -100,12 +100,6 @@ Start sprint (a toggle) has no default key.
 
 Pipes, cables and shafts are chosen in the Build window like parts, after them. With one chosen, its kind's free sockets show as small cubes in its colour. LMB on a socket starts a connection and LMB on a matching socket lays it; the preview is red, with the reason, when the building rules refuse it. LMB on the first socket again, or away from sockets, cancels. Del removes the aimed connection of that kind.
 
-## Piloting
-
-| Keys | Action |
-|---|---|
-| Hold W | Main thrust. Releasing cuts it. |
-
 ## Character
 
 | Keys | Action |
@@ -123,10 +117,10 @@ While the focused character is seated, the seat scope takes over the walking key
 
 | Keys | Action |
 |---|---|
-| D / A | Seat axis 1 (the Hinge lever's Turn) |
-| W / S | Seat axis 2 |
-| Space / LCtrl | Seat axis 3 |
-| R / F | Seat axis 4 |
+| D / A | Seat axis 1 (the Hinge lever's Turn; the Helm's Yaw) |
+| W / S | Seat axis 2 (the Helm's Throttle, which stays where it is set) |
+| Space / LCtrl | Seat axis 3 (the Helm's Buoyancy, which stays where it is set) |
+| R / F | Seat axis 4 (the Helm's Pitch) |
 | LMB, Z, X, C | Seat buttons 1 to 4 |
 
 ## Planned vessel commands

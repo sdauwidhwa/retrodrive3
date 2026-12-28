@@ -63,9 +63,36 @@ auto game_state::operate_seat(group_sim_physics& physics, const simulated_charac
     const auto* p_kind = seat_kind_of(*part, walker.seat_index);
     if (!p_kind)
         return;
+    auto& commands = vessel->second.commands;
     for (const auto& behaviour : p_kind->behaviours)
         std::visit(
-            [&](const seat_behaviour_turn_hinge& turn) { turn_hinge(physics, walker.seat_vessel, walker.seat_part, -walker.seat_inputs.axes[turn.axis] * turn.degrees_per_second * engine.tick_seconds()); },
+            [&]<class B>(const B& value) {
+                if constexpr (std::is_same_v<B, seat_behaviour_turn_hinge>)
+                    turn_hinge(physics, walker.seat_vessel, walker.seat_part, -walker.seat_inputs.axes[value.axis] * value.degrees_per_second * engine.tick_seconds());
+                else
+                    for (const auto& [command, axis] : value.commands) {
+                        const auto input      = walker.seat_inputs.axes[axis];
+                        const auto momentary  = [&](float& target) { target = std::clamp(target + input, -1.0f, 1.0f); };
+                        const auto maintained = [&](float& target) { target = std::clamp(target + input * value.maintained_per_second * static_cast<float>(engine.tick_seconds()), 0.0f, 1.0f); };
+                        switch (command) {
+                        case vessel_command_axis::pitch:
+                            momentary(commands.pitch);
+                            break;
+                        case vessel_command_axis::yaw:
+                            momentary(commands.yaw);
+                            break;
+                        case vessel_command_axis::roll:
+                            momentary(commands.roll);
+                            break;
+                        case vessel_command_axis::throttle:
+                            maintained(commands.throttle);
+                            break;
+                        case vessel_command_axis::buoyancy:
+                            maintained(commands.buoyancy);
+                            break;
+                        }
+                    }
+            },
             behaviour);
 }
 
@@ -180,6 +207,9 @@ auto game_state::apply_character_walker_command(player_id player, const game_com
 // whatever they stand on; others use the EVA backpack along their look. Runs before carry, so both sides of a contact share the carrier's acceleration.
 auto game_state::control_character_walkers(group_sim_physics& physics, uint64_t tick) -> void {
     auto& world = *physics.world;
+    // Helms set the momentary commands afresh each tick; the next tick's forces read them.
+    for (auto& [id, vessel] : physics.vessels)
+        vessel.commands.pitch = vessel.commands.yaw = vessel.commands.roll = 0;
     for (auto& [id, walker] : physics.character_walkers) {
         {
             std::scoped_lock lock(m_command_mutex);

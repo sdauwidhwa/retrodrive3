@@ -258,27 +258,19 @@ auto update_client_gameplay(client_state& client, const game_state& state, net::
     follow_focus(client);
     if (follows_asset(client.focus) && input.fired(act::camera_detach))
         client.wz_camera_detached = !client.wz_camera_detached;
-    const bool                detached   = follows_asset(client.focus) && client.wz_camera_detached;
-    const vessel_id           controlled = !blocked && !detached && client.focus.mode == player_game_control_mode::pilot ? client.focus.vessel : 0;
-    const character_walker_id walking    = !blocked && !detached && client.focus.mode == player_game_control_mode::walker ? client.focus.character : 0;
+    const bool                detached = follows_asset(client.focus) && client.wz_camera_detached;
+    const character_walker_id walking  = !blocked && !detached && client.focus.mode == player_game_control_mode::walker ? client.focus.character : 0;
     // A stop is ordered before the next coalesced control, or replaces unsent control when entering a view or modal.
-    const auto                stop       = [&](game_command command) {
-        if (controlled || walking)
+    const auto                stop     = [&](game_command command) {
+        if (walking)
             session.submit(std::move(command));
         else
             session.set_control(std::move(command));
     };
-    if (client.last_controlled_vessel && client.last_controlled_vessel != controlled &&
-        allows_focus(state.allowed_control_modes, client.player, client.faction, latest, {player_game_control_mode::pilot, client.last_controlled_vessel}))
-        stop(control_vessel_command{.vessel = client.last_controlled_vessel});
     if (client.last_controlled_character && client.last_controlled_character != walking &&
         allows_focus(state.allowed_control_modes, client.player, client.faction, latest, {.mode = player_game_control_mode::walker, .character = client.last_controlled_character}))
         stop(control_character_walker_command{.character = client.last_controlled_character, .look = client.walker_look, .reference_epoch = client.walker_reference_epoch});
-    client.last_controlled_vessel    = controlled;
     client.last_controlled_character = walking;
-    if (controlled) {
-        session.set_control(control_vessel_command{controlled, std::max(0.f, input.axis(act::pilot_throttle).value)});
-    }
     const glm::vec2 mouse_delta{input.axis(act::look_yaw).delta, input.axis(act::look_pitch).delta};
     const auto      shown        = std::ranges::find(client.displayed_vessels, client.focus.vessel, &vessel_state::id);
     const auto      walker       = std::ranges::find(latest.character_walkers, client.focus.character, &character_walker_state::id);
