@@ -1458,6 +1458,72 @@ auto run_buoyancy_check(uint64_t seed) -> void {
                warmed);
 }
 
+// The upright airship at the gas temperature that carries it: coasting from 15 m/s forward while
+// turning at 0.3 rad/s, drag slows both; with characters on both propellers at full throttle for
+// 60 s, and one on the burner holding the gas there, it nears its top speed.
+auto run_drag_check(uint64_t seed) -> void {
+    const auto found = airship_check_location(seed);
+    if (!found)
+        return;
+    const auto  air      = terrain_system::environment_at(seed, *found);
+    const auto  up       = glm::vec3{-glm::normalize(air.gravity)};
+    const auto  rotation = upright(up);
+    const auto  forward  = rotation * glm::vec3{0, 0, -1};
+    const auto  layout   = airship_layout();
+    const auto& envelope = *std::ranges::find(layout.parts, part_named("gas_envelope"), &structure_part::kind);
+    const auto* p_gas    = find_module<lifting_gas_envelope_module>(part_definition(envelope.kind));
+    float       mass{};
+    for (const auto& part : layout.parts)
+        mass += part_mass(part);
+    const auto                     hover   = static_cast<float>(air.pressure * p_gas->gas_molar_mass / (8.314462618 * (air.air_density - mass / (p_gas->lift_multiplier * part_geometry_of(envelope)->volume))));
+    // The buoyancy command whose heat balances the gas's loss at that temperature.
+    const auto&                    burner  = *std::ranges::find(layout.parts, part_named("burner"), &structure_part::kind);
+    const auto                     density = air.pressure * p_gas->gas_molar_mass / (8.314462618 * hover);
+    const auto                     trim    = static_cast<float>(density * part_geometry_of(envelope)->volume * p_gas->gas_specific_heat * (hover - air.temperature) / p_gas->cooling_seconds / find_module<burner_module>(part_definition(burner.kind))->heat_power);
+    std::vector<structure_part_id> crewed;
+    for (const auto& part : layout.parts)
+        if (part.kind == part_named("propeller_engine"))
+            crewed.push_back(part.id);
+    crewed.push_back(burner.id);
+    const auto run = [&](float speed, float turn, bool wz_crewed, int ticks) {
+        game_state        state(seed);
+        vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 4, .next_item = 1};
+        scenario.vessels.push_back({
+            .id               = 1,
+            .faction          = test_faction(1),
+            .position         = *found,
+            .rotation         = rotation,
+            .linear_velocity  = forward * speed,
+            .angular_velocity = up * turn,
+            .layout           = layout,
+            .commands         = {.throttle = 1, .buoyancy = trim},
+            .gas_temperature  = hover
+        });
+        if (wz_crewed)
+            for (character_walker_id id = 1; id <= 3; ++id) {
+                const auto& part = *std::ranges::find(layout.parts, crewed[id - 1], &structure_part::id);
+                scenario.character_walkers.push_back({.id = id, .faction = test_faction(1), .player = 1, .position = *found + glm::dvec3{rotation * (*seat_position(part, 0) + glm::vec3{0, -0.3f, 0})}});
+            }
+        in_one_group_sim(scenario, *found);
+        add_test_players(scenario, 1);
+        state.restore_world(scenario, {});
+        const auto player = state.register_player(test_identity(1));
+        if (wz_crewed)
+            for (character_walker_id id = 1; id <= 3; ++id)
+                state.submit_command(player, {
+                                                 id,
+                                                 take_seat_command{.character = id, .vessel = 1, .part = crewed[id - 1]}
+                });
+        for (int tick = 0; tick < ticks; ++tick)
+            gameplay_tick(state);
+        const auto& vessel = state.vessels().vessels.front();
+        return std::tuple{glm::length(vessel.linear_velocity - up * glm::dot(vessel.linear_velocity, up)), glm::dot(vessel.angular_velocity, up), glm::degrees(std::asin(std::clamp(glm::dot(vessel.rotation * glm::vec3{0, 0, -1}, up), -1.0f, 1.0f))), glm::dot(vessel.linear_velocity, up)};
+    };
+    const auto [coasted, turning, coast_pitch, coast_climb] = run(15, 0.3f, false, 600);
+    const auto [top, top_turning, top_pitch, top_climb]     = run(0, 0, true, 3600);
+    fmt::print("Drag: coasting 10 s from 15 m/s and 0.300 rad/s, {:.2f} m/s and {:.3f} rad/s; both propellers manned at full throttle for 60 s from rest with the burner at {:.3f} buoyancy, {:.2f} m/s, nose {:.1f}° up, climbing {:.2f} m/s\n", coasted, turning, trim, top, top_pitch, top_climb);
+}
+
 // A character at the airship's helm holds Throttle for 1 s, then Pitch for 0.5 s and lets go:
 // throttle is maintained and stays, pitch is momentary and returns to zero; both reach the vessel
 // the tick after the helm is operated.
@@ -2417,6 +2483,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     run_airship_check(0xC0FFEE1234ULL);
     run_helm_check(0xC0FFEE1234ULL);
     run_buoyancy_check(0xC0FFEE1234ULL);
+    run_drag_check(0xC0FFEE1234ULL);
     run_storage_check(0xC0FFEE1234ULL);
     run_corridor_check();
     run_hinge_check();

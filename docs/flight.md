@@ -69,9 +69,17 @@ Built. A part with a `lifting_gas_envelope` module holds a gas; one with a `burn
 - The vanilla envelope holds 461 m³ of hot air (0.02897 kg/mol, 1005 J/(kg·K)), cooling over 120 s, at most 400 K; the burner gives 600 kW. On the test airship of 3167 kg in air of 323 K the envelope carries it at about 374 K, which the burner reaches in under a minute.
 - Until pipes carry hot gas (R9), a burner heats every envelope of its vessel at once, wherever it is.
 
+## Drag
+
+Built. Every part with a `drag_coefficient` above 0 drags at the centre of its bounding box: −½ × air density × coefficient × area × |u| × u, where u is that point's velocity through the air, from its body's velocity and spin, and the area is what the bounding box shows the airflow (its three faces' areas weighted by the flow's direction in the part's axes). Applied per part, it also damps spin and makes tails weathervane, without a separate angular term.
+
+- Parts inside a hull drag too, and parts behind others are not shielded; both are simplifications until a vessel's outer surface is known.
+- Vanilla coefficients: 1 for most parts, 0.6 for the propeller engine, 1.2 for the control surface, 0.3 for the gas envelope.
+- The test airship coasting from 15 m/s slows to about 5.6 m/s in 10 s; with both propellers manned it nears 9 m/s, nose a few degrees down because its thrust sits below the envelope's drag.
+
 ## Physics needed
 
-- Air: density by altitude (built); buoyancy from envelope volume and gas temperature (built, [Buoyancy](#buoyancy)); drag. Control surfaces produce force growing with the square of airspeed, and propeller thrust falls with density (built). Wind comes later.
+- Air: density by altitude (built); buoyancy from envelope volume and gas temperature (built, [Buoyancy](#buoyancy)); drag (built, [Drag](#drag)). Control surfaces produce force growing with the square of airspeed, and propeller thrust falls with density (built). Wind comes later.
 - Gas temperature per vessel until the machine stratum handles heat (built).
 
 ## Built so far
@@ -80,7 +88,7 @@ Built. A part with a `lifting_gas_envelope` module holds a gas; one with a `burn
 - Seats on the propeller engine, control surface and burner. Getting on and off, one character per seat, release when pushed away, saved with the world.
 - Seat kinds (Lever, Hinge lever), several seats per part, and the one Seated action state; a seat is manned and carries its character only while that state operates it, from the tick after the character takes it. Seat inputs on generic slots, and the `turn_hinge` behaviour driving the hinged corridor's Hinge lever. Script hooks are next.
 - The Helm: a character on it sets the vessel commands with its seat keys; direct piloting is gone. Propeller engines push along their shaft only while manned, scaled by the throttle and air density, and less with airspeed along the thrust, to none at the record's `zero_thrust_airspeed` (25 m/s). The rocket engine follows the throttle without an operator; it stays as an off-tier test part until the space tier.
-- Gravity, pressure, temperature and air density from the blurred terrain ([main.md](main.md#environment)). Gravity pulls uncarried vessels and terrain colliders let them land ([main.md](main.md#gravity-and-orientation)); lifting gas envelopes and burners give buoyancy ([Buoyancy](#buoyancy)); nothing applies drag or control-surface forces yet.
+- Gravity, pressure, temperature and air density from the blurred terrain ([main.md](main.md#environment)). Gravity pulls uncarried vessels and terrain colliders let them land ([main.md](main.md#gravity-and-orientation)); lifting gas envelopes and burners give buoyancy ([Buoyancy](#buoyancy)) and every part drags ([Drag](#drag)); control surfaces apply no forces yet.
 
 ## First slice
 

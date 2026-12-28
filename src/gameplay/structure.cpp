@@ -128,12 +128,17 @@ auto measure(part_geometry& geometry) -> void {
     geometry.radius          = 0;
     geometry.volume          = 0;
     geometry.segment_volumes = {};
+    geometry.bounds_minimum  = glm::vec3{std::numeric_limits<float>::max()};
+    geometry.bounds_maximum  = glm::vec3{std::numeric_limits<float>::lowest()};
     std::array<glm::vec3, 2> moments{};
     for (size_t p = 0; p < geometry.pieces.size(); ++p) {
         const auto& piece   = geometry.pieces[p];
         const auto  segment = geometry.piece_segments[p];
-        for (const auto vertex : piece.vertices)
-            geometry.radius = std::max(geometry.radius, glm::length(vertex));
+        for (const auto vertex : piece.vertices) {
+            geometry.radius         = std::max(geometry.radius, glm::length(vertex));
+            geometry.bounds_minimum = glm::min(geometry.bounds_minimum, vertex);
+            geometry.bounds_maximum = glm::max(geometry.bounds_maximum, vertex);
+        }
         // Tetrahedra from the part origin to each face triangle.
         for (const auto& face : piece.faces)
             for (size_t i = 2; i < face.size(); ++i) {
@@ -146,6 +151,8 @@ auto measure(part_geometry& geometry) -> void {
     }
     for (size_t s = 0; s < 2; ++s)
         geometry.segment_centroids[s] = geometry.segment_volumes[s] > 0 ? moments[s] / geometry.segment_volumes[s] : glm::vec3{};
+    if (geometry.pieces.empty())
+        geometry.bounds_minimum = geometry.bounds_maximum = {};
 }
 // Corners indexed by their x, y and z bits, in a right-handed arrangement.
 auto hexahedron(const auto& corner) -> convex_piece {
@@ -287,6 +294,8 @@ auto compile_connection_kind_definition(const connection_kind_definition& defini
 
 auto compile_part_definition(structure_part_definition& definition) -> void {
     const auto positive = [](float value) { return value > 0 && std::isfinite(value); };
+    if (!(definition.drag_coefficient >= 0 && std::isfinite(definition.drag_coefficient)))
+        throw game_data_field_error("drag_coefficient", "needs a drag coefficient of 0 or more");
     if (const auto& kind = definition.shape.kind) {
         if (!definition.shape.pieces.empty())
             throw game_data_field_error("shape/pieces", "has pieces besides a shape kind");

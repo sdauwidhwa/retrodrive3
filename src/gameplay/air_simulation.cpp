@@ -20,7 +20,41 @@ auto game_state::push_vessel_force(const physics_world& world, simulated_vessel&
 }
 
 auto game_state::apply_air_forces(group_sim_physics& physics, vessel_id id, simulated_vessel& vessel, vessel_force_sum& sum) -> void {
-    auto&                 world = *physics.world;
+    auto&                                              world = *physics.world;
+    std::optional<terrain_system::environment_reading> reading;
+    const auto                                         air_here = [&]() -> const terrain_system::environment_reading& {
+        if (!reading)
+            reading = terrain_system::environment_at(m_terrain_world.seed(), world.motion(vessel.body).center_of_mass);
+        return *reading;
+    };
+    std::vector<std::optional<std::pair<physics_world::rigid_body_world_transform, physics_world::rigid_body_motion>>> v_bodies(vessel.bodies.count);
+    const auto                                                                                                         body_state = [&](uint32_t index) -> const auto& {
+        if (!v_bodies[index])
+            v_bodies[index] = std::pair{world.get_world_transform(vessel.body_handle(index)), world.motion(vessel.body_handle(index))};
+        return *v_bodies[index];
+    };
+    for (const auto& part : vessel.layout->parts) {
+        const auto drag = part_definition(part.kind).drag_coefficient;
+        if (drag <= 0)
+            continue;
+        const auto geometry        = part_geometry_of(part);
+        const auto index           = vessel.bodies.body_of(part.id);
+        const auto& [pose, motion] = body_state(index);
+        const auto center          = part.position + part.rotation * ((geometry->bounds_minimum + geometry->bounds_maximum) * 0.5f);
+        const auto offset          = glm::vec3{pose.position + glm::dvec3{pose.rotation * center} - motion.center_of_mass};
+        const auto velocity        = glm::vec3{motion.linear_velocity} + glm::cross(motion.angular_velocity, offset);
+        const auto speed           = glm::length(velocity);
+        if (!(speed > 1e-4f))
+            continue;
+        const auto density = static_cast<float>(air_here().air_density);
+        if (!(density > 0))
+            break;
+        const auto across = glm::conjugate(pose.rotation * part.rotation) * velocity / speed;
+        const auto extent = geometry->bounds_maximum - geometry->bounds_minimum;
+        const auto area   = std::abs(across.x) * extent.y * extent.z + std::abs(across.y) * extent.x * extent.z + std::abs(across.z) * extent.x * extent.y;
+        const auto force  = -0.5f * density * drag * area * speed * velocity;
+        push_vessel_force(world, vessel, sum, index, glm::conjugate(pose.rotation) * force, center);
+    }
     std::vector<envelope> v_envelopes;
     double                heating{};
     for (const auto& part : vessel.layout->parts) {
@@ -34,10 +68,10 @@ auto game_state::apply_air_forces(group_sim_physics& physics, vessel_id id, simu
     }
     if (v_envelopes.empty())
         return;
-    const auto air         = terrain_system::environment_at(m_terrain_world.seed(), world.motion(vessel.body).center_of_mass);
-    const auto gas_density = [&](const envelope& item, double temperature) { return air.pressure * item.p_module->gas_molar_mass / (k_molar_gas_constant * temperature); };
-    double     temperature = vessel.gas_temperature != 0 ? vessel.gas_temperature : air.temperature;
-    double     capacity{}, loss{}, ceiling = std::numeric_limits<double>::infinity();
+    const auto& air         = air_here();
+    const auto  gas_density = [&](const envelope& item, double temperature) { return air.pressure * item.p_module->gas_molar_mass / (k_molar_gas_constant * temperature); };
+    double      temperature = vessel.gas_temperature != 0 ? vessel.gas_temperature : air.temperature;
+    double      capacity{}, loss{}, ceiling = std::numeric_limits<double>::infinity();
     for (const auto& item : v_envelopes) {
         const auto heat_capacity  = gas_density(item, temperature) * item.volume * item.p_module->gas_specific_heat;
         capacity                 += heat_capacity;
@@ -58,7 +92,7 @@ auto game_state::apply_air_forces(group_sim_physics& physics, vessel_id id, simu
         if (lift == 0)
             continue;
         const auto index    = vessel.bodies.body_of(item.p_part->id);
-        const auto rotation = world.get_world_transform(vessel.body_handle(index)).rotation;
+        const auto rotation = body_state(index).first.rotation;
         push_vessel_force(world, vessel, sum, index, glm::conjugate(rotation) * up * static_cast<float>(lift), item.p_part->position + item.p_part->rotation * item.centroid);
     }
 }

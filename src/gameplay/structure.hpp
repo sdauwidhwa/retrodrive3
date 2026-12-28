@@ -128,6 +128,7 @@ struct part_geometry {
     float                        volume{};
     std::array<float, 2>         segment_volumes{};
     std::array<glm::vec3, 2>     segment_centroids{};
+    glm::vec3                    bounds_minimum{}, bounds_maximum{}; // Of the pieces, as built.
     auto                         segments() const -> uint8_t { return hinge ? 2 : 1; }
 };
 
@@ -389,6 +390,7 @@ struct structure_part_definition {
     std::string                          engine_hardcoded_referenced; // Empty unless engine code names the record by ID; then says where and why (docs/game_data.md#engine-references).
     std::string                          name, category, description;
     float                                density{};
+    float                                drag_coefficient{};
     part_shape                           shape;
     part_appearance                      appearance;
     std::vector<part_mount>              mounts;
@@ -399,8 +401,9 @@ struct structure_part_definition {
 constexpr auto serial_skip(const structure_part_definition*) { return std::array<std::string_view, 1>{"geometry"}; }
 constexpr auto game_data_notes(const structure_part_definition*) {
     return std::array{
-        game_data_note{"category", "",      "Groups the part in the Build window."},
-        game_data_note{"density",  "kg/m³", "Of the part's pieces."               }
+        game_data_note{"category",         "",      "Groups the part in the Build window."                                                              },
+        game_data_note{"density",          "kg/m³", "Of the part's pieces."                                                                             },
+        game_data_note{"drag_coefficient", "",      "Of the area its bounding box shows the airflow; docs/flight.md#drag. Parts inside a hull drag too."}
     };
 }
 template <class Module>
