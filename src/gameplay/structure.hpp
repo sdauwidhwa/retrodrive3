@@ -216,13 +216,15 @@ struct thruster_module {
     glm::vec3 force{}, application_point{};
     bool      wz_operated{};
     bool      wz_air_breathing{};
+    float     zero_thrust_airspeed{};
 };
 constexpr auto game_data_notes(const thruster_module*) {
     return std::array{
-        game_data_note{"force",             "N", ""                                                          },
-        game_data_note{"application_point", "m", ""                                                          },
-        game_data_note{"wz_operated",       "",  "Live only while a character is on one of the part's seats."},
-        game_data_note{"wz_air_breathing",  "",  "Thrust scales with air density."                           },
+        game_data_note{"force",                "N",   ""                                                                                                                       },
+        game_data_note{"application_point",    "m",   ""                                                                                                                       },
+        game_data_note{"wz_operated",          "",    "Live only while a character is on one of the part's seats."                                                             },
+        game_data_note{"wz_air_breathing",     "",    "Thrust scales with air density."                                                                                        },
+        game_data_note{"zero_thrust_airspeed", "m/s", "Thrust falls linearly with airspeed along the thrust to none at this speed, as a propeller's does; 0 keeps it constant."},
     };
 }
 // See docs/flight.md#seats.

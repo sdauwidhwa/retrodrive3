@@ -43,8 +43,18 @@ auto game_state::tick_game_physics(group_sim_tick& tick_group, group_sim_physics
                         air = terrain_system::environment_at(m_terrain_world.seed(), physics.world->get_world_transform(vessel.body).position).air_density;
                     scale *= static_cast<float>(*air / terrain_system::k_sea_level_air_density);
                 }
-                const auto index               = vessel.bodies.body_of(part.id);
-                const auto [force, torque]     = physics.world->local_force_and_torque(vessel.body_handle(index), part.rotation * p_thruster->force * scale, part.position + part.rotation * p_thruster->application_point);
+                const auto index = vessel.bodies.body_of(part.id);
+                const auto body  = vessel.body_handle(index);
+                const auto point = part.position + part.rotation * p_thruster->application_point;
+                if (p_thruster->zero_thrust_airspeed > 0) {
+                    const auto pose      = physics.world->get_world_transform(body);
+                    const auto motion    = physics.world->motion(body);
+                    const auto offset    = glm::vec3{pose.position + glm::dvec3{pose.rotation * point} - motion.center_of_mass};
+                    const auto velocity  = glm::vec3{motion.linear_velocity} + glm::cross(motion.angular_velocity, offset);
+                    const auto airspeed  = glm::dot(velocity, pose.rotation * part.rotation * glm::normalize(p_thruster->force));
+                    scale               *= std::clamp(1 - airspeed / p_thruster->zero_thrust_airspeed, 0.0f, 1.0f);
+                }
+                const auto [force, torque]     = physics.world->local_force_and_torque(body, part.rotation * p_thruster->force * scale, point);
                 v_forces[index]               += force;
                 vessel.v_known_torques[index] += torque;
                 vessel.known_force            += force;

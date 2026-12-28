@@ -264,8 +264,8 @@ auto airship_layout() -> structure_layout {
     const auto    front  = layout.hull_on_frame();
     const auto    back   = snap(part_named("hull_section"), front, 0, 0);
     snap(part_named("hull_bulkhead"), back, 0, 0);
-    snap(part_named("propeller_engine"), front, 2, 0);
-    snap(part_named("propeller_engine"), front, 3, 0);
+    snap(part_named("propeller_engine"), front, 2, 2);
+    snap(part_named("propeller_engine"), front, 3, 2);
     snap(part_named("control_surface"), back, 2, 0);
     snap(part_named("control_surface"), back, 3, 0);
     const auto burner = snap(part_named("burner"), front, 4, 0);
@@ -1018,8 +1018,6 @@ auto run_connection_check(uint64_t seed) -> void {
                shaft_state.vessels().vessels.front().layout->connections.size());
 }
 
-// A character on the starboard propeller's lever, 300 m above a link surface. Without the
-// operator the throttle does nothing; with it the propeller pushes in proportion to air density.
 // 300 m above the surface of the first link, in the air.
 auto airship_check_location(uint64_t seed) -> std::optional<glm::dvec3> {
     const auto junctions = terrain_system::generate_junctions_near(seed, glm::dvec3{-200000}, glm::dvec3{200000});
@@ -1036,31 +1034,45 @@ auto airship_check_location(uint64_t seed) -> std::optional<glm::dvec3> {
     return axis + out * (radius + 300);
 }
 
+// Turns a layout's up, +y, to up.
+auto upright(glm::vec3 up) -> glm::quat {
+    const glm::vec3 y{0, 1, 0};
+    const auto      axis = glm::cross(y, up);
+    return glm::normalize(glm::quat{1 + glm::dot(y, up), axis.x, axis.y, axis.z});
+}
+
+// The airship upright, 300 m above a link surface, with a character on the starboard propeller's
+// lever. Without the operator the throttle does nothing; with it the propeller pushes forward in
+// proportion to air density, and less from 20 m/s.
 auto run_airship_check(uint64_t seed) -> void {
     const auto found = airship_check_location(seed);
     if (!found)
         return;
     const auto      location = *found;
     const glm::vec3 up{-glm::normalize(terrain_system::environment_at(seed, location).gravity)};
-    const auto      layout    = airship_layout();
-    const auto      propeller = std::ranges::find(layout.parts, part_named("propeller_engine"), &structure_part::kind)->id;
+    const auto      layout         = airship_layout();
+    const auto&     propeller_part = *std::ranges::find(layout.parts, part_named("propeller_engine"), &structure_part::kind);
+    const auto      propeller      = propeller_part.id;
+    const auto      rotation       = upright(up);
+    const auto      thrust         = rotation * propeller_part.rotation * glm::normalize(find_module<thruster_module>(part_definition(propeller_part.kind))->force);
     float           mass{};
     for (const auto& part : layout.parts)
         mass += part_mass(part);
-    const auto run = [&](bool manned) {
+    const auto run = [&](bool manned, float start_speed) {
         game_state        state(seed);
         vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 2, .next_item = 1};
-        scenario.vessels.push_back({.id       = 1,
-                                    .faction  = test_faction(1),
-                                    .position = location,
-                                    .layout   = layout,
-                                    .commands = {.throttle = 1}});
-        scenario.character_walkers.push_back({
-            .id       = 1,
-            .faction  = test_faction(1),
-            .player   = 1,
-            .position = location + glm::dvec3{0, -0.25, 2.7}
-        });
+        scenario.vessels.push_back({.id              = 1,
+                                    .faction         = test_faction(1),
+                                    .position        = location,
+                                    .rotation        = rotation,
+                                    .linear_velocity = thrust * start_speed,
+                                    .layout          = layout,
+                                    .commands        = {.throttle = 1}});
+        scenario.character_walkers.push_back({.id              = 1,
+                                              .faction         = test_faction(1),
+                                              .player          = 1,
+                                              .position        = location + glm::dvec3{rotation * glm::vec3{0, -0.25f, 2.7f}},
+                                              .linear_velocity = thrust * start_speed});
         in_one_group_sim(scenario, location);
         add_test_players(scenario, 1);
         state.restore_world(scenario, {});
@@ -1085,12 +1097,13 @@ auto run_airship_check(uint64_t seed) -> void {
             return restored.vessels().character_walkers.front().seat_part;
         }();
         const auto velocity = snapshot.vessels.front().linear_velocity;
-        return std::tuple{glm::length(velocity - up * glm::dot(velocity, up)), -glm::dot(velocity, up), snapshot.character_walkers.front().seat_part, seat, restored_seat};
+        return std::tuple{glm::dot(velocity, thrust) - start_speed, -glm::dot(velocity, up), snapshot.character_walkers.front().seat_part, seat, restored_seat};
     };
-    const auto [idle, idle_fall, idle_seat, idle_status, idle_restored] = run(false);
-    const auto [speed, fall, seat, status, restored]                    = run(true);
-    fmt::print("Airship: {} parts, {:.0f} kg, air {:.3f} kg/m3; after 2 s at full throttle unmanned {:.3f} m/s across gravity, manned {:.3f} m/s (seat part {}, result {}, after save {}); "
-               "both falling {:.2f} m/s without buoyancy\n",
+    const auto [idle, idle_fall, idle_seat, idle_status, idle_restored] = run(false, 0);
+    const auto [speed, fall, seat, status, restored]                    = run(true, 0);
+    const auto fast                                                     = std::get<0>(run(true, 20));
+    fmt::print("Airship: {} parts, {:.0f} kg, air {:.3f} kg/m3; upright, after 2 s at full throttle unmanned {:.3f} m/s gained along the thrust, manned {:.3f} m/s (seat part {}, result {}, after save {}), "
+               "manned from 20 m/s along the thrust {:.3f} m/s; both falling {:.2f} m/s without buoyancy\n",
                layout.parts.size(),
                mass,
                terrain_system::environment_at(seed, location).air_density,
@@ -1099,6 +1112,7 @@ auto run_airship_check(uint64_t seed) -> void {
                seat,
                static_cast<int>(status),
                restored,
+               fast,
                fall);
 }
 
@@ -1395,13 +1409,14 @@ auto run_helm_check(uint64_t seed) -> void {
     const auto found = airship_check_location(seed);
     if (!found)
         return;
-    const auto        layout = airship_layout();
-    const auto&       helm   = *std::ranges::find(layout.parts, part_named("helm"), &structure_part::kind);
-    const auto        handle = *seat_position(helm, 0);
+    const auto        layout   = airship_layout();
+    const auto&       helm     = *std::ranges::find(layout.parts, part_named("helm"), &structure_part::kind);
+    const auto        handle   = *seat_position(helm, 0);
+    const auto        rotation = upright(glm::vec3{-glm::normalize(terrain_system::environment_at(seed, *found).gravity)});
     game_state        state(seed);
     vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 2, .next_item = 1};
-    scenario.vessels.push_back({.id = 1, .faction = test_faction(1), .position = *found, .layout = layout});
-    scenario.character_walkers.push_back({.id = 1, .faction = test_faction(1), .player = 1, .position = *found + glm::dvec3{handle + glm::vec3{0, 0, 0.4f}}});
+    scenario.vessels.push_back({.id = 1, .faction = test_faction(1), .position = *found, .rotation = rotation, .layout = layout});
+    scenario.character_walkers.push_back({.id = 1, .faction = test_faction(1), .player = 1, .position = *found + glm::dvec3{rotation * (handle + glm::vec3{0, 0, 0.4f})}});
     in_one_group_sim(scenario, *found);
     add_test_players(scenario, 1);
     state.restore_world(scenario, {});
