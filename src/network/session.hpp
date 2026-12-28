@@ -33,6 +33,8 @@ public:
     auto        pump(thread_pool& workers) -> void;
     auto        tick(thread_pool& workers) -> void;
     auto        state() const -> const game_state&;
+    // A chat line from the server itself to every player.
+    auto        broadcast(std::string text) -> void;
     auto        save_world(const std::filesystem::path& directory) const -> void;
     // Without content the world uses the vanilla data patches.
     static auto create_world(const std::filesystem::path& directory, const world_options& options, std::shared_ptr<const compiled_game_content> content = {}) -> std::unique_ptr<server_session>;
@@ -63,6 +65,8 @@ public:
     // Intent only. Receipt/result arrive asynchronously through pump; IDs come from the server.
     auto submit(game_command command) -> void;
     auto set_control(game_command command) -> void; // Coalesced: the latest replaces any unsent control.
+    auto say(std::string text) -> void;
+    auto take_chat_lines() -> std::vector<chat_line>;
     auto take_receipts() -> std::vector<client_receipt>;
     auto take_results() -> std::vector<command_result>;
     auto request_chunk(terrain_system::chunk_id id) -> void;

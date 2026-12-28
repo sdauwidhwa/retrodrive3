@@ -108,6 +108,8 @@ struct server_session::impl {
         std::unordered_map<vessel_id, uint32_t> layout_revisions;
         std::map<container_ref, uint32_t>       inventory_revisions;
         std::unordered_map<vessel_id, uint32_t> contents_revisions;
+        std::string                             profile; // Once registered.
+        std::chrono::steady_clock::time_point   last_chat;
         void                                    send_deposits(const game_state& game) {
             auto changed = game.deposits_since(deposit_revision);
             if (changed.empty())
@@ -152,7 +154,12 @@ struct server_session::impl {
         std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds{10};
     };
     std::vector<std::unique_ptr<peer>> peers;
-    uint64_t                           next_connection_id{1};
+    auto                               broadcast(const chat_line& line) -> void {
+        for (auto& other : peers)
+            if (other->connection && other->player && !other->rejected)
+                other->connection->queue(line);
+    }
+    uint64_t next_connection_id{1};
     struct completion {
         uint64_t                            connection_id;
         terrain_system::authoritative_chunk snapshot;
@@ -184,6 +191,11 @@ server_session::~server_session() = default;
 auto server_session::listen(uint16_t port) -> void { m_impl->listener = std::make_unique<tcp_listener>(port); }
 auto server_session::port() const -> uint16_t { return m_impl->listener ? m_impl->listener->port() : 0; }
 auto server_session::state() const -> const game_state& { return m_impl->game; }
+auto server_session::broadcast(std::string text) -> void {
+    if (!valid_chat_text(text))
+        throw std::invalid_argument("invalid chat text");
+    m_impl->broadcast({.text = std::move(text)});
+}
 auto server_session::tick(thread_pool& workers) -> void { gameplay_tick(m_impl->game, &workers); }
 auto server_session::save_world(const std::filesystem::path& directory) const -> void {
     perf_zone_cpu zone("server:save_world");
@@ -389,6 +401,7 @@ auto server_session::pump(thread_pool& workers) -> void {
                         }
                     }
                     const auto greeting = *std::exchange(peer.greeting, std::nullopt);
+                    peer.profile        = greeting.identity.profile;
                     if (!self.next_connection_id)
                         throw std::overflow_error("connection identities exhausted");
                     peer.connection_id = self.next_connection_id++;
@@ -410,10 +423,20 @@ auto server_session::pump(thread_pool& workers) -> void {
                         ++peer.region_cursor;
                     }
                     peer.connection->queue(ready{});
+                    self.broadcast({.text = fmt::format("{} joined.", peer.profile)});
                 } else if (!peer.rejected) {
                     if (const auto* command = std::get_if<command_request>(&value))
                         peer.connection->queue(receipt{command->sequence, self.game.submit_command(peer.player, *command)});
-                    else if (const auto* request = std::get_if<chunk_request>(&value)) {
+                    else if (auto* say = std::get_if<chat_say>(&value)) {
+                        const auto now = std::chrono::steady_clock::now();
+                        if (now - peer.last_chat < std::chrono::milliseconds{500})
+                            peer.connection->queue(chat_line{.text = "Wait a moment before saying more."});
+                        else {
+                            peer.last_chat = now;
+                            log_info("chat {}: {}", peer.profile, say->text);
+                            self.broadcast({.sender = peer.player, .sender_name = peer.profile, .text = std::move(say->text)});
+                        }
+                    } else if (const auto* request = std::get_if<chunk_request>(&value)) {
                         if (peer.pending.size() + peer.running.size() >= max_requests && !peer.running.contains(request->id) && !peer.pending.contains(request->id))
                             throw std::runtime_error("too many terrain requests");
                         if (!peer.running.contains(request->id))
@@ -464,9 +487,11 @@ auto server_session::pump(thread_pool& workers) -> void {
             }
         } catch (const std::exception& error) {
             log_info("peer {} disconnected: {}", peer.player, error.what());
-            if (peer.player)
-                self.game.disconnect_player(peer.player);
             peer.connection.reset();
+            if (peer.player) {
+                self.game.disconnect_player(peer.player);
+                self.broadcast({.text = fmt::format("{} left.", peer.profile)});
+            }
         }
     }
     std::erase_if(self.peers, [](const auto& peer) { return !peer->connection; });
@@ -507,6 +532,7 @@ struct client_session::impl {
     std::optional<game_data_offer>                   offer;
     std::vector<data_patch>                          v_received;
     bool                                             wz_game_data{}; // The offered game data is active.
+    std::vector<chat_line>                           chat_lines;
 };
 client_session::client_session(std::unique_ptr<impl> value)
     : m_impl(std::move(value)) {}
@@ -573,6 +599,14 @@ auto client_session::set_control(game_command command) -> void {
     m_impl->control = std::move(command);
 }
 
+auto client_session::say(std::string text) -> void {
+    if (!ready())
+        throw std::logic_error("client handshake incomplete");
+    if (!valid_chat_text(text))
+        throw std::invalid_argument("invalid chat text");
+    m_impl->connection->queue(chat_say{std::move(text)});
+}
+auto client_session::take_chat_lines() -> std::vector<chat_line> { return std::exchange(m_impl->chat_lines, {}); }
 auto client_session::take_receipts() -> std::vector<client_receipt> { return std::exchange(m_impl->receipts, {}); }
 auto client_session::take_results() -> std::vector<command_result> { return std::exchange(m_impl->results, {}); }
 auto client_session::request_chunk(terrain_system::chunk_id id) -> void {
@@ -696,6 +730,10 @@ auto client_session::pump(thread_pool& workers) -> void {
             if (result->player != self.player)
                 throw std::runtime_error("result player mismatch");
             self.results.push_back(*result);
+        } else if (auto* line = std::get_if<chat_line>(&value)) {
+            if (self.chat_lines.size() >= 256)
+                self.chat_lines.erase(self.chat_lines.begin());
+            self.chat_lines.push_back(std::move(*line));
         } else
             throw std::runtime_error("unexpected server message");
     }

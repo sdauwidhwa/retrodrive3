@@ -57,6 +57,7 @@ Pointer use inside windows that is not rebindable: in the timeline, wheel zooms 
 |---|---|---|
 | F2 | Game | Gameplay assets |
 | Ctrl+F2 | Game | Factions |
+| Y | Game | Chat: open the Chat window with the line being written focused. Enter in the line sends it; Enter itself is kept free for other uses in the game |
 | F3 | Game | Debug overlay: player, terrain revision, profiler status |
 | F4 | Game | Terrain LOD colors |
 | F5 | Game | Switch the terrain mesh between cubic and smooth |

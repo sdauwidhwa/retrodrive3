@@ -125,6 +125,7 @@ auto build() -> schema {
 
     action(act::game_explorer, "game.explorer", "game", once, "Assets", keys({"F2"}));
     action(act::game_factions, "game.factions", "game", once, "Factions", keys({"Ctrl+F2"}));
+    action(act::game_chat, "game.chat", "game", once, "Chat", keys({"Y"}));
     action(act::game_debug, "game.debug", "game", once, "Debug overlay", keys({"F3"}));
     action(act::game_lod, "game.lod", "game", once, "Terrain LOD colors", keys({"F4"}));
     action(act::game_mesh, "game.mesh", "game", once, "Terrain mesh", keys({"F5"}));

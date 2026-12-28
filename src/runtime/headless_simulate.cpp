@@ -719,6 +719,57 @@ auto run_host_status_check(uint64_t seed, thread_pool& workers) -> void {
     fmt::print("Host status: {}; same build {}, world \"{}\", {} players; closed port: {}\n", answer ? answer->status ? "answered" : answer->problem : "no answer in 10 s", answer && answer->status && same_build(answer->status->build), answer && answer->status ? answer->status->world_name : "", answer && answer->status ? answer->status->players_connected : 0, refused.answer()->problem);
 }
 
+// Two TCP clients and the server chat: a player's line reaches everyone, a server broadcast too,
+// joins are announced, a second line within half a second is refused, and empty text never leaves.
+auto run_chat_check(uint64_t seed, thread_pool& workers) -> void {
+    net::server_session server(seed);
+    server.listen(0);
+    const auto                  endpoint = fmt::format("127.0.0.1:{}", server.port());
+    auto                        alice    = net::client_session::connect(endpoint, {.seed = {1}}, "alice");
+    auto                        bob      = net::client_session::connect(endpoint, {.seed = {2}}, "bob");
+    std::vector<net::chat_line> heard_alice, heard_bob;
+    const auto                  pump_until = [&](auto done) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{10};
+        while (!done() && std::chrono::steady_clock::now() < deadline) {
+            server.pump(workers);
+            alice->pump(workers);
+            bob->pump(workers);
+            std::ranges::move(alice->take_chat_lines(), std::back_inserter(heard_alice));
+            std::ranges::move(bob->take_chat_lines(), std::back_inserter(heard_bob));
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+        return done();
+    };
+    const auto heard = [](const std::vector<net::chat_line>& lines, std::string_view text, bool wz_server) {
+        return std::ranges::any_of(lines, [&](const net::chat_line& line) { return line.text == text && (line.sender == 0) == wz_server; });
+    };
+    const bool wz_ready = pump_until([&] { return alice->ready() && bob->ready(); });
+    if (!wz_ready) {
+        fmt::print("Chat: clients not ready in 10 s\n");
+        return;
+    }
+    alice->say("Hello from alice");
+    alice->say("Too soon");
+    server.broadcast("Server notice");
+    pump_until([&] { return heard(heard_bob, "Hello from alice", false) && heard(heard_alice, "Hello from alice", false) && heard(heard_bob, "Server notice", true) && heard(heard_alice, "Server notice", true) && heard(heard_alice, "Wait a moment before saying more.", true); });
+    bool wz_empty_refused{};
+    try {
+        bob->say("");
+    } catch (const std::invalid_argument&) {
+        wz_empty_refused = true;
+    }
+    const auto from_alice = std::ranges::find(heard_bob, std::string_view{"Hello from alice"}, &net::chat_line::text);
+    fmt::print("Chat: bob heard alice {} (named {}), alice heard herself {}, both heard the server {}, a join announced {}, alice told to wait {}, bob never heard the refused line {}, empty text refused {}\n",
+               from_alice != heard_bob.end(),
+               from_alice != heard_bob.end() ? from_alice->sender_name : "",
+               heard(heard_alice, "Hello from alice", false),
+               heard(heard_alice, "Server notice", true) && heard(heard_bob, "Server notice", true),
+               heard(heard_alice, "bob joined.", true) || heard(heard_bob, "alice joined.", true),
+               heard(heard_alice, "Wait a moment before saying more.", true) && !heard(heard_bob, "Wait a moment before saying more.", true),
+               !heard(heard_bob, "Too soon", false),
+               wz_empty_refused);
+}
+
 // Pipes and cables inside a hull: the building rules, the commands, removal with a part, and a
 // save round trip.
 auto run_connection_check(uint64_t seed) -> void {
@@ -2168,6 +2219,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     run_terrain_bake_check(0xC0FFEE1234ULL, workers);
     run_group_sim_check(workers);
     run_host_status_check(0xC0FFEE1234ULL, workers);
+    run_chat_check(0xC0FFEE1234ULL, workers);
     run_terrain_gravity_check(0xC0FFEE1234ULL, workers);
     return 0;
 }

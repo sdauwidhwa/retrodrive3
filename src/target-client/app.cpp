@@ -16,6 +16,7 @@
 #include "perf/zone_marker.hpp"
 #include "render_thread.hpp"
 #include "ui/build_window.hpp"
+#include "ui/chat_window.hpp"
 #include "ui/dom_interaction.hpp"
 #include "ui/dom_layout.hpp"
 #include "ui/dom_node.hpp"
@@ -331,6 +332,7 @@ void application::run() {
     gameplay_asset_explorer             explorer;
     inventory_window                    inventory;
     factions_window                     factions;
+    chat_window                         chat;
     build_window                        build_options_window;
     std::vector<const floating_window*> v_game_windows_opened; // Least recently opened first.
     const auto                          opened = [&](const floating_window& window) {
@@ -367,6 +369,7 @@ void application::run() {
     const std::array v_window_buttons{
         window_button{dom_button(ui_tree, window_buttons, {}), "Gameplay assets", act::game_explorer},
         window_button{dom_button(ui_tree, window_buttons, {}), "Factions",        act::game_factions},
+        window_button{dom_button(ui_tree, window_buttons, {}), "Chat",            act::game_chat    },
         window_button{dom_button(ui_tree, window_buttons, {}), "Profiler",        act::perf_timeline},
         window_button{dom_button(ui_tree, window_buttons, {}), "Settings",        act::app_settings },
         window_button{dom_button(ui_tree, window_buttons, {}), "Menu",            act::app_menu     },
@@ -558,11 +561,12 @@ void application::run() {
                 } catch (const std::exception& error) {
                     log_error("save failed: {}", error.what());
                 }
-            explorer.open = inventory.open = factions.open = menu.open = false;
+            explorer.open = inventory.open = factions.open = chat.open = menu.open = false;
             menu.hide(ui_interaction);
             explorer.hide(ui_tree, ui_interaction);
             inventory.hide(ui_tree, ui_interaction);
             factions.hide(ui_tree, ui_interaction);
+            chat.hide(ui_tree, ui_interaction);
             build_options_window.hide(ui_tree, ui_interaction);
             close_session();
             slot.reset();
@@ -611,6 +615,18 @@ void application::run() {
                 opened(factions.window());
             if (factions.open)
                 factions.prepare(ui_tree, hud_layer, client->factions, client->player, state->rules, {window_extent.width, window_extent.height}, ui_interaction);
+            for (const auto& line : session->take_chat_lines())
+                chat.add(line, now);
+            if (player_input.fired(act::game_chat))
+                chat.focus_line();
+            else if (chat.window().wz_close_fired(player_input))
+                chat.open = false;
+            if (chat.open && !chat.window().instance())
+                opened(chat.window());
+            if (chat.open)
+                chat.prepare(ui_tree, hud_layer, ui_renderer.atlas(), {window_extent.width, window_extent.height}, ui_interaction);
+            if (auto said = std::exchange(chat.said, std::nullopt))
+                session->say(std::move(*said));
         }
         if (!explorer.open)
             explorer.hide(ui_tree, ui_interaction);
@@ -618,6 +634,8 @@ void application::run() {
             inventory.hide(ui_tree, ui_interaction);
         if (!factions.open)
             factions.hide(ui_tree, ui_interaction);
+        if (!chat.open)
+            chat.hide(ui_tree, ui_interaction);
         dom_tree& active_tree = mode_state == app_mode::main_menu ? menu_tree : ui_tree;
         if (mode_state == app_mode::main_menu || menu.open)
             menu.prepare(active_tree, active_tree.root(), {window_extent.width, window_extent.height}, menu_context(), ui_interaction);
@@ -741,8 +759,10 @@ void application::run() {
                 build_options_window.hide(ui_tree, ui_interaction);
             auto& keys_box          = *ui_tree.get(hud_keys);
             keys_box.style.position = glm::vec2{k_hud_margin, extent.y - k_hud_margin - keys_box.computed_size.y};
+            chat.prepare_recent(ui_tree, hud_layer, {k_hud_margin, keys_box.style.position->y - ui_theme::k_gap}, now);
             for (const auto& item : v_window_buttons) {
                 const bool wz_open = item.action == act::game_explorer ? explorer.open : item.action == act::game_factions ? factions.open
+                                                                                     : item.action == act::game_chat       ? chat.open
                                                                                      : item.action == act::app_settings    ? menu.open && menu.shown() == menu_screen::page::settings
                                                                                      : item.action == act::app_menu        ? menu.open
                                                                                                                            : timeline.wz_visible();

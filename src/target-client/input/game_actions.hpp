@@ -75,6 +75,7 @@ enum class act : int {
 
     game_explorer,
     game_factions,
+    game_chat,
     game_debug,
     game_lod,
     game_mesh,

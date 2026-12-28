@@ -14,6 +14,7 @@ public:
     auto create(dom_tree& tree, handle_dom_node parent, dom_style style = {}) -> handle_dom_node;
     auto content() const noexcept -> handle_dom_node { return m_content; }
     auto scroll_to_top() noexcept -> void { m_bar.offset = 0; }
+    auto scroll_to_bottom() noexcept -> void { m_bar.offset = std::numeric_limits<float>::max(); } // Clamped after layout.
 
 private:
     auto place() -> void;

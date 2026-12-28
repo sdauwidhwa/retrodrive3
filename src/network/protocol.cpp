@@ -1,9 +1,16 @@
 #include "network/protocol.hpp"
 #include "runtime/build_compatibility.hpp"
 #include "utils/serial/binary.hpp"
+#include "utils/utf8.hpp"
 #include <stdexcept>
 
 namespace net {
+auto valid_chat_text(std::string_view text) -> bool {
+    if (text.empty() || text.size() > k_chat_text_bytes_maximum)
+        return false;
+    const auto decoded = to_u32string(text);
+    return to_utf8(decoded) == text && std::ranges::none_of(decoded, [](char32_t c) { return c < 0x20 || (c >= 0x7f && c < 0xa0); });
+}
 auto encode(const message& value) -> packet {
     auto bytes = serial::to_binary(value);
     if (bytes.size() > max_packet_bytes)
