@@ -23,6 +23,8 @@ Moving an item between inventories needs one or more lifters. Installing a part 
 
 Today's instant move is the degenerate gameplay colony job: one provider, already in reach, zero duration.
 
+The object inspector issues gameplay colony jobs too: reading an object's readouts and changing its settings ([roadmap.md](roadmap.md#object-inspector)).
+
 ## Derived gameplay colony jobs
 
 A gameplay colony job decomposes into derived gameplay colony jobs: building something means travelling to the materials, picking them up, travelling back and assembling. Choosing where to fetch from needs travel cost, so gameplay colony job planning depends on pathfinding.

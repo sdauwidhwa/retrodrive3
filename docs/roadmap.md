@@ -15,7 +15,7 @@ Status: agreed. The order of implementation across the design docs. Each stage l
 |---|---|---|
 | R1 | **Game data editor (done).** Data patch manifests, a player-designated load order, per-field overrides and direct dependencies; data patch picker, tree by data patch or by catalog, record layers and editable layer columns, copy as new record or override, reflected field grid with the units and descriptions metadata hook, reference pickers, permanent record IDs with editor names and dependency aliases, live validation with errors at the field, engine reference notices, Save into the data patches opened for editing, Test. | [game_data.md](game_data.md#editor-built) |
 | R2 | **Saves that survive data edits (dropped for now).** Until the game takes shape, a save loads only with the game data and build that wrote it; changed data or terrain would leave saved buildings and deposits with nothing sound to map onto. Migrating some player data may come later. | [game_data.md](game_data.md#multiplayer-and-saves) |
-| R3 | **Object inspector and window modes.** The universal inspector below, reusing the editor's metadata hook and field widgets; window borders, and normal, borderless and pinned windows, so informational windows can become HUD. | [Object inspector](#object-inspector), [Window modes](#window-modes) |
+| R3 | **Object inspector and window modes.** The universal inspector below, with free properties and readouts and settings as gameplay colony jobs, reusing the editor's metadata hook and field widgets; window borders, and normal, borderless and pinned windows, so informational windows can become HUD. | [Object inspector](#object-inspector), [Window modes](#window-modes) |
 | R4 | **Identity, factions and control (done).** Client key pairs proven by signed challenges and player profiles; factions, membership by invitation, ownership by faction, player characters with a per-player limit, NPC factions generated from the world seed with a monolith each, one-sided stances and opt-in PVP. Player faction characters exist in the data; commanding them waits for R13. | [Factions](#factions) |
 | R5 | **Part storage and fixed crates (done).** | [furniture.md](furniture.md#order-of-work), steps 1 and 2 |
 | R6 | **Damage.** Part and module damage, repair, destruction removing parts and connections mid-tick and splitting a vessel whose welds are broken; crate leaking. | [Damage](#damage) |
@@ -25,7 +25,7 @@ Status: agreed. The order of implementation across the design docs. Each stage l
 | R10 | **Power.** DC grids and batteries, then AC with frequency, motors and generators, transformers, converters. | [simulation.md](simulation.md#power-plan) |
 | R11 | **Controllers and signal network.** Signal connections, sensors, logic, timers and PID as data; actuators. WebAssembly controllers follow scripting. | [simulation.md](simulation.md#machine-stratum), [game_data.md](game_data.md#scripting-with-webassembly) |
 | R12 | **Wheels.** Jolt vehicle constraint with a controller fed by the shaft network. | [simulation.md](simulation.md#shafts-and-wheels-plan) |
-| R13 | **Characters at work.** The character action state machine, gameplay colony jobs, and commanding player faction characters. | [gameplay_colony_jobs.md](gameplay_colony_jobs.md), [inventory.md](inventory.md#requirements-not-built-yet) |
+| R13 | **Characters at work.** The character action state machine, gameplay colony jobs including the inspector's readouts and settings, and commanding player faction characters. | [gameplay_colony_jobs.md](gameplay_colony_jobs.md), [inventory.md](inventory.md#requirements-not-built-yet) |
 | R14 | **Loose, held and packed furniture**, and loose items. | [furniture.md](furniture.md#order-of-work), steps 3 to 5 |
 | R15 | **Buildings and long lines.** Furniture in houses, docking ports, high-voltage DC links between groups. | [pipes_and_cables.md](pipes_and_cables.md#scope), [simulation.md](simulation.md#power-plan) |
 | R16 | **Data patches and scripting.** Wasmtime patchers, server scripts. | [game_data.md](game_data.md#order-of-work), steps 3 to 6 |
@@ -63,14 +63,22 @@ Built and checked headless, not yet seen in the game (added 2026-12-24):
 
 ## Object inspector
 
-A formal standard for inspecting any object in the game, in the manner of Oxygen Not Included.
+A formal standard for inspecting any object in the game, in the manner of Oxygen Not Included, except that knowing an object's state and changing its settings take a character's effort, as operating parts does ([flight.md](flight.md#stations)).
 
 - **Every object is inspectable:** parts, part modules, connections, characters, loose objects, items, deposits, and later buildings.
 - **Properties and state are separate.** Properties are what the object is, from its data records: mass, ratings, capacities. State is what is happening to it now: temperature, speed, contents, damage, the module's mode. The window shows them in separate sections.
+- **Properties are free.** The inspector shows every property of any object, with no character involved.
+- **Readouts.** Each state field is a readout. The player marks readouts in the inspector, which issues a gameplay colony job: a character goes to the object and reads them. The inspector then shows each value read and when it was read; a readout nobody has read shows no value.
+- **Settings.** Changing a setting in the inspector, such as a valve's opening or a module's mode, issues a gameplay colony job for a character to go and change it. Nothing in the inspector changes an object directly.
+- **Electronics.** Later, electronics upgrades let a readout show its live value in the inspector without a character. What an upgrade takes is decided with sensors and the signal network (R7, R11).
+- **Before R13.** Until characters work over time, these gameplay colony jobs are the degenerate kind ([gameplay_colony_jobs.md](gameplay_colony_jobs.md#preview-reserve-late-fulfillment)): the focused character reads or changes an object within reach, at once.
 - **The inspector window** is a floating window with an object's complete information, opened by selecting the object.
-- **Pinned fields.** In the inspector window the player marks the fields they care about for each kind of object. While the pointer or crosshair rests on an object, a small panel fixed in one place on screen shows just those fields, for fast interaction. Pins are saved with the player's settings.
-- **Generic by construction.** Property fields come from reflection and the same metadata hook the editor uses (names, units, descriptions). Each kind of state supplies its fields the same way, so a new module needs no inspector code.
-- **On the wire.** State the client already has is shown directly; detail it doesn't, such as a far machine's internals, is requested from the authority while the window is open, as container contents are today.
+- **Pinned fields.** In the inspector window the player marks the fields they care about for each kind of object. While the pointer or crosshair rests on an object, a small panel fixed in one place on screen shows just those fields, for fast interaction: properties, and readouts as last read or live. Pins are saved with the player's settings.
+- **Generic by construction.** Property fields come from reflection and the same metadata hook the editor uses (names, units, descriptions). Each kind of state supplies its readouts the same way, so a new module needs no inspector code.
+- **On the wire.** Properties come from the game data every client has. Readout values come from the authority, which sends only what a character has read or electronics report.
+- **Open questions.**
+  - Where readings are kept: per faction on the authority and saved with the world, or only per player session.
+  - Whether development builds get a view showing all state, for the tuning the inspector is meant to serve (see Principles).
 
 ## Window modes
 
