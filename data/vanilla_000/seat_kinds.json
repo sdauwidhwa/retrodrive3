@@ -3,12 +3,24 @@
     "id": 68,
     "editor_name": "lever",
     "engine_hardcoded_referenced": "",
-    "name": "Lever"
+    "name": "Lever",
+    "axes": [],
+    "buttons": [],
+    "behaviours": []
   },
   {
     "id": 69,
     "editor_name": "hinge_lever",
     "engine_hardcoded_referenced": "",
-    "name": "Hinge lever"
+    "name": "Hinge lever",
+    "axes": ["Turn"],
+    "buttons": [],
+    "behaviours": [
+      {
+        "type": "turn_hinge",
+        "axis": 0,
+        "degrees_per_second": 30
+      }
+    ]
   }
 ]

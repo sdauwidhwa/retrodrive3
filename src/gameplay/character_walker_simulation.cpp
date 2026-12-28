@@ -37,7 +37,6 @@ auto game_state::seat_world_position(const group_sim_physics& physics, vessel_id
     return pose.position + glm::dvec3{pose.rotation * *handle};
 }
 
-// A character on a hinge's seat turns its target with the sideways keys.
 auto game_state::turn_hinge(group_sim_physics& physics, vessel_id vessel_id, structure_part_id part, float degrees) -> void {
     const auto found = physics.vessels.find(vessel_id);
     if (degrees == 0 || found == physics.vessels.end())
@@ -51,6 +50,23 @@ auto game_state::turn_hinge(group_sim_physics& physics, vessel_id vessel_id, str
     auto&       target = vessel.hinge_targets[part];
     target             = std::clamp(target + degrees, hinge.minimum, hinge.maximum);
     physics.world->set_hinge_target(vessel.v_hinges[index], glm::radians(target - hinge.angle));
+}
+
+auto game_state::operate_seat(group_sim_physics& physics, const simulated_character_walker& walker) -> void {
+    const auto vessel = physics.vessels.find(walker.seat_vessel);
+    if (vessel == physics.vessels.end())
+        return;
+    const auto& parts = vessel->second.layout->parts;
+    const auto  part  = std::ranges::lower_bound(parts, walker.seat_part, {}, &structure_part::id);
+    if (part == parts.end() || part->id != walker.seat_part)
+        return;
+    const auto* p_kind = seat_kind_of(*part, walker.seat_index);
+    if (!p_kind)
+        return;
+    for (const auto& behaviour : p_kind->behaviours)
+        std::visit(
+            [&](const seat_behaviour_turn_hinge& turn) { turn_hinge(physics, walker.seat_vessel, walker.seat_part, -walker.seat_inputs.axes[turn.axis] * turn.degrees_per_second * engine.tick_seconds()); },
+            behaviour);
 }
 
 auto game_state::apply_character_walker_command(player_id player, const game_command& command, command_result& result) -> void {
@@ -144,7 +160,10 @@ auto game_state::apply_character_walker_command(player_id player, const game_com
             result.status = command_status::piloting_disabled;
             return;
         }
-        walker.move          = glm::clamp(control->move, -1.0f, 1.0f);
+        walker.move        = glm::clamp(control->move, -1.0f, 1.0f);
+        walker.seat_inputs = control->seat_inputs;
+        for (auto& axis : walker.seat_inputs.axes)
+            axis = std::clamp(axis, -1.0f, 1.0f);
         walker.control_until = m_tick_game_head + engine.tick_game_per_second / 4;
         if (walker.extract != control->extract)
             walker.extract_progress = 0;
@@ -199,7 +218,7 @@ auto game_state::control_character_walkers(group_sim_physics& physics, uint64_t 
         const auto wz_active         = [&](character_action_behaviour_set bit) { return (walker.action_behaviours & bit) != 0; };
         const auto wz_operating_seat = wz_active(character_action_behaviour_bit<action_behaviour_operate_seat>());
         if (wz_operating_seat && tick < walker.control_until)
-            turn_hinge(physics, walker.seat_vessel, walker.seat_part, -walker.move.x * k_hinge_turn_rate * engine.tick_seconds());
+            operate_seat(physics, walker);
         const auto move = tick < walker.control_until && !wz_operating_seat ? walker.move : glm::vec3{};
         if (walker.grounded && wz_active(character_action_behaviour_bit<action_behaviour_walk>())) {
             const auto                                      right = walker.stance * glm::vec3{-1, 0, 0};

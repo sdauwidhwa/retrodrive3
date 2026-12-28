@@ -697,6 +697,11 @@ auto game_state::hash_state() const -> uint64_t {
                 mix(walker.seat_vessel);
                 mix(walker.seat_part);
                 mix(walker.seat_index);
+                if (walker.seat_inputs != seat_input_values{}) {
+                    for (const auto axis : walker.seat_inputs.axes)
+                        mix(axis);
+                    mix(walker.seat_inputs.buttons);
+                }
                 if (walker.extract || walker.extract_progress) {
                     mix(walker.extract.value_or(deposit_id{}));
                     mix(walker.extract_progress);

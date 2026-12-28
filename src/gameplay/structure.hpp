@@ -226,12 +226,43 @@ constexpr auto game_data_notes(const thruster_module*) {
     };
 }
 // See docs/flight.md#seats.
-struct seat_kind_definition {
-    std::string id;                          // "<data patch>:<number>", permanent (docs/game_data.md#record-ids).
-    std::string editor_name;                 // Renamable; never referenced.
-    std::string engine_hardcoded_referenced; // Empty unless engine code names the record by ID; then says where and why (docs/game_data.md#engine-references).
-    std::string name;
+inline constexpr size_t k_seat_axes    = 4;
+inline constexpr size_t k_seat_buttons = 4;
+// What a seated character's player feeds the generic seat slots; bit i of buttons is button i.
+struct seat_input_values {
+    std::array<float, k_seat_axes> axes{}; // Each -1..1.
+    uint8_t                        buttons{};
+    auto                           operator==(const seat_input_values&) const -> bool = default;
 };
+// A positive axis turns the hinge's target towards its minimum.
+struct seat_behaviour_turn_hinge {
+    uint8_t axis{};
+    float   degrees_per_second{};
+};
+constexpr auto game_data_notes(const seat_behaviour_turn_hinge*) {
+    return std::array{
+        game_data_note{"axis",               "",    "Into the seat kind's axes."},
+        game_data_note{"degrees_per_second", "°/s", "At full deflection."       },
+    };
+}
+constexpr auto serial_tag(const seat_behaviour_turn_hinge*) -> std::string_view { return "turn_hinge"; }
+using seat_behaviour = std::variant<seat_behaviour_turn_hinge>;
+struct seat_kind_definition {
+    std::string                 id;                          // "<data patch>:<number>", permanent (docs/game_data.md#record-ids).
+    std::string                 editor_name;                 // Renamable; never referenced.
+    std::string                 engine_hardcoded_referenced; // Empty unless engine code names the record by ID; then says where and why (docs/game_data.md#engine-references).
+    std::string                 name;
+    std::vector<std::string>    axes;
+    std::vector<std::string>    buttons;
+    std::vector<seat_behaviour> behaviours;
+};
+constexpr auto game_data_notes(const seat_kind_definition*) {
+    return std::array{
+        game_data_note{"axes",       "", "Names of seat axis 1 to 4, which the seated player's keys feed."  },
+        game_data_note{"buttons",    "", "Names of seat button 1 to 4, which the seated player's keys feed."},
+        game_data_note{"behaviours", "", "Built into the engine; run while the seat is operated."           },
+    };
+}
 struct part_seat {
     glm::vec3                               handle{};
     catalog_reference<seat_kind_definition> kind;
@@ -490,5 +521,5 @@ auto pick_socket(const structure_layout& layout, connection_kind kind, glm::vec3
 auto pick_connection(const structure_layout& layout, connection_kind kind, glm::vec3 origin, glm::vec3 unit_direction, float reach) -> std::optional<std::pair<size_t, float>>;
 // A seat's handle, in structure coordinates.
 auto seat_position(const structure_part& part, uint16_t seat) -> std::optional<glm::vec3>;
-// Empty when the part has no such seat.
-auto seat_kind_name(const structure_part& part, uint16_t seat) -> std::string_view;
+// Null when the part has no such seat.
+auto seat_kind_of(const structure_part& part, uint16_t seat) -> const seat_kind_definition*;

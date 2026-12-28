@@ -71,6 +71,10 @@ auto build() -> schema {
     scope(scope_id::mode_spectator, "mode.spectator", "game.view", "tools", {.label = "Spectator"});
     scope(scope_id::mode_build, "mode.build", "game.view", "tools", {.label = "Build"});
     scope(scope_id::walker_tools, "walker.tools", "game.view", "tools", {.label = "Character tools"});
+    // Seated, the walking keys feed the seat; the HUD labels them with the seat kind's names.
+    scope(scope_id::mode_seat, "mode.seat", "mode.walker", {
+    },
+          {.blocks = {"mode.build", "mode.spectator"}, .label = "Seat"});
 
     const auto action = [&](act id, std::string name, std::string scope_name, action_kind kind, std::string label, binding defaults, int hint = 0, std::string activates = {}) {
         if (out.actions.size() != static_cast<size_t>(id))
@@ -174,6 +178,15 @@ auto build() -> schema {
     action(act::walker_interact, "walker.interact", "mode.walker", once, "Use seat or storage", keys({"T"}), 15);
     action(act::walker_extract, "walker.extract", "mode.walker", continuous, "Extract deposit", keys({"H"}), 14);
     action(act::walker_roll, "walker.roll", "walker.tools", axis, "Roll", pair(held("E"), held("Q")), 13);
+
+    action(act::seat_axis_1, "seat.axis_1", "mode.seat", axis, "Seat axis 1", pair(ref("general.right"), ref("general.left")), 22);
+    action(act::seat_axis_2, "seat.axis_2", "mode.seat", axis, "Seat axis 2", pair(ref("general.up"), ref("general.down")), 22);
+    action(act::seat_axis_3, "seat.axis_3", "mode.seat", axis, "Seat axis 3", pair(held("Space"), held("LCtrl")), 22);
+    action(act::seat_axis_4, "seat.axis_4", "mode.seat", axis, "Seat axis 4", pair(held("R"), held("F")), 22);
+    action(act::seat_button_1, "seat.button_1", "mode.seat", continuous, "Seat button 1", keys({"LMB"}), 21);
+    action(act::seat_button_2, "seat.button_2", "mode.seat", continuous, "Seat button 2", keys({"Z"}), 21);
+    action(act::seat_button_3, "seat.button_3", "mode.seat", continuous, "Seat button 3", keys({"X"}), 21);
+    action(act::seat_button_4, "seat.button_4", "mode.seat", continuous, "Seat button 4", keys({"C"}), 21);
     if (out.scopes.size() != static_cast<size_t>(scope_id::count) || out.actions.size() != static_cast<size_t>(act::count))
         throw std::logic_error("the game schema does not match its enumerations");
     return out;

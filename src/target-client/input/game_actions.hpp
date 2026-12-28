@@ -24,6 +24,7 @@ enum class scope_id : int {
     mode_spectator,
     mode_build,
     walker_tools,
+    mode_seat,
     count,
 };
 
@@ -128,6 +129,15 @@ enum class act : int {
     walker_interact,
     walker_extract,
     walker_roll,
+
+    seat_axis_1,
+    seat_axis_2,
+    seat_axis_3,
+    seat_axis_4,
+    seat_button_1,
+    seat_button_2,
+    seat_button_3,
+    seat_button_4,
     count,
 };
 

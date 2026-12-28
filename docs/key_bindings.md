@@ -117,6 +117,18 @@ Pipes, cables and shafts are chosen in the Build window like parts, after them. 
 | T | Get off the seat you are on; otherwise get on the nearest free seat of the part you aim at, or open the inventory on the part with storage you aim at, such as a crate, within 3 m |
 | Hold H | Extract the deposit you aim at, within 2.5 m, with a hand extractor in the inventory ([natural_resources.md](natural_resources.md)) |
 
+## Seat
+
+While the focused character is seated, the seat scope takes over the walking keys and blocks the build and spectator tools. The key hints show only the slots the seat kind names, labelled with its names ([flight.md](flight.md#seats)); I, T and the look keys still work.
+
+| Keys | Action |
+|---|---|
+| D / A | Seat axis 1 (the Hinge lever's Turn) |
+| W / S | Seat axis 2 |
+| Space / LCtrl | Seat axis 3 |
+| R / F | Seat axis 4 |
+| LMB, Z, X, C | Seat buttons 1 to 4 |
+
 ## Planned vessel commands
 
 Proposed in [flight.md](flight.md); not built. In vessel focus the keys command the vessel as a whole; only operated parts follow.

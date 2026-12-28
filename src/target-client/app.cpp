@@ -217,8 +217,14 @@ auto mode_scopes(const client_state& client) -> std::vector<input::scope_id> {
         return detached || !client.focus.vessel ? std::vector{camera_free, mode_build} : std::vector{mode_build};
     case player_game_control_mode::pilot:
         return {detached ? camera_free : mode_pilot};
-    case player_game_control_mode::walker:
-        return detached ? std::vector{camera_free} : std::vector{mode_walker, walker_tools};
+    case player_game_control_mode::walker: {
+        if (detached)
+            return {camera_free};
+        const auto walker = std::ranges::find(client.displayed_character_walkers, client.focus.character, &character_walker_state::id);
+        if (walker != client.displayed_character_walkers.end() && walker->seat_vessel)
+            return {mode_walker, walker_tools, mode_seat};
+        return {mode_walker, walker_tools};
+    }
     default:
         return {game_view};
     }
@@ -659,8 +665,10 @@ void application::run() {
         // start of the next, or (whenever the text length happened not to change) correctly not
         // at all.
         if (mode_state == app_mode::in_game) {
-            std::string status;
-            bool        roll_hidden = false;
+            std::string                              status;
+            bool                                     roll_hidden = false;
+            std::vector<act>                         hidden;
+            std::vector<std::pair<act, std::string>> labels;
             if (client->focus.mode == player_game_control_mode::pilot) {
                 const auto shown = std::ranges::find(client->displayed_vessels, client->focus.vessel, &vessel_state::id);
                 if (shown != client->displayed_vessels.end()) {
@@ -680,16 +688,28 @@ void application::run() {
                     status            = fmt::format("{} | {}\n{}", shown->carrier ? fmt::format("Carried by vessel {}", shown->carrier) : "Free", shown->grounded ? "Grounded" : "EVA", unit_readout(motion.velocity, motion.gravity, motion.air_density));
                     if (gravity_alignment(motion.gravity) >= 1)
                         roll_hidden = true;
-                    if (const auto seat = displayed_seat(*client, *shown))
-                        status += fmt::format(" | On the {} of the {}, {} gets off", seat_kind_name(*seat->second, shown->seat_index), part_definition(seat->second->kind).name, player_input.keys_text(act::walker_interact));
-                    else if (const auto* p_deposit = aimed_deposit(*client))
+                    if (const auto seat = displayed_seat(*client, *shown)) {
+                        const auto* p_kind  = seat_kind_of(*seat->second, shown->seat_index);
+                        status             += fmt::format(" | On the {} of the {}, {} gets off", p_kind ? p_kind->name : "seat", part_definition(seat->second->kind).name, player_input.keys_text(act::walker_interact));
+                        hidden.insert(hidden.end(), {act::walker_move_x, act::walker_move_y, act::walker_move_z});
+                        const auto slots = [&](act first, size_t count, const std::vector<std::string>* p_names) {
+                            for (size_t i = 0; i < count; ++i) {
+                                const auto action = static_cast<act>(std::to_underlying(first) + i);
+                                if (p_names && i < p_names->size())
+                                    labels.emplace_back(action, (*p_names)[i]);
+                                else
+                                    hidden.push_back(action);
+                            }
+                        };
+                        slots(act::seat_axis_1, k_seat_axes, p_kind ? &p_kind->axes : nullptr);
+                        slots(act::seat_button_1, k_seat_buttons, p_kind ? &p_kind->buttons : nullptr);
+                    } else if (const auto* p_deposit = aimed_deposit(*client))
                         status += fmt::format(" | {}, {} {} of {} left, {}", deposit_name(p_deposit->value), p_deposit->remaining, item_definition_of(p_deposit->value.content.kind).name, p_deposit->value.content.count, shown->inventories && held_module<hand_extractor_module>(*shown->inventories) ? fmt::format("hold {} to extract", player_input.keys_text(act::walker_extract)) : std::string{"needs a hand extractor"});
                 }
             }
             // Hide what the view ignores: zoom only orbits, only an asset can be followed, and full
             // gravity keeps a view level.
-            const bool       follows = client->focus.vessel || client->focus.mode == player_game_control_mode::walker;
-            std::vector<act> hidden;
+            const bool follows = client->focus.vessel || client->focus.mode == player_game_control_mode::walker;
             if (roll_hidden || gravity_alignment(glm::vec3{terrain_system::environment_at(state->terrain_world().seed(), client->camera.position).gravity}) >= 1)
                 hidden.push_back(act::camera_roll);
             if (roll_hidden)
@@ -700,7 +720,7 @@ void application::run() {
                 hidden.push_back(act::camera_zoom);
             if (wz_camera_detached(*client))
                 status = fmt::format("Free camera, {} follows again{}{}", player_input.keys_text(act::camera_detach), status.empty() ? "" : " | ", status);
-            const auto hints              = player_input.hints(hidden);
+            const auto hints              = player_input.hints(hidden, labels);
             ui_tree.get(focus_help)->text = to_u32string(fmt::format("{}{}{}{}{}{}{}", focus_label(client->focus), status.empty() ? "" : "\n", status, client->build_hint.empty() ? "" : "\n", client->build_hint, client->build_status.empty() ? "" : "\n", client->build_status));
             ui_tree.get(key_hints)->text  = to_u32string(hints);
             const glm::vec2 extent{window_extent.width, window_extent.height};

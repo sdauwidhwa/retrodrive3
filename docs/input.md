@@ -154,6 +154,7 @@ app                      perf keys, settings
       ├─ camera.free     group drive: free camera movement, sprint, speed
       ├─ mode.pilot      group drive: throttle
       ├─ mode.walker     group drive: walk, inventory, open aimed storage
+      │  └─ mode.seat    seated: seat axes and buttons; blocks mode.build and mode.spectator
       ├─ mode.spectator  group tools: dig, fill
       └─ mode.build      group tools: parts, rotation, weld, remove, attach and detach, Build window
 ```

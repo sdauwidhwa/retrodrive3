@@ -511,6 +511,48 @@ auto run_hinge_check() -> void {
                static_cast<int>(command_status::part_required));
 }
 
+// A character on the hinged corridor's Hinge lever holds seat axis 1 for 1 s, turning the hinge's
+// target from 45 degrees at the seat kind's rate, then lets go.
+auto run_hinge_seat_check() -> void {
+    layout_welder layout;
+    const auto    hull  = layout.hull_on_frame();
+    const auto    hinge = layout.snap(part_named("hinged_corridor"), hull, 0, 0, {0});
+    layout.snap(part_named("hull_section"), hinge, 1, 0);
+    const auto        handle = *seat_position(*std::ranges::find(layout.layout.parts, hinge, &structure_part::id), 0);
+    game_state        state(0xC0FFEE1234ULL);
+    vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 2, .next_item = 1};
+    scenario.vessels.push_back({.id = 1, .faction = test_faction(1), .layout = layout.layout, .bodies = {{}}, .hinges = {{hinge, 45}}});
+    scenario.character_walkers.push_back({.id = 1, .faction = test_faction(1), .player = 1, .position = glm::dvec3{handle}});
+    in_one_group_sim(scenario);
+    add_test_players(scenario, 1);
+    state.restore_world(scenario, {});
+    const auto player = state.register_player(test_identity(1));
+    uint64_t   sequence{};
+    state.submit_command(player, {
+                                     ++sequence,
+                                     take_seat_command{.character = 1, .vessel = 1, .part = hinge}
+    });
+    gameplay_tick(state);
+    const auto seated = state.take_command_results(player).back().status;
+    const auto target = [&] {
+        const auto vessels = state.vessels();
+        return vessels.vessels.front().hinges.empty() ? 0.f : vessels.vessels.front().hinges.front().target;
+    };
+    for (int tick = 0; tick < 60; ++tick) {
+        state.submit_command(player, {
+                                         ++sequence,
+                                         control_character_walker_command{.character = 1, .seat_inputs = {.axes = {1, 0, 0, 0}}}
+        });
+        gameplay_tick(state);
+    }
+    const auto held = target();
+    for (int tick = 0; tick < 30; ++tick) {
+        state.submit_command(player, {++sequence, control_character_walker_command{.character = 1}});
+        gameplay_tick(state);
+    }
+    fmt::print("Hinge seat: taking the Hinge lever: result {}; holding Turn for 1 s moved the target from 45° to {:.1f}°, {:.1f}° after letting go for 0.5 s\n", static_cast<int>(seated), held, target());
+}
+
 // A vessel started from a hull section rather than a frame and grown with weld commands: after
 // each layout change its origin is body 0's centre of mass and its parts are where free fall
 // takes them; hull sections beyond a hinged corridor outweigh the near side and move body 0 there;
@@ -2252,6 +2294,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     run_storage_check(0xC0FFEE1234ULL);
     run_corridor_check();
     run_hinge_check();
+    run_hinge_seat_check();
     run_fit_check();
     run_compartment_check();
     run_start_check();

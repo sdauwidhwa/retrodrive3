@@ -133,23 +133,22 @@ private:
     };
     // Creates the bodies, hinges and collision filter of a vessel whose layout is set; others
     // holds bodies 1 onward.
-    static auto            build_vessel_bodies(physics_world& world, simulated_vessel& vessel, const vessel_body_state& first, std::span<const vessel_body_state> others) -> void;
+    static auto build_vessel_bodies(physics_world& world, simulated_vessel& vessel, const vessel_body_state& first, std::span<const vessel_body_state> others) -> void;
     // Moves a vessel to a new layout. Each body takes the pose and motion of the old body its first
     // remaining segment was in, or of the fallback body when it has none.
     // The new layout's origin lies at offset in the old one's coordinates.
-    static auto            relayout_vessel(physics_world& world, simulated_vessel& vessel, std::shared_ptr<const structure_layout> layout, uint32_t fallback_body, glm::vec3 offset) -> void;
-    static auto            link_vessel_bodies(physics_world& world, simulated_vessel& vessel) -> void;
+    static auto relayout_vessel(physics_world& world, simulated_vessel& vessel, std::shared_ptr<const structure_layout> layout, uint32_t fallback_body, glm::vec3 offset) -> void;
+    static auto link_vessel_bodies(physics_world& world, simulated_vessel& vessel) -> void;
     // What a body weighs beyond its parts: its cables and what its parts store.
-    static auto            body_added_mass(const simulated_vessel& vessel, uint32_t body) -> float;
+    static auto body_added_mass(const simulated_vessel& vessel, uint32_t body) -> float;
     // A dynamic body's mass, or zero for a static one.
-    static auto            vessel_body_mass(const simulated_vessel& vessel, uint32_t body) -> float;
+    static auto vessel_body_mass(const simulated_vessel& vessel, uint32_t body) -> float;
     // Replaces what a part stores and updates its body's mass.
-    static auto            store_part_inventories(physics_world& world, simulated_vessel& vessel, structure_part_id part, std::vector<inventory_instance> inventories) -> void;
-    static auto            unlink_vessel_bodies(physics_world& world, simulated_vessel& vessel) -> void;
-    static auto            destroy_vessel_bodies(physics_world& world, simulated_vessel& vessel) -> void;
-    static auto            refresh_posed_layout(const physics_world& world, simulated_vessel& vessel) -> void;
-    static auto            body_poses(const physics_world& world, const simulated_vessel& vessel) -> std::vector<structure_body_pose>;
-    static constexpr float k_hinge_turn_rate = 30; // Degrees per second.
+    static auto store_part_inventories(physics_world& world, simulated_vessel& vessel, structure_part_id part, std::vector<inventory_instance> inventories) -> void;
+    static auto unlink_vessel_bodies(physics_world& world, simulated_vessel& vessel) -> void;
+    static auto destroy_vessel_bodies(physics_world& world, simulated_vessel& vessel) -> void;
+    static auto refresh_posed_layout(const physics_world& world, simulated_vessel& vessel) -> void;
+    static auto body_poses(const physics_world& world, const simulated_vessel& vessel) -> std::vector<structure_body_pose>;
     struct simulated_character_walker {
         faction_id                                             faction{};
         player_id                                              player{}; // 0 for a faction character.
@@ -167,6 +166,7 @@ private:
         vessel_id                                              seat_vessel{};
         structure_part_id                                      seat_part{};
         uint16_t                                               seat_index{}; // Into the part's seats.
+        seat_input_values                                      seat_inputs;
         // Replaced whole on change, so snapshots share it.
         std::shared_ptr<const std::vector<inventory_instance>> inventories;
         uint32_t                                               inventory_revision{1};
@@ -297,6 +297,7 @@ private:
     // The gravity the carrier gives, or the terrain's while free.
     auto                                              character_walker_gravity(const group_sim_physics& physics, const simulated_character_walker& walker) const -> glm::vec3;
     auto                                              turn_hinge(group_sim_physics& physics, vessel_id vessel, structure_part_id part, float degrees) -> void;
+    auto                                              operate_seat(group_sim_physics& physics, const simulated_character_walker& walker) -> void;
     auto                                              seat_world_position(const group_sim_physics& physics, vessel_id vessel, structure_part_id part, uint16_t seat) const -> std::optional<glm::dvec3>;
     auto                                              wz_manned(const group_sim_physics& physics, vessel_id vessel, structure_part_id part) const -> bool;
     auto                                              placement_blocked(const group_sim_physics& physics, vessel_id ignore, const structure_part& part, glm::dvec3 origin, glm::quat rotation, vessel_id also_ignore = 0) const -> bool;

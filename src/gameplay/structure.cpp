@@ -993,13 +993,13 @@ auto fit_between_mounts(const structure_part& candidate, const structure_mount_p
     return best;
 }
 
-auto seat_kind_name(const structure_part& part, uint16_t seat) -> std::string_view {
+auto seat_kind_of(const structure_part& part, uint16_t seat) -> const seat_kind_definition* {
     if (!serial_valid(part.kind))
-        return {};
+        return nullptr;
     const auto* p_seats = find_module<seat_module>(part_definition(part.kind));
     if (!p_seats || seat >= p_seats->seats.size())
-        return {};
-    return game_content().seat_kinds[p_seats->seats[seat].kind.index.value].name;
+        return nullptr;
+    return &game_content().seat_kinds[p_seats->seats[seat].kind.index.value];
 }
 
 auto seat_position(const structure_part& part, uint16_t seat) -> std::optional<glm::vec3> {

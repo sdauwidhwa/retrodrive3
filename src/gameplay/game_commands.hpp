@@ -64,6 +64,7 @@ struct control_character_walker_command {
     glm::quat                 look{1, 0, 0, 0};
     uint32_t                  reference_epoch{};
     std::optional<deposit_id> extract;
+    seat_input_values         seat_inputs;
 };
 struct weld_part_command {
     vessel_id      vessel{};

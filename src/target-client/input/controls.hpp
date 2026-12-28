@@ -72,7 +72,8 @@ public:
     auto keys_text(act action) const -> std::string { return keys_text(index(action)); }
     auto keys_text(int action) const -> std::string;
     // Bound actions of the active scopes, one per line, highest priority first.
-    auto hints(std::span<const act> hidden = {}) const -> std::string;
+    // labels replaces the declared labels of the actions it names.
+    auto hints(std::span<const act> hidden = {}, std::span<const std::pair<act, std::string>> labels = {}) const -> std::string;
 
     // Callback plumbing.
     auto push(event value) -> void { m_v_events.push_back(std::move(value)); }

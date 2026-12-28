@@ -271,7 +271,7 @@ auto controls::keys_text(int action) const -> std::string {
     return input::keys_text(keymap(), action);
 }
 
-auto controls::hints(std::span<const act> hidden) const -> std::string {
+auto controls::hints(std::span<const act> hidden, std::span<const std::pair<act, std::string>> labels) const -> std::string {
     std::vector<int> shown;
     for (int action = 0; action < static_cast<int>(keymap().actions.size()); ++action) {
         const auto& declared = keymap().actions[action];
@@ -284,8 +284,10 @@ auto controls::hints(std::span<const act> hidden) const -> std::string {
     for (const auto action : shown)
         width = std::max(width, keys_text(action).size());
     std::string text;
-    for (const auto action : shown)
-        text += fmt::format("{}{:<{}}  {}", text.empty() ? "" : "\n", keys_text(action), width, keymap().actions[action].label);
+    for (const auto action : shown) {
+        const auto relabelled  = std::ranges::find(labels, static_cast<act>(action), &std::pair<act, std::string>::first);
+        text                  += fmt::format("{}{:<{}}  {}", text.empty() ? "" : "\n", keys_text(action), width, relabelled != labels.end() ? relabelled->second : keymap().actions[action].label);
+    }
     return text;
 }
 }

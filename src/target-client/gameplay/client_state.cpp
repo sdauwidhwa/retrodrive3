@@ -327,9 +327,15 @@ auto update_client_gameplay(client_state& client, const game_state& state, net::
         const glm::vec3 move{input.axis(act::walker_move_x).value, input.axis(act::walker_move_y).value, input.axis(act::walker_move_z).value};
         if (walking) {
             // The server takes the look in its newest frame, which the displayed one trails.
-            const auto  look    = walker->reference_epoch == client.walker_reference_epoch ? client.walker_look : glm::normalize(glm::conjugate(walker->reference) * view);
-            const auto* p_aimed = input.active(act::walker_extract) ? aimed_deposit(client) : nullptr;
-            session.set_control(control_character_walker_command{.character = walking, .move = move, .look = look, .reference_epoch = walker->reference_epoch, .extract = p_aimed ? std::optional{p_aimed->value.id} : std::nullopt});
+            const auto        look    = walker->reference_epoch == client.walker_reference_epoch ? client.walker_look : glm::normalize(glm::conjugate(walker->reference) * view);
+            const auto*       p_aimed = input.active(act::walker_extract) ? aimed_deposit(client) : nullptr;
+            seat_input_values seat_inputs;
+            for (size_t i = 0; i < k_seat_axes; ++i)
+                seat_inputs.axes[i] = input.axis(static_cast<act>(std::to_underlying(act::seat_axis_1) + i)).value;
+            for (size_t i = 0; i < k_seat_buttons; ++i)
+                if (input.active(static_cast<act>(std::to_underlying(act::seat_button_1) + i)))
+                    seat_inputs.buttons |= static_cast<uint8_t>(1u << i);
+            session.set_control(control_character_walker_command{.character = walking, .move = move, .look = look, .reference_epoch = walker->reference_epoch, .extract = p_aimed ? std::optional{p_aimed->value.id} : std::nullopt, .seat_inputs = seat_inputs});
         }
         const auto eye         = walker_shown->position + glm::dvec3{
                                                               stance_from_look(view, gravity) * glm::vec3{0, k_character_walker_eye_height, 0}

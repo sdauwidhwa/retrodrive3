@@ -74,7 +74,26 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
             throw std::runtime_error(fmt::format("invalid or repeated data patch \"{}\": want a-z, 0-9 and _", patch));
     const auto& patches = content.data_patches;
     compile_catalog(content.connection_kinds, patches, "connection kind", [](const auto& record) { compile_connection_kind_definition(record); });
-    compile_catalog(content.seat_kinds, patches, "seat kind", [](const auto&) {});
+    compile_catalog(content.seat_kinds, patches, "seat kind", [](const auto& record) {
+        if (record.axes.size() > k_seat_axes || record.buttons.size() > k_seat_buttons)
+            throw game_data_field_error(record.axes.size() > k_seat_axes ? "axes" : "buttons", "allows at most 4");
+        for (const auto& [field, names] : {
+                 std::pair{"axes",    &record.axes   },
+                 std::pair{"buttons", &record.buttons}
+        })
+            for (size_t i = 0; i < names->size(); ++i)
+                if ((*names)[i].empty())
+                    throw game_data_field_error(fmt::format("{}/{}", field, i), "needs a name");
+        for (size_t b = 0; b < record.behaviours.size(); ++b)
+            std::visit(
+                [&](const seat_behaviour_turn_hinge& turn) {
+                    if (turn.axis >= record.axes.size())
+                        throw game_data_field_error(fmt::format("behaviours/{}/axis", b), "needs one of the seat kind's axes");
+                    if (!(turn.degrees_per_second > 0 && std::isfinite(turn.degrees_per_second)))
+                        throw game_data_field_error(fmt::format("behaviours/{}/degrees_per_second", b), "needs a positive rate");
+                },
+                record.behaviours[b]);
+    });
     compile_catalog(content.parts, patches, "part", [&](auto& record) {
         compile_part_definition(record);
         for (size_t s = 0; s < record.sockets.size(); ++s)
