@@ -69,6 +69,7 @@ A formal standard for inspecting any object in the game, in the manner of Oxygen
 - **Properties and state are separate.** Properties are what the object is, from its data records: mass, ratings, capacities. State is what is happening to it now: temperature, speed, contents, damage, the module's mode. The window shows them in separate sections.
 - **Properties are free.** The inspector shows every property of any object, with no character involved.
 - **Readouts.** Each state field is a readout. The player marks readouts in the inspector, which issues a gameplay colony job: a character goes to the object and reads them. The inspector then shows each value read and when it was read; a readout nobody has read shows no value.
+- **Readings live in their modules.** A reading is module state, kept with the module on the authority and saved with the world, and every player inspecting the module sees it. A part with several modules shows each module's readouts separately.
 - **Settings.** Changing a setting in the inspector, such as a valve's opening or a module's mode, issues a gameplay colony job for a character to go and change it. Nothing in the inspector changes an object directly.
 - **Electronics.** Later, electronics upgrades let a readout show its live value in the inspector without a character. What an upgrade takes is decided with sensors and the signal network (R7, R11).
 - **Before R13.** Until characters work over time, these gameplay colony jobs are the degenerate kind ([gameplay_colony_jobs.md](gameplay_colony_jobs.md#preview-reserve-late-fulfillment)): the focused character reads or changes an object within reach, at once.
@@ -76,9 +77,7 @@ A formal standard for inspecting any object in the game, in the manner of Oxygen
 - **Pinned fields.** In the inspector window the player marks the fields they care about for each kind of object. While the pointer or crosshair rests on an object, a small panel fixed in one place on screen shows just those fields, for fast interaction: properties, and readouts as last read or live. Pins are saved with the player's settings.
 - **Generic by construction.** Property fields come from reflection and the same metadata hook the editor uses (names, units, descriptions). Each kind of state supplies its readouts the same way, so a new module needs no inspector code.
 - **On the wire.** Properties come from the game data every client has. Readout values come from the authority, which sends only what a character has read or electronics report.
-- **Open questions.**
-  - Where readings are kept: per faction on the authority and saved with the world, or only per player session.
-  - Whether development builds get a view showing all state, for the tuning the inspector is meant to serve (see Principles).
+- **Show all state (cheat).** A world game rule, `wz_inspector_shows_all_state`, off by default and changeable before loading, makes every readout live for every player, for tuning and debugging (see Principles).
 
 ## Window modes
 
