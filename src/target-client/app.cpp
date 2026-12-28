@@ -694,7 +694,7 @@ void application::run() {
                         if (p_kind && std::ranges::any_of(p_kind->behaviours, [](const seat_behaviour& behaviour) { return std::holds_alternative<seat_behaviour_command_vessel>(behaviour); })) {
                             const auto& vessel  = *seat->first;
                             const auto  ship    = unit_motion(*client, *state, vessel.position, vessel.linear_velocity, vessel.carrier, 0, std::nullopt);
-                            status             += fmt::format("\nVessel {}: throttle {:.0f}%, buoyancy {:.0f}% | {} | {:.1f} deg/s spin", vessel.id, vessel.commands.throttle * 100, vessel.commands.buoyancy * 100, unit_readout(ship.velocity, ship.gravity, ship.air_density), glm::degrees(glm::length(vessel.angular_velocity)));
+                            status             += fmt::format("\nVessel {}: throttle {:.0f}%, buoyancy {:.0f}%{} | {} | {:.1f} deg/s spin", vessel.id, vessel.commands.throttle * 100, vessel.commands.buoyancy * 100, vessel.gas_temperature != 0 ? fmt::format(", gas {:.0f} K", vessel.gas_temperature) : std::string{}, unit_readout(ship.velocity, ship.gravity, ship.air_density), glm::degrees(glm::length(vessel.angular_velocity)));
                         }
                     } else if (const auto* p_deposit = aimed_deposit(*client))
                         status += fmt::format(" | {}, {} {} of {} left, {}", deposit_name(p_deposit->value), p_deposit->remaining, item_definition_of(p_deposit->value.content.kind).name, p_deposit->value.content.count, shown->inventories && held_module<hand_extractor_module>(*shown->inventories) ? fmt::format("hold {} to extract", player_input.keys_text(act::walker_extract)) : std::string{"needs a hand extractor"});

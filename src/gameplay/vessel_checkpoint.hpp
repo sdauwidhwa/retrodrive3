@@ -23,6 +23,7 @@ struct saved_vessel {
     std::vector<vessel_hinge_state> hinges;
     vessel_contents_list            inventories;
     vessel_commands                 commands;
+    float                           gas_temperature{};
 };
 
 struct saved_character_walker {

@@ -29,10 +29,10 @@ auto game_state::tick_game_physics(group_sim_tick& tick_group, group_sim_physics
         }
         vessel.known_force = {};
         vessel.v_known_torques.assign(vessel.bodies.count, {});
+        vessel_force_sum sum{.v_forces = std::vector<glm::vec3>(vessel.bodies.count), .v_pushed = std::vector<uint8_t>(vessel.bodies.count)};
         // Engines idle while no player of the faction is connected; the throttle keeps its setting.
         if (wz_attended && vessel.commands.throttle > 0) {
-            std::optional<double>  air;
-            std::vector<glm::vec3> v_forces(vessel.bodies.count);
+            std::optional<double> air;
             for (const auto& part : vessel.layout->parts) {
                 const auto* p_thruster = find_module<thruster_module>(part_definition(part.kind));
                 if (!p_thruster || p_thruster->force == glm::vec3{} || (p_thruster->wz_operated && !wz_manned(physics, id, part.id)))
@@ -54,14 +54,15 @@ auto game_state::tick_game_physics(group_sim_tick& tick_group, group_sim_physics
                     const auto airspeed  = glm::dot(velocity, pose.rotation * part.rotation * glm::normalize(p_thruster->force));
                     scale               *= std::clamp(1 - airspeed / p_thruster->zero_thrust_airspeed, 0.0f, 1.0f);
                 }
-                const auto [force, torque]     = physics.world->local_force_and_torque(body, part.rotation * p_thruster->force * scale, point);
-                v_forces[index]               += force;
-                vessel.v_known_torques[index] += torque;
-                vessel.known_force            += force;
+                push_vessel_force(*physics.world, vessel, sum, index, part.rotation * p_thruster->force * scale, point);
             }
-            for (uint32_t index = 0; index < vessel.bodies.count; ++index)
-                physics.world->add_force_and_torque(vessel.body_handle(index), v_forces[index], vessel.v_known_torques[index]);
+            // Every body, as before air forces: a force of zero still wakes a body.
+            std::ranges::fill(sum.v_pushed, 1);
         }
+        apply_air_forces(physics, id, vessel, sum);
+        for (uint32_t index = 0; index < vessel.bodies.count; ++index)
+            if (sum.v_pushed[index])
+                physics.world->add_force_and_torque(vessel.body_handle(index), sum.v_forces[index], vessel.v_known_torques[index]);
     }
     update_carriers(physics);
     apply_terrain_gravity(physics);

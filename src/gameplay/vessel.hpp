@@ -47,6 +47,7 @@ struct vessel_state {
     // Resolved from the reliable contents message before presentation.
     std::shared_ptr<const vessel_contents_list> inventories;
     vessel_commands                             commands;
+    float                                       gas_temperature{}; // Kelvin, of every lifting gas envelope; 0 until a burner first heats it.
 };
 struct vessel_snapshot {
     uint64_t                             tick{};             // Head tick_game.

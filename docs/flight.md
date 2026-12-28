@@ -58,10 +58,21 @@ Control wires and signal wires form separate, unconnected nets, both laid with t
 - **Assistance is automation.** Attitude hold, rate damping and alignment for docking are controllers on signal wires. Players build them, or install them as parts. No assistance comes built in.
 - **Reaction wheels** exchange angular momentum with the hull and never create it. Holding a key spins a wheel up and the hull turns. Releasing it spins the wheel down, and the hull returns to the rotation it had before. The result is a change of orientation, not a lasting rate. Wheels saturate, resist turning on other axes like gyroscopes, and cannot remove spin from outside (collisions, off-centre thrust); thrusters must. Each vessel keeps one wheel momentum vector, saved and hashed.
 
+## Buoyancy
+
+Built. A part with a `lifting_gas_envelope` module holds a gas; one with a `burner` module heats it.
+
+- **One gas temperature per vessel**, shared by all its envelopes, saved, hashed and sent with the vessel. It is 0 until a burner first heats the gas, meaning the gas is at the air's temperature, and returns to 0 once it has cooled back.
+- **Heating.** Each manned burner adds its `heat_power` times the buoyancy command. The gas loses heat toward the air with each envelope's `cooling_seconds` time constant and never passes the lowest `maximum_temperature`. Its heat capacity follows its density at that temperature and the `gas_specific_heat`.
+- **Lift**, at each envelope's centroid against gravity: `lift_multiplier` × volume × (air density − gas density) × gravity, the gas density from the air's pressure, the gas's molar mass and its temperature. The volume is the part's convex pieces'. Hot air with the air's molar mass lifts nothing at the air's temperature.
+- **The multiplier favours the player.** Hot air lifts about a quarter of a kilogram per cubic metre, too little for a hull of welded parts; the vanilla gas envelope sets 60. It is game data, so a data patch can make lift physical (1) or easier.
+- The vanilla envelope holds 461 m³ of hot air (0.02897 kg/mol, 1005 J/(kg·K)), cooling over 120 s, at most 400 K; the burner gives 600 kW. On the test airship of 3167 kg in air of 323 K the envelope carries it at about 374 K, which the burner reaches in under a minute.
+- Until pipes carry hot gas (R9), a burner heats every envelope of its vessel at once, wherever it is.
+
 ## Physics needed
 
-- Air: density by altitude; buoyancy from envelope volume and gas temperature; drag. Control surfaces produce force growing with the square of airspeed, and propeller thrust falls with density. Wind comes later.
-- Gas temperature per envelope, simple until the machine stratum handles heat.
+- Air: density by altitude (built); buoyancy from envelope volume and gas temperature (built, [Buoyancy](#buoyancy)); drag. Control surfaces produce force growing with the square of airspeed, and propeller thrust falls with density (built). Wind comes later.
+- Gas temperature per vessel until the machine stratum handles heat (built).
 
 ## Built so far
 
@@ -69,7 +80,7 @@ Control wires and signal wires form separate, unconnected nets, both laid with t
 - Seats on the propeller engine, control surface and burner. Getting on and off, one character per seat, release when pushed away, saved with the world.
 - Seat kinds (Lever, Hinge lever), several seats per part, and the one Seated action state; a seat is manned and carries its character only while that state operates it, from the tick after the character takes it. Seat inputs on generic slots, and the `turn_hinge` behaviour driving the hinged corridor's Hinge lever. Script hooks are next.
 - The Helm: a character on it sets the vessel commands with its seat keys; direct piloting is gone. Propeller engines push along their shaft only while manned, scaled by the throttle and air density, and less with airspeed along the thrust, to none at the record's `zero_thrust_airspeed` (25 m/s). The rocket engine follows the throttle without an operator; it stays as an off-tier test part until the space tier.
-- Gravity, pressure, temperature and air density from the blurred terrain ([main.md](main.md#environment)). Gravity pulls uncarried vessels and terrain colliders let them land ([main.md](main.md#gravity-and-orientation)); nothing applies buoyancy, drag or control-surface forces yet, so an airship falls.
+- Gravity, pressure, temperature and air density from the blurred terrain ([main.md](main.md#environment)). Gravity pulls uncarried vessels and terrain colliders let them land ([main.md](main.md#gravity-and-orientation)); lifting gas envelopes and burners give buoyancy ([Buoyancy](#buoyancy)); nothing applies drag or control-surface forces yet.
 
 ## First slice
 

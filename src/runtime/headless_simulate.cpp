@@ -1402,6 +1402,62 @@ auto run_storage_check(uint64_t seed) -> void {
                mass / (mass + added));
 }
 
+// The upright airship, without propellers working, from the gas temperature at which its envelope
+// carries its weight: for 10 s with the burner off, and with a character on the burner at full
+// buoyancy; then from the air's temperature with the burner on, which falls far enough to land.
+auto run_buoyancy_check(uint64_t seed) -> void {
+    const auto found = airship_check_location(seed);
+    if (!found)
+        return;
+    const auto  air      = terrain_system::environment_at(seed, *found);
+    const auto  up       = glm::vec3{-glm::normalize(air.gravity)};
+    const auto  rotation = upright(up);
+    const auto  layout   = airship_layout();
+    const auto& envelope = *std::ranges::find(layout.parts, part_named("gas_envelope"), &structure_part::kind);
+    const auto& burner   = *std::ranges::find(layout.parts, part_named("burner"), &structure_part::kind);
+    const auto* p_gas    = find_module<lifting_gas_envelope_module>(part_definition(envelope.kind));
+    const auto  volume   = part_geometry_of(envelope)->volume;
+    float       mass{};
+    for (const auto& part : layout.parts)
+        mass += part_mass(part);
+    const auto hover = air.pressure * p_gas->gas_molar_mass / (8.314462618 * (air.air_density - mass / (p_gas->lift_multiplier * volume)));
+    const auto run   = [&](float temperature, bool wz_burning) {
+        game_state        state(seed);
+        vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 2, .next_item = 1};
+        scenario.vessels.push_back({.id = 1, .faction = test_faction(1), .position = *found, .rotation = rotation, .layout = layout, .commands = {.buoyancy = 1}, .gas_temperature = temperature});
+        if (wz_burning)
+            scenario.character_walkers.push_back({.id = 1, .faction = test_faction(1), .player = 1, .position = *found + glm::dvec3{rotation * (*seat_position(burner, 0) + glm::vec3{0, -0.3f, 0})}});
+        in_one_group_sim(scenario, *found);
+        add_test_players(scenario, 1);
+        state.restore_world(scenario, {});
+        const auto player = state.register_player(test_identity(1));
+        if (wz_burning)
+            state.submit_command(player, {
+                                             1,
+                                             take_seat_command{.character = 1, .vessel = 1, .part = burner.id}
+            });
+        for (int tick = 0; tick < 600; ++tick)
+            gameplay_tick(state);
+        const auto& vessel = state.vessels().vessels.front();
+        return std::pair{vessel.gas_temperature, glm::dot(vessel.linear_velocity, up)};
+    };
+    const auto [cooled, sinking] = run(static_cast<float>(hover), false);
+    const auto [heated, rising]  = run(static_cast<float>(hover), true);
+    const auto warmed            = run(0, true).first;
+    fmt::print("Buoyancy: {:.0f} m3 of envelope at {:.0f}x lift carries the {:.0f} kg airship at {:.1f} K in air of {:.1f} K; after 10 s from there, burner off {:.1f} K and {:.2f} m/s upward, burner on {:.1f} K and {:.2f} m/s; "
+               "from the air's temperature, burner on {:.1f} K\n",
+               volume,
+               p_gas->lift_multiplier,
+               mass,
+               hover,
+               air.temperature,
+               cooled,
+               sinking,
+               heated,
+               rising,
+               warmed);
+}
+
 // A character at the airship's helm holds Throttle for 1 s, then Pitch for 0.5 s and lets go:
 // throttle is maintained and stays, pitch is momentary and returns to zero; both reach the vessel
 // the tick after the helm is operated.
@@ -2360,6 +2416,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     run_orientation_check();
     run_airship_check(0xC0FFEE1234ULL);
     run_helm_check(0xC0FFEE1234ULL);
+    run_buoyancy_check(0xC0FFEE1234ULL);
     run_storage_check(0xC0FFEE1234ULL);
     run_corridor_check();
     run_hinge_check();

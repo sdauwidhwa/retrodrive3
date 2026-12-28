@@ -383,6 +383,18 @@ auto compile_part_definition(structure_part_definition& definition) -> void {
             if (!(p_drill->storage_reach > 0))
                 throw game_data_field_error(fmt::format("modules/{}/storage_reach", m), "has a core drill without a positive storage reach");
         }
+        if (const auto* p_envelope = std::get_if<lifting_gas_envelope_module>(&definition.modules[m]))
+            for (const auto& [field, value] : {
+                     std::pair{"gas_molar_mass",      p_envelope->gas_molar_mass     },
+                     {"gas_specific_heat",   p_envelope->gas_specific_heat  },
+                     {"cooling_seconds",     p_envelope->cooling_seconds    },
+                     {"maximum_temperature", p_envelope->maximum_temperature},
+                     {"lift_multiplier",     p_envelope->lift_multiplier    }
+            })
+                if (!positive(value))
+                    throw game_data_field_error(fmt::format("modules/{}/{}", m, field), "needs a positive value");
+        if (const auto* p_burner = std::get_if<burner_module>(&definition.modules[m]); p_burner && !positive(p_burner->heat_power))
+            throw game_data_field_error(fmt::format("modules/{}/heat_power", m), "needs a positive heat power");
         if (const auto* p_gearbox = std::get_if<gearbox_module>(&definition.modules[m])) {
             if (p_gearbox->ports.size() < 2)
                 throw game_data_field_error(fmt::format("modules/{}/ports", m), "has a gearbox with fewer than two ports");

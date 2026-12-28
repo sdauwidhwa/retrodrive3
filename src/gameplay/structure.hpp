@@ -345,14 +345,43 @@ constexpr auto game_data_notes(const core_drill_module*) {
         game_data_note{"storage_reach",    "m",   "From the drill to the centre of a part whose storage it fills."},
     };
 }
+// Holds a lifting gas whose temperature the vessel keeps, one for all its envelopes; see
+// docs/flight.md#buoyancy.
+struct lifting_gas_envelope_module {
+    float gas_molar_mass{};
+    float gas_specific_heat{};
+    float cooling_seconds{};
+    float maximum_temperature{};
+    float lift_multiplier{};
+};
+constexpr auto game_data_notes(const lifting_gas_envelope_module*) {
+    return std::array{
+        game_data_note{"gas_molar_mass",      "kg/mol",   "0.02897 for hot air, as the air around it; 0.004 for helium."                             },
+        game_data_note{"gas_specific_heat",   "J/(kg·K)", "At constant pressure."                                                                    },
+        game_data_note{"cooling_seconds",     "s",        "Time constant of the gas cooling toward the air around it."                               },
+        game_data_note{"maximum_temperature", "K",        "Burners heat the gas no further."                                                         },
+        game_data_note{"lift_multiplier",     "",         "Scales the lift of the displaced air over the gas, in the players' favour: 1 is physical."},
+    };
+}
+// Heats the vessel's envelope gas in proportion to the buoyancy command while its seat is manned.
+struct burner_module {
+    float heat_power{};
+};
+constexpr auto game_data_notes(const burner_module*) {
+    return std::array{
+        game_data_note{"heat_power", "W", "At full buoyancy command."},
+    };
+}
 constexpr auto serial_tag(const thruster_module*) -> std::string_view { return "thruster"; }
+constexpr auto serial_tag(const lifting_gas_envelope_module*) -> std::string_view { return "lifting_gas_envelope"; }
+constexpr auto serial_tag(const burner_module*) -> std::string_view { return "burner"; }
 constexpr auto serial_tag(const seat_module*) -> std::string_view { return "seat"; }
 constexpr auto serial_tag(const core_drill_module*) -> std::string_view { return "core_drill"; }
 constexpr auto serial_tag(const gearbox_module*) -> std::string_view { return "gearbox"; }
 constexpr auto serial_tag(const compartment_module*) -> std::string_view { return "compartment"; }
 constexpr auto serial_tag(const foundation_module*) -> std::string_view { return "foundation"; }
 constexpr auto serial_tag(const gameplay_container_module*) -> std::string_view { return "gameplay_container"; }
-using part_module = std::variant<thruster_module, seat_module, core_drill_module, gearbox_module, compartment_module, foundation_module, gameplay_container_module>;
+using part_module = std::variant<thruster_module, seat_module, core_drill_module, gearbox_module, compartment_module, foundation_module, gameplay_container_module, lifting_gas_envelope_module, burner_module>;
 
 struct structure_part_definition {
     std::string                          id;                          // "<data patch>:<number>", permanent (docs/game_data.md#record-ids).

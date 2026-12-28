@@ -116,9 +116,10 @@ private:
         std::vector<handle_hinge>                   v_hinges;       // One per turning hinge, in turning_hinges order.
         std::shared_ptr<const structure_layout>     layout;
         structure_body_map                          bodies;
-        std::shared_ptr<const structure_layout>     posed;         // The layout as it stands in body 0's frame; see refresh_posed_layout.
-        std::map<structure_part_id, float>          hinge_targets; // Degrees, by turning hinge.
+        std::shared_ptr<const structure_layout>     posed;             // The layout as it stands in body 0's frame; see refresh_posed_layout.
+        std::map<structure_part_id, float>          hinge_targets;     // Degrees, by turning hinge.
         vessel_commands                             commands;
+        float                                       gas_temperature{}; // See vessel_state.
         actor_carrier                               carrier;
         float                                       support_debt{};    // See apply_carry.
         glm::vec3                                   known_force{};     // On every body, world space, this tick.
@@ -259,14 +260,23 @@ private:
     auto erase_empty_groups_sim() -> void;
     auto step_groups_sim(thread_pool* p_workers) -> void;
     auto tick_game_physics(group_sim_tick& tick_group, group_sim_physics& physics) -> void;
-    auto follow_physics_origin(group_sim_physics& physics) -> void;
-    auto update_terrain_colliders(group_sim_physics& physics, uint64_t tick) -> void;
-    auto update_monolith_colliders(group_sim_physics& physics, std::span<const group_sim_member> members) -> void;
-    auto update_tree_colliders(group_sim_physics& physics, std::span<const group_sim_member> members, uint64_t tick) -> void;
+    // This tick's forces on a vessel's bodies, in world space by body, before they reach Jolt.
+    struct vessel_force_sum {
+        std::vector<glm::vec3> v_forces;
+        std::vector<uint8_t>   v_pushed;
+    };
+    // Force and point in the body's layout coordinates; also adds to the vessel's known forces.
+    static auto push_vessel_force(const physics_world& world, simulated_vessel& vessel, vessel_force_sum& sum, uint32_t body, glm::vec3 force, glm::vec3 point) -> void;
+    // Buoyancy; see docs/flight.md#buoyancy.
+    auto        apply_air_forces(group_sim_physics& physics, vessel_id id, simulated_vessel& vessel, vessel_force_sum& sum) -> void;
+    auto        follow_physics_origin(group_sim_physics& physics) -> void;
+    auto        update_terrain_colliders(group_sim_physics& physics, uint64_t tick) -> void;
+    auto        update_monolith_colliders(group_sim_physics& physics, std::span<const group_sim_member> members) -> void;
+    auto        update_tree_colliders(group_sim_physics& physics, std::span<const group_sim_member> members, uint64_t tick) -> void;
     // Shared by every group; built from the authority's chunk when its revision changes.
-    auto terrain_collider_shape(terrain_system::chunk_id id, uint64_t tick) -> const terrain_shape;
-    auto evict_terrain_shapes(uint64_t tick) -> void;
-    auto update_carriers(group_sim_physics& physics) -> void;
+    auto        terrain_collider_shape(terrain_system::chunk_id id, uint64_t tick) -> const terrain_shape;
+    auto        evict_terrain_shapes(uint64_t tick) -> void;
+    auto        update_carriers(group_sim_physics& physics) -> void;
     struct placed_compartment {
         actor_carrier carrier;
         glm::dvec3    center{};
