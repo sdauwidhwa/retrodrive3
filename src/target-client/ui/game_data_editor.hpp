@@ -51,7 +51,7 @@ private:
         auto              operator==(const selection&) const -> bool = default;
     };
     // Alternatives follow game_data_catalog.
-    using record_value = std::variant<std::monostate, structure_part_definition, connection_kind_definition, item_definition, actor_definition, deposit_resource_definition, biome_definition, tree_species_definition, character_action_state_definition>;
+    using record_value = std::variant<std::monostate, structure_part_definition, connection_kind_definition, item_definition, actor_definition, deposit_resource_definition, biome_definition, tree_species_definition, character_action_state_definition, seat_kind_definition>;
 
     auto refresh_choices() -> void;
     auto open_patches() -> void;

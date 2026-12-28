@@ -182,7 +182,7 @@ auto build_window::rebuild(dom_tree& tree, handle_dom_node parent, const graphic
         if (wz_fits_between_mounts(*p_part))
             dom_button(tree, details, {.label = to_u32string(fmt::format("Fit between two free hull ends (or {} on the first)", m_keys.fit)), .on_click = [this] { change([](build_options& o) { o.wz_fit = !o.wz_fit; }); }, .wz_selected = m_current.wz_fit}, dom_fit());
         if (part_geometry_of(*p_part, m_current.parameters)->hinge)
-            dom_button(tree, details, {.label = m_current.wz_rigid ? U"Rigid: the hinge holds its angle" : U"Turning: a station steers the hinge", .on_click = [this] { change([](build_options& o) { o.wz_rigid = !o.wz_rigid; }); }, .wz_selected = m_current.wz_rigid}, dom_fit());
+            dom_button(tree, details, {.label = m_current.wz_rigid ? U"Rigid: the hinge holds its angle" : U"Turning: a seat steers the hinge", .on_click = [this] { change([](build_options& o) { o.wz_rigid = !o.wz_rigid; }); }, .wz_selected = m_current.wz_rigid}, dom_fit());
 
         const auto ranges = part_parameters(*p_part);
         if (!ranges.empty())

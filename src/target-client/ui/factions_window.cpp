@@ -106,6 +106,6 @@ auto factions_window::rebuild(dom_tree& tree, handle_dom_node parent, const fact
             dom_button(tree, row, {.label = to_u32string(faction_stance_name(stance)), .on_click = [this, id = faction.id, stance] { command = set_faction_stance_command{id, stance}; }, .wz_selected = yours == stance, .wz_enabled = wz_allowed}, {.flex_grow = 1});
         }
     }
-    text(tree, list, "Allied factions may use the stations of your faction's vessels.", ui_theme::k_text_muted);
+    text(tree, list, "Allied factions may use the seats of your faction's vessels.", ui_theme::k_text_muted);
     m_window.layout(tree, extent);
 }

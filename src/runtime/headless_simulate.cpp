@@ -914,9 +914,9 @@ auto run_airship_check(uint64_t seed) -> void {
         if (manned)
             state.submit_command(player, {
                                              ++sequence,
-                                             operate_station_command{.character = 1, .vessel = 1, .part = propeller}
+                                             take_seat_command{.character = 1, .vessel = 1, .part = propeller}
             });
-        command_status station = command_status::applied;
+        command_status seat = command_status::applied;
         for (int tick = 0; tick < 120; ++tick) {
             state.submit_command(player, {
                                              ++sequence,
@@ -925,27 +925,27 @@ auto run_airship_check(uint64_t seed) -> void {
             gameplay_tick(state);
             for (const auto& result : state.take_command_results(player))
                 if (result.status != command_status::applied)
-                    station = result.status;
+                    seat = result.status;
         }
-        const auto snapshot         = state.vessels();
-        const auto restored_station = [&] {
+        const auto snapshot      = state.vessels();
+        const auto restored_seat = [&] {
             game_state restored(seed);
             restored.restore_world(serial::from_tagged_binary<vessel_checkpoint>(serial::to_tagged_binary(state.save_vessels())), {});
-            return restored.vessels().character_walkers.front().station_part;
+            return restored.vessels().character_walkers.front().seat_part;
         }();
         const auto velocity = snapshot.vessels.front().linear_velocity;
-        return std::tuple{glm::length(velocity - up * glm::dot(velocity, up)), -glm::dot(velocity, up), snapshot.character_walkers.front().station_part, station, restored_station};
+        return std::tuple{glm::length(velocity - up * glm::dot(velocity, up)), -glm::dot(velocity, up), snapshot.character_walkers.front().seat_part, seat, restored_seat};
     };
-    const auto [idle, idle_fall, idle_station, idle_status, idle_restored] = run(false);
-    const auto [speed, fall, station, status, restored]                    = run(true);
-    fmt::print("Airship: {} parts, {:.0f} kg, air {:.3f} kg/m3; after 2 s at full throttle unmanned {:.3f} m/s across gravity, manned {:.3f} m/s (station part {}, result {}, after save {}); "
+    const auto [idle, idle_fall, idle_seat, idle_status, idle_restored] = run(false);
+    const auto [speed, fall, seat, status, restored]                    = run(true);
+    fmt::print("Airship: {} parts, {:.0f} kg, air {:.3f} kg/m3; after 2 s at full throttle unmanned {:.3f} m/s across gravity, manned {:.3f} m/s (seat part {}, result {}, after save {}); "
                "both falling {:.2f} m/s without buoyancy\n",
                layout.parts.size(),
                mass,
                terrain_system::environment_at(seed, location).air_density,
                idle,
                speed,
-               station,
+               seat,
                static_cast<int>(status),
                restored,
                fall);
@@ -968,7 +968,7 @@ auto run_character_action_state_check() -> void {
         character_action_context{.wz_grounded = true},
         character_action_context{.wz_grounded = true, .wz_extraction_requested = true},
         character_action_context{.wz_extraction_requested = true},
-        character_action_context{.wz_grounded = true, .wz_on_station = true, .wz_extraction_requested = true},
+        character_action_context{.wz_grounded = true, .wz_seated = true, .wz_extraction_requested = true},
         character_action_context{.wz_grounded = true},
     };
     for (size_t tick = 1; tick <= contexts.size(); ++tick) {
@@ -992,7 +992,7 @@ auto run_character_action_state_check() -> void {
                free != active.end() ? free->tick_entered : 0,
                active.front().tick_entered,
                fault([&](auto& changed) { changed[index("vanilla_000:59")].parent = catalog_reference<character_action_state_definition>{.id = "vanilla_000:67", .index = {index("vanilla_000:67")}}; }),
-               fault([&](auto& changed) { changed[index("vanilla_000:61")].conditions.push_back(action_condition_on_station{}); }));
+               fault([&](auto& changed) { changed[index("vanilla_000:61")].conditions.push_back(action_condition_seated{}); }));
 }
 
 auto run_attach_check(uint64_t seed) -> void {
@@ -1242,7 +1242,7 @@ auto run_storage_check(uint64_t seed) -> void {
                mass / (mass + added));
 }
 
-// Two players found their factions. Station access follows the owner's stance, player factions
+// Two players found their factions. Seat access follows the owner's stance, player factions
 // may not turn hostile without PVP, the player character limit holds, an invitation moves a
 // player and its characters, and the roster survives a save round trip. Then the identity proof
 // and the seeded monoliths.
@@ -1273,9 +1273,9 @@ auto run_faction_check(uint64_t seed) -> void {
         return results.empty() ? command_status::count : results.back().status;
     };
     std::vector<command_status> statuses;
-    statuses.push_back(run(second, operate_station_command{.character = 1, .vessel = 1, .part = propeller}));
+    statuses.push_back(run(second, take_seat_command{.character = 1, .vessel = 1, .part = propeller}));
     statuses.push_back(run(first, set_faction_stance_command{test_faction(2), faction_stance::allied}));
-    statuses.push_back(run(second, operate_station_command{.character = 1, .vessel = 1, .part = propeller}));
+    statuses.push_back(run(second, take_seat_command{.character = 1, .vessel = 1, .part = propeller}));
     statuses.push_back(run(first, set_faction_stance_command{test_faction(2), faction_stance::hostile}));
     statuses.push_back(run(first, set_faction_stance_command{1, faction_stance::hostile}));
     for (int i = 0; i < 3; ++i)

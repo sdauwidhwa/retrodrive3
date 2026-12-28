@@ -66,7 +66,7 @@ Welding, building in place, dismantling and detaching are instant once their inp
 - **Bodies (built).** Bodies follow from the layout and are never stored: segments joined by welds move together, and so do a hinged part's two halves when it was built rigid. A hinged part not built rigid splits them. Body 0 is the heaviest ([Starting vessels and buildings](#starting-vessels-and-buildings)); the others follow in the order of their first segment. Each body has its own pose and velocities, on the wire and in saves.
 - **Rigid or flexible (built).** A hinged corridor is chosen rigid or flexible in the Build window before welding. Its angle parameter is then fixed for a rigid one, and the starting angle and first target for a flexible one.
 - **Hinges (built).** Each flexible hinged part becomes a Jolt hinge with limits from its record, and the two bodies it joins don't collide with each other.
-- **Drive (built).** Until hydraulics exist, a hinge holds a target angle with a motor of limited torque from the record. A character on its station turns the target with A and D, 30° a second. Hydraulic cylinders replace the motor ([simulation.md](simulation.md#fluids-plan)).
+- **Drive (built).** Until hydraulics exist, a hinge holds a target angle with a motor of limited torque from the record. A character on its seat turns the target with A and D, 30° a second. Hydraulic cylinders replace the motor ([simulation.md](simulation.md#fluids-plan)).
 - **Welding onto a turned body (built).** Picking, snapping and welding use the layout as it stands, with each hinge at its current angle. The authority stores the new part's pose as built. A part whose welds would touch several bodies is refused ("Straighten the hinge first") unless those bodies still sit as they were built relative to each other.
 - **Removal (built)** is refused while it would cut the vessel in two, across welds and hinges alike.
 - **Saves** keep each body's pose and velocities and each hinge's target, but not the constraint's accumulated impulses, so a reload starts each hinge from rest.
@@ -87,7 +87,7 @@ Welding, building in place, dismantling and detaching are instant once their inp
 ## Order of work for structures
 
 1. **Parameters and corridors (built).** Parameters on parts, shapes per part instead of per kind, the straight and bent corridors.
-2. **Bodies and joints (built).** Vessels of several bodies, carriers by compartment and body, the hinged corridor with its motor and station.
+2. **Bodies and joints (built).** Vessels of several bodies, carriers by compartment and body, the hinged corridor with its motor and seat.
 3. **Fitting (built)** between two ends.
 4. **Any first part (built)**, the origin at the heaviest body and removing the last part.
 5. **Foundations (built).**
@@ -100,7 +100,7 @@ A player who builds as an engineer would must never lose to one who exploits the
 - **Bounded parameters.** A part record whose shape has parameters bounds each of them, so no part is vanishingly small or absurdly large.
 - **No overlap.** Parts and connections can't overlap, as today.
 - **Keep-clear volumes.** A part record may declare space that other parts must leave empty, checked at welding like overlap:
-  - a station's operator space, larger than its collider;
+  - a seat's operator space, larger than its collider;
   - a door's swing;
   - an engine's exhaust, which must clear its own vessel, even when aimed at a door wide enough. Later, engines also cast their exhaust each tick and push what it hits, which covers parts that move into it.
 - **Simulation before rules.** Where the simulation decides an outcome, no building rule is added. An intake inside a compartment draws the compartment's air once compartments have air, for better or worse.

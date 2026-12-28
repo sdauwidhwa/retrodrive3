@@ -106,5 +106,5 @@ struct gameplay_world_rendering {
 
 auto render_gameplay_world(gameplay_world_rendering& rendering, const gameplay_world_frame& frame, graphics::renderer& engine, graphics::render_scene& scene, thread_pool& workers) -> void;
 auto close_gameplay_world_rendering(gameplay_world_rendering& rendering, graphics::renderer& engine, graphics::render_scene& scene) -> void;
-// The displayed vessel and part of a character's station, if both are shown.
-auto displayed_station(std::span<const vessel_state> vessels, const character_walker_state& walker) -> std::optional<std::pair<const vessel_state*, const structure_part*>>;
+// The displayed vessel and part of a character's seat, if both are shown.
+auto displayed_seat(std::span<const vessel_state> vessels, const character_walker_state& walker) -> std::optional<std::pair<const vessel_state*, const structure_part*>>;

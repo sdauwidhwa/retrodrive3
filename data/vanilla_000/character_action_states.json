@@ -115,20 +115,20 @@
   },
   {
     "id": 67,
-    "editor_name": "character.on_station",
+    "editor_name": "character.seated",
     "engine_hardcoded_referenced": "",
-    "name": "On station",
+    "name": "Seated",
     "parent": 59,
     "wz_parallel": false,
     "priority": 1,
     "conditions": [
       {
-        "type": "on_station"
+        "type": "seated"
       }
     ],
     "behaviours": [
       {
-        "type": "operate_station"
+        "type": "operate_seat"
       },
       {
         "type": "walk"

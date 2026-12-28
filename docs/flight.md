@@ -10,25 +10,30 @@ The player commands the vessel as a whole. Real-time parts (engines, burners, va
 
 | State | Live because | Follows |
 |---|---|---|
-| Operated | A character is on the part's own station | The vessel's commands |
-| Operated by wire | A character is on a remote station wired to the part | The vessel's commands |
+| Operated | A character is on one of the part's own seats | The vessel's commands, or its seat's inputs |
+| Operated by wire | A character is on a seat of a console wired to the part | The vessel's commands |
 | Automated | A signal wire feeds it. No character. | The signal |
 | Uncontrolled | Nothing | Its idle behaviour |
 
 Each part kind has an idle behaviour: **hold** its last setting (parts following maintained commands, such as throttles and valves), **return to neutral** (parts following momentary commands, such as control surfaces), or **off** (burners).
 
 Control wires and signal wires form separate, unconnected nets, both laid with the same cable item.
-- **Control wires** connect stations to the parts they operate.
+- **Control wires** connect consoles to the parts they operate.
 - **Signal wires** carry binary or analog values from logic and sensors (the machine stratum in [simulation.md](simulation.md)), which players do not operate directly.
 
-## Stations
+## Seats
 
-- A station is where a character operates parts: on the part itself, or at a console wired to parts. Manning it makes those parts live; it does not take keys of its own.
-- With a character in focus, the player walks to a station and gets on, like sitting in a chair. When focus moves elsewhere, the character stays on the station.
-- With the crew stationed, the player focuses the vessel and commands it as a whole: pitch, yaw, roll, throttle, buoyancy. Every operated part follows those commands; unmanned parts stay idle, so an undermanned vessel responds weakly or not at all on some axes.
+- A seat is where one character operates parts: on the part itself, or at a console wired to parts. A part may have several seats, such as a gunner's and a loader's on an autocannon. Manning a seat makes its part live.
+- **Seat kinds** are game data records (`seat_kinds.json`). A part's `seat` module lists its seats, each with a handle and a seat kind. The kind gives the seat's name, and later the character's pose and the seat's inputs.
+- **What the engine knows.** A seated character holds one seat: which vessel, which part and which of the part's seats, whose kind follows from the part. Every seat puts the character in the same Seated action state ([character_action_state_machine.md](character_action_state_machine.md)); clients pose it by the seat's kind.
+- **Manned.** A seat is manned while its character is in an action state with the `operate_seat` behaviour, so the action states decide, not the claim alone.
+- **Inputs (planned).** A seat kind may declare inputs, axes and buttons such as traverse, elevate and fire. While seated, the player's keys feed them through generic rebindable seat slots (seat axis 1 to 4, seat button 1 to 4), labelled with the names from the kind; the values are kept on the seat, saved and hashed. A seat without inputs makes its part follow the vessel's commands. A seat's own inputs work only while a player focuses the character on it, until gameplay colony jobs or scripts can work it.
+- **Consequences.** Until scripts, each seat kind picks a behaviour built into the engine: making its part follow the vessel's commands, or turning a hinge. Later, server scripts get hooks for a character taking a seat, leaving it and each tick on it, once the firing test has run ([game_data.md](game_data.md#order-of-work)).
+- With a character in focus, the player walks to a seat and gets on, like sitting in a chair. When focus moves elsewhere, the character stays on the seat.
+- With the crew seated, the player focuses the vessel and commands it as a whole: pitch, yaw, roll, throttle, buoyancy. Every operated part follows those commands; unmanned parts stay idle, so an undermanned vessel responds weakly or not at all on some axes.
 - How a part answers each command follows from its kind and placement: a rudder at the stern yaws, an elevator pitches, a burner trims buoyancy. It is computed from the layout and cannot be edited. A different answer, such as differential thrust for steering or split rudders used as air brakes, is built with signal wires.
-- A single character can fly a vessel by moving between stations, keeping each part live only while on its station. The pain of a low-tech, undermanned vessel is intended.
-- Later, [gameplay colony jobs](gameplay_colony_jobs.md) send characters to stations and relieve them for other work or for biological needs.
+- A single character can fly a vessel by moving between seats, keeping each part live only while on its seat. The pain of a low-tech, undermanned vessel is intended.
+- Later, [gameplay colony jobs](gameplay_colony_jobs.md) send characters to seats and relieve them for other work or for biological needs.
 
 ## Vessel commands
 
@@ -43,7 +48,7 @@ When no player focuses the vessel, momentary commands are zero and maintained co
 
 | Tier | Lift and push | Steering | Operation |
 |---|---|---|---|
-| Airship | Lifting gas envelopes, heated to trim buoyancy; propeller engines | Rudders and elevators, which need airspeed | A character per station |
+| Airship | Lifting gas envelopes, heated to trim buoyancy; propeller engines | Rudders and elevators, which need airspeed | A character per seat |
 | High-altitude | Bigger pressurized hull; anti-gravity begins to replace gas | Thrust vectoring and control surfaces | Control wires: fewer crew per tonnage |
 | Space | Thrusters, anti-gravity | Thrusters, reaction wheels | Automation through signal wires |
 
@@ -58,13 +63,14 @@ When no player focuses the vessel, momentary commands are zero and maintained co
 ## Built so far
 
 - Hull sections, bulkheads, port covers, propeller engines, control surfaces, burners and gas envelopes, with the Build window and mount snapping; see [main.md](main.md#building-and-piloting-a-vessel).
-- Stations on the propeller engine, control surface and burner. Getting on and off, one character per station, release when pushed away, saved with the world.
+- Seats on the propeller engine, control surface and burner. Getting on and off, one character per seat, release when pushed away, saved with the world.
+- Seat kinds (Lever, Hinge lever), several seats per part, and the one Seated action state; a seat is manned and carries its character only while that state operates it, from the tick after the character takes it. Seat inputs and script hooks are next, in that order.
 - Propeller engines push only while manned, scaled by air density, and still follow the old pilot throttle (hold W), not vessel commands. The rocket engine needs no operator.
 - Gravity, pressure, temperature and air density from the blurred terrain ([main.md](main.md#environment)). Gravity pulls uncarried vessels and terrain colliders let them land ([main.md](main.md#gravity-and-orientation)); nothing applies buoyancy, drag or control-surface forces yet, so an airship falls.
 
 ## First slice
 
-A small airship: an envelope with a burner, a propeller engine, a rudder and an elevator, and a station on each operated part. No wires. One character can fly it by moving between stations; more characters make it easier.
+A small airship: an envelope with a burner, a propeller engine, a rudder and an elevator, and a seat on each operated part. No wires. One character can fly it by moving between seats; more characters make it easier.
 
 ## Open questions
 

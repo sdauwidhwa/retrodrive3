@@ -453,15 +453,15 @@ auto hovered_world_object_at(const client_state& client, glm::vec2 viewport, glm
     return hovered;
 }
 
-auto aimed_station(const client_state& client) -> std::optional<std::pair<vessel_id, structure_part_id>> {
+auto aimed_seat(const client_state& client) -> std::optional<aimed_seat_place> {
     const auto walker = std::ranges::find(client.displayed_character_walkers, client.focus.character, &character_walker_state::id);
     const auto ahead  = client.camera.target - client.camera.position;
     if (client.focus.mode != player_game_control_mode::walker || walker == client.displayed_character_walkers.end() || glm::length(ahead) <= 0)
         return std::nullopt;
-    constexpr float                                        k_reach   = 3.0f;
-    const auto                                             direction = glm::vec3{glm::normalize(ahead)};
-    std::optional<std::pair<vessel_id, structure_part_id>> aimed;
-    float                                                  nearest = k_reach;
+    constexpr float                 k_reach   = 3.0f;
+    const auto                      direction = glm::vec3{glm::normalize(ahead)};
+    std::optional<aimed_seat_place> aimed;
+    float                           nearest = k_reach;
     for (const auto& v : client.displayed_vessels) {
         const auto delta = client.camera.position - v.position;
         if (!v.posed || glm::length(delta) > k_reach + structure_radius(*v.posed))
@@ -470,12 +470,28 @@ auto aimed_station(const client_state& client) -> std::optional<std::pair<vessel
         const auto hit     = pick_structure(*v.posed, inverse * glm::vec3{delta}, inverse * direction, nearest);
         if (!hit)
             continue;
-        const auto part   = std::ranges::find(v.posed->parts, hit->part, &structure_part::id);
-        const auto handle = part != v.posed->parts.end() ? station_position(*part) : std::nullopt;
-        if (!handle || glm::distance(walker->position, v.position + glm::dvec3{v.rotation * *handle}) > character_walker_capabilities_of().station_reach + 0.2f)
+        const auto part = std::ranges::find(v.posed->parts, hit->part, &structure_part::id);
+        if (part == v.posed->parts.end())
+            continue;
+        std::optional<uint16_t> chosen;
+        std::pair<bool, double> chosen_rank{};
+        for (uint16_t seat = 0;; ++seat) {
+            const auto handle = seat_position(*part, seat);
+            if (!handle)
+                break;
+            const auto distance = glm::distance(walker->position, v.position + glm::dvec3{v.rotation * *handle});
+            if (distance > character_walker_capabilities_of().seat_reach + 0.2f)
+                continue;
+            const bool wz_taken = std::ranges::any_of(client.displayed_character_walkers, [&](const character_walker_state& other) { return other.id != walker->id && other.seat_vessel == v.id && other.seat_part == hit->part && other.seat_index == seat; });
+            if (const std::pair rank{wz_taken, distance}; !chosen || rank < chosen_rank) {
+                chosen      = seat;
+                chosen_rank = rank;
+            }
+        }
+        if (!chosen)
             continue;
         nearest = hit->distance;
-        aimed   = std::pair{v.id, hit->part};
+        aimed   = aimed_seat_place{v.id, hit->part, *chosen};
     }
     return aimed;
 }
@@ -507,6 +523,6 @@ auto aimed_storage(const client_state& client) -> std::optional<container_ref> {
     return aimed;
 }
 
-auto displayed_station(const client_state& client, const character_walker_state& walker) -> std::optional<std::pair<const vessel_state*, const structure_part*>> {
-    return displayed_station(client.displayed_vessels, walker);
+auto displayed_seat(const client_state& client, const character_walker_state& walker) -> std::optional<std::pair<const vessel_state*, const structure_part*>> {
+    return displayed_seat(client.displayed_vessels, walker);
 }

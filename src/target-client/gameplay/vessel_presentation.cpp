@@ -295,13 +295,13 @@ auto sync_character_walker_visuals(gameplay_world_rendering& rendering, const ga
             for (auto& arm : visual.arms)
                 arm = create_rendered(scene, rendering.character_walker_arm_mesh, rendering.character_walker_material);
         }
-        // On a station the body turns to the handle and both arms reach for it; this stands in for
+        // On a seat the body turns to the handle and both arms reach for it; this stands in for
         // animation until the renderer has skinning.
         auto                     rotation = walker.reference * walker.stance;
         std::optional<glm::vec3> handle;
-        if (const auto station = displayed_station(frame.vessels, walker))
-            if (const auto local = station_position(*station->second))
-                handle = glm::vec3{station->first->position + glm::dvec3{station->first->rotation * *local} - walker.position};
+        if (const auto seat = displayed_seat(frame.vessels, walker))
+            if (const auto local = seat_position(*seat->second, walker.seat_index))
+                handle = glm::vec3{seat->first->position + glm::dvec3{seat->first->rotation * *local} - walker.position};
         if (handle) {
             const auto flat = glm::conjugate(walker.reference) * *handle;
             rotation        = walker.reference * glm::angleAxis(std::atan2(flat.x, flat.z), glm::vec3{0, 1, 0});
@@ -500,11 +500,11 @@ auto close_gameplay_world_rendering(gameplay_world_rendering& rendering, graphic
     rendering.part_materials.clear();
 }
 
-auto displayed_station(std::span<const vessel_state> vessels, const character_walker_state& walker) -> std::optional<std::pair<const vessel_state*, const structure_part*>> {
-    const auto vessel = std::ranges::find(vessels, walker.station_vessel, &vessel_state::id);
-    if (!walker.station_vessel || vessel == vessels.end() || !vessel->posed)
+auto displayed_seat(std::span<const vessel_state> vessels, const character_walker_state& walker) -> std::optional<std::pair<const vessel_state*, const structure_part*>> {
+    const auto vessel = std::ranges::find(vessels, walker.seat_vessel, &vessel_state::id);
+    if (!walker.seat_vessel || vessel == vessels.end() || !vessel->posed)
         return std::nullopt;
-    const auto part = std::ranges::find(vessel->posed->parts, walker.station_part, &structure_part::id);
+    const auto part = std::ranges::find(vessel->posed->parts, walker.seat_part, &structure_part::id);
     if (part == vessel->posed->parts.end())
         return std::nullopt;
     return std::pair{&*vessel, &*part};

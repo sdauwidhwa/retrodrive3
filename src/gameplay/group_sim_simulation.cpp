@@ -83,7 +83,7 @@ auto game_state::group_sim_members(const group_sim_physics& physics) const -> st
             .position   = world.get_world_transform(walker.body).position,
             .velocity   = world.motion(walker.body).linear_velocity,
             .radius     = k_character_walker_bounding_radius,
-            .v_bound_to = {walker.carrier.vessel, walker.station_vessel}
+            .v_bound_to = {walker.carrier.vessel, walker.seat_vessel}
         });
     return members;
 }

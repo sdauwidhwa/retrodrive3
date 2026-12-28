@@ -88,7 +88,7 @@ auto item_definition_of(item_kind kind) -> const item_definition&;
 struct character_walker_capabilities {
     float                                                walk_speed{}, walk_acceleration{}, jump_speed{};
     float                                                thrust_force{};
-    float                                                station_reach{};
+    float                                                seat_reach{};
     float                                                inventory_reach{};
     catalog_reference<character_action_state_definition> action_state_root;
 };
@@ -98,7 +98,7 @@ constexpr auto game_data_notes(const character_walker_capabilities*) {
         game_data_note{"walk_acceleration", "m/s²", ""                                                                                   },
         game_data_note{"jump_speed",        "m/s",  ""                                                                                   },
         game_data_note{"thrust_force",      "N",    "EVA backpack."                                                                      },
-        game_data_note{"station_reach",     "m",    "Capsule centre to station handle."                                                  },
+        game_data_note{"seat_reach",        "m",    "Capsule centre to seat handle."                                                     },
         game_data_note{"inventory_reach",   "m",    "Between the character's centre and a container's."                                  },
         game_data_note{"action_state_root", "",     "The root of the character's action states (docs/character_action_state_machine.md)."},
     };

@@ -11,6 +11,10 @@ struct structure_part_definition;
 using part_kind = catalog_index<structure_part_definition>;
 template <>
 auto catalog_size<structure_part_definition>() noexcept -> size_t;
+struct seat_kind_definition;
+using seat_kind = catalog_index<seat_kind_definition>;
+template <>
+auto catalog_size<seat_kind_definition>() noexcept -> size_t;
 
 // Each piece is a closed convex polyhedron with outward-wound faces, in part coordinates.
 struct convex_piece {
@@ -70,7 +74,7 @@ constexpr auto game_data_notes(const bent_corridor_shape*) {
 }
 // Two halves along z either side of a vertical hinge at the part origin; the second half turns by
 // the angle, positive about +y. Unless built rigid, a motor holds the angle a character on its
-// station sets.
+// seat sets.
 struct hinged_corridor_shape {
     corridor_section section;
     float            half_length{};
@@ -180,7 +184,7 @@ struct connection_kind_definition {
 };
 constexpr auto game_data_notes(const connection_kind_definition*) {
     return std::array{
-        game_data_note{"category",            "",     "Groups the kind in the Build window."               },
+        game_data_note{"category",            "",     "Groups the kind in the Build window."              },
         game_data_note{"radius",              "m",    ""                                                  },
         game_data_note{"bend_radius_minimum", "m",    "Zero for shafts."                                  },
         game_data_note{"length_maximum",      "m",    ""                                                  },
@@ -215,17 +219,32 @@ struct thruster_module {
 };
 constexpr auto game_data_notes(const thruster_module*) {
     return std::array{
-        game_data_note{"force",             "N", ""                                                     },
-        game_data_note{"application_point", "m", ""                                                     },
-        game_data_note{"wz_operated",       "",  "Live only while a character is on the part's station."},
-        game_data_note{"wz_air_breathing",  "",  "Thrust scales with air density."                      },
+        game_data_note{"force",             "N", ""                                                          },
+        game_data_note{"application_point", "m", ""                                                          },
+        game_data_note{"wz_operated",       "",  "Live only while a character is on one of the part's seats."},
+        game_data_note{"wz_air_breathing",  "",  "Thrust scales with air density."                           },
     };
 }
-struct station_module {
-    glm::vec3 handle{};
+// See docs/flight.md#seats.
+struct seat_kind_definition {
+    std::string id;                          // "<data patch>:<number>", permanent (docs/game_data.md#record-ids).
+    std::string editor_name;                 // Renamable; never referenced.
+    std::string engine_hardcoded_referenced; // Empty unless engine code names the record by ID; then says where and why (docs/game_data.md#engine-references).
+    std::string name;
 };
-constexpr auto game_data_notes(const station_module*) { return std::array{
-    game_data_note{"handle", "m", "The handle a character operates."}
+struct part_seat {
+    glm::vec3                               handle{};
+    catalog_reference<seat_kind_definition> kind;
+};
+constexpr auto game_data_notes(const part_seat*) { return std::array{
+    game_data_note{"handle", "m", "The handle the seated character operates."},
+    game_data_note{"kind",   "",  "A seat kind ID."                          }
+ }; }
+struct seat_module {
+    std::vector<part_seat> seats;
+};
+constexpr auto game_data_notes(const seat_module*) { return std::array{
+    game_data_note{"seats", "", "One character each."}
  }; }
 // Shaft sockets with these ports turn together inside the part.
 struct gearbox_port {
@@ -272,13 +291,13 @@ constexpr auto game_data_notes(const core_drill_module*) {
     };
 }
 constexpr auto serial_tag(const thruster_module*) -> std::string_view { return "thruster"; }
-constexpr auto serial_tag(const station_module*) -> std::string_view { return "station"; }
+constexpr auto serial_tag(const seat_module*) -> std::string_view { return "seat"; }
 constexpr auto serial_tag(const core_drill_module*) -> std::string_view { return "core_drill"; }
 constexpr auto serial_tag(const gearbox_module*) -> std::string_view { return "gearbox"; }
 constexpr auto serial_tag(const compartment_module*) -> std::string_view { return "compartment"; }
 constexpr auto serial_tag(const foundation_module*) -> std::string_view { return "foundation"; }
 constexpr auto serial_tag(const gameplay_container_module*) -> std::string_view { return "gameplay_container"; }
-using part_module = std::variant<thruster_module, station_module, core_drill_module, gearbox_module, compartment_module, foundation_module, gameplay_container_module>;
+using part_module = std::variant<thruster_module, seat_module, core_drill_module, gearbox_module, compartment_module, foundation_module, gameplay_container_module>;
 
 struct structure_part_definition {
     std::string                          id;                          // "<data patch>:<number>", permanent (docs/game_data.md#record-ids).
@@ -297,7 +316,7 @@ constexpr auto serial_skip(const structure_part_definition*) { return std::array
 constexpr auto game_data_notes(const structure_part_definition*) {
     return std::array{
         game_data_note{"category", "",      "Groups the part in the Build window."},
-        game_data_note{"density",  "kg/m³", "Of the part's pieces."              }
+        game_data_note{"density",  "kg/m³", "Of the part's pieces."               }
     };
 }
 template <class Module>
@@ -469,5 +488,7 @@ auto connection_problem_text(connection_problem problem) -> std::string_view;
 auto pick_socket(const structure_layout& layout, connection_kind kind, glm::vec3 origin, glm::vec3 unit_direction, float reach) -> std::optional<structure_socket>;
 // The nearest connection of the kind on the ray, by index, and its distance.
 auto pick_connection(const structure_layout& layout, connection_kind kind, glm::vec3 origin, glm::vec3 unit_direction, float reach) -> std::optional<std::pair<size_t, float>>;
-// The station handle of a part, in structure coordinates.
-auto station_position(const structure_part& part) -> std::optional<glm::vec3>;
+// A seat's handle, in structure coordinates.
+auto seat_position(const structure_part& part, uint16_t seat) -> std::optional<glm::vec3>;
+// Empty when the part has no such seat.
+auto seat_kind_name(const structure_part& part, uint16_t seat) -> std::string_view;

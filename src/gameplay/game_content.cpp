@@ -74,10 +74,18 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
             throw std::runtime_error(fmt::format("invalid or repeated data patch \"{}\": want a-z, 0-9 and _", patch));
     const auto& patches = content.data_patches;
     compile_catalog(content.connection_kinds, patches, "connection kind", [](const auto& record) { compile_connection_kind_definition(record); });
+    compile_catalog(content.seat_kinds, patches, "seat kind", [](const auto&) {});
     compile_catalog(content.parts, patches, "part", [&](auto& record) {
         compile_part_definition(record);
         for (size_t s = 0; s < record.sockets.size(); ++s)
             resolve(content, record.sockets[s].kind, fmt::format("sockets/{}/kind", s));
+        for (size_t m = 0; m < record.modules.size(); ++m)
+            if (auto* p_seats = std::get_if<seat_module>(&record.modules[m])) {
+                if (p_seats->seats.empty() || p_seats->seats.size() > std::numeric_limits<uint16_t>::max())
+                    throw game_data_field_error(fmt::format("modules/{}/seats", m), "needs at least one seat");
+                for (size_t s = 0; s < p_seats->seats.size(); ++s)
+                    resolve(content, p_seats->seats[s].kind, fmt::format("modules/{}/seats/{}/kind", m, s));
+            }
     });
     compile_catalog(content.items, patches, "item", [](const auto& record) { compile_item_definition(record); });
     compile_catalog(content.character_action_states, patches, "character action state", [&](auto& record) {
@@ -96,7 +104,7 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
                      {"walk_acceleration", walker->walk_acceleration},
                      {"jump_speed",        walker->jump_speed       },
                      {"thrust_force",      walker->thrust_force     },
-                     {"station_reach",     walker->station_reach    },
+                     {"seat_reach",        walker->seat_reach       },
                      {"inventory_reach",   walker->inventory_reach  }
             })
                 if (!positive(value))
@@ -141,6 +149,7 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
     mix(content.biomes);
     mix(content.tree_species);
     mix(content.character_action_states);
+    mix(content.seat_kinds);
     content.hash = hash;
     return content;
 }
@@ -198,3 +207,5 @@ template <>
 auto catalog_size<tree_species_definition>() noexcept -> size_t { return active_catalog_size<tree_species_definition>(); }
 template <>
 auto catalog_size<character_action_state_definition>() noexcept -> size_t { return active_catalog_size<character_action_state_definition>(); }
+template <>
+auto catalog_size<seat_kind_definition>() noexcept -> size_t { return active_catalog_size<seat_kind_definition>(); }

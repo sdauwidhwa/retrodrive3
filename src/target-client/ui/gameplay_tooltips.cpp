@@ -138,8 +138,8 @@ auto world_object_tooltip(const client_state& client, const hovered_world_object
             if (!player.empty())
                 line(tree, box, fmt::format("Played by {}", player));
             line(tree, box, walker.inventories ? fmt::format("{} with what it carries", kilograms(definition.mass + inventories_mass(*walker.inventories))) : kilograms(definition.mass));
-            if (walker.station_vessel)
-                line(tree, box, fmt::format("At a station of vessel {}", walker.station_vessel));
+            if (walker.seat_vessel)
+                line(tree, box, fmt::format("On a seat of vessel {}", walker.seat_vessel));
             add_relation(tree, box, relation);
         };
     } else if (const auto* p_monolith = std::get_if<hovered_faction_monolith>(&object)) {

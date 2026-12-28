@@ -17,7 +17,7 @@ inline constexpr int k_character_action_state_depth = 16;
 struct action_condition_grounded {
     bool wz_grounded{true};
 };
-struct action_condition_on_station {};
+struct action_condition_seated {};
 struct action_condition_extraction_requested {};
 constexpr auto game_data_notes(const action_condition_grounded*) {
     return std::array{
@@ -25,19 +25,19 @@ constexpr auto game_data_notes(const action_condition_grounded*) {
     };
 }
 constexpr auto serial_tag(const action_condition_grounded*) -> std::string_view { return "grounded"; }
-constexpr auto serial_tag(const action_condition_on_station*) -> std::string_view { return "on_station"; }
+constexpr auto serial_tag(const action_condition_seated*) -> std::string_view { return "seated"; }
 constexpr auto serial_tag(const action_condition_extraction_requested*) -> std::string_view { return "extraction_requested"; }
-using character_action_condition = std::variant<action_condition_grounded, action_condition_on_station, action_condition_extraction_requested>;
+using character_action_condition = std::variant<action_condition_grounded, action_condition_seated, action_condition_extraction_requested>;
 
 struct action_behaviour_walk {};
 struct action_behaviour_backpack {};
-struct action_behaviour_operate_station {};
+struct action_behaviour_operate_seat {};
 struct action_behaviour_extract {};
 constexpr auto serial_tag(const action_behaviour_walk*) -> std::string_view { return "walk"; }
 constexpr auto serial_tag(const action_behaviour_backpack*) -> std::string_view { return "backpack"; }
-constexpr auto serial_tag(const action_behaviour_operate_station*) -> std::string_view { return "operate_station"; }
+constexpr auto serial_tag(const action_behaviour_operate_seat*) -> std::string_view { return "operate_seat"; }
 constexpr auto serial_tag(const action_behaviour_extract*) -> std::string_view { return "extract"; }
-using character_action_behaviour = std::variant<action_behaviour_walk, action_behaviour_backpack, action_behaviour_operate_station, action_behaviour_extract>;
+using character_action_behaviour = std::variant<action_behaviour_walk, action_behaviour_backpack, action_behaviour_operate_seat, action_behaviour_extract>;
 
 struct character_action_state_definition {
     std::string                                                         id;                          // "<data patch>:<number>", permanent (docs/game_data.md#record-ids).
@@ -63,7 +63,7 @@ constexpr auto game_data_notes(const character_action_state_definition*) {
 // What conditions test, gathered by the simulation for one character each tick.
 struct character_action_context {
     bool wz_grounded{};
-    bool wz_on_station{};
+    bool wz_seated{};
     bool wz_extraction_requested{};
 };
 

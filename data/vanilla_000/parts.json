@@ -876,8 +876,13 @@
         "wz_air_breathing": true
       },
       {
-        "type": "station",
-        "handle": [0, 0.2, -0.97]
+        "type": "seat",
+        "seats": [
+          {
+            "handle": [0, 0.2, -0.97],
+            "kind": 68
+          }
+        ]
       }
     ]
   },
@@ -1029,8 +1034,13 @@
     "sockets": [],
     "modules": [
       {
-        "type": "station",
-        "handle": [0, 0.15, -0.79]
+        "type": "seat",
+        "seats": [
+          {
+            "handle": [0, 0.15, -0.79],
+            "kind": 68
+          }
+        ]
       }
     ]
   },
@@ -1213,8 +1223,13 @@
     ],
     "modules": [
       {
-        "type": "station",
-        "handle": [0.15, 0, -0.89000005]
+        "type": "seat",
+        "seats": [
+          {
+            "handle": [0.15, 0, -0.89000005],
+            "kind": 68
+          }
+        ]
       }
     ]
   },
@@ -2410,7 +2425,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Hinged corridor",
     "category": "Structure",
-    "description": "Hollow, 3 x 2.5 m like a hull section, two 2 m halves on a vertical hinge. Built turning, a character at its station steers the far half from -90 to 90 degrees; built rigid, it holds the angle it was built with.",
+    "description": "Hollow, 3 x 2.5 m like a hull section, two 2 m halves on a vertical hinge. Built turning, a character at its seat steers the far half from -90 to 90 degrees; built rigid, it holds the angle it was built with.",
     "density": 180,
     "shape": {
       "pieces": [],
@@ -2436,8 +2451,13 @@
     "sockets": [],
     "modules": [
       {
-        "type": "station",
-        "handle": [1.1, -0.2, -1]
+        "type": "seat",
+        "seats": [
+          {
+            "handle": [1.1, -0.2, -1],
+            "kind": 69
+          }
+        ]
       }
     ]
   },

@@ -100,13 +100,13 @@ private:
     auto        cached_deposit(deposit_id id) -> const std::optional<deposit>&;
     auto        take_from_deposit(deposit_id id) -> void;
     auto        publish_vessels() -> void;
-    // What carries an actor: a compartment of a vessel's part, or the station the actor mans
+    // What carries an actor: a compartment of a vessel's part, or the seat the actor mans
     // outside any compartment (docs/simulation.md#carry). No vessel means free.
     struct actor_carrier {
         vessel_id                 vessel{};
         structure_part_id         part{};
-        uint16_t                  compartment{}; // Into the part's compartments, or k_station.
-        static constexpr uint16_t k_station                               = UINT16_MAX;
+        uint16_t                  compartment{}; // Into the part's compartments, or k_seat.
+        static constexpr uint16_t k_seat                                  = UINT16_MAX;
         auto                      operator<=>(const actor_carrier&) const = default;
     };
     struct simulated_vessel {
@@ -164,8 +164,9 @@ private:
         bool                                                   grounded{};
         handle_rigid_body                                      ground{}; // What the walker stands on this tick.
         glm::vec3                                              thrust{}; // EVA backpack force this tick, world space.
-        vessel_id                                              station_vessel{};
-        structure_part_id                                      station_part{};
+        vessel_id                                              seat_vessel{};
+        structure_part_id                                      seat_part{};
+        uint16_t                                               seat_index{}; // Into the part's seats.
         // Replaced whole on change, so snapshots share it.
         std::shared_ptr<const std::vector<inventory_instance>> inventories;
         uint32_t                                               inventory_revision{1};
@@ -174,6 +175,8 @@ private:
         std::vector<character_action_state_entry>              action_states;
         character_action_behaviour_set                         action_behaviours{}; // Of action_states.
     };
+    // Seats are manned, and carry their characters, only while an action state operates them.
+    static auto wz_operating_seat(const simulated_character_walker& walker) -> bool { return (walker.action_behaviours & character_action_behaviour_bit<action_behaviour_operate_seat>()) != 0; }
     struct chunk_order {
         auto operator()(const terrain_system::chunk_id& a, const terrain_system::chunk_id& b) const -> bool {
             return std::tie(a.lod, a.z, a.y, a.x) < std::tie(b.lod, b.z, b.y, b.x);
@@ -231,7 +234,7 @@ private:
         simulated_character_walker* p_walker{};
     };
     // An actor as grouping sees it: a bounding sphere, its velocity, and the vessels it must stay
-    // with (its carrier and the vessel whose station it mans).
+    // with (its carrier and the vessel whose seat it mans).
     struct group_sim_member {
         uint64_t                key{};
         glm::dvec3              position{}, velocity{};
@@ -294,7 +297,7 @@ private:
     // The gravity the carrier gives, or the terrain's while free.
     auto                                              character_walker_gravity(const group_sim_physics& physics, const simulated_character_walker& walker) const -> glm::vec3;
     auto                                              turn_hinge(group_sim_physics& physics, vessel_id vessel, structure_part_id part, float degrees) -> void;
-    auto                                              station_world_position(const group_sim_physics& physics, vessel_id vessel, structure_part_id part) const -> std::optional<glm::dvec3>;
+    auto                                              seat_world_position(const group_sim_physics& physics, vessel_id vessel, structure_part_id part, uint16_t seat) const -> std::optional<glm::dvec3>;
     auto                                              wz_manned(const group_sim_physics& physics, vessel_id vessel, structure_part_id part) const -> bool;
     auto                                              placement_blocked(const group_sim_physics& physics, vessel_id ignore, const structure_part& part, glm::dvec3 origin, glm::quat rotation, vessel_id also_ignore = 0) const -> bool;
     std::vector<group_sim_tick>                       m_v_group_sim_tick; // Sorted by ID.

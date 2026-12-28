@@ -7,8 +7,8 @@ auto wz_holds(const character_action_state_definition& state, const character_ac
     return std::ranges::all_of(state.conditions, [&](const character_action_condition& condition) {
         if (const auto* p_grounded = std::get_if<action_condition_grounded>(&condition))
             return context.wz_grounded == p_grounded->wz_grounded;
-        if (std::holds_alternative<action_condition_on_station>(condition))
-            return context.wz_on_station;
+        if (std::holds_alternative<action_condition_seated>(condition))
+            return context.wz_seated;
         return context.wz_extraction_requested;
     });
 }

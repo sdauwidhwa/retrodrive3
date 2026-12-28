@@ -43,7 +43,7 @@ auto valid_command(const game_command& command) -> bool {
             return value.character && valid_address(value.source) && valid_address(value.destination) && valid_item_kind(value.kind) && value.count && value.count <= k_item_stack_limit;
         } else if constexpr (std::is_same_v<T, spawn_item_command>) {
             return valid_address(value.destination) && valid_item_kind(value.kind) && value.count && value.count <= k_item_stack_limit && (value.count == 1 || !wz_container(value.kind));
-        } else if constexpr (std::is_same_v<T, operate_station_command>) {
+        } else if constexpr (std::is_same_v<T, take_seat_command>) {
             return value.character && !value.vessel == !value.part;
         } else if constexpr (std::is_same_v<T, control_character_walker_command>) {
             const float length = glm::dot(value.look, value.look);
@@ -171,7 +171,7 @@ auto game_state::apply_tick_commands(thread_pool* p_workers) -> bool {
         std::optional<terrain_system::authoritative_region> region;
         const auto&                                         payload = command.request.payload;
         if (std::holds_alternative<spawn_character_walker_command>(payload) || std::holds_alternative<despawn_character_walker_command>(payload) ||
-            std::holds_alternative<control_character_walker_command>(payload) || std::holds_alternative<operate_station_command>(payload)) {
+            std::holds_alternative<control_character_walker_command>(payload) || std::holds_alternative<take_seat_command>(payload)) {
             apply_character_walker_command(command.player, payload, result);
         } else if (std::holds_alternative<move_item_command>(payload) || std::holds_alternative<spawn_item_command>(payload)) {
             apply_inventory_command(command.player, payload, result);

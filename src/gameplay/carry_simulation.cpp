@@ -11,7 +11,7 @@ struct carrier_acceleration {
 }
 
 auto game_state::wz_manned(const group_sim_physics& physics, vessel_id vessel, structure_part_id part) const -> bool {
-    return std::ranges::any_of(physics.character_walkers, [&](const auto& item) { return item.second.station_vessel == vessel && item.second.station_part == part; });
+    return std::ranges::any_of(physics.character_walkers, [&](const auto& item) { return item.second.seat_vessel == vessel && item.second.seat_part == part && wz_operating_seat(item.second); });
 }
 
 auto game_state::tick_game_physics(group_sim_tick& tick_group, group_sim_physics& physics) -> void {
@@ -122,9 +122,9 @@ auto game_state::read_carrier(const group_sim_physics& physics, const actor_carr
     const auto  part   = std::ranges::lower_bound(vessel.layout->parts, carrier.part, {}, &structure_part::id);
     if (part == vessel.layout->parts.end() || part->id != carrier.part)
         return std::nullopt;
-    // On a station outside every compartment the actor is held, and feels what terrain gravity the
+    // On a seat outside every compartment the actor is held, and feels what terrain gravity the
     // vessel does not pass on.
-    if (carrier.compartment == actor_carrier::k_station) {
+    if (carrier.compartment == actor_carrier::k_seat) {
         const auto index = vessel.bodies.body_of(part->id);
         return carrier_reading{vessel.body_handle(index), index, glm::vec3{terrain_system::environment_at(m_terrain_world.seed(), point).gravity} - vessel.terrain_gravity};
     }
@@ -184,9 +184,9 @@ auto game_state::update_carriers(group_sim_physics& physics) -> void {
     std::map<character_walker_id, actor_carrier> walker_carriers;
     for (const auto& [id, walker] : physics.character_walkers) {
         auto                carrier = choose(walker.carrier, world.get_world_transform(walker.body).position, 0, 0);
-        const actor_carrier station{walker.station_vessel, walker.station_part, actor_carrier::k_station};
-        if (!carrier.vessel && walker.station_vessel && read_carrier(physics, station, world.get_world_transform(walker.body).position))
-            carrier = station;
+        const actor_carrier seat{walker.seat_vessel, walker.seat_part, actor_carrier::k_seat};
+        if (!carrier.vessel && walker.seat_vessel && wz_operating_seat(walker) && read_carrier(physics, seat, world.get_world_transform(walker.body).position))
+            carrier = seat;
         walker_carriers[id] = carrier;
     }
     // Leaving every compartment pays what local gravity gave the actor to the body it leaves, so

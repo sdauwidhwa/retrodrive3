@@ -69,10 +69,10 @@ Check each generator's licence terms for commercial use before shipping its outp
 The simulation must not depend on animation, because the server and client have to agree on every hash.
 
 - **Movement** stays a capsule in the physics world, as now.
-- **Hits and reach** (aiming at a limb, carrying, a station's reach check) use kinematic shapes attached to bones. These are posed from deterministic state: the station a character is on, the carry target, the walk phase derived from velocity. Not from blended client-side animation.
+- **Hits and reach** (aiming at a limb, carrying, a seat's reach check) use kinematic shapes attached to bones. These are posed from deterministic state: the seat a character is on and its seat kind, the carry target, the walk phase derived from velocity. Not from blended client-side animation.
 - **The renderer** may add anything on top (blending, IK to hand grips, secondary motion), since none of it feeds back.
 
-Until skinning lands, characters stay rigid-piece puppets: the body turns toward a station and both arms point at its handle.
+Until skinning lands, characters stay rigid-piece puppets: the body turns toward a seat and both arms point at its handle.
 
 ## Order of work
 

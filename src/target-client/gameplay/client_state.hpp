@@ -120,14 +120,19 @@ auto submit_first_part(client_state& client, net::client_session& session, const
 auto request_character_walker_creation(client_state& client, net::client_session& session, const vessel_snapshot& latest) -> void;
 // A vessel part with storage under the view ray, within the character's reach.
 auto aimed_storage(const client_state& client) -> std::optional<container_ref>;
-// The station handle the focused character looks at within reach, by vessel and part.
-auto aimed_station(const client_state& client) -> std::optional<std::pair<vessel_id, structure_part_id>>;
+struct aimed_seat_place {
+    vessel_id         vessel{};
+    structure_part_id part{};
+    uint16_t          seat_index{};
+};
+// A seat on the part the focused character looks at, within reach of its handle: the nearest free one, else the nearest.
+auto aimed_seat(const client_state& client) -> std::optional<aimed_seat_place>;
 auto update_client_deposits(client_state& client, const game_state& state) -> void;
 // The finite deposit on the view ray whose surface the focused character can reach.
 auto aimed_deposit(const client_state& client) -> const displayed_deposit*;
 auto describe_nearby_deposits(const client_state& client) -> std::vector<debug_table_row>;
-// The displayed vessel and part of a character's station, if both are shown.
-auto displayed_station(const client_state& client, const character_walker_state& walker) -> std::optional<std::pair<const vessel_state*, const structure_part*>>;
+// The displayed vessel and part of a character's seat, if both are shown.
+auto displayed_seat(const client_state& client, const character_walker_state& walker) -> std::optional<std::pair<const vessel_state*, const structure_part*>>;
 auto update_vessel_builder(client_state& client, net::client_session& session, const input::controls& input, glm::vec2 viewport, float dt) -> void;
 auto chosen_part_parameters(const client_state& client, part_kind kind) -> std::vector<float>;
 // The unit view ray through a viewport point, in world axes from the camera; none outside the viewport.

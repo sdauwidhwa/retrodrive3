@@ -1,0 +1,14 @@
+[
+  {
+    "id": 68,
+    "editor_name": "lever",
+    "engine_hardcoded_referenced": "",
+    "name": "Lever"
+  },
+  {
+    "id": 69,
+    "editor_name": "hinge_lever",
+    "engine_hardcoded_referenced": "",
+    "name": "Hinge lever"
+  }
+]

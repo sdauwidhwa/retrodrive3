@@ -22,7 +22,7 @@ auto game_state::character_walker_gravity(const group_sim_physics& physics, cons
     return glm::vec3{terrain_system::environment_at(m_terrain_world.seed(), physics.world->get_world_transform(walker.body).position).gravity};
 }
 
-auto game_state::station_world_position(const group_sim_physics& physics, vessel_id vessel, structure_part_id part) const -> std::optional<glm::dvec3> {
+auto game_state::seat_world_position(const group_sim_physics& physics, vessel_id vessel, structure_part_id part, uint16_t seat) const -> std::optional<glm::dvec3> {
     const auto found = physics.vessels.find(vessel);
     if (!vessel || found == physics.vessels.end())
         return std::nullopt;
@@ -30,14 +30,14 @@ auto game_state::station_world_position(const group_sim_physics& physics, vessel
     const auto  owner = std::ranges::find(parts, part, &structure_part::id);
     if (owner == parts.end())
         return std::nullopt;
-    const auto handle = station_position(*owner);
+    const auto handle = seat_position(*owner, seat);
     if (!handle)
         return std::nullopt;
     const auto pose = physics.world->get_world_transform(found->second.body);
     return pose.position + glm::dvec3{pose.rotation * *handle};
 }
 
-// A character on a hinge's station turns its target with the sideways keys.
+// A character on a hinge's seat turns its target with the sideways keys.
 auto game_state::turn_hinge(group_sim_physics& physics, vessel_id vessel_id, structure_part_id part, float degrees) -> void {
     const auto found = physics.vessels.find(vessel_id);
     if (degrees == 0 || found == physics.vessels.end())
@@ -101,19 +101,20 @@ auto game_state::apply_character_walker_command(player_id player, const game_com
         result.status = command_status::not_owner;
         return;
     }
-    if (const auto* operate = std::get_if<operate_station_command>(&command)) {
-        result.vessel = operate->vessel;
-        if (!operate->vessel) {
-            walker.station_vessel = 0;
-            walker.station_part   = 0;
+    if (const auto* take = std::get_if<take_seat_command>(&command)) {
+        result.vessel = take->vessel;
+        if (!take->vessel) {
+            walker.seat_vessel = 0;
+            walker.seat_part   = 0;
+            walker.seat_index  = 0;
             return;
         }
-        if (!physics.vessels.contains(operate->vessel)) {
-            result.status = find_vessel(operate->vessel).p_vessel ? command_status::out_of_reach : command_status::unknown_vessel;
+        if (!physics.vessels.contains(take->vessel)) {
+            result.status = find_vessel(take->vessel).p_vessel ? command_status::out_of_reach : command_status::unknown_vessel;
             return;
         }
-        // Stations of other factions' vessels are for factions those consider allied.
-        if (const auto owner = physics.vessels.at(operate->vessel).faction; owner != walker.faction) {
+        // Seats of other factions' vessels are for factions those consider allied.
+        if (const auto owner = physics.vessels.at(take->vessel).faction; owner != walker.faction) {
             std::scoped_lock lock(m_command_mutex);
             const auto*      p_owner = find_faction(m_faction_roster, owner);
             if (!p_owner || stance_toward(*p_owner, walker.faction) != faction_stance::allied) {
@@ -121,22 +122,23 @@ auto game_state::apply_character_walker_command(player_id player, const game_com
                 return;
             }
         }
-        const auto handle = station_world_position(physics, operate->vessel, operate->part);
+        const auto handle = seat_world_position(physics, take->vessel, take->part, take->seat_index);
         if (!handle) {
-            result.status = command_status::no_station;
+            result.status = command_status::no_seat;
             return;
         }
         for (const auto& [other_id, other] : physics.character_walkers)
-            if (other_id != id && other.station_vessel == operate->vessel && other.station_part == operate->part) {
-                result.status = command_status::station_taken;
+            if (other_id != id && other.seat_vessel == take->vessel && other.seat_part == take->part && other.seat_index == take->seat_index) {
+                result.status = command_status::seat_taken;
                 return;
             }
-        if (glm::distance(physics.world->motion(walker.body).center_of_mass, *handle) > character_walker_capabilities_of().station_reach) {
+        if (glm::distance(physics.world->motion(walker.body).center_of_mass, *handle) > character_walker_capabilities_of().seat_reach) {
             result.status = command_status::out_of_reach;
             return;
         }
-        walker.station_vessel = operate->vessel;
-        walker.station_part   = operate->part;
+        walker.seat_vessel = take->vessel;
+        walker.seat_part   = take->part;
+        walker.seat_index  = take->seat_index;
     } else if (const auto* control = std::get_if<control_character_walker_command>(&command)) {
         if (!allowed_control_modes.piloting) {
             result.status = command_status::piloting_disabled;
@@ -165,12 +167,13 @@ auto game_state::control_character_walkers(group_sim_physics& physics, uint64_t 
             if (!m_players.contains(walker.player))
                 walker.control_until = 0;
         }
-        // A character on a station stays there; leaving its reach or losing the part gets it off.
-        if (walker.station_vessel) {
-            const auto handle = station_world_position(physics, walker.station_vessel, walker.station_part);
-            if (!handle || glm::distance(world.motion(walker.body).center_of_mass, *handle) > character_walker_capabilities_of().station_reach + 0.5) {
-                walker.station_vessel = 0;
-                walker.station_part   = 0;
+        // A seated character stays there; leaving its reach or losing the part gets it off.
+        if (walker.seat_vessel) {
+            const auto handle = seat_world_position(physics, walker.seat_vessel, walker.seat_part, walker.seat_index);
+            if (!handle || glm::distance(world.motion(walker.body).center_of_mass, *handle) > character_walker_capabilities_of().seat_reach + 0.5) {
+                walker.seat_vessel = 0;
+                walker.seat_part   = 0;
+                walker.seat_index  = 0;
             }
         }
         const auto gravity = character_walker_gravity(physics, walker);
@@ -191,13 +194,13 @@ auto game_state::control_character_walkers(group_sim_physics& physics, uint64_t 
                 walker.ground   = hit->body;
             }
         }
-        step_character_action_states(walker.action_states, character_walker_capabilities_of().action_state_root.index, {.wz_grounded = walker.grounded, .wz_on_station = walker.station_vessel != 0, .wz_extraction_requested = tick < walker.control_until && walker.extract}, tick);
-        walker.action_behaviours = character_action_behaviours(walker.action_states);
-        const auto wz_active     = [&](character_action_behaviour_set bit) { return (walker.action_behaviours & bit) != 0; };
-        const auto wz_on_station = wz_active(character_action_behaviour_bit<action_behaviour_operate_station>());
-        if (wz_on_station && tick < walker.control_until)
-            turn_hinge(physics, walker.station_vessel, walker.station_part, -walker.move.x * k_hinge_turn_rate * engine.tick_seconds());
-        const auto move = tick < walker.control_until && !wz_on_station ? walker.move : glm::vec3{};
+        step_character_action_states(walker.action_states, character_walker_capabilities_of().action_state_root.index, {.wz_grounded = walker.grounded, .wz_seated = walker.seat_vessel != 0, .wz_extraction_requested = tick < walker.control_until && walker.extract}, tick);
+        walker.action_behaviours     = character_action_behaviours(walker.action_states);
+        const auto wz_active         = [&](character_action_behaviour_set bit) { return (walker.action_behaviours & bit) != 0; };
+        const auto wz_operating_seat = wz_active(character_action_behaviour_bit<action_behaviour_operate_seat>());
+        if (wz_operating_seat && tick < walker.control_until)
+            turn_hinge(physics, walker.seat_vessel, walker.seat_part, -walker.move.x * k_hinge_turn_rate * engine.tick_seconds());
+        const auto move = tick < walker.control_until && !wz_operating_seat ? walker.move : glm::vec3{};
         if (walker.grounded && wz_active(character_action_behaviour_bit<action_behaviour_walk>())) {
             const auto                                      right = walker.stance * glm::vec3{-1, 0, 0};
             glm::dvec3                                      ground{};

@@ -33,8 +33,9 @@ struct saved_character_walker {
     glm::vec3                                 linear_velocity{};
     glm::quat                                 look{1, 0, 0, 0}; // World rotation.
     std::vector<inventory_instance>           inventories;
-    uint64_t                                  station_vessel{};
-    uint32_t                                  station_part{};
+    uint64_t                                  seat_vessel{};
+    uint32_t                                  seat_part{};
+    uint16_t                                  seat_index{};
     std::vector<character_action_state_entry> action_states;
 };
 

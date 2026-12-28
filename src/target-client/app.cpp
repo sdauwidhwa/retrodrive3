@@ -589,15 +589,15 @@ void application::run() {
             if (player_input.fired(act::walker_interact)) {
                 const auto latest = state->vessels();
                 const auto me     = std::ranges::find(latest.character_walkers, client->focus.character, &character_walker_state::id);
-                if (me != latest.character_walkers.end() && me->station_vessel)
-                    session->submit(operate_station_command{.character = me->id});
-                else if (const auto station = aimed_station(*client))
-                    session->submit(operate_station_command{.character = client->focus.character, .vessel = station->first, .part = station->second});
+                if (me != latest.character_walkers.end() && me->seat_vessel)
+                    session->submit(take_seat_command{.character = me->id});
+                else if (const auto seat = aimed_seat(*client))
+                    session->submit(take_seat_command{.character = client->focus.character, .vessel = seat->vessel, .part = seat->part, .seat_index = seat->seat_index});
                 else if (const auto storage = aimed_storage(*client)) {
                     inventory.open   = true;
                     inventory.reveal = *storage;
                 } else
-                    client->build_status = "No station or storage within reach there.";
+                    client->build_status = "No seat or storage within reach there.";
             }
             if (inventory.open && !inventory.window().instance())
                 opened(inventory.window());
@@ -662,8 +662,8 @@ void application::run() {
                     status            = fmt::format("{} | {}\n{}", shown->carrier ? fmt::format("Carried by vessel {}", shown->carrier) : "Free", shown->grounded ? "Grounded" : "EVA", unit_readout(motion.velocity, motion.gravity, motion.air_density));
                     if (gravity_alignment(motion.gravity) >= 1)
                         roll_hidden = true;
-                    if (const auto station = displayed_station(*client, *shown))
-                        status += fmt::format(" | On the {} station, {} gets off", part_definition(station->second->kind).name, player_input.keys_text(act::walker_interact));
+                    if (const auto seat = displayed_seat(*client, *shown))
+                        status += fmt::format(" | On the {} of the {}, {} gets off", seat_kind_name(*seat->second, shown->seat_index), part_definition(seat->second->kind).name, player_input.keys_text(act::walker_interact));
                     else if (const auto* p_deposit = aimed_deposit(*client))
                         status += fmt::format(" | {}, {} {} of {} left, {}", deposit_name(p_deposit->value), p_deposit->remaining, item_definition_of(p_deposit->value.content.kind).name, p_deposit->value.content.count, shown->inventories && held_module<hand_extractor_module>(*shown->inventories) ? fmt::format("hold {} to extract", player_input.keys_text(act::walker_extract)) : std::string{"needs a hand extractor"});
                 }

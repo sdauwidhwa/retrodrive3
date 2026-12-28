@@ -40,10 +40,10 @@ auto vessel_status_text(command_status status) -> std::string_view {
         return "It is folded. Take it out of its container to fill it.";
     case command_status::stale_inventory:
         return "The inventory changed. Try again.";
-    case command_status::no_station:
-        return "That part has no station.";
-    case command_status::station_taken:
-        return "Someone is already on that station.";
+    case command_status::no_seat:
+        return "That part has no such seat.";
+    case command_status::seat_taken:
+        return "Someone is already on that seat.";
     case command_status::invalid_connection:
         return "That connection breaks the building rules.";
     case command_status::unknown_connection:

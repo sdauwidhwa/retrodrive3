@@ -113,7 +113,7 @@ Pipes, cables and shafts are chosen in the Build window like parts, after them. 
 | Space / LCtrl | Jump when grounded (LCtrl is kept for stealth, not built yet); when floating, thrust up / down along the look |
 | Q / E | Roll left / right where gravity is weak; hidden where it holds the view level |
 | I | Open or close the inventory |
-| T | Get off the station you are on; otherwise get on the station you aim at, or open the inventory on the part with storage you aim at, such as a crate, within 3 m |
+| T | Get off the seat you are on; otherwise get on the nearest free seat of the part you aim at, or open the inventory on the part with storage you aim at, such as a crate, within 3 m |
 | Hold H | Extract the deposit you aim at, within 2.5 m, with a hand extractor in the inventory ([natural_resources.md](natural_resources.md)) |
 
 ## Planned vessel commands

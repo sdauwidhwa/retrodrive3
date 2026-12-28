@@ -46,7 +46,7 @@ Each `group_sim_tick` has exactly one `group_sim_physics`. Interiors are not sep
 | lag | Head tick minus a `group_sim_tick`'s tick |
 | attended | A `group_sim_tick` that players control or watch. Jolt on, never lags. |
 | compartment | An enclosed space a part declares, as a box in part coordinates whose -Y is down. Actors inside may be carried. |
-| carrier | The compartment that currently holds an actor, the station it mans outside every compartment, or none |
+| carrier | The compartment that currently holds an actor, the seat it mans outside every compartment, or none |
 | carry | Following the controlled motion of the carrier's body and feeling the gravity it gives |
 | origin velocity | Velocity of a `group_sim_physics` origin. Jolt stores positions and velocities relative to the moving origin. |
 | reference epoch | Counter that changes when a walker's yaw and pitch are re-expressed relative to a new carrier body |
@@ -104,7 +104,7 @@ An actor's carrier is chosen each tick from the previous tick's carriers:
 - Sticky: the current compartment is kept unless one of a vessel nested inside its vessel also contains the point, so stepping into a shuttle parked in a hangar hands over to the shuttle.
 - Otherwise the smallest compartment by volume wins, ties to the lowest vessel ID, then part and compartment order.
 - A vessel can only be carried by a compartment larger than its structure bounds. This rules out cycles. No vanilla part has one yet.
-- A character on a station outside every compartment is carried by the station's part: it follows the part's body and feels the terrain gravity the vessel does not pass on, so none in space and the full pull on a landed vessel.
+- A character on a seat outside every compartment is carried by the seat's part while it is in an action state operating the seat: it follows the part's body and feels the terrain gravity the vessel does not pass on, so none in space and the full pull on a landed vessel.
 
 A compartment belongs to one segment of its part, so its body is that segment's body. Before the Jolt step, a carried actor receives the frame acceleration of that body as a velocity change:
 
@@ -312,13 +312,13 @@ Each actor is a bounding sphere: a vessel's structure radius plus 2 m, or a walk
 
 K and both margins are world engine settings, defaulting to the values above; the split margin must exceed the merge margin.
 
-An actor is also linked to its carrier and to the vessel whose station it mans. Planned: parts joined by a cable of a short-reach power standard are linked too (see [Power](#power-plan)). The larger split margin keeps actors that drift slowly at the edge from merging and splitting repeatedly.
+An actor is also linked to its carrier and to the vessel whose seat it mans. Planned: parts joined by a cable of a short-reach power standard are linked too (see [Power](#power-plan)). The larger split margin keeps actors that drift slowly at the edge from merging and splitting repeatedly.
 
 - Merge: linked groups join the one with the most actors, ties going to the lowest ID.
 - Split: the connected components of a group become groups. The largest stays in the group; each other component gets a new group whose origin is its mean position and whose origin velocity is its mean velocity.
 - Spawns join every group they would merge with, or start a new group at the spawn point.
 
-Bodies move between worlds with their absolute pose and motion converted through double precision. Contacts are not carried over, so a merge or split costs one tick of Jolt warm starting at most. Actors cannot be closer than the merge margin while in different groups, so commands that need reach (stations, inventories) treat another group as out of reach.
+Bodies move between worlds with their absolute pose and motion converted through double precision. Contacts are not carried over, so a merge or split costs one tick of Jolt warm starting at most. Actors cannot be closer than the merge margin while in different groups, so commands that need reach (seats, inventories) treat another group as out of reach.
 
 ### Pausing (plan)
 

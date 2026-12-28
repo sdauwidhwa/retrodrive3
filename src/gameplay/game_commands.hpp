@@ -103,11 +103,12 @@ struct disconnect_socket_command {
     uint32_t         revision{};
     structure_socket socket;
 };
-// A character gets on a part's station, or off with a zero vessel.
-struct operate_station_command {
+// A character gets on one of a part's seats, or off with a zero vessel.
+struct take_seat_command {
     character_walker_id character{};
     vessel_id           vessel{};
     structure_part_id   part{};
+    uint16_t            seat_index{};
 };
 // Faction membership (docs/roadmap.md#factions). A member invites another player, who accepts to
 // join; leaving founds a new faction of one.
@@ -123,7 +124,7 @@ struct set_faction_stance_command {
     faction_id     faction{};
     faction_stance stance{};
 };
-using game_command = std::variant<terraform_command, extract_terrain_command, spawn_vessel_command, despawn_vessel_command, control_vessel_command, weld_part_command, remove_part_command, spawn_character_walker_command, despawn_character_walker_command, control_character_walker_command, move_item_command, spawn_item_command, operate_station_command, connect_sockets_command, disconnect_socket_command, invite_to_faction_command, accept_faction_invitation_command, leave_faction_command, set_faction_stance_command, attach_part_command, detach_part_command>;
+using game_command = std::variant<terraform_command, extract_terrain_command, spawn_vessel_command, despawn_vessel_command, control_vessel_command, weld_part_command, remove_part_command, spawn_character_walker_command, despawn_character_walker_command, control_character_walker_command, move_item_command, spawn_item_command, take_seat_command, connect_sockets_command, disconnect_socket_command, invite_to_faction_command, accept_faction_invitation_command, leave_faction_command, set_faction_stance_command, attach_part_command, detach_part_command>;
 inline auto is_faction_command(const game_command& c) -> bool {
     return std::holds_alternative<invite_to_faction_command>(c) || std::holds_alternative<accept_faction_invitation_command>(c) || std::holds_alternative<leave_faction_command>(c) || std::holds_alternative<set_faction_stance_command>(c);
 }
@@ -158,8 +159,8 @@ enum class command_status { queued,
                             container_full,
                             container_packed,
                             stale_inventory,
-                            no_station,
-                            station_taken,
+                            no_seat,
+                            seat_taken,
                             invalid_connection,
                             unknown_connection,
                             player_character_limit,

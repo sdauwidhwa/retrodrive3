@@ -21,6 +21,7 @@ struct compiled_game_content {
     std::vector<biome_definition>                    biomes;
     std::vector<tree_species_definition>             tree_species;
     std::vector<character_action_state_definition>   character_action_states;
+    std::vector<seat_kind_definition>                seat_kinds;
     // Derived from character_action_states, outside the hash.
     std::vector<std::vector<character_action_state>> character_action_state_children;
     // Records the code relies on (engine_records).
@@ -73,8 +74,10 @@ auto catalog_of(Content& content) -> auto& {
         return content.biomes;
     else if constexpr (std::is_same_v<Record, tree_species_definition>)
         return content.tree_species;
-    else
+    else if constexpr (std::is_same_v<Record, character_action_state_definition>)
         return content.character_action_states;
+    else
+        return content.seat_kinds;
 }
 // By record ID, for setup and tools; ticks use indices.
 template <class Record>

@@ -20,7 +20,7 @@ Status: agreed. The order of implementation across the design docs. Each stage l
 | R5 | **Part storage and fixed crates (done).** | [furniture.md](furniture.md#order-of-work), steps 1 and 2 |
 | R6 | **Damage.** Part and module damage, repair, destruction removing parts and connections mid-tick and splitting a vessel whose welds are broken; crate leaking. | [Damage](#damage) |
 | R7 | **Machine stratum core.** `group_sim_circuit`, the network solve, cadence, sensors and triggers. | [simulation.md](simulation.md#machine-stratum) |
-| R8 | **Shafts.** Members, gears, planetaries, clutches and brakes worked from lever stations, drag, torque ratings, jams. | [simulation.md](simulation.md#shafts-and-wheels-plan) |
+| R8 | **Shafts.** Members, gears, planetaries, clutches and brakes worked from lever seats, drag, torque ratings, jams. | [simulation.md](simulation.md#shafts-and-wheels-plan) |
 | R9 | **Fluids, gas and heat.** Pipes, tanks, pumps, phases, layers, mixing, pipe walls and clogging, hydraulics, combustion and converters. | [simulation.md](simulation.md#fluids-plan) |
 | R10 | **Power.** DC grids and batteries, then AC with frequency, motors and generators, transformers, converters. | [simulation.md](simulation.md#power-plan) |
 | R11 | **Controllers and signal network.** Signal connections, sensors, logic, timers and PID as data; actuators. WebAssembly controllers follow scripting. | [simulation.md](simulation.md#machine-stratum), [game_data.md](game_data.md#scripting-with-webassembly) |
@@ -31,7 +31,7 @@ Status: agreed. The order of implementation across the design docs. Each stage l
 | R16 | **Data patches and scripting.** Wasmtime patchers, server scripts. | [game_data.md](game_data.md#order-of-work), steps 3 to 6 |
 | R17 | **NPC factions at large, and PVP combat.** NPC behaviour on gameplay colony jobs and AI, and what fighting between factions needs. | [Factions](#factions) |
 
-Built ahead of R3: parametric corridors and joints, since damage, furniture, docking and wheels all build on how a vessel's bodies are laid out, then starting vessels from any part and foundations, which make buildings vessels with a static body ([construction.md](construction.md#order-of-work-for-structures)), then the core of the character action state machine, which walking, EVA, stations and extraction run on ([character_action_state_machine.md](character_action_state_machine.md#order-of-work), step 1).
+Built ahead of R3: parametric corridors and joints, since damage, furniture, docking and wheels all build on how a vessel's bodies are laid out, then starting vessels from any part and foundations, which make buildings vessels with a static body ([construction.md](construction.md#order-of-work-for-structures)), then the core of the character action state machine, which walking, EVA, seats and extraction run on, and seats with seat kinds ([flight.md](flight.md#seats), step 1) ([character_action_state_machine.md](character_action_state_machine.md#order-of-work), step 1).
 
 Planned but not yet staged: crafting and the first material chains ([crafting.md](crafting.md)), construction from materials with dismantling and detaching ([construction.md](construction.md)), and felled trees as structures ([natural_resources.md](natural_resources.md#planned)). Biomes are built ([natural_resources.md](natural_resources.md#biomes)).
 
@@ -49,7 +49,7 @@ Simulation phase 4 (lag and warp, [simulation.md](simulation.md#phases)) is need
 
 Built and checked headless, not yet seen in the game (added 2026-12-24):
 
-- **Character action states** (added 2026-12-27). Walking, jumping, EVA, stations and hand extraction feel as before; F3 shows Idle + Walking, Extracting + Floating, On station and so on for the focused character.
+- **Character action states** (added 2026-12-27). Walking, jumping, EVA, seats and hand extraction feel as before; F3 shows Idle + Walking, Extracting + Floating, Seated and so on for the focused character.
 - **Biome tree.** Red dunes and Rust crags as 1024 m patches inside Rust barrens up close; distant terrain beyond about 32 km shows Rust barrens instead ([natural_resources.md](natural_resources.md#biome-tree)).
 - **Biome climate.** Snow on warm peaks, snowy cold areas with bare valleys, next to no snow in hot places; every biome border zig-zags, climate borders as staircases of about 1 km roughened down to 64 m, with rare spills of a biome into the wrong climate ([natural_resources.md](natural_resources.md#regions-pick-and-colour)).
 - **One temperature in kelvin.** The air temperature on the HUD matches the biome climate row of the debug panel on the ground, and falls about 11.7 K per km as a vessel climbs.
@@ -64,7 +64,7 @@ Built and checked headless, not yet seen in the game (added 2026-12-24):
 
 ## Object inspector
 
-A formal standard for inspecting any object in the game, in the manner of Oxygen Not Included, except that knowing an object's state and changing its settings take a character's effort, as operating parts does ([flight.md](flight.md#stations)).
+A formal standard for inspecting any object in the game, in the manner of Oxygen Not Included, except that knowing an object's state and changing its settings take a character's effort, as operating parts does ([flight.md](flight.md#seats)).
 
 - **Every object is inspectable:** parts, part modules, connections, characters, loose objects, items, deposits, and later buildings.
 - **Properties and state are separate.** Properties are what the object is, from its data records: mass, ratings, capacities. State is what is happening to it now: temperature, speed, contents, damage, the module's mode. The window shows them in separate sections.
@@ -109,7 +109,7 @@ The game is mostly cooperative against the environment and NPC factions, with pl
 - **Membership (built).** A new player profile founds its own faction, named after the profile. A member invites another player, who joins by accepting. Leaving founds a new faction of one; a faction's last member cannot leave, so its property always has a member. When the last member joins another faction, the vessels of the old faction come along. A player faction with no members and no property is removed.
 - **Player characters (built)** are the characters a player plays as, directly, in first person or by piloting. Each belongs to one player and to that player's faction, and moves with the player between factions. A player may have up to the world option `limit_count_player_character_base` (3 by default). Only that player controls them.
 - **Player faction characters** belong to the faction but to no player. Players of the faction command them through gameplay colony jobs, including telling them to sleep, but never play as them. The data allows them; none are created before R13.
-- **Stances (built)** are one-sided: each faction regards each other faction as allied, neutral or hostile, whatever the other thinks of it. Until combat (R17), a stance decides access: a faction's vessels' stations are for its members and for the factions it marks allied. PVP is a player faction hostile to another; the world option `wz_player_versus_player`, off by default, allows it. NPC factions may always be marked hostile.
+- **Stances (built)** are one-sided: each faction regards each other faction as allied, neutral or hostile, whatever the other thinks of it. Until combat (R17), a stance decides access: a faction's vessels' seats are for its members and for the factions it marks allied. PVP is a player faction hostile to another; the world option `wz_player_versus_player`, off by default, allows it. NPC factions may always be marked hostile.
 - **Ownership (built).** Vessels belong to a faction, and every member may pilot and build them, so a loose crate, a one-part vessel, belongs to the faction of whoever started it.
 - **NPC factions (built)** number three to five per world, named from the seed. Until static buildings exist, each marks its presence with a monolith: a slab on the ground nearest the world origin, on the side facing it, collidable and shown with its owner and stances in its tooltip. Monoliths become NPC buildings once static buildings exist (R15).
 
