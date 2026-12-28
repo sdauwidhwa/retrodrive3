@@ -66,7 +66,7 @@ Built. A part with a `lifting_gas_envelope` module holds a gas; one with a `burn
 - **Heating.** Each manned burner adds its `heat_power` times the buoyancy command. The gas loses heat toward the air with each envelope's `cooling_seconds` time constant and never passes the lowest `maximum_temperature`. Its heat capacity follows its density at that temperature and the `gas_specific_heat`.
 - **Lift**, at each envelope's centroid against gravity: `lift_multiplier` × volume × (air density − gas density) × gravity, the gas density from the air's pressure, the gas's molar mass and its temperature. The volume is the part's convex pieces'. Hot air with the air's molar mass lifts nothing at the air's temperature.
 - **The multiplier favours the player.** Hot air lifts about a quarter of a kilogram per cubic metre, too little for a hull of welded parts; the vanilla gas envelope sets 60. It is game data, so a data patch can make lift physical (1) or easier.
-- The vanilla envelope holds 461 m³ of hot air (0.02897 kg/mol, 1005 J/(kg·K)), cooling over 120 s, at most 400 K; the burner gives 600 kW. On the test airship of 3167 kg in air of 323 K the envelope carries it at about 374 K, which the burner reaches in under a minute.
+- The vanilla envelope holds 461 m³ of hot air (0.02897 kg/mol, 1005 J/(kg·K)), cooling over 120 s, at most 400 K; the burner gives 600 kW. On the test airship of 3220 kg in air of 323 K the envelope carries it at about 375 K, which the burner reaches in under a minute.
 - Until pipes carry hot gas (R9), a burner heats every envelope of its vessel at once, wherever it is.
 
 ## Drag
@@ -74,12 +74,21 @@ Built. A part with a `lifting_gas_envelope` module holds a gas; one with a `burn
 Built. Every part with a `drag_coefficient` above 0 drags at the centre of its bounding box: −½ × air density × coefficient × area × |u| × u, where u is that point's velocity through the air, from its body's velocity and spin, and the area is what the bounding box shows the airflow (its three faces' areas weighted by the flow's direction in the part's axes). Applied per part, it also damps spin and makes tails weathervane, without a separate angular term.
 
 - Parts inside a hull drag too, and parts behind others are not shielded; both are simplifications until a vessel's outer surface is known.
-- Vanilla coefficients: 1 for most parts, 0.6 for the propeller engine, 1.2 for the control surface, 0.3 for the gas envelope.
-- The test airship coasting from 15 m/s slows to about 5.6 m/s in 10 s; with both propellers manned it nears 9 m/s, nose a few degrees down because its thrust sits below the envelope's drag.
+- Vanilla coefficients: 1 for most parts, 0.6 for the propeller engine, 0.3 for the gas envelope, and 0 for the control surface, whose plate pushes instead ([Control surfaces](#control-surfaces)).
+- The test airship coasting from 15 m/s slows to about 6 m/s in 10 s, its spin nearly gone; with both propellers manned it nears 9.6 m/s, nose a few degrees down because its thrust sits below the envelope's drag.
+
+## Control surfaces
+
+Built. A part with a `control_surface` module is a flat plate at its `center`, facing its `normal`, turning about its `hinge_axis`. The airflow pushes it along its normal by −½ × air density × `normal_force_coefficient` × `area` × |u| × (u · normal), u being the plate's velocity through the air; a plate edge-on to the flow feels nothing, one across it brakes.
+
+- **Manned, it follows the helm.** Turned by its `maximum_deflection` times a command, it answers the one of pitch, yaw and roll that its placement turns the vessel by most in forward flight, found by trying both deflections. A ceiling plate becomes a rudder, a side plate an elevator, without the builder naming them. Several surfaces on one command add up.
+- **Unmanned, it stays straight**, so fins still steady the vessel and damp its spin.
+- **The coefficient favours the player.** A flat plate's is about 2; the vanilla control surface sets 12 (1.8 m², 25°), as game data a data patch can change. At 10 m/s, after 3 s, the test airship yaws at about 0.07 rad/s with its rudder, and pitches about 0.06 rad/s further nose up with one elevator than hands off.
+- The test airship's envelope rests on its rudder, which stands taller than the burner.
 
 ## Physics needed
 
-- Air: density by altitude (built); buoyancy from envelope volume and gas temperature (built, [Buoyancy](#buoyancy)); drag (built, [Drag](#drag)). Control surfaces produce force growing with the square of airspeed, and propeller thrust falls with density (built). Wind comes later.
+- Air: density by altitude (built); buoyancy from envelope volume and gas temperature (built, [Buoyancy](#buoyancy)); drag (built, [Drag](#drag)); control surfaces produce force growing with the square of airspeed (built, [Control surfaces](#control-surfaces)), and propeller thrust falls with density (built). Wind comes later.
 - Gas temperature per vessel until the machine stratum handles heat (built).
 
 ## Built so far
@@ -88,7 +97,7 @@ Built. Every part with a `drag_coefficient` above 0 drags at the centre of its b
 - Seats on the propeller engine, control surface and burner. Getting on and off, one character per seat, release when pushed away, saved with the world.
 - Seat kinds (Lever, Hinge lever), several seats per part, and the one Seated action state; a seat is manned and carries its character only while that state operates it, from the tick after the character takes it. Seat inputs on generic slots, and the `turn_hinge` behaviour driving the hinged corridor's Hinge lever. Script hooks are next.
 - The Helm: a character on it sets the vessel commands with its seat keys; direct piloting is gone. Propeller engines push along their shaft only while manned, scaled by the throttle and air density, and less with airspeed along the thrust, to none at the record's `zero_thrust_airspeed` (25 m/s). The rocket engine follows the throttle without an operator; it stays as an off-tier test part until the space tier.
-- Gravity, pressure, temperature and air density from the blurred terrain ([main.md](main.md#environment)). Gravity pulls uncarried vessels and terrain colliders let them land ([main.md](main.md#gravity-and-orientation)); lifting gas envelopes and burners give buoyancy ([Buoyancy](#buoyancy)) and every part drags ([Drag](#drag)); control surfaces apply no forces yet.
+- Gravity, pressure, temperature and air density from the blurred terrain ([main.md](main.md#environment)). Gravity pulls uncarried vessels and terrain colliders let them land ([main.md](main.md#gravity-and-orientation)); lifting gas envelopes and burners give buoyancy ([Buoyancy](#buoyancy)), every part drags ([Drag](#drag)) and manned control surfaces steer ([Control surfaces](#control-surfaces)).
 
 ## First slice
 

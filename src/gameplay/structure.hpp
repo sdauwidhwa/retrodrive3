@@ -373,7 +373,26 @@ constexpr auto game_data_notes(const burner_module*) {
         game_data_note{"heat_power", "W", "At full buoyancy command."},
     };
 }
+// A flat plate turned about its hinge by the vessel command its placement answers; see
+// docs/flight.md#control-surfaces.
+struct control_surface_module {
+    glm::vec3 center{}, normal{}, hinge_axis{};
+    float     area{};
+    float     maximum_deflection{};
+    float     normal_force_coefficient{};
+};
+constexpr auto game_data_notes(const control_surface_module*) {
+    return std::array{
+        game_data_note{"center",                   "m",  "Where the plate's force acts."                                                                           },
+        game_data_note{"normal",                   "",   "Of the plate, undeflected."                                                                              },
+        game_data_note{"hinge_axis",               "",   "The plate turns about it."                                                                               },
+        game_data_note{"area",                     "m²", ""                                                                                                        },
+        game_data_note{"maximum_deflection",       "°",  "At a full command."                                                                                      },
+        game_data_note{"normal_force_coefficient", "",   "The force across the plate is this times the dynamic pressure, area and the sine of the angle of attack."},
+    };
+}
 constexpr auto serial_tag(const thruster_module*) -> std::string_view { return "thruster"; }
+constexpr auto serial_tag(const control_surface_module*) -> std::string_view { return "control_surface"; }
 constexpr auto serial_tag(const lifting_gas_envelope_module*) -> std::string_view { return "lifting_gas_envelope"; }
 constexpr auto serial_tag(const burner_module*) -> std::string_view { return "burner"; }
 constexpr auto serial_tag(const seat_module*) -> std::string_view { return "seat"; }
@@ -382,7 +401,7 @@ constexpr auto serial_tag(const gearbox_module*) -> std::string_view { return "g
 constexpr auto serial_tag(const compartment_module*) -> std::string_view { return "compartment"; }
 constexpr auto serial_tag(const foundation_module*) -> std::string_view { return "foundation"; }
 constexpr auto serial_tag(const gameplay_container_module*) -> std::string_view { return "gameplay_container"; }
-using part_module = std::variant<thruster_module, seat_module, core_drill_module, gearbox_module, compartment_module, foundation_module, gameplay_container_module, lifting_gas_envelope_module, burner_module>;
+using part_module = std::variant<thruster_module, seat_module, core_drill_module, gearbox_module, compartment_module, foundation_module, gameplay_container_module, lifting_gas_envelope_module, burner_module, control_surface_module>;
 
 struct structure_part_definition {
     std::string                          id;                          // "<data patch>:<number>", permanent (docs/game_data.md#record-ids).

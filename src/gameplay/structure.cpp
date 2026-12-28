@@ -402,6 +402,18 @@ auto compile_part_definition(structure_part_definition& definition) -> void {
             })
                 if (!positive(value))
                     throw game_data_field_error(fmt::format("modules/{}/{}", m, field), "needs a positive value");
+        if (const auto* p_surface = std::get_if<control_surface_module>(&definition.modules[m])) {
+            const auto unit = [](glm::vec3 value) { return std::abs(glm::length(value) - 1) < 1e-3f; };
+            if (!unit(p_surface->normal) || !unit(p_surface->hinge_axis) || std::abs(glm::dot(p_surface->normal, p_surface->hinge_axis)) > 1e-3f)
+                throw game_data_field_error(fmt::format("modules/{}/normal", m), "needs a unit normal at right angles to a unit hinge axis");
+            for (const auto& [field, value] : {
+                     std::pair{"area",                     p_surface->area                    },
+                     {"maximum_deflection",       p_surface->maximum_deflection      },
+                     {"normal_force_coefficient", p_surface->normal_force_coefficient}
+            })
+                if (!positive(value))
+                    throw game_data_field_error(fmt::format("modules/{}/{}", m, field), "needs a positive value");
+        }
         if (const auto* p_burner = std::get_if<burner_module>(&definition.modules[m]); p_burner && !positive(p_burner->heat_power))
             throw game_data_field_error(fmt::format("modules/{}/heat_power", m), "needs a positive heat power");
         if (const auto* p_gearbox = std::get_if<gearbox_module>(&definition.modules[m])) {

@@ -152,7 +152,7 @@ auto part_named(std::string_view editor_name) -> part_kind { return vanilla_name
 auto item_named(std::string_view editor_name) -> item_kind { return vanilla_named<item_definition>(editor_name); }
 
 // An airship assembled with the builder's snapping: two hull sections on a frame, a
-// bulkhead, propellers, control surfaces, a burner, a port cover and an envelope.
+// bulkhead, propellers, control surfaces, a burner and an envelope.
 // Welds parts the way the builder snaps them.
 struct layout_welder {
     structure_layout layout = frame_layout();
@@ -269,17 +269,21 @@ auto airship_layout() -> structure_layout {
     snap(part_named("control_surface"), back, 2, 0);
     snap(part_named("control_surface"), back, 3, 0);
     const auto burner = snap(part_named("burner"), front, 4, 0);
-    snap(part_named("port_cover"), back, 4, 0);
-    const auto& lit = *std::ranges::find(welded.parts, burner, &structure_part::id);
-    const auto  top = lit.position + lit.rotation * glm::vec3{0, 0, 0.64f};
-    weld(place_on_surface({
-                              .part        = burner,
-                              .point       = top,
-                              .normal      = {0, 1, 0},
-                              .face_center = top
+    snap(part_named("control_surface"), back, 4, 0);
+    const auto& lit      = *std::ranges::find(welded.parts, burner, &structure_part::id);
+    const auto  top      = lit.position + lit.rotation * glm::vec3{0, 0, 0.64f};
+    // Over the burner, raised until it clears the taller rudder behind it and rests on it.
+    auto        envelope = place_on_surface({
+                                                .part        = burner,
+                                                .point       = top,
+                                                .normal      = {0, 1, 0},
+                                                .face_center = top
     },
-                          {.kind = part_named("gas_envelope")},
-                          true));
+                                            {.kind = part_named("gas_envelope")},
+                                            true);
+    while (weld_contacts(welded, envelope).empty() && envelope.position.y < top.y + 10)
+        envelope.position.y += 0.002f;
+    weld(envelope);
     const auto& aft   = *std::ranges::find(welded.parts, back, &structure_part::id);
     const auto  floor = aft.position + aft.rotation * glm::vec3{0, -1.17f, 0};
     weld(place_on_surface({
@@ -1517,11 +1521,94 @@ auto run_drag_check(uint64_t seed) -> void {
         for (int tick = 0; tick < ticks; ++tick)
             gameplay_tick(state);
         const auto& vessel = state.vessels().vessels.front();
-        return std::tuple{glm::length(vessel.linear_velocity - up * glm::dot(vessel.linear_velocity, up)), glm::dot(vessel.angular_velocity, up), glm::degrees(std::asin(std::clamp(glm::dot(vessel.rotation * glm::vec3{0, 0, -1}, up), -1.0f, 1.0f))), glm::dot(vessel.linear_velocity, up)};
+        return std::tuple{glm::length(vessel.linear_velocity - up * glm::dot(vessel.linear_velocity, up)), glm::dot(vessel.angular_velocity, up), glm::degrees(deterministic_math::asin(std::clamp(glm::dot(vessel.rotation * glm::vec3{0, 0, -1}, up), -1.0f, 1.0f))), glm::dot(vessel.linear_velocity, up)};
     };
     const auto [coasted, turning, coast_pitch, coast_climb] = run(15, 0.3f, false, 600);
     const auto [top, top_turning, top_pitch, top_climb]     = run(0, 0, true, 3600);
     fmt::print("Drag: coasting 10 s from 15 m/s and 0.300 rad/s, {:.2f} m/s and {:.3f} rad/s; both propellers manned at full throttle for 60 s from rest with the burner at {:.3f} buoyancy, {:.2f} m/s, nose {:.1f}° up, climbing {:.2f} m/s\n", coasted, turning, trim, top, top_pitch, top_climb);
+}
+
+// The upright airship, carried by its gas, flying forward at 10 m/s with characters at the helm,
+// on the ceiling rudder and on the starboard elevator: for 3 s hands off, holding yaw right and
+// holding pitch up. The manned surfaces answer the command their placement turns the vessel by.
+auto run_control_surface_check(uint64_t seed) -> void {
+    const auto found = airship_check_location(seed);
+    if (!found)
+        return;
+    const auto  air      = terrain_system::environment_at(seed, *found);
+    const auto  up       = glm::vec3{-glm::normalize(air.gravity)};
+    const auto  rotation = upright(up);
+    const auto  layout   = airship_layout();
+    const auto& envelope = *std::ranges::find(layout.parts, part_named("gas_envelope"), &structure_part::kind);
+    const auto* p_gas    = find_module<lifting_gas_envelope_module>(part_definition(envelope.kind));
+    float       mass{};
+    for (const auto& part : layout.parts)
+        mass += part_mass(part);
+    const auto                         hover = static_cast<float>(air.pressure * p_gas->gas_molar_mass / (8.314462618 * (air.air_density - mass / (p_gas->lift_multiplier * part_geometry_of(envelope)->volume))));
+    // Helm, then the surface on the ceiling, then the one on the starboard (+x) side.
+    std::vector<structure_part_id>     crewed{std::ranges::find(layout.parts, part_named("helm"), &structure_part::kind)->id};
+    std::vector<const structure_part*> surfaces;
+    for (const auto& part : layout.parts)
+        if (part.kind == part_named("control_surface"))
+            surfaces.push_back(&part);
+    std::ranges::sort(surfaces, std::greater{}, [](const structure_part* p_part) { return p_part->position.y * 10 + p_part->position.x; });
+    crewed.push_back(surfaces[0]->id);
+    crewed.push_back(surfaces[1]->id);
+    const auto run = [&](seat_input_values inputs) {
+        game_state        state(seed);
+        vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 4, .next_item = 1};
+        scenario.vessels.push_back({
+            .id              = 1,
+            .faction         = test_faction(1),
+            .position        = *found,
+            .rotation        = rotation,
+            .linear_velocity = rotation * glm::vec3{0, 0, -10},
+            .layout          = layout,
+            .gas_temperature = hover
+        });
+        for (character_walker_id id = 1; id <= 3; ++id) {
+            const auto& part   = *std::ranges::find(layout.parts, crewed[id - 1], &structure_part::id);
+            const auto  handle = *seat_position(part, 0) + (id == 1 ? glm::vec3{0, 0, 0.4f} : glm::vec3{0, -0.3f, 0});
+            scenario.character_walkers.push_back({
+                .id              = id,
+                .faction         = test_faction(1),
+                .player          = 1,
+                .position        = *found + glm::dvec3{rotation * handle},
+                .linear_velocity = rotation * glm::vec3{0, 0, -10}
+            });
+        }
+        in_one_group_sim(scenario, *found);
+        add_test_players(scenario, 1);
+        state.restore_world(scenario, {});
+        const auto player = state.register_player(test_identity(1));
+        uint64_t   sequence{};
+        for (character_walker_id id = 1; id <= 3; ++id)
+            state.submit_command(player, {
+                                             ++sequence,
+                                             take_seat_command{.character = id, .vessel = 1, .part = crewed[id - 1]}
+            });
+        gameplay_tick(state);
+        size_t seated{};
+        for (const auto& result : state.take_command_results(player))
+            seated += result.status == command_status::applied;
+        for (int tick = 0; tick < 180; ++tick) {
+            state.submit_command(player, {
+                                             ++sequence,
+                                             control_character_walker_command{.character = 1, .seat_inputs = inputs}
+            });
+            gameplay_tick(state);
+        }
+        const auto& vessel = state.vessels().vessels.front();
+        return std::tuple{seated, glm::dot(vessel.angular_velocity, -(vessel.rotation * glm::vec3{0, 1, 0})), glm::dot(vessel.angular_velocity, vessel.rotation * glm::vec3{1, 0, 0})};
+    };
+    const auto [seated, still_yaw, still_pitch] = run({});
+    const auto [_, yawed, yawed_pitch]          = run({
+        .axes = {1, 0, 0, 0}
+    });
+    const auto [__, pitched_yaw, pitched]       = run({
+        .axes = {0, 0, 0, 1}
+    });
+    fmt::print("Control surfaces: {} of 3 seats taken; after 3 s at 10 m/s, hands off {:.3f} rad/s right and {:.3f} rad/s up, yaw right {:.3f} and {:.3f}, pitch up {:.3f} and {:.3f}\n", seated, still_yaw, still_pitch, yawed, yawed_pitch, pitched_yaw, pitched);
 }
 
 // A character at the airship's helm holds Throttle for 1 s, then Pitch for 0.5 s and lets go:
@@ -2484,6 +2571,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     run_helm_check(0xC0FFEE1234ULL);
     run_buoyancy_check(0xC0FFEE1234ULL);
     run_drag_check(0xC0FFEE1234ULL);
+    run_control_surface_check(0xC0FFEE1234ULL);
     run_storage_check(0xC0FFEE1234ULL);
     run_corridor_check();
     run_hinge_check();

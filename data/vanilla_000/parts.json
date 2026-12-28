@@ -900,9 +900,9 @@
     "engine_hardcoded_referenced": "",
     "name": "Control surface",
     "category": "Steering",
-    "description": "Fits a hull port. A quarter turn makes a rudder or an elevator. Forces are not simulated yet.",
+    "description": "Fits a hull port. A 1.8 m² plate turned up to 25° about its stalk: on the ceiling it is a rudder, on a side an elevator, and turned a quarter it brakes. While manned it answers the helm's pitch, yaw or roll, whichever its placement turns the vessel by; unmanned it stays straight and steadies the vessel. It needs airspeed.",
     "density": 250,
-    "drag_coefficient": 1.2,
+    "drag_coefficient": 0,
     "shape": {
       "pieces": [
         {
@@ -1050,6 +1050,15 @@
             "kind": 68
           }
         ]
+      },
+      {
+        "type": "control_surface",
+        "center": [0, 0, 1.31],
+        "normal": [1, 0, 0],
+        "hinge_axis": [0, 0, 1],
+        "area": 1.8,
+        "maximum_deflection": 25,
+        "normal_force_coefficient": 12
       }
     ]
   },

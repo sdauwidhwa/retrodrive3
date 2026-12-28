@@ -1,4 +1,5 @@
 #include "gameplay/game_state.hpp"
+#include "utils/deterministic_math.hpp"
 
 namespace {
 constexpr double k_molar_gas_constant = 8.314462618; // J/(mol·K)
@@ -53,6 +54,49 @@ auto game_state::apply_air_forces(group_sim_physics& physics, vessel_id id, simu
         const auto extent = geometry->bounds_maximum - geometry->bounds_minimum;
         const auto area   = std::abs(across.x) * extent.y * extent.z + std::abs(across.y) * extent.x * extent.z + std::abs(across.z) * extent.x * extent.y;
         const auto force  = -0.5f * density * drag * area * speed * velocity;
+        push_vessel_force(world, vessel, sum, index, glm::conjugate(pose.rotation) * force, center);
+    }
+    // Each manned surface answers the command about whose axis deflecting it turns the vessel most
+    // when flying forward, -z of body 0; an unmanned one stays at neutral.
+    const auto& [root_pose, root_motion]                     = body_state(0);
+    const auto                                       forward = root_pose.rotation * glm::vec3{0, 0, -1};
+    const std::array<std::pair<glm::vec3, float>, 3> commands{
+        {{root_pose.rotation * glm::vec3{1, 0, 0}, vessel.commands.pitch}, {root_pose.rotation * glm::vec3{0, -1, 0}, vessel.commands.yaw}, {forward, vessel.commands.roll}}
+    };
+    for (const auto& part : vessel.layout->parts) {
+        const auto* p_surface = find_module<control_surface_module>(part_definition(part.kind));
+        if (!p_surface)
+            continue;
+        const auto index           = vessel.bodies.body_of(part.id);
+        const auto& [pose, motion] = body_state(index);
+        const auto center          = part.position + part.rotation * p_surface->center;
+        const auto point           = pose.position + glm::dvec3{pose.rotation * center};
+        const auto velocity        = glm::vec3{motion.linear_velocity} + glm::cross(motion.angular_velocity, glm::vec3{point - motion.center_of_mass});
+        const auto speed           = glm::length(velocity);
+        if (!(speed > 1e-4f))
+            continue;
+        const auto density = static_cast<float>(air_here().air_density);
+        if (!(density > 0))
+            break;
+        const auto turned = pose.rotation * part.rotation;
+        const auto normal = turned * p_surface->normal;
+        const auto hinge  = turned * p_surface->hinge_axis;
+        float      angle{};
+        if (wz_manned(physics, id, part.id)) {
+            const auto plate = [&](float deflection) {
+                const auto across = deterministic_math::angle_axis(deflection, hinge) * normal;
+                return -glm::dot(forward, across) * across;
+            };
+            const auto turn = glm::cross(glm::vec3{point - root_motion.center_of_mass}, plate(0.1f) - plate(-0.1f));
+            float      best{};
+            for (const auto& [axis, command] : commands)
+                if (const auto effect = glm::dot(turn, axis); std::abs(effect) > std::abs(best) + 1e-6f) {
+                    best  = effect;
+                    angle = (effect > 0 ? command : -command) * glm::radians(p_surface->maximum_deflection);
+                }
+        }
+        const auto across = angle != 0 ? deterministic_math::angle_axis(angle, hinge) * normal : normal;
+        const auto force  = -0.5f * density * p_surface->normal_force_coefficient * p_surface->area * speed * glm::dot(velocity, across) * across;
         push_vessel_force(world, vessel, sum, index, glm::conjugate(pose.rotation) * force, center);
     }
     std::vector<envelope> v_envelopes;

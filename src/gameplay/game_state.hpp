@@ -267,7 +267,7 @@ private:
     };
     // Force and point in the body's layout coordinates; also adds to the vessel's known forces.
     static auto push_vessel_force(const physics_world& world, simulated_vessel& vessel, vessel_force_sum& sum, uint32_t body, glm::vec3 force, glm::vec3 point) -> void;
-    // Drag and buoyancy; see docs/flight.md#drag and #buoyancy.
+    // Drag, control surfaces and buoyancy; see docs/flight.md#drag, #control-surfaces and #buoyancy.
     auto        apply_air_forces(group_sim_physics& physics, vessel_id id, simulated_vessel& vessel, vessel_force_sum& sum) -> void;
     auto        follow_physics_origin(group_sim_physics& physics) -> void;
     auto        update_terrain_colliders(group_sim_physics& physics, uint64_t tick) -> void;
