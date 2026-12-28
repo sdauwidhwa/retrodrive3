@@ -32,6 +32,7 @@ struct character_walker_state {
     uint32_t                                               inventory_revision{};
     uint64_t                                               station_vessel{}; // The station the character is on, if any.
     uint32_t                                               station_part{};
+    std::vector<character_action_state_entry>              action_states;
     // Resolved from the reliable inventory message before presentation.
     std::shared_ptr<const std::vector<inventory_instance>> inventories;
 };

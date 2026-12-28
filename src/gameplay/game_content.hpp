@@ -12,19 +12,22 @@ struct data_patch;
 // The compiled game data of one game (docs/game_data.md): its data patches merged, checked and
 // numbered. Loaded when a game is created, loaded or joined, and never changed afterwards.
 struct compiled_game_content {
-    std::vector<std::string>                       data_patches; // In load order.
-    std::vector<connection_kind_definition>        connection_kinds;
-    std::vector<structure_part_definition>         parts;
-    std::vector<item_definition>                   items;
-    std::vector<actor_definition>                  actors;
-    std::vector<deposit_resource_definition>       deposit_resources;
-    std::vector<biome_definition>                  biomes;
-    std::vector<tree_species_definition>           tree_species;
+    std::vector<std::string>                         data_patches; // In load order.
+    std::vector<connection_kind_definition>          connection_kinds;
+    std::vector<structure_part_definition>           parts;
+    std::vector<item_definition>                     items;
+    std::vector<actor_definition>                    actors;
+    std::vector<deposit_resource_definition>         deposit_resources;
+    std::vector<biome_definition>                    biomes;
+    std::vector<tree_species_definition>             tree_species;
+    std::vector<character_action_state_definition>   character_action_states;
+    // Derived from character_action_states, outside the hash.
+    std::vector<std::vector<character_action_state>> character_action_state_children;
     // Records the code relies on (engine_records).
-    catalog_index<actor_definition>                character_walker;
-    uint64_t                                       hash{}; // Of every catalog; saves and peers must match it.
+    catalog_index<actor_definition>                  character_walker;
+    uint64_t                                         hash{}; // Of every catalog; saves and peers must match it.
     // The data patches it was compiled from, outside the hash; a server sends them to joining peers.
-    std::shared_ptr<const std::vector<data_patch>> sources;
+    std::shared_ptr<const std::vector<data_patch>>   sources;
 };
 
 // The data patches a new game selects. Official updates add patches instead of changing published ones.
@@ -68,8 +71,10 @@ auto catalog_of(Content& content) -> auto& {
         return content.deposit_resources;
     else if constexpr (std::is_same_v<Record, biome_definition>)
         return content.biomes;
-    else
+    else if constexpr (std::is_same_v<Record, tree_species_definition>)
         return content.tree_species;
+    else
+        return content.character_action_states;
 }
 // By record ID, for setup and tools; ticks use indices.
 template <class Record>

@@ -173,50 +173,58 @@ auto game_state::control_character_walkers(group_sim_physics& physics, uint64_t 
                 walker.station_part   = 0;
             }
         }
-        if (walker.station_vessel && tick < walker.control_until)
-            turn_hinge(physics, walker.station_vessel, walker.station_part, -walker.move.x * k_hinge_turn_rate * engine.tick_seconds());
-        const auto move    = tick < walker.control_until && !walker.station_vessel ? walker.move : glm::vec3{};
         const auto gravity = character_walker_gravity(physics, walker);
         const auto look    = character_walker_reference(physics, walker) * walker.look;
         walker.stance      = stance_from_look(look, gravity);
         world.set_rotation(walker.body, walker.stance);
-        walker.grounded   = false;
-        walker.ground     = {};
-        walker.thrust     = {};
-        const auto motion = world.motion(walker.body);
+        walker.grounded                              = false;
+        walker.ground                                = {};
+        walker.thrust                                = {};
+        const auto                            motion = world.motion(walker.body);
+        glm::vec3                             up{};
+        std::optional<physics_world::ray_hit> hit;
         if (gravity_alignment(gravity) > 0) {
-            const auto up  = -glm::normalize(gravity);
-            const auto hit = world.cast_ray(motion.center_of_mass, -up * (k_character_walker_cylinder_half + k_character_walker_radius + 0.15f), walker.body);
+            up  = -glm::normalize(gravity);
+            hit = world.cast_ray(motion.center_of_mass, -up * (k_character_walker_cylinder_half + k_character_walker_radius + 0.15f), walker.body);
             if (hit && glm::dot(hit->normal, up) > 0.6f) {
-                walker.grounded                                       = true;
-                walker.ground                                         = hit->body;
-                const auto                                      right = walker.stance * glm::vec3{-1, 0, 0};
-                glm::dvec3                                      ground{};
-                std::optional<physics_world::rigid_body_motion> support;
-                if (hit->body) {
-                    support = world.motion(hit->body);
-                    ground  = support->linear_velocity + glm::dvec3{glm::cross(support->angular_velocity, glm::vec3{motion.center_of_mass - support->center_of_mass})};
-                }
-                const glm::vec3 relative  = motion.linear_velocity - ground;
-                auto            desired   = walker.stance * glm::vec3{0, 0, move.z} + right * move.x;
-                desired                  -= up * glm::dot(desired, up);
-                if (glm::length(desired) > 1)
-                    desired = glm::normalize(desired);
-                auto       change = desired * character_walker_capabilities_of().walk_speed - (relative - up * glm::dot(relative, up));
-                const auto limit  = character_walker_capabilities_of().walk_acceleration * engine.tick_seconds();
-                if (glm::length(change) > limit)
-                    change *= limit / glm::length(change);
-                if (move.y > 0.5f && glm::dot(relative, up) < 0.5f)
-                    change += up * character_walker_capabilities_of().jump_speed;
-                world.add_velocity(walker.body, change, {});
-                // Walking and jumping push the ground back.
-                if (support && support->inverse_mass > 0) {
-                    const auto push = -change / (motion.inverse_mass * engine.tick_seconds());
-                    world.add_force_and_torque(hit->body, push, glm::cross(glm::vec3{motion.center_of_mass - support->center_of_mass}, push));
-                }
+                walker.grounded = true;
+                walker.ground   = hit->body;
             }
         }
-        if (!walker.grounded && move != glm::vec3{}) {
+        step_character_action_states(walker.action_states, character_walker_capabilities_of().action_state_root.index, {.wz_grounded = walker.grounded, .wz_on_station = walker.station_vessel != 0, .wz_extraction_requested = tick < walker.control_until && walker.extract}, tick);
+        walker.action_behaviours = character_action_behaviours(walker.action_states);
+        const auto wz_active     = [&](character_action_behaviour_set bit) { return (walker.action_behaviours & bit) != 0; };
+        const auto wz_on_station = wz_active(character_action_behaviour_bit<action_behaviour_operate_station>());
+        if (wz_on_station && tick < walker.control_until)
+            turn_hinge(physics, walker.station_vessel, walker.station_part, -walker.move.x * k_hinge_turn_rate * engine.tick_seconds());
+        const auto move = tick < walker.control_until && !wz_on_station ? walker.move : glm::vec3{};
+        if (walker.grounded && wz_active(character_action_behaviour_bit<action_behaviour_walk>())) {
+            const auto                                      right = walker.stance * glm::vec3{-1, 0, 0};
+            glm::dvec3                                      ground{};
+            std::optional<physics_world::rigid_body_motion> support;
+            if (hit->body) {
+                support = world.motion(hit->body);
+                ground  = support->linear_velocity + glm::dvec3{glm::cross(support->angular_velocity, glm::vec3{motion.center_of_mass - support->center_of_mass})};
+            }
+            const glm::vec3 relative  = motion.linear_velocity - ground;
+            auto            desired   = walker.stance * glm::vec3{0, 0, move.z} + right * move.x;
+            desired                  -= up * glm::dot(desired, up);
+            if (glm::length(desired) > 1)
+                desired = glm::normalize(desired);
+            auto       change = desired * character_walker_capabilities_of().walk_speed - (relative - up * glm::dot(relative, up));
+            const auto limit  = character_walker_capabilities_of().walk_acceleration * engine.tick_seconds();
+            if (glm::length(change) > limit)
+                change *= limit / glm::length(change);
+            if (move.y > 0.5f && glm::dot(relative, up) < 0.5f)
+                change += up * character_walker_capabilities_of().jump_speed;
+            world.add_velocity(walker.body, change, {});
+            // Walking and jumping push the ground back.
+            if (support && support->inverse_mass > 0) {
+                const auto push = -change / (motion.inverse_mass * engine.tick_seconds());
+                world.add_force_and_torque(hit->body, push, glm::cross(glm::vec3{motion.center_of_mass - support->center_of_mass}, push));
+            }
+        }
+        if (!walker.grounded && move != glm::vec3{} && wz_active(character_action_behaviour_bit<action_behaviour_backpack>())) {
             auto thrust = look * glm::vec3{-move.x, move.y, move.z};
             if (glm::length(thrust) > 1)
                 thrust = glm::normalize(thrust);

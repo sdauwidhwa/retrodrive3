@@ -67,7 +67,7 @@ auto game_state::extract_deposits() -> void {
                 continue;
             auto& world = *physics.world;
             for (auto& [id, walker] : physics.character_walkers) {
-                const auto target = tick < walker.control_until && !walker.station_vessel ? walker.extract : std::nullopt;
+                const auto target = walker.action_behaviours & character_action_behaviour_bit<action_behaviour_extract>() ? walker.extract : std::nullopt;
                 if (!target || target->kind != deposit_class::finite) {
                     walker.extract_progress = 0;
                     continue;

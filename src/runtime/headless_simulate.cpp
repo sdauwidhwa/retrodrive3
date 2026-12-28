@@ -17,6 +17,7 @@
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <fmt/std.h>
+#include <ranges>
 
 // Places every actor of a hand-built checkpoint in simulation group 1, framed at origin.
 auto in_one_group_sim(vessel_checkpoint& scenario, glm::dvec3 origin = {}) -> void {
@@ -955,6 +956,45 @@ auto run_airship_check(uint64_t seed) -> void {
 // vessel of several parts. Detaching the frame that holds everything is refused, detaching the crate
 // takes it off with its coal at the speed the frame had there, and a one-part vessel is already
 // loose. A crate spawned in the hull section takes the hull's speed there.
+auto run_character_action_state_check() -> void {
+    const auto& states = game_content().character_action_states;
+    const auto  root   = character_walker_capabilities_of().action_state_root.index;
+    const auto  leaves = [&](const std::vector<character_action_state_entry>& active) {
+        return fmt::format("{}", fmt::join(character_action_state_leaves(active) | std::views::transform([&](character_action_state state) { return states[state.value].name; }), " + "));
+    };
+    std::vector<character_action_state_entry> active;
+    std::vector<std::string>                  steps;
+    const std::array                          contexts{
+        character_action_context{.wz_grounded = true},
+        character_action_context{.wz_grounded = true, .wz_extraction_requested = true},
+        character_action_context{.wz_extraction_requested = true},
+        character_action_context{.wz_grounded = true, .wz_on_station = true, .wz_extraction_requested = true},
+        character_action_context{.wz_grounded = true},
+    };
+    for (size_t tick = 1; tick <= contexts.size(); ++tick) {
+        step_character_action_states(active, root, contexts[tick - 1], tick);
+        steps.push_back(leaves(active));
+    }
+    const auto free  = std::ranges::find(active, *find_record<character_action_state_definition>("vanilla_000:60"), &character_action_state_entry::state);
+    const auto fault = [&](auto change) -> std::string {
+        auto changed = states;
+        change(changed);
+        try {
+            check_character_action_state_catalog(changed);
+        } catch (const game_data_error& error) {
+            return fmt::format("{} at {}", error.record, error.path);
+        }
+        return "accepted";
+    };
+    const auto index = [](std::string_view id) { return find_record<character_action_state_definition>(id)->value; };
+    fmt::print("Character action states: {}; free re-entered at tick {}, the root kept since tick {}; errors: {}; {}\n",
+               fmt::join(steps, ", "),
+               free != active.end() ? free->tick_entered : 0,
+               active.front().tick_entered,
+               fault([&](auto& changed) { changed[index("vanilla_000:59")].parent = catalog_reference<character_action_state_definition>{.id = "vanilla_000:67", .index = {index("vanilla_000:67")}}; }),
+               fault([&](auto& changed) { changed[index("vanilla_000:61")].conditions.push_back(action_condition_on_station{}); }));
+}
+
 auto run_attach_check(uint64_t seed) -> void {
     layout_welder rig;
     rig.hull_on_frame();
@@ -2115,6 +2155,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     run_start_check();
     run_foundation_check(0xC0FFEE1234ULL);
     run_attach_check(0xC0FFEE1234ULL);
+    run_character_action_state_check();
     run_faction_check(0xC0FFEE1234ULL);
     run_connection_check(0xC0FFEE1234ULL);
     run_biome_check(0xC0FFEE1234ULL);

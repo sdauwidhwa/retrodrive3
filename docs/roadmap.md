@@ -25,13 +25,13 @@ Status: agreed. The order of implementation across the design docs. Each stage l
 | R10 | **Power.** DC grids and batteries, then AC with frequency, motors and generators, transformers, converters. | [simulation.md](simulation.md#power-plan) |
 | R11 | **Controllers and signal network.** Signal connections, sensors, logic, timers and PID as data; actuators. WebAssembly controllers follow scripting. | [simulation.md](simulation.md#machine-stratum), [game_data.md](game_data.md#scripting-with-webassembly) |
 | R12 | **Wheels.** Jolt vehicle constraint with a controller fed by the shaft network. | [simulation.md](simulation.md#shafts-and-wheels-plan) |
-| R13 | **Characters at work.** The character action state machine, gameplay colony jobs including the inspector's readouts and settings, and commanding player faction characters. | [gameplay_colony_jobs.md](gameplay_colony_jobs.md), [inventory.md](inventory.md#requirements-not-built-yet) |
+| R13 | **Characters at work.** The character action state machine (its core built ahead, [character_action_state_machine.md](character_action_state_machine.md)), gameplay colony jobs including the inspector's readouts and settings, and commanding player faction characters. | [gameplay_colony_jobs.md](gameplay_colony_jobs.md), [inventory.md](inventory.md#requirements-not-built-yet) |
 | R14 | **Loose, held and packed furniture**, and loose items. | [furniture.md](furniture.md#order-of-work), steps 3 to 5 |
 | R15 | **Buildings and long lines.** Furniture in houses, docking ports, high-voltage DC links between groups. | [pipes_and_cables.md](pipes_and_cables.md#scope), [simulation.md](simulation.md#power-plan) |
 | R16 | **Data patches and scripting.** Wasmtime patchers, server scripts. | [game_data.md](game_data.md#order-of-work), steps 3 to 6 |
 | R17 | **NPC factions at large, and PVP combat.** NPC behaviour on gameplay colony jobs and AI, and what fighting between factions needs. | [Factions](#factions) |
 
-Built ahead of R3: parametric corridors and joints, since damage, furniture, docking and wheels all build on how a vessel's bodies are laid out, then starting vessels from any part and foundations, which make buildings vessels with a static body ([construction.md](construction.md#order-of-work-for-structures)).
+Built ahead of R3: parametric corridors and joints, since damage, furniture, docking and wheels all build on how a vessel's bodies are laid out, then starting vessels from any part and foundations, which make buildings vessels with a static body ([construction.md](construction.md#order-of-work-for-structures)), then the core of the character action state machine, which walking, EVA, stations and extraction run on ([character_action_state_machine.md](character_action_state_machine.md#order-of-work), step 1).
 
 Planned but not yet staged: crafting and the first material chains ([crafting.md](crafting.md)), construction from materials with dismantling and detaching ([construction.md](construction.md)), and felled trees as structures ([natural_resources.md](natural_resources.md#planned)). Biomes are built ([natural_resources.md](natural_resources.md#biomes)).
 
@@ -49,6 +49,7 @@ Simulation phase 4 (lag and warp, [simulation.md](simulation.md#phases)) is need
 
 Built and checked headless, not yet seen in the game (added 2026-12-24):
 
+- **Character action states** (added 2026-12-27). Walking, jumping, EVA, stations and hand extraction feel as before; F3 shows Idle + Walking, Extracting + Floating, On station and so on for the focused character.
 - **Biome tree.** Red dunes and Rust crags as 1024 m patches inside Rust barrens up close; distant terrain beyond about 32 km shows Rust barrens instead ([natural_resources.md](natural_resources.md#biome-tree)).
 - **Biome climate.** Snow on warm peaks, snowy cold areas with bare valleys, next to no snow in hot places; every biome border zig-zags, climate borders as staircases of about 1 km roughened down to 64 m, with rare spills of a biome into the wrong climate ([natural_resources.md](natural_resources.md#regions-pick-and-colour)).
 - **One temperature in kelvin.** The air temperature on the HUD matches the biome climate row of the debug panel on the ground, and falls about 11.7 K per km as a vessel climbs.

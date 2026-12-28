@@ -28,6 +28,7 @@
 #include "ui/inventory_window.hpp"
 #include "ui/menu_screen.hpp"
 #include "utils/defer.hpp"
+#include <fmt/ranges.h>
 #include <ranges>
 
 
@@ -141,6 +142,8 @@ auto build_debug_rows(const client_state& client, const game_state& state, float
         {.label = "Biome climate", .values = {"K", "C", "humidity", "depth m", "elev m"}, .wz_header = true},
         {.label = "Here", .values = {number(climate.temperature, 2), number(climate.temperature - 273.15, 1), number(climate.humidity, 3), signed_number(depth, 0), signed_number(biome_elevation(seed, position), 0)}, .note = biome_of(biome_at(seed, position, depth)).name},
     };
+    if (const auto walker = std::ranges::find(client.displayed_character_walkers, client.focus.character, &character_walker_state::id); client.focus.character && walker != client.displayed_character_walkers.end())
+        rows.push_back({.label = "Character states", .note = fmt::format("{}", fmt::join(character_action_state_leaves(walker->action_states) | std::views::transform([](character_action_state value) { return game_content().character_action_states[value.value].name; }), " + "))});
     std::ranges::move(terrain_system::describe_generation(seed, position), std::back_inserter(rows));
     std::ranges::move(describe_nearby_deposits(client), std::back_inserter(rows));
     std::ranges::move(describe_nearby_trees(state, position), std::back_inserter(rows));

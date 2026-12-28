@@ -80,7 +80,13 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
             resolve(content, record.sockets[s].kind, fmt::format("sockets/{}/kind", s));
     });
     compile_catalog(content.items, patches, "item", [](const auto& record) { compile_item_definition(record); });
-    compile_catalog(content.actors, patches, "actor", [](const auto& record) {
+    compile_catalog(content.character_action_states, patches, "character action state", [&](auto& record) {
+        if (record.parent)
+            resolve(content, *record.parent, "parent");
+    });
+    check_character_action_state_catalog(content.character_action_states);
+    content.character_action_state_children = character_action_state_children(content.character_action_states);
+    compile_catalog(content.actors, patches, "actor", [&](auto& record) {
         const auto positive = [](float value) { return value > 0 && std::isfinite(value); };
         if (!positive(record.mass))
             throw game_data_field_error("mass", "needs a positive mass");
@@ -95,6 +101,11 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
             })
                 if (!positive(value))
                     throw game_data_field_error(fmt::format("walker/{}", name), "needs positive movement and reach");
+        if (auto& walker = record.walker) {
+            resolve(content, walker->action_state_root, "walker/action_state_root");
+            if (content.character_action_states[walker->action_state_root.index.value].parent)
+                throw game_data_field_error("walker/action_state_root", "needs a character action state without a parent");
+        }
     });
     compile_catalog(content.deposit_resources, patches, "deposit resource", [&](auto& record) {
         resolve(content, record.item, "item");
@@ -129,6 +140,7 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
     mix(content.deposit_resources);
     mix(content.biomes);
     mix(content.tree_species);
+    mix(content.character_action_states);
     content.hash = hash;
     return content;
 }
@@ -184,3 +196,5 @@ template <>
 auto catalog_size<biome_definition>() noexcept -> size_t { return active_catalog_size<biome_definition>(); }
 template <>
 auto catalog_size<tree_species_definition>() noexcept -> size_t { return active_catalog_size<tree_species_definition>(); }
+template <>
+auto catalog_size<character_action_state_definition>() noexcept -> size_t { return active_catalog_size<character_action_state_definition>(); }

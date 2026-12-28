@@ -171,6 +171,8 @@ private:
         uint32_t                                               inventory_revision{1};
         std::optional<deposit_id>                              extract;
         uint64_t                                               extract_progress{};
+        std::vector<character_action_state_entry>              action_states;
+        character_action_behaviour_set                         action_behaviours{}; // Of action_states.
     };
     struct chunk_order {
         auto operator()(const terrain_system::chunk_id& a, const terrain_system::chunk_id& b) const -> bool {

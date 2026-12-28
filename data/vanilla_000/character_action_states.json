@@ -1,0 +1,138 @@
+[
+  {
+    "id": 59,
+    "editor_name": "character",
+    "engine_hardcoded_referenced": "",
+    "name": "Character",
+    "parent": null,
+    "wz_parallel": false,
+    "priority": 0,
+    "conditions": [],
+    "behaviours": []
+  },
+  {
+    "id": 60,
+    "editor_name": "character.free",
+    "engine_hardcoded_referenced": "",
+    "name": "Free",
+    "parent": 59,
+    "wz_parallel": true,
+    "priority": 0,
+    "conditions": [],
+    "behaviours": []
+  },
+  {
+    "id": 61,
+    "editor_name": "character.free.arms",
+    "engine_hardcoded_referenced": "",
+    "name": "Arms",
+    "parent": 60,
+    "wz_parallel": false,
+    "priority": 0,
+    "conditions": [],
+    "behaviours": []
+  },
+  {
+    "id": 62,
+    "editor_name": "character.free.arms.idle",
+    "engine_hardcoded_referenced": "",
+    "name": "Idle",
+    "parent": 61,
+    "wz_parallel": false,
+    "priority": 0,
+    "conditions": [],
+    "behaviours": []
+  },
+  {
+    "id": 63,
+    "editor_name": "character.free.arms.extracting",
+    "engine_hardcoded_referenced": "",
+    "name": "Extracting",
+    "parent": 61,
+    "wz_parallel": false,
+    "priority": 1,
+    "conditions": [
+      {
+        "type": "extraction_requested"
+      }
+    ],
+    "behaviours": [
+      {
+        "type": "extract"
+      }
+    ]
+  },
+  {
+    "id": 64,
+    "editor_name": "character.free.legs",
+    "engine_hardcoded_referenced": "",
+    "name": "Legs",
+    "parent": 60,
+    "wz_parallel": false,
+    "priority": 0,
+    "conditions": [],
+    "behaviours": []
+  },
+  {
+    "id": 65,
+    "editor_name": "character.free.legs.walking",
+    "engine_hardcoded_referenced": "",
+    "name": "Walking",
+    "parent": 64,
+    "wz_parallel": false,
+    "priority": 0,
+    "conditions": [
+      {
+        "type": "grounded",
+        "wz_grounded": true
+      }
+    ],
+    "behaviours": [
+      {
+        "type": "walk"
+      }
+    ]
+  },
+  {
+    "id": 66,
+    "editor_name": "character.free.legs.floating",
+    "engine_hardcoded_referenced": "",
+    "name": "Floating",
+    "parent": 64,
+    "wz_parallel": false,
+    "priority": 0,
+    "conditions": [
+      {
+        "type": "grounded",
+        "wz_grounded": false
+      }
+    ],
+    "behaviours": [
+      {
+        "type": "backpack"
+      }
+    ]
+  },
+  {
+    "id": 67,
+    "editor_name": "character.on_station",
+    "engine_hardcoded_referenced": "",
+    "name": "On station",
+    "parent": 59,
+    "wz_parallel": false,
+    "priority": 1,
+    "conditions": [
+      {
+        "type": "on_station"
+      }
+    ],
+    "behaviours": [
+      {
+        "type": "operate_station"
+      },
+      {
+        "type": "walk"
+      }
+    ]
+  }
+]

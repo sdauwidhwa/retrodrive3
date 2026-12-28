@@ -90,7 +90,7 @@ The change is made on copies of the actors' inventories and committed whole: rev
 
 - **Lifting and assembly.** Moving an item from one inventory to another needs one or more lifters: a human, a mecha, a mechanical arm or a crane. Installing a part needs lifting and assembly; lifting is skipped when the part already sits close to its position. Both become gameplay colony jobs with preview, reservation and late fulfillment; see [gameplay_colony_jobs.md](gameplay_colony_jobs.md). Today every character lifts anything within reach, instantly.
 - **Carrying with both hands.** A character can carry an item too big for its backpack, such as a sack of flour, in both hands. While carrying, the hands are busy and the item is not in any inventory volume; it counts toward mass. Dropping it makes it a loose body.
-- **Character action state machine.** Carrying, picking up, dropping and using items become states of the character, with transitions and timings.
+- **Character action state machine.** Carrying, picking up, dropping and using items become states of the character, with timings ([character_action_state_machine.md](character_action_state_machine.md), step 2).
 - **An editor UI** for that state machine and for item definitions.
 - **A player-facing wiki UI** that explains items, containers and actions.
 - Loose items: a dropped item becomes an actor of its own, carried as vessels are; picking it up turns it back into data. Only items that exist for crafting drop this way: anything with interactions is a part, loose as a one-part vessel. The crate is such a part; chairs and tables follow as furniture that can be fixed, loose, held or packed; see [furniture.md](furniture.md).
