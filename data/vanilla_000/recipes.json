@@ -1,0 +1,44 @@
+[
+  {
+    "id": 75,
+    "editor_name": "tool_kit",
+    "engine_hardcoded_referenced": "",
+    "name": "Tool kit",
+    "environment": 72,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 8
+      }
+    ],
+    "outputs": [
+      {
+        "item": 29,
+        "part": null,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 76,
+    "editor_name": "small_crate",
+    "engine_hardcoded_referenced": "",
+    "name": "Small crate",
+    "environment": 73,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 6
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 74,
+        "count": 1
+      }
+    ]
+  }
+]

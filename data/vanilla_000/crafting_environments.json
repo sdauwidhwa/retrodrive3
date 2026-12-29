@@ -1,0 +1,16 @@
+[
+  {
+    "id": 72,
+    "editor_name": "by_hand",
+    "engine_hardcoded_referenced": "",
+    "name": "By hand",
+    "wz_always_available": true
+  },
+  {
+    "id": 73,
+    "editor_name": "building_tools",
+    "engine_hardcoded_referenced": "",
+    "name": "Building tools",
+    "wz_always_available": false
+  }
+]

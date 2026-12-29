@@ -1,3 +1,4 @@
+#include "gameplay/game_content.hpp"
 #include "gameplay/game_state.hpp"
 
 auto game_state::store_part_inventories(physics_world& world, simulated_vessel& vessel, structure_part_id part, std::vector<inventory_instance> inventories) -> void {
@@ -128,6 +129,82 @@ auto game_state::apply_inventory_command(player_id player, const game_command& c
             ++m_next_item;
         inventory_insert(*location->p_inventory, std::move(stack));
         commit(*actor);
+        return;
+    }
+
+    if (const auto* craft = std::get_if<craft_recipe_command>(&command)) {
+        result.character  = craft->character;
+        const auto walker = find_character_walker(craft->character);
+        if (!walker.p_walker) {
+            result.status = command_status::unknown_character;
+            return;
+        }
+        if (walker.p_walker->player != player || !allowed_control_modes.piloting) {
+            result.status = command_status::not_owner;
+            return;
+        }
+        const auto& recipe      = recipe_definition_of(craft->recipe);
+        const auto  environment = recipe.environment.index;
+        const auto  provides    = [&](std::span<const item_module> modules) {
+            return std::ranges::any_of(modules, [&](const item_module& module) {
+                const auto* p_environment = std::get_if<crafting_environment_module>(&module);
+                return p_environment && p_environment->environment.index == environment;
+            });
+        };
+        const auto holds = [&](this const auto& self, const std::vector<inventory_instance>& inventories) -> bool {
+            return std::ranges::any_of(inventories, [&](const inventory_instance& inventory) {
+                return std::ranges::any_of(inventory.content, [&](const item_stack& stack) { return provides(item_definition_of(stack.kind).modules) || self(stack.inventories); });
+            });
+        };
+        bool                wz_environment = game_content().crafting_environments[environment.value].wz_always_available || holds(*walker.p_walker->inventories);
+        // The character first, then parts with storage within reach by vessel and part.
+        std::vector<holder> sources{*find_actor({container_kind::character_walker, craft->character})};
+        const auto          here = walker.p_physics->world->get_world_transform(walker.p_walker->body).position;
+        for (const auto& [id, vessel] : walker.p_physics->vessels) {
+            const auto pose = walker.p_physics->world->get_world_transform(vessel.body);
+            for (const auto& part : vessel.posed->parts) {
+                if (glm::length(pose.position + glm::dvec3{pose.rotation * part.position} - here) > character_walker_capabilities_of().inventory_reach)
+                    continue;
+                const auto& definition = part_definition(part.kind);
+                wz_environment         = wz_environment || std::ranges::any_of(definition.modules, [&](const part_module& module) {
+                                     const auto* p_environment = std::get_if<crafting_environment_module>(&module);
+                                     return p_environment && p_environment->environment.index == environment;
+                                         });
+                if (!part_inventory_definitions(part.kind).empty())
+                    sources.push_back(*find_actor({container_kind::vessel_part, id, part.id}));
+            }
+        }
+        if (!wz_environment) {
+            result.status = command_status::no_crafting_environment;
+            return;
+        }
+        std::vector<bool> v_touched(sources.size());
+        for (const auto& input : recipe.inputs) {
+            uint32_t taken{};
+            for (size_t s = 0; s < sources.size() && taken < input.count; ++s) {
+                const auto took  = inventory_take(sources[s].draft, recipe_stack_item(input), input.count - taken);
+                taken           += took;
+                v_touched[s]     = v_touched[s] || took;
+            }
+            if (taken < input.count) {
+                result.status = command_status::missing_materials;
+                return;
+            }
+        }
+        for (const auto& output : recipe.outputs) {
+            const auto stack = new_item_stack(recipe_stack_item(output), output.count);
+            size_t     s{};
+            while (s < sources.size() && !inventory_deliver(sources[s].owners, sources[s].draft, stack))
+                ++s;
+            if (s == sources.size()) {
+                result.status = command_status::container_full;
+                return;
+            }
+            v_touched[s] = true;
+        }
+        for (size_t s = 0; s < sources.size(); ++s)
+            if (v_touched[s])
+                commit(sources[s]);
         return;
     }
 

@@ -39,6 +39,7 @@ Rules carried over from [furniture.md](furniture.md#storage):
 ## Assembled parts
 
 - **Any part can be stored** in a gameplay container big enough. Its stack names the part kind, and its volume and mass come from the part record.
+- **Built: assembled parts as items.** Compiling game data appends an item to the item catalog for each part without parameters, under the part's own record ID: the part's name, the mass of its pieces, the volume of its bounding box, category general, no inventories. Inventories, moves, saves and the wire treat it as any item; recipes output it ([crafting.md](crafting.md)). Placing a stored part, and storing a loose one, come later ([furniture.md](furniture.md#order-of-work), step 5). Parametric parts are not items yet, since a stack would lose their parameters.
 - **Folding is a property of the record**, not of furniture: a part or item record may have a folded form with a smaller volume. Today's container item rule stays: only an empty container folds.
 - **Any part can be loose**, as a one-part vessel, not just furniture. Welding it merges its vessel into the structure ([furniture.md](furniture.md#one-object-four-forms)).
 

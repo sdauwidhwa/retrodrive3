@@ -216,6 +216,27 @@ auto inventory_deliver(std::span<const inventory_definition> owners, std::vector
     return !wz_container(stack.kind) && deliver(owners, inventories, stack);
 }
 
+auto inventory_take(std::vector<inventory_instance>& inventories, item_kind kind, uint32_t count) -> uint32_t {
+    uint32_t taken{};
+    for (auto& inventory : inventories)
+        for (size_t s = 0; s < inventory.content.size() && taken < count;) {
+            auto& stack = inventory.content[s];
+            if (stack.kind != kind || stack.id) {
+                taken += inventory_take(stack.inventories, kind, count - taken);
+                ++s;
+                continue;
+            }
+            const auto take  = std::min(count - taken, stack.count);
+            taken           += take;
+            stack.count     -= take;
+            if (stack.count)
+                ++s;
+            else
+                inventory.content.erase(inventory.content.begin() + static_cast<ptrdiff_t>(s));
+        }
+    return taken;
+}
+
 auto valid_inventories(std::span<const inventory_definition> owners, const std::vector<inventory_instance>& inventories, item_id next_item, std::vector<item_id>& ids) -> bool {
     size_t stacks{};
     return valid_content(owners, inventories, next_item, ids, 0, stacks);

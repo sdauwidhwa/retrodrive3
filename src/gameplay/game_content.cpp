@@ -74,6 +74,7 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
             throw std::runtime_error(fmt::format("invalid or repeated data patch \"{}\": want a-z, 0-9 and _", patch));
     const auto& patches = content.data_patches;
     compile_catalog(content.connection_kinds, patches, "connection kind", [](const auto& record) { compile_connection_kind_definition(record); });
+    compile_catalog(content.crafting_environments, patches, "crafting environment", [](const auto&) {});
     compile_catalog(content.seat_kinds, patches, "seat kind", [](const auto& record) {
         if (record.axes.size() > k_seat_axes || record.buttons.size() > k_seat_buttons)
             throw game_data_field_error(record.axes.size() > k_seat_axes ? "axes" : "buttons", "allows at most 4");
@@ -116,9 +117,29 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
                     throw game_data_field_error(fmt::format("modules/{}/seats", m), "needs at least one seat");
                 for (size_t s = 0; s < p_seats->seats.size(); ++s)
                     resolve(content, p_seats->seats[s].kind, fmt::format("modules/{}/seats/{}/kind", m, s));
-            }
+            } else if (auto* p_environment = std::get_if<crafting_environment_module>(&record.modules[m]))
+                resolve(content, p_environment->environment, fmt::format("modules/{}/environment", m));
     });
-    compile_catalog(content.items, patches, "item", [](const auto& record) { compile_item_definition(record); });
+    compile_catalog(content.items, patches, "item", [&](auto& record) {
+        compile_item_definition(record);
+        for (size_t m = 0; m < record.modules.size(); ++m)
+            if (auto* p_environment = std::get_if<crafting_environment_module>(&record.modules[m]))
+                resolve(content, p_environment->environment, fmt::format("modules/{}/environment", m));
+    });
+    content.part_items.assign(content.parts.size(), std::nullopt);
+    content.item_parts.assign(content.items.size(), std::nullopt);
+    for (size_t p = 0; p < content.parts.size(); ++p) {
+        const auto& part = content.parts[p];
+        if (part.shape.kind)
+            continue;
+        if (content.items.size() >= std::numeric_limits<uint16_t>::max())
+            throw std::runtime_error("items and parts without parameters together have too many records");
+        const auto& bounds    = part.geometry->bounds_maximum - part.geometry->bounds_minimum;
+        const auto  volume    = double{bounds.x} * bounds.y * bounds.z;
+        content.part_items[p] = item_kind{static_cast<uint16_t>(content.items.size())};
+        content.item_parts.push_back(part_kind{static_cast<uint16_t>(p)});
+        content.items.push_back({.id = part.id, .editor_name = part.editor_name, .name = part.name, .category = item_category::general, .mass = part.geometry->volume * part.density, .volume_folded = volume, .volume_full = volume});
+    }
     compile_catalog(content.character_action_states, patches, "character action state", [&](auto& record) {
         if (record.parent)
             resolve(content, *record.parent, "parent");
@@ -162,6 +183,35 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
             resolve(content, record.trees[t].species, fmt::format("trees/{}/species", t));
     });
     check_biome_catalog(content.biomes);
+    compile_catalog(content.recipes, patches, "recipe", [&](auto& record) {
+        resolve(content, record.environment, "environment");
+        if (record.outputs.empty())
+            throw game_data_field_error("outputs", "needs at least one output");
+        for (const auto& [field, stacks] : {
+                 std::pair{"inputs",  &record.inputs },
+                 std::pair{"outputs", &record.outputs}
+        })
+            for (size_t s = 0; s < stacks->size(); ++s) {
+                auto&      stack = (*stacks)[s];
+                const auto path  = fmt::format("{}/{}", field, s);
+                if (!stack.item == !stack.part)
+                    throw game_data_field_error(path, "needs exactly one of item and part");
+                if (stack.count == 0 || stack.count > k_item_stack_limit)
+                    throw game_data_field_error(path + "/count", "needs a count of 1 to 1000000");
+                item_kind item{};
+                if (stack.item) {
+                    resolve(content, *stack.item, path + "/item");
+                    item = stack.item->index;
+                } else {
+                    resolve(content, *stack.part, path + "/part");
+                    if (!content.part_items[stack.part->index.value])
+                        throw game_data_field_error(path + "/part", "has parameters, and parametric parts cannot be crafted yet");
+                    item = *content.part_items[stack.part->index.value];
+                }
+                if (!content.items[item.value].inventories.empty())
+                    throw game_data_field_error(path, "is a container item, and container items cannot be crafted yet");
+            }
+    });
     content.character_walker = required<actor_definition>(content, engine_records::character_walker);
     if (!content.actors[content.character_walker.value].walker)
         throw game_data_error(std::string{engine_records::character_walker}, "walker", "needs walker capabilities", fmt::format("{} (the character walker) needs walker capabilities", engine_records::character_walker));
@@ -181,6 +231,8 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
     mix(content.tree_species);
     mix(content.character_action_states);
     mix(content.seat_kinds);
+    mix(content.crafting_environments);
+    mix(content.recipes);
     content.hash = hash;
     return content;
 }
@@ -240,3 +292,7 @@ template <>
 auto catalog_size<character_action_state_definition>() noexcept -> size_t { return active_catalog_size<character_action_state_definition>(); }
 template <>
 auto catalog_size<seat_kind_definition>() noexcept -> size_t { return active_catalog_size<seat_kind_definition>(); }
+template <>
+auto catalog_size<crafting_environment_definition>() noexcept -> size_t { return active_catalog_size<crafting_environment_definition>(); }
+template <>
+auto catalog_size<recipe_definition>() noexcept -> size_t { return active_catalog_size<recipe_definition>(); }

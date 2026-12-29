@@ -1,5 +1,6 @@
 #pragma once
 #include "gameplay/biome.hpp"
+#include "gameplay/crafting.hpp"
 #include "gameplay/inventory.hpp"
 #include "gameplay/structure.hpp"
 #include <filesystem>
@@ -22,6 +23,12 @@ struct compiled_game_content {
     std::vector<tree_species_definition>             tree_species;
     std::vector<character_action_state_definition>   character_action_states;
     std::vector<seat_kind_definition>                seat_kinds;
+    std::vector<crafting_environment_definition>     crafting_environments;
+    std::vector<recipe_definition>                   recipes;
+    // Each part without parameters is also an item, the part fully assembled, appended to items
+    // with the part's record ID (docs/construction.md#assembled-parts). Derived from parts.
+    std::vector<std::optional<item_kind>>            part_items;
+    std::vector<std::optional<part_kind>>            item_parts;
     // Derived from character_action_states, outside the hash.
     std::vector<std::vector<character_action_state>> character_action_state_children;
     // Records the code relies on (engine_records).
@@ -76,8 +83,12 @@ auto catalog_of(Content& content) -> auto& {
         return content.tree_species;
     else if constexpr (std::is_same_v<Record, character_action_state_definition>)
         return content.character_action_states;
-    else
+    else if constexpr (std::is_same_v<Record, seat_kind_definition>)
         return content.seat_kinds;
+    else if constexpr (std::is_same_v<Record, crafting_environment_definition>)
+        return content.crafting_environments;
+    else
+        return content.recipes;
 }
 // By record ID, for setup and tools; ticks use indices.
 template <class Record>

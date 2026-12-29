@@ -56,6 +56,10 @@ auto vessel_status_text(command_status status) -> std::string_view {
         return "Only a loose single part can be attached.";
     case command_status::already_loose:
         return "It is already loose.";
+    case command_status::missing_materials:
+        return "Not enough materials in reach.";
+    case command_status::no_crafting_environment:
+        return "That recipe needs a tool or a station in reach.";
     case command_status::hinge_turned:
         return "Straighten the hinge first: the part would join bodies that have turned apart.";
     case command_status::queue_full:

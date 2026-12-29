@@ -401,7 +401,7 @@ constexpr auto serial_tag(const gearbox_module*) -> std::string_view { return "g
 constexpr auto serial_tag(const compartment_module*) -> std::string_view { return "compartment"; }
 constexpr auto serial_tag(const foundation_module*) -> std::string_view { return "foundation"; }
 constexpr auto serial_tag(const gameplay_container_module*) -> std::string_view { return "gameplay_container"; }
-using part_module = std::variant<thruster_module, seat_module, core_drill_module, gearbox_module, compartment_module, foundation_module, gameplay_container_module, lifting_gas_envelope_module, burner_module, control_surface_module>;
+using part_module = std::variant<thruster_module, seat_module, core_drill_module, gearbox_module, compartment_module, foundation_module, gameplay_container_module, lifting_gas_envelope_module, burner_module, control_surface_module, crafting_environment_module>;
 
 struct structure_part_definition {
     std::string                          id;                          // "<data patch>:<number>", permanent (docs/game_data.md#record-ids).

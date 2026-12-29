@@ -2700,5 +2700,60 @@
         ]
       }
     ]
+  },
+  {
+    "id": 74,
+    "editor_name": "small_crate",
+    "engine_hardcoded_referenced": "",
+    "name": "Small crate",
+    "category": "Storage",
+    "description": "A 0.32 m box of 8 kg with a 25 L hold, crafted with building tools; it fits in a backpack. Whatever it holds adds to the mass of the body it is welded into.",
+    "density": 244.140625,
+    "drag_coefficient": 1,
+    "shape": {
+      "pieces": [
+        {
+          "vertices": [
+            [-0.16, -0.16, -0.16],
+            [0.16, -0.16, -0.16],
+            [0.16, 0.16, -0.16],
+            [-0.16, 0.16, -0.16],
+            [-0.16, -0.16, 0.16],
+            [0.16, -0.16, 0.16],
+            [0.16, 0.16, 0.16],
+            [-0.16, 0.16, 0.16]
+          ],
+          "faces": [
+            [3, 2, 1, 0],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7]
+          ]
+        }
+      ]
+    },
+    "appearance": {
+      "color": [0.66, 0.52, 0.32, 1],
+      "metalness": 0.05,
+      "roughness": 0.8
+    },
+    "mounts": [],
+    "sockets": [],
+    "modules": [
+      {
+        "type": "gameplay_container",
+        "inventories": [
+          {
+            "name": "Hold",
+            "capacity_volume": 0.025,
+            "item_limit": 0,
+            "categories": 7,
+            "wz_worn": false
+          }
+        ]
+      }
+    ]
   }
 ]

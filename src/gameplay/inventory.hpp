@@ -53,7 +53,16 @@ constexpr auto game_data_notes(const hand_extractor_module*) {
     };
 }
 constexpr auto serial_tag(const hand_extractor_module*) -> std::string_view { return "hand_extractor"; }
-using item_module = std::variant<hand_extractor_module>;
+struct crafting_environment_definition;
+template <>
+auto catalog_size<crafting_environment_definition>() noexcept -> size_t;
+// Provides a crafting environment (docs/crafting.md): held by the character for an item, within
+// reach for a part.
+struct crafting_environment_module {
+    catalog_reference<crafting_environment_definition> environment;
+};
+constexpr auto serial_tag(const crafting_environment_module*) -> std::string_view { return "crafting_environment"; }
+using item_module = std::variant<hand_extractor_module, crafting_environment_module>;
 
 // A flexible container (volume_folded < volume_full) is folded while empty and full otherwise.
 struct item_definition {
@@ -180,6 +189,9 @@ auto inventory_insert(inventory_instance& inventory, item_stack stack) -> void;
 // Puts a plain stack into the first inventory that admits it: the container's own in order, then
 // those of the container items inside, depth first. Packed containers are skipped.
 auto inventory_deliver(std::span<const inventory_definition> owners, std::vector<inventory_instance>& inventories, const item_stack& stack) -> bool;
+// Takes up to count items of a kind that are not container items, depth first: each inventory's
+// stacks in order, a container item's inventories at its place. Returns how many it took.
+auto inventory_take(std::vector<inventory_instance>& inventories, item_kind kind, uint32_t count) -> uint32_t;
 // The first module of the given type on any item in the inventories, depth first.
 template <class Module>
 auto held_module(const std::vector<inventory_instance>& inventories) -> const Module* {

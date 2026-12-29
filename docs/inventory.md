@@ -17,7 +17,7 @@ Inventory holds countable items: parts, tools, wearables, boxed goods. Fluids, g
 | Name | Meaning |
 |---|---|
 | item | A storable thing. Data while stored, a body only when dropped (not built yet). |
-| `item_kind` | Which item it is: an index into the item catalog, `data/vanilla_000/items.json` (see [game_data.md](game_data.md)). Ration pack, tool kit, flour sack, backpack, tactical vest, coal, white metal, hand extractor. |
+| `item_kind` | Which item it is: an index into the item catalog, `data/vanilla_000/items.json` (see [game_data.md](game_data.md)). Ration pack, tool kit, flour sack, backpack, tactical vest, coal, white metal, hand extractor, and each part without parameters, fully assembled ([construction.md](construction.md#assembled-parts)). |
 | `item_definition` | Per-kind data: record ID, editor name, name, category, mass, folded and full volume, the inventories it has, its modules (`hand_extractor`) |
 | `item_category` | What an item counts as for admission: general, back, torso |
 | `item_traits` | Per-stack data such as expiry tick and quality. Stacks merge only when their traits are equal. Not simulated yet. |

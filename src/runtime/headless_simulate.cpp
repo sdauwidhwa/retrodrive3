@@ -1309,6 +1309,90 @@ auto run_attach_check(uint64_t seed) -> void {
 // A cargo crate welded onto a frame holds items for a character beside it, refuses removal while it
 // holds any and keeps them through a save; loaded with flour on the airship, it slows the airship's
 // start as its mass should.
+// A character with a backpack and 20 white metal in its pockets, 2.2 m from a cargo crate on a
+// frame, crafts: a small crate before it has building tools, a tool kit by hand (into the
+// backpack, too big for the pockets), then small crates with the tool kit until the metal runs
+// out (into the cargo crate, too big for what the backpack has left). The small crate is a part,
+// held as an item.
+auto run_crafting_check(uint64_t seed) -> void {
+    layout_welder     rig;
+    const auto        crate    = rig.weld(place_on_surface({
+                                                               .part        = 1,
+                                                               .point       = {0, 0.85f, 0},
+                                                               .normal      = {0, 1,     0},
+                                                               .face_center = {0, 0.85f, 0}
+    },
+                                                           {.kind = part_named("cargo_crate")},
+                                                           true));
+    const auto        crate_at = std::ranges::find(rig.layout.parts, crate, &structure_part::id)->position;
+    const glm::dvec3  where{0, 100000, 0};
+    game_state        state(seed);
+    vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 2, .next_item = 1};
+    scenario.vessels.push_back({.id = 1, .faction = test_faction(1), .position = where, .layout = rig.layout});
+    scenario.character_walkers.push_back({
+        .id       = 1,
+        .faction  = test_faction(1),
+        .player   = 1,
+        .position = where + glm::dvec3{crate_at}
+            + glm::dvec3{2.2, 0, 0}
+    });
+    in_one_group_sim(scenario, where);
+    add_test_players(scenario, 1);
+    state.restore_world(scenario, {});
+    const auto player = state.register_player(test_identity(1));
+    uint64_t   sequence{};
+    const auto run = [&](game_command command) {
+        state.submit_command(player, {++sequence, std::move(command)});
+        gameplay_tick(state);
+        const auto results = state.take_command_results(player);
+        return results.empty() ? command_status::count : results.back().status;
+    };
+    const auto metal       = item_named("white_metal");
+    const auto small_crate = *game_content().part_items[part_named("small_crate").value];
+    run(spawn_item_command{
+        .destination = {{container_kind::character_walker, 1}, 0},
+        .kind        = item_named("backpack")
+    });
+    run(spawn_item_command{
+        .destination = {{container_kind::character_walker, 1}, 2},
+        .kind        = metal,
+        .count       = 20
+    });
+    const auto       craft = [&](std::string_view recipe) { return static_cast<int>(run(craft_recipe_command{.character = 1, .recipe = vanilla_named<recipe_definition>(recipe)})); };
+    std::vector<int> v_results{craft("small_crate"), craft("tool_kit")};
+    for (int i = 0; i < 3; ++i)
+        v_results.push_back(craft("small_crate"));
+    const auto count = [](this const auto& self, const std::vector<inventory_instance>& inventories, item_kind kind) -> uint64_t {
+        uint64_t total{};
+        for (const auto& inventory : inventories)
+            for (const auto& stack : inventory.content)
+                total += (stack.kind == kind ? stack.count : 0) + self(stack.inventories, kind);
+        return total;
+    };
+    const auto in_crate = [&](const game_state& from) {
+        const auto  vessels = from.vessels().vessels;
+        const auto* p_held  = vessels.front().inventories ? find_part_inventories(*vessels.front().inventories, crate) : nullptr;
+        return p_held ? count(p_held->inventories, small_crate) : 0;
+    };
+    const auto& carried       = *state.vessels().character_walkers.front().inventories;
+    const auto  backpack_kits = carried[0].content.empty() ? 0 : count(carried[0].content.front().inventories, item_named("tool_kit"));
+    game_state  restored(seed);
+    restored.restore_world(serial::from_tagged_binary<vessel_checkpoint>(serial::to_tagged_binary(state.save_vessels())), {});
+    const auto& crated = item_definition_of(small_crate);
+    fmt::print("Crafting: results {} (applied {}, missing materials {}, no crafting environment {}); tool kits in the backpack {}, small crates in the cargo crate {} ({:.1f} kg and {:.1f} L each), white metal left {}; {} after a save; a straight corridor is an item {}\n",
+               v_results,
+               static_cast<int>(command_status::applied),
+               static_cast<int>(command_status::missing_materials),
+               static_cast<int>(command_status::no_crafting_environment),
+               backpack_kits,
+               in_crate(state),
+               crated.mass,
+               crated.volume_full * 1000,
+               count(carried, metal),
+               in_crate(restored),
+               game_content().part_items[part_named("straight_corridor").value].has_value());
+}
+
 auto run_storage_check(uint64_t seed) -> void {
     layout_welder     rig;
     const auto        crate    = rig.weld(place_on_surface({
@@ -2596,6 +2680,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     run_drag_check(0xC0FFEE1234ULL);
     run_control_surface_check(0xC0FFEE1234ULL);
     run_storage_check(0xC0FFEE1234ULL);
+    run_crafting_check(0xC0FFEE1234ULL);
     run_corridor_check();
     run_hinge_check();
     run_hinge_seat_check();

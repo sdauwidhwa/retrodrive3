@@ -21,7 +21,12 @@
     "volume_folded": 0.006,
     "volume_full": 0.006,
     "inventories": [],
-    "modules": []
+    "modules": [
+      {
+        "type": "crafting_environment",
+        "environment": 73
+      }
+    ]
   },
   {
     "id": 30,
