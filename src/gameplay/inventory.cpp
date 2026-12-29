@@ -18,8 +18,15 @@ auto compile_item_definition(const item_definition& definition) -> void {
     if (!(capacity <= definition.volume_full))
         throw game_data_field_error("volume_full", "needs a full volume of at least the capacity of its inventories");
     for (size_t i = 0; i < definition.modules.size(); ++i)
-        if (const auto* p_extractor = std::get_if<hand_extractor_module>(&definition.modules[i]); p_extractor && !(p_extractor->seconds_per_unit > 0 && std::isfinite(p_extractor->seconds_per_unit)))
-            throw game_data_field_error(fmt::format("modules/{}/seconds_per_unit", i), "has a hand extractor without a positive time per unit");
+        if (const auto* p_extractor = std::get_if<hand_extractor_module>(&definition.modules[i]))
+            compile_hand_extractor_module(*p_extractor, fmt::format("modules/{}/", i));
+}
+
+auto compile_hand_extractor_module(const hand_extractor_module& module, std::string_view path) -> void {
+    if (!(module.seconds_per_unit > 0 && std::isfinite(module.seconds_per_unit)))
+        throw game_data_field_error(fmt::format("{}seconds_per_unit", path), "has a hand extractor without a positive time per unit");
+    if (!(module.reach > 0 && std::isfinite(module.reach)))
+        throw game_data_field_error(fmt::format("{}reach", path), "has a hand extractor without a positive reach");
 }
 
 namespace {

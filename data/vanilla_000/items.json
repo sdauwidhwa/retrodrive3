@@ -115,9 +115,9 @@
   },
   {
     "id": 34,
-    "editor_name": "white_metal",
+    "editor_name": "white_metal_shards",
     "engine_hardcoded_referenced": "",
-    "name": "White metal",
+    "name": "White metal shards",
     "category": "general",
     "mass": 0.5,
     "volume_folded": 0.0001,
@@ -139,7 +139,156 @@
       {
         "type": "hand_extractor",
         "reach": 2.5,
-        "seconds_per_unit": 0.5
+        "seconds_per_unit": 0.5,
+        "resources": [38, 39]
+      }
+    ]
+  },
+  {
+    "id": 77,
+    "editor_name": "stone",
+    "engine_hardcoded_referenced": "",
+    "name": "Stone",
+    "category": "general",
+    "mass": 1.5,
+    "volume_folded": 0.0006,
+    "volume_full": 0.0006,
+    "inventories": [],
+    "modules": []
+  },
+  {
+    "id": 78,
+    "editor_name": "plant_fiber",
+    "engine_hardcoded_referenced": "",
+    "name": "Plant fiber",
+    "category": "general",
+    "mass": 0.1,
+    "volume_folded": 0.0004,
+    "volume_full": 0.0004,
+    "inventories": [],
+    "modules": []
+  },
+  {
+    "id": 79,
+    "editor_name": "wood_stick",
+    "engine_hardcoded_referenced": "",
+    "name": "Wood stick",
+    "category": "general",
+    "mass": 0.4,
+    "volume_folded": 0.0006,
+    "volume_full": 0.0006,
+    "inventories": [],
+    "modules": []
+  },
+  {
+    "id": 80,
+    "editor_name": "white_metal_ore",
+    "engine_hardcoded_referenced": "",
+    "name": "White metal ore",
+    "category": "general",
+    "mass": 1,
+    "volume_folded": 0.0004,
+    "volume_full": 0.0004,
+    "inventories": [],
+    "modules": []
+  },
+  {
+    "id": 81,
+    "editor_name": "stone_shovel",
+    "engine_hardcoded_referenced": "",
+    "name": "Stone shovel",
+    "category": "general",
+    "mass": 1.5,
+    "volume_folded": 0.004,
+    "volume_full": 0.004,
+    "inventories": [],
+    "modules": [
+      {
+        "type": "hand_extractor",
+        "reach": 2.5,
+        "seconds_per_unit": 1,
+        "resources": [39]
+      }
+    ]
+  },
+  {
+    "id": 82,
+    "editor_name": "stone_pickaxe",
+    "engine_hardcoded_referenced": "",
+    "name": "Stone pickaxe",
+    "category": "general",
+    "mass": 2,
+    "volume_folded": 0.004,
+    "volume_full": 0.004,
+    "inventories": [],
+    "modules": [
+      {
+        "type": "hand_extractor",
+        "reach": 2.5,
+        "seconds_per_unit": 1.5,
+        "resources": [38]
+      }
+    ]
+  },
+  {
+    "id": 83,
+    "editor_name": "stone_spear",
+    "engine_hardcoded_referenced": "",
+    "name": "Stone spear",
+    "category": "general",
+    "mass": 1.2,
+    "volume_folded": 0.003,
+    "volume_full": 0.003,
+    "inventories": [],
+    "modules": []
+  },
+  {
+    "id": 84,
+    "editor_name": "crude_white_metal_spear",
+    "engine_hardcoded_referenced": "",
+    "name": "Crude white metal spear",
+    "category": "general",
+    "mass": 1.6,
+    "volume_folded": 0.003,
+    "volume_full": 0.003,
+    "inventories": [],
+    "modules": []
+  },
+  {
+    "id": 85,
+    "editor_name": "crude_white_metal_shovel",
+    "engine_hardcoded_referenced": "",
+    "name": "Crude white metal shovel",
+    "category": "general",
+    "mass": 2,
+    "volume_folded": 0.004,
+    "volume_full": 0.004,
+    "inventories": [],
+    "modules": [
+      {
+        "type": "hand_extractor",
+        "reach": 2.5,
+        "seconds_per_unit": 0.5,
+        "resources": [39]
+      }
+    ]
+  },
+  {
+    "id": 86,
+    "editor_name": "crude_white_metal_pickaxe",
+    "engine_hardcoded_referenced": "",
+    "name": "Crude white metal pickaxe",
+    "category": "general",
+    "mass": 2.5,
+    "volume_folded": 0.004,
+    "volume_full": 0.004,
+    "inventories": [],
+    "modules": [
+      {
+        "type": "hand_extractor",
+        "reach": 2.5,
+        "seconds_per_unit": 0.75,
+        "resources": [38]
       }
     ]
   }

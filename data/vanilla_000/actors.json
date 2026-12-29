@@ -34,7 +34,12 @@
       "thrust_force": 400,
       "seat_reach": 1.6,
       "inventory_reach": 3,
-      "action_state_root": 59
+      "action_state_root": 59,
+      "bare_hands": {
+        "reach": 2,
+        "seconds_per_unit": 1,
+        "resources": [87, 88, 89]
+      }
     }
   }
 ]

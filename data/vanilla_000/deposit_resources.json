@@ -13,14 +13,50 @@
   },
   {
     "id": 39,
-    "editor_name": "white_metal",
+    "editor_name": "white_metal_ore",
     "engine_hardcoded_referenced": "",
-    "finite_name": "White metal deposit",
+    "finite_name": "White metal gravel",
     "core_name": "White metal core",
-    "item": 34,
+    "item": 80,
     "finite_count_minimum": 20,
     "finite_count_span": 40,
     "finite_model": "white_metal_deposit.gltf",
     "core_model": "white_metal_core.gltf"
+  },
+  {
+    "id": 87,
+    "editor_name": "loose_stone",
+    "engine_hardcoded_referenced": "",
+    "finite_name": "Loose stones",
+    "core_name": "",
+    "item": 77,
+    "finite_count_minimum": 8,
+    "finite_count_span": 16,
+    "finite_model": "loose_stone_deposit.gltf",
+    "core_model": ""
+  },
+  {
+    "id": 88,
+    "editor_name": "plant_fiber",
+    "engine_hardcoded_referenced": "",
+    "finite_name": "Fiber plants",
+    "core_name": "",
+    "item": 78,
+    "finite_count_minimum": 10,
+    "finite_count_span": 20,
+    "finite_model": "fiber_plant_deposit.gltf",
+    "core_model": ""
+  },
+  {
+    "id": 89,
+    "editor_name": "wood_stick",
+    "engine_hardcoded_referenced": "",
+    "finite_name": "Fallen sticks",
+    "core_name": "",
+    "item": 79,
+    "finite_count_minimum": 6,
+    "finite_count_span": 12,
+    "finite_model": "fallen_stick_deposit.gltf",
+    "core_model": ""
   }
 ]

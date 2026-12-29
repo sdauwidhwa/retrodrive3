@@ -12,5 +12,12 @@
     "engine_hardcoded_referenced": "",
     "name": "Building tools",
     "wz_always_available": false
+  },
+  {
+    "id": 90,
+    "editor_name": "furnace",
+    "engine_hardcoded_referenced": "",
+    "name": "Furnace",
+    "wz_always_available": false
   }
 ]

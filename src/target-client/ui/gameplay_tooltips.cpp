@@ -1,6 +1,6 @@
 #include "ui/gameplay_tooltips.hpp"
 #include "utils/utf8.hpp"
-#include <fmt/format.h>
+#include <fmt/ranges.h>
 
 namespace {
 constexpr size_t k_listed_stacks = 12;
@@ -98,8 +98,12 @@ auto item_stack_tooltip(std::shared_ptr<const item_stack> p_stack) -> dom_toolti
             line(tree, box, fmt::format("{} in the stack · {} · {} in all", stack.count, kilograms(item_mass(stack)), litres(item_volume(stack))));
         if (stack.traits.quality)
             line(tree, box, fmt::format("Quality {:.0f}%", *stack.traits.quality * 100));
-        if (const auto* p_extractor = find_module<hand_extractor_module>(definition))
-            line(tree, box, fmt::format("Hand extractor · reach {:.1f} m · {:.1f} s per unit", p_extractor->reach, p_extractor->seconds_per_unit));
+        if (const auto* p_extractor = find_module<hand_extractor_module>(definition)) {
+            std::vector<std::string_view> deposits;
+            for (const auto& resource : p_extractor->resources)
+                deposits.push_back(deposit_resource_of(resource.index).finite_name);
+            line(tree, box, fmt::format("Extracts {} · reach {:.1f} m · {:.1f} s per unit", fmt::join(deposits, ", "), p_extractor->reach, p_extractor->seconds_per_unit));
+        }
         add_inventories(tree, box, definition.inventories, std::shared_ptr<const std::vector<inventory_instance>>(p_stack, &stack.inventories));
     };
 }

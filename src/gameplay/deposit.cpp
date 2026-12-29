@@ -125,6 +125,26 @@ auto deposit_cells_near(glm::dvec3 position, double radius, deposit_class kind) 
 
 auto deposit_resource_of(deposit_resource resource) -> const deposit_resource_definition& { return game_content().deposit_resources.at(resource.value); }
 
+auto held_extractor(const std::vector<inventory_instance>& inventories, deposit_resource resource) -> const hand_extractor_module* {
+    const hand_extractor_module* p_best  = nullptr;
+    const auto                   compare = [&](const hand_extractor_module& extractor) {
+        if (std::ranges::contains(extractor.resources, resource, [](const auto& reference) { return reference.index; }) && (!p_best || extractor.seconds_per_unit < p_best->seconds_per_unit))
+            p_best = &extractor;
+    };
+    const auto visit = [&](this const auto& self, const std::vector<inventory_instance>& held) -> void {
+        for (const auto& inventory : held)
+            for (const auto& stack : inventory.content) {
+                for (const auto& module : item_definition_of(stack.kind).modules)
+                    if (const auto* p_extractor = std::get_if<hand_extractor_module>(&module))
+                        compare(*p_extractor);
+                self(stack.inventories);
+            }
+    };
+    visit(inventories);
+    compare(character_walker_capabilities_of().bare_hands);
+    return p_best;
+}
+
 auto deposit_name(const deposit& value) -> std::string_view {
     const auto& resource = deposit_resource_of(value.resource);
     return value.id.kind == deposit_class::core ? resource.core_name : resource.finite_name;

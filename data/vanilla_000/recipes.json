@@ -40,5 +40,238 @@
         "count": 1
       }
     ]
+  },
+  {
+    "id": 92,
+    "editor_name": "stone_shovel",
+    "engine_hardcoded_referenced": "",
+    "name": "Stone shovel",
+    "environment": 72,
+    "inputs": [
+      {
+        "item": 77,
+        "part": null,
+        "count": 1
+      },
+      {
+        "item": 78,
+        "part": null,
+        "count": 2
+      },
+      {
+        "item": 79,
+        "part": null,
+        "count": 1
+      }
+    ],
+    "outputs": [
+      {
+        "item": 81,
+        "part": null,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 93,
+    "editor_name": "stone_pickaxe",
+    "engine_hardcoded_referenced": "",
+    "name": "Stone pickaxe",
+    "environment": 72,
+    "inputs": [
+      {
+        "item": 77,
+        "part": null,
+        "count": 1
+      },
+      {
+        "item": 78,
+        "part": null,
+        "count": 2
+      },
+      {
+        "item": 79,
+        "part": null,
+        "count": 1
+      }
+    ],
+    "outputs": [
+      {
+        "item": 82,
+        "part": null,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 94,
+    "editor_name": "stone_spear",
+    "engine_hardcoded_referenced": "",
+    "name": "Stone spear",
+    "environment": 72,
+    "inputs": [
+      {
+        "item": 77,
+        "part": null,
+        "count": 1
+      },
+      {
+        "item": 78,
+        "part": null,
+        "count": 1
+      },
+      {
+        "item": 79,
+        "part": null,
+        "count": 1
+      }
+    ],
+    "outputs": [
+      {
+        "item": 83,
+        "part": null,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 95,
+    "editor_name": "white_metal_shards",
+    "engine_hardcoded_referenced": "",
+    "name": "White metal shards",
+    "environment": 90,
+    "inputs": [
+      {
+        "item": 80,
+        "part": null,
+        "count": 2
+      },
+      {
+        "item": 33,
+        "part": null,
+        "count": 1
+      }
+    ],
+    "outputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 96,
+    "editor_name": "crude_white_metal_spear",
+    "engine_hardcoded_referenced": "",
+    "name": "Crude white metal spear",
+    "environment": 72,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 2
+      },
+      {
+        "item": 78,
+        "part": null,
+        "count": 1
+      },
+      {
+        "item": 79,
+        "part": null,
+        "count": 1
+      }
+    ],
+    "outputs": [
+      {
+        "item": 84,
+        "part": null,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 97,
+    "editor_name": "crude_white_metal_shovel",
+    "engine_hardcoded_referenced": "",
+    "name": "Crude white metal shovel",
+    "environment": 72,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 3
+      },
+      {
+        "item": 78,
+        "part": null,
+        "count": 1
+      },
+      {
+        "item": 79,
+        "part": null,
+        "count": 1
+      }
+    ],
+    "outputs": [
+      {
+        "item": 85,
+        "part": null,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 98,
+    "editor_name": "crude_white_metal_pickaxe",
+    "engine_hardcoded_referenced": "",
+    "name": "Crude white metal pickaxe",
+    "environment": 72,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 3
+      },
+      {
+        "item": 78,
+        "part": null,
+        "count": 1
+      },
+      {
+        "item": 79,
+        "part": null,
+        "count": 1
+      }
+    ],
+    "outputs": [
+      {
+        "item": 86,
+        "part": null,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 99,
+    "editor_name": "furnace",
+    "engine_hardcoded_referenced": "",
+    "name": "Furnace",
+    "environment": 72,
+    "inputs": [
+      {
+        "item": 77,
+        "part": null,
+        "count": 30
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 91,
+        "count": 1
+      }
+    ]
   }
 ]

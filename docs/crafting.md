@@ -1,6 +1,6 @@
 # Crafting
 
-Status: recipes, crafting environments, the craft command and the recipe list in the inventory window are built ([Order of work](#order-of-work), steps 1 and 2); part environments are next.
+Status: recipes, crafting environments, the craft command, the recipe list in the inventory window and the first material chain with the furnace are built ([Order of work](#order-of-work), steps 1 to 3).
 
 Crafting turns items into other items and parts. Construction uses the same recipes to build parts in place ([construction.md](construction.md)).
 
@@ -22,28 +22,56 @@ A recipe is a record in a recipe catalog of the data patches ([game_data.md](gam
 - **A recipe** names one environment, its inputs and its outputs. Each stack names exactly one of an item or a part, with a count; a part is the fully assembled part, held as an item ([construction.md](construction.md#assembled-parts)). Container items and parametric parts cannot be inputs or outputs yet.
 - **`craft_recipe_command`** runs a recipe once for a character of the player. The authority checks the environment, takes the inputs from the character's inventories (depth first, into container items) and then from parts with storage within reach, by vessel and part, and puts each output in the first of those places that admits it. All or nothing: `no_crafting_environment`, `missing_materials` or `container_full` change nothing.
 - **In the inventory window**, the Crafting row below the containers lists every recipe with its environment, inputs and outputs, and what the character lacks: the environment, or materials in its inventories and storage within reach. Craft is enabled when nothing is lacking; room for the outputs is left to the authority, whose refusal shows in the footer.
-- **Vanilla:** By hand and Building tools; a tool kit from 8 white metal by hand, and a small crate (a 0.32 m part with a 25 L hold, which fits in a backpack) from 6 white metal with building tools.
+- **Vanilla:** By hand, Building tools and Furnace; the [first material chain](#first-material-chain); a tool kit from 8 white metal shards by hand, and a small crate (a 0.32 m part with a 25 L hold, which fits in a backpack) from 6 shards with building tools.
 
 ## Crafting environments
 
 | Environment | Provided by |
 |---|---|
 | By hand | Always available to a character |
-| By hand with building tools | A tool item in the character's inventories, found by its module, as the hand extractor is today |
+| By hand with building tools | A tool item in the character's inventories, found by its module |
 | Crafting table | A part with a crafting table module within reach |
-| Furnace | A part with a furnace module within reach; its recipes list a combustible, such as coal, among their inputs |
+| Furnace (built) | The furnace part within reach; its recipes list a combustible, such as coal, among their inputs |
 | Press machine | A part with a press module within reach; later powered by the machine stratum |
 | 3D printer | A part with a 3D printer module whose printing arms point at the site; works in build mode for building in place |
 
 Environments are modules, so a data patch adds one by adding a module to a record. A recipe names the environment it needs.
 
-## First material chains (planned)
+## First material chain
 
-The raw materials come from [natural_resources.md](natural_resources.md#planned-sources).
+Built. The raw materials come from [natural_resources.md](natural_resources.md#sources-of-the-first-chain).
 
-- **Stone tools.** Loose stone gathered by hand. A stone shovel crafted by hand from stone.
-- **Ores.** A stone shovel digs gravel ores: coal and white metal gravel. White metal gravel is smelted into white metal at a furnace, burning coal.
-- **Wood.** Trees chopped into logs with an axe. Logs sawn into planks by hand with building tools, or at a sawbench.
+| Step | Where | Gives |
+|---|---|---|
+| Pick up from the ground with bare hands | Loose stones, fiber plants, fallen sticks | Stone, plant fiber, wood stick |
+| 1 stone, 2 plant fiber, 1 wood stick | By hand | Stone shovel or stone pickaxe |
+| 1 stone, 1 plant fiber, 1 wood stick | By hand | Stone spear |
+| Dig with a stone shovel | White metal gravel | White metal ore |
+| Dig with a stone pickaxe | Coal deposit | Coal |
+| 30 stones | By hand | Furnace, a part |
+| 2 white metal ore, 1 coal | Furnace | 1 white metal shards |
+| 2 or 3 white metal shards, 1 plant fiber, 1 wood stick | By hand | Crude white metal spear, shovel or pickaxe |
+
+Spears have no use until there is combat. The furnace is too big for any inventory, so it is built in place ([construction.md](construction.md#adding-a-part)); until building from materials comes, it is placed for free.
+
+- **Wood (planned).** Trees chopped into logs with an axe. Logs sawn into planks by hand with building tools, or at a sawbench.
+
+## Metal shapes (plan)
+
+Metal comes in shapes, each its own item:
+
+| Shape | Use |
+|---|---|
+| shards | The crudest: irregular, blade-like bits from a primitive furnace, for crude tools |
+| fittings | Parts of box-like dimensions |
+| sheets, plates | Panels, hulls, armour |
+| powders, pellets | Pressing, printing, alloying |
+| ingots | A refined intermediate for later processes |
+| sponge | Like ingots, for some metals |
+
+- **Some metals have no crude shapes.** Advanced metals and alloys skip shards.
+- **Smelting alloys ignores shape.** Any shape of the input metals goes in.
+- **Crafting asks for a shape and a performance.** A recipe names the shape it needs and a performance its input must meet. Input that exceeds it lets the recipe use less material, so the part is lighter. Performance is not modelled yet; today a recipe names an item and a count.
 
 ## Order of work
 
@@ -51,4 +79,4 @@ These steps come next on the [roadmap](roadmap.md#stages), before damage.
 
 1. **The recipe catalog**, its editor view, and a craft command checked by the authority (built).
 2. **By hand and tool environments**, with a recipe list in the inventory window (built).
-3. **Part environments**: the crafting table and the furnace. Then the press and the 3D printer, which wait for the machine stratum (R7 to R10).
+3. **Part environments**: the furnace and the first material chain (built). Then the crafting table, the press and the 3D printer, which wait for the machine stratum (R7 to R10).

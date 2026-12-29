@@ -125,6 +125,9 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
         for (size_t m = 0; m < record.modules.size(); ++m)
             if (auto* p_environment = std::get_if<crafting_environment_module>(&record.modules[m]))
                 resolve(content, p_environment->environment, fmt::format("modules/{}/environment", m));
+            else if (auto* p_extractor = std::get_if<hand_extractor_module>(&record.modules[m]))
+                for (size_t r = 0; r < p_extractor->resources.size(); ++r)
+                    resolve(content, p_extractor->resources[r], fmt::format("modules/{}/resources/{}", m, r));
     });
     content.part_items.assign(content.parts.size(), std::nullopt);
     content.item_parts.assign(content.items.size(), std::nullopt);
@@ -162,6 +165,9 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
                 if (!positive(value))
                     throw game_data_field_error(fmt::format("walker/{}", name), "needs positive movement and reach");
         if (auto& walker = record.walker) {
+            compile_hand_extractor_module(walker->bare_hands, "walker/bare_hands/");
+            for (size_t r = 0; r < walker->bare_hands.resources.size(); ++r)
+                resolve(content, walker->bare_hands.resources[r], fmt::format("walker/bare_hands/resources/{}", r));
             resolve(content, walker->action_state_root, "walker/action_state_root");
             if (content.character_action_states[walker->action_state_root.index.value].parent)
                 throw game_data_field_error("walker/action_state_root", "needs a character action state without a parent");

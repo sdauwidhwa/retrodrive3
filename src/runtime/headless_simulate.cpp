@@ -1309,11 +1309,12 @@ auto run_attach_check(uint64_t seed) -> void {
 // A cargo crate welded onto a frame holds items for a character beside it, refuses removal while it
 // holds any and keeps them through a save; loaded with flour on the airship, it slows the airship's
 // start as its mass should.
-// A character with a backpack and 20 white metal in its pockets, 2.2 m from a cargo crate on a
-// frame, crafts: a small crate before it has building tools, a tool kit by hand (into the
-// backpack, too big for the pockets), then small crates with the tool kit until the metal runs
-// out (into the cargo crate, too big for what the backpack has left). The small crate is a part,
-// held as an item.
+// A character with a backpack and 20 white metal shards in its pockets, 2.2 m from a cargo crate
+// on a frame, crafts: a small crate before it has building tools, a tool kit by hand (into the
+// backpack, too big for the pockets), then small crates with the tool kit until the shards run out
+// (into the cargo crate, too big for what the backpack has left). The small crate is a part, held
+// as an item. Then the first material chain: a stone shovel from what lies on the ground, which digs
+// white metal gravel but not coal, shards smelted at a loose furnace 2 m away, and a crude spear.
 auto run_crafting_check(uint64_t seed) -> void {
     layout_welder     rig;
     const auto        crate    = rig.weld(place_on_surface({
@@ -1329,6 +1330,14 @@ auto run_crafting_check(uint64_t seed) -> void {
     game_state        state(seed);
     vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 2, .next_item = 1};
     scenario.vessels.push_back({.id = 1, .faction = test_faction(1), .position = where, .layout = rig.layout});
+    scenario.vessels.push_back({
+        .id       = 3,
+        .faction  = test_faction(1),
+        .position = where + glm::dvec3{crate_at}
+            + glm::dvec3{2.2, 0, 2},
+        .layout   = {.parts = {{.id = 1, .kind = part_named("furnace")}}}
+    });
+    scenario.next_vessel = 4;
     scenario.character_walkers.push_back({
         .id       = 1,
         .faction  = test_faction(1),
@@ -1347,7 +1356,7 @@ auto run_crafting_check(uint64_t seed) -> void {
         const auto results = state.take_command_results(player);
         return results.empty() ? command_status::count : results.back().status;
     };
-    const auto metal       = item_named("white_metal");
+    const auto metal       = item_named("white_metal_shards");
     const auto small_crate = *game_content().part_items[part_named("small_crate").value];
     run(spawn_item_command{
         .destination = {{container_kind::character_walker, 1}, 0},
@@ -1376,6 +1385,36 @@ auto run_crafting_check(uint64_t seed) -> void {
     };
     const auto& carried       = *state.vessels().character_walkers.front().inventories;
     const auto  backpack_kits = carried[0].content.empty() ? 0 : count(carried[0].content.front().inventories, item_named("tool_kit"));
+    const auto  metal_left    = count(carried, metal);
+
+    const inventory_address backpack{
+        {container_kind::item, carried[0].content.front().id},
+        0
+    };
+    for (const auto& [name, number] : {
+             std::pair{"stone",           1},
+             {"plant_fiber",     3},
+             {"wood_stick",      2},
+             {"white_metal_ore", 4},
+             {"coal",            2}
+    })
+        run(spawn_item_command{.destination = backpack, .kind = item_named(name), .count = static_cast<uint32_t>(number)});
+    std::vector<int> v_chain{craft("stone_shovel"), craft("stone_pickaxe"), craft("white_metal_shards"), craft("white_metal_shards"), craft("white_metal_shards"), craft("crude_white_metal_spear")};
+    const auto       extractor_name = [&](std::string_view resource) {
+        const auto* p_extractor = held_extractor(*state.vessels().character_walkers.front().inventories, vanilla_named<deposit_resource_definition>(resource));
+        if (!p_extractor)
+            return std::string{"none"};
+        if (p_extractor == &character_walker_capabilities_of().bare_hands)
+            return std::string{"bare hands"};
+        for (const auto& definition : game_content().items)
+            if (find_module<hand_extractor_module>(definition) == p_extractor)
+                return definition.name;
+        return std::string{"?"};
+    };
+    std::string extractors = fmt::format("white metal gravel {}, coal {}, loose stones {}", extractor_name("white_metal_ore"), extractor_name("coal"), extractor_name("loose_stone"));
+    run(spawn_item_command{.destination = backpack, .kind = item_named("crude_white_metal_shovel")});
+    extractors          += fmt::format("; with a crude shovel too, white metal gravel {}", extractor_name("white_metal_ore"));
+    const auto& chained  = *state.vessels().character_walkers.front().inventories;
     game_state  restored(seed);
     restored.restore_world(serial::from_tagged_binary<vessel_checkpoint>(serial::to_tagged_binary(state.save_vessels())), {});
     const auto& crated = item_definition_of(small_crate);
@@ -1388,9 +1427,17 @@ auto run_crafting_check(uint64_t seed) -> void {
                in_crate(state),
                crated.mass,
                crated.volume_full * 1000,
-               count(carried, metal),
+               metal_left,
                in_crate(restored),
                game_content().part_items[part_named("straight_corridor").value].has_value());
+    fmt::print("Material chain: results {}; extractors: {}; stone shovels {}, shards left {}, crude spears {}, ore left {}, coal left {}\n",
+               v_chain,
+               extractors,
+               count(chained, item_named("stone_shovel")),
+               count(chained, metal),
+               count(chained, item_named("crude_white_metal_spear")),
+               count(chained, item_named("white_metal_ore")),
+               count(chained, item_named("coal")));
 }
 
 auto run_storage_check(uint64_t seed) -> void {

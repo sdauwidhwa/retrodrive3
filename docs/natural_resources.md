@@ -14,7 +14,7 @@ To avoid clashing with real-world chemistry, the game names its basic resources 
 
 Burning is named by role the same way. The **acid agent** is what burns other substances, in the narrative and in code alike; air carries some. The **combustible** is what it burns: fuels such as coal. Neither word claims a real chemical model.
 
-The first resources are **coal** and **white metal**. The full gameplay design is still to be written.
+The first resources are **coal** and **white metal ore**, with **loose stones**, **fiber plants** and **fallen sticks** picked up by hand for the first tools ([crafting.md](crafting.md#first-material-chain)). The full gameplay design is still to be written.
 
 ## Deposits
 
@@ -22,25 +22,31 @@ The first resources are **coal** and **white metal**. The full gameplay design i
 
 Which resource a deposit holds comes from the [biome](#biomes) at its centre: the biome's `deposits` list, by weight. A biome with an empty list has no deposits.
 
-- **Finite deposits** sit half buried at the surface: one cell in 40 m holds at most one, and about one cell in five does. The body's centre is 0.3 radii below the surface. Placement is refused unless a ring of points under its base is all rock, so deposits never float in the air. Its count is drawn from the resource's `finite_count_minimum` and `finite_count_span`, growing with the deposit's size: 30 to 90 coal or 20 to 60 white metal.
+- **Finite deposits** sit half buried at the surface: one cell in 40 m holds at most one, and about one cell in five does. The body's centre is 0.3 radii below the surface. Placement is refused unless a ring of points under its base is all rock, so deposits never float in the air. Its count is drawn from the resource's `finite_count_minimum` and `finite_count_span`, growing with the deposit's size: 30 to 90 coal, 20 to 60 white metal ore, 8 to 24 stones, 10 to 30 plant fiber or 6 to 18 wood sticks.
 - **Cores** are large bodies, 25 to 45 m in radius, buried 15 to 40 m under the surface: one cell in 3 km holds at most one. Placement is refused unless rock surrounds the whole body. A core never runs out; its count is zero.
 
 A deposit's ID is its class and grid cell. The client finds deposits near the camera a few cells per frame; the debug overlay (F3) lists the nearest ones.
 
 ## Extraction
 
-- **By hand.** A character holding an item with a `hand_extractor` module anywhere in its inventories (the hand extractor: 2.5 m reach, 30 ticks a unit), within its reach of a finite deposit's surface, holds `walker.extract` (H) while aiming at it. One unit goes into the character's inventories each time its pace elapses: its own inventories first, then container items inside them, depth first. A full inventory wastes the unit's work but takes nothing from the deposit. An emptied deposit disappears. A deposit shrinks as it empties.
+- **By hand.** A character within reach of a finite deposit's surface holds `walker.extract` (H) while aiming at it. What it works with is the fastest extractor for the deposit's resource: a `hand_extractor` module on an item held anywhere in its inventories, or its bare hands (`bare_hands` on the character record). Each extractor lists the deposit resources it works on, with its reach and pace. Vanilla:
+  - bare hands: loose stones, fiber plants and fallen sticks, 2 m reach, 1 s a unit;
+  - stone shovel: white metal gravel, 1 s; crude white metal shovel 0.5 s;
+  - stone pickaxe: coal, 1.5 s; crude white metal pickaxe 0.75 s;
+  - the hand extractor, which is spawned only: coal and white metal gravel, 0.5 s.
+
+  The status line names the tools a deposit needs when none is held. One unit goes into the character's inventories each time its pace elapses: its own inventories first, then container items inside them, depth first. A full inventory wastes the unit's work but takes nothing from the deposit. An emptied deposit disappears. A deposit shrinks as it empties.
 - **Core drill.** A vessel part with a `core_drill` module, fitted in a hull port. Its module sets the rest speed, reach and pace; the core drill's are 1 m/s, 60 m and one unit a second. While the vessel moves slower than its rest speed and the drill is within its reach of a core's surface, it puts a unit into the first part with storage whose centre is within the drill's storage reach (3 m), in the same simulation group, loose or fixed, by vessel and then part ID. Without one, the unit is lost.
 
 Both run in the authority's tick, between commands and physics, in group and ID order.
 
-## Planned sources
+## Sources of the first chain
 
-Design only. These feed the first material chains in [crafting.md](crafting.md#first-material-chains-planned).
+These feed the first material chain in [crafting.md](crafting.md#first-material-chain).
 
-- **Loose stone.** A finite deposit resource that a character takes by hand, with no tool. It gives the first stone, for stone tools.
-- **Gravel ores.** Coal and white metal also come as gravel deposits. Gravel is dug with a shovel, and white metal gravel is smelted into white metal.
-- **Tools match deposits.** The `hand_extractor` module will say which deposit resources it works on, so a shovel digs gravel and not crystal bodies. Today any hand extractor works on any finite deposit.
+- **Ground pickups (built).** Loose stones, fiber plants and fallen sticks are finite deposits taken with bare hands. Stone lies in every surface biome, fiber and sticks in those that grow trees.
+- **Ores as gravel (built).** White metal ore lies as gravel, dug with a shovel, not as hard chunks: a stone pickaxe that could break stone would make no sense. Pickaxes take coal only, for now. Cores give the same ore to core drills.
+- **Tools match deposits (built).** See [Extraction](#extraction).
 - **Felling trees.** Standing trees are built; felling them is planned under [Trees](#planned).
 
 ## Biomes
@@ -133,4 +139,4 @@ The authority keeps the taken count of each finite deposit something was taken f
 
 ## Models
 
-`assets/deposits/{coal,white_metal}_{deposit,core}.gltf` are written by `scripts/generate_deposit_assets.py`: flat-shaded repetitions of icosahedra, octahedra and hexagonal crystals on a rock base, within a unit radius with +Y along the surface normal. The game scales them to each deposit's radius. Run the script again after changing it; the output only changes when the script does.
+`assets/deposits/{coal,white_metal}_{deposit,core}.gltf`, `loose_stone_deposit.gltf`, `fiber_plant_deposit.gltf` and `fallen_stick_deposit.gltf` are written by `scripts/generate_deposit_assets.py`: flat-shaded repetitions of icosahedra, octahedra, hexagonal crystals and prisms, the ores on a rock or gravel base, within a unit radius with +Y along the surface normal. The game scales them to each deposit's radius. Run the script again after changing it; the output only changes when the script does.

@@ -696,8 +696,20 @@ void application::run() {
                             const auto  ship    = unit_motion(*client, *state, vessel.position, vessel.linear_velocity, vessel.carrier, 0, std::nullopt);
                             status             += fmt::format("\nVessel {}: throttle {:.0f}%, buoyancy {:.0f}%{} | {} | {:.1f} deg/s spin", vessel.id, vessel.commands.throttle * 100, vessel.commands.buoyancy * 100, vessel.gas_temperature != 0 ? fmt::format(", gas {:.0f} K", vessel.gas_temperature) : std::string{}, unit_readout(ship.velocity, ship.gravity, ship.air_density), glm::degrees(glm::length(vessel.angular_velocity)));
                         }
-                    } else if (const auto* p_deposit = aimed_deposit(*client))
-                        status += fmt::format(" | {}, {} {} of {} left, {}", deposit_name(p_deposit->value), p_deposit->remaining, item_definition_of(p_deposit->value.content.kind).name, p_deposit->value.content.count, shown->inventories && held_module<hand_extractor_module>(*shown->inventories) ? fmt::format("hold {} to extract", player_input.keys_text(act::walker_extract)) : std::string{"needs a hand extractor"});
+                    } else if (const auto* p_deposit = aimed_deposit(*client)) {
+                        std::string how;
+                        if (shown->inventories && held_extractor(*shown->inventories, p_deposit->value.resource))
+                            how = fmt::format("hold {} to extract", player_input.keys_text(act::walker_extract));
+                        else {
+                            std::vector<std::string_view> tools;
+                            for (const auto& definition : game_content().items)
+                                for (const auto& module : definition.modules)
+                                    if (const auto* p_extractor = std::get_if<hand_extractor_module>(&module); p_extractor && std::ranges::contains(p_extractor->resources, p_deposit->value.resource, [](const auto& reference) { return reference.index; }))
+                                        tools.push_back(definition.name);
+                            how = tools.empty() ? std::string{"no tool extracts it"} : fmt::format("needs a {}", fmt::join(tools, " or "));
+                        }
+                        status += fmt::format(" | {}, {} {} of {} left, {}", deposit_name(p_deposit->value), p_deposit->remaining, item_definition_of(p_deposit->value.content.kind).name, p_deposit->value.content.count, how);
+                    }
                 }
             }
             // Hide what the view ignores: zoom only orbits, only an asset can be followed, and full

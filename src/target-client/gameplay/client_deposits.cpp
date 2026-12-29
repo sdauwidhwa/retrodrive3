@@ -51,17 +51,19 @@ auto aimed_deposit(const client_state& client) -> const displayed_deposit* {
     const auto ahead  = client.camera.target - client.camera.position;
     if (client.focus.mode != player_game_control_mode::walker || walker == client.displayed_character_walkers.end() || glm::length(ahead) <= 0)
         return nullptr;
-    const auto* p_held = walker->inventories ? held_module<hand_extractor_module>(*walker->inventories) : nullptr;
-    double      reach  = p_held ? p_held->reach : 0;
-    if (!p_held)
-        for (const auto& definition : game_content().items)
-            if (const auto* p_extractor = find_module<hand_extractor_module>(definition))
-                reach = std::max(reach, p_extractor->reach);
+    // Without a tool for a deposit, the longest reach of any, so the readout can name the tools.
+    double reach_any = character_walker_capabilities_of().bare_hands.reach;
+    for (const auto& definition : game_content().items)
+        if (const auto* p_extractor = find_module<hand_extractor_module>(definition))
+            reach_any = std::max(reach_any, p_extractor->reach);
     const auto               direction = glm::normalize(ahead);
     const displayed_deposit* p_aimed   = nullptr;
     double                   nearest   = std::numeric_limits<double>::infinity();
     for (const auto& shown : client.displayed_deposits) {
-        if (shown.value.id.kind != deposit_class::finite || glm::distance(walker->position, shown.value.center) - shown.value.radius > reach)
+        if (shown.value.id.kind != deposit_class::finite)
+            continue;
+        const auto* p_held = walker->inventories ? held_extractor(*walker->inventories, shown.value.resource) : nullptr;
+        if (glm::distance(walker->position, shown.value.center) - shown.value.radius > (p_held ? p_held->reach : reach_any))
             continue;
         const double radius = deposit_display_radius(shown);
         const auto   offset = shown.value.center - client.camera.position;

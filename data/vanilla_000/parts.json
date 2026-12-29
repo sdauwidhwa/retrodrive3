@@ -2755,5 +2755,72 @@
         ]
       }
     ]
+  },
+  {
+    "id": 91,
+    "editor_name": "furnace",
+    "engine_hardcoded_referenced": "",
+    "name": "Furnace",
+    "category": "Industry",
+    "description": "A stone furnace of about 600 kg, built by hand from 30 stones. A character within inventory reach of it can craft Furnace recipes, such as white metal ore smelted into shards, burning coal.",
+    "density": 620,
+    "drag_coefficient": 1,
+    "shape": {
+      "pieces": [
+        {
+          "vertices": [
+            [-0.5, -0.45, -0.5],
+            [0.5, -0.45, -0.5],
+            [0.5, 0.45, -0.5],
+            [-0.5, 0.45, -0.5],
+            [-0.5, -0.45, 0.5],
+            [0.5, -0.45, 0.5],
+            [0.5, 0.45, 0.5],
+            [-0.5, 0.45, 0.5]
+          ],
+          "faces": [
+            [3, 2, 1, 0],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7]
+          ]
+        },
+        {
+          "vertices": [
+            [-0.15, 0.45, -0.15],
+            [0.15, 0.45, -0.15],
+            [0.15, 1.15, -0.15],
+            [-0.15, 1.15, -0.15],
+            [-0.15, 0.45, 0.15],
+            [0.15, 0.45, 0.15],
+            [0.15, 1.15, 0.15],
+            [-0.15, 1.15, 0.15]
+          ],
+          "faces": [
+            [3, 2, 1, 0],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7]
+          ]
+        }
+      ]
+    },
+    "appearance": {
+      "color": [0.45, 0.42, 0.4, 1],
+      "metalness": 0,
+      "roughness": 0.95
+    },
+    "mounts": [],
+    "sockets": [],
+    "modules": [
+      {
+        "type": "crafting_environment",
+        "environment": 90
+      }
+    ]
   }
 ]

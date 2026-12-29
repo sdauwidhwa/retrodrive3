@@ -15,6 +15,9 @@ auto catalog_size<item_definition>() noexcept -> size_t;
 struct actor_definition;
 template <>
 auto catalog_size<actor_definition>() noexcept -> size_t;
+struct deposit_resource_definition;
+template <>
+auto catalog_size<deposit_resource_definition>() noexcept -> size_t;
 enum class item_category : uint8_t { general,
                                      back,
                                      torso,
@@ -43,13 +46,15 @@ constexpr auto game_data_notes(const inventory_definition*) {
     };
 }
 struct hand_extractor_module {
-    double reach{};
-    float  seconds_per_unit{};
+    double                                                      reach{};
+    float                                                       seconds_per_unit{};
+    std::vector<catalog_reference<deposit_resource_definition>> resources;
 };
 constexpr auto game_data_notes(const hand_extractor_module*) {
     return std::array{
         game_data_note{"reach",            "m", "From the character's centre to a deposit's surface."},
-        game_data_note{"seconds_per_unit", "s", ""                                                   }
+        game_data_note{"seconds_per_unit", "s", ""                                                   },
+        game_data_note{"resources",        "",  "The deposit resources it works on."                 }
     };
 }
 constexpr auto serial_tag(const hand_extractor_module*) -> std::string_view { return "hand_extractor"; }
@@ -91,6 +96,8 @@ auto find_module(const item_definition& definition) -> const Module* {
     return nullptr;
 }
 auto compile_item_definition(const item_definition& definition) -> void;
+// path prefixes the field names in errors.
+auto compile_hand_extractor_module(const hand_extractor_module& module, std::string_view path) -> void;
 auto item_definition_of(item_kind kind) -> const item_definition&;
 
 // How a character moves and how far it reaches.
@@ -100,6 +107,7 @@ struct character_walker_capabilities {
     float                                                seat_reach{};
     float                                                inventory_reach{};
     catalog_reference<character_action_state_definition> action_state_root;
+    hand_extractor_module                                bare_hands;
 };
 constexpr auto game_data_notes(const character_walker_capabilities*) {
     return std::array{
@@ -110,6 +118,7 @@ constexpr auto game_data_notes(const character_walker_capabilities*) {
         game_data_note{"seat_reach",        "m",    "Capsule centre to seat handle."                                                     },
         game_data_note{"inventory_reach",   "m",    "Between the character's centre and a container's."                                  },
         game_data_note{"action_state_root", "",     "The root of the character's action states (docs/character_action_state_machine.md)."},
+        game_data_note{"bare_hands",        "",     "What the character takes from deposits holding no tool for them."                   },
     };
 }
 // An actor type that is a container, such as a character.

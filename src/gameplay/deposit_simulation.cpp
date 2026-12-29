@@ -74,7 +74,7 @@ auto game_state::extract_deposits() -> void {
                 }
                 const auto& found       = cached_deposit(*target);
                 const auto  here        = world.motion(walker.body).center_of_mass;
-                const auto* p_extractor = held_module<hand_extractor_module>(*walker.inventories);
+                const auto* p_extractor = found ? held_extractor(*walker.inventories, found->resource) : nullptr;
                 if (!found || !p_extractor || deposit_taken(*target) >= found->content.count || glm::distance(here, found->center) - found->radius > p_extractor->reach) {
                     walker.extract_progress = 0;
                     continue;
