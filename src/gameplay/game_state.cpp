@@ -41,6 +41,10 @@ auto valid_command(const game_command& command) -> bool {
             return value.character && valid_address(value.source) && valid_address(value.destination) && valid_item_kind(value.kind) && value.count && value.count <= k_item_stack_limit;
         } else if constexpr (std::is_same_v<T, craft_recipe_command>) {
             return value.character && serial_valid(value.recipe);
+        } else if constexpr (std::is_same_v<T, drop_item_command>) {
+            return value.character && valid_address(value.source) && valid_item_kind(value.kind) && value.count && value.count <= k_item_stack_limit;
+        } else if constexpr (std::is_same_v<T, pick_up_command>) {
+            return value.character && value.vessel;
         } else if constexpr (std::is_same_v<T, spawn_item_command>) {
             return valid_address(value.destination) && valid_item_kind(value.kind) && value.count && value.count <= k_item_stack_limit && (value.count == 1 || !wz_container(value.kind));
         } else if constexpr (std::is_same_v<T, take_seat_command>) {
@@ -175,6 +179,8 @@ auto game_state::apply_tick_commands(thread_pool* p_workers) -> bool {
             apply_character_walker_command(command.player, payload, result);
         } else if (std::holds_alternative<move_item_command>(payload) || std::holds_alternative<spawn_item_command>(payload) || std::holds_alternative<craft_recipe_command>(payload)) {
             apply_inventory_command(command.player, payload, result);
+        } else if (std::holds_alternative<drop_item_command>(payload) || std::holds_alternative<pick_up_command>(payload)) {
+            apply_loose_item_command(command.player, payload, result);
         } else if (is_faction_command(payload)) {
             apply_faction_command(command.player, payload, result);
         } else if (!is_terrain_command(payload)) {

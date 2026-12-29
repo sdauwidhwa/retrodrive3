@@ -197,8 +197,9 @@ enum class inventory_verdict : uint8_t { admitted,
 auto inventory_admits(const inventory_definition& definition, const inventory_instance& inventory, const item_stack& stack) -> inventory_verdict;
 // Merges a plain stack into the first equal one, otherwise appends.
 auto inventory_insert(inventory_instance& inventory, item_stack stack) -> void;
-// Puts a plain stack into the first inventory that admits it: the container's own in order, then
-// those of the container items inside, depth first. Packed containers are skipped.
+// Puts a plain stack, or a container item that has its ID, into the first inventory that admits it:
+// the container's own in order, then those of the container items inside, depth first. Packed
+// containers are skipped.
 auto inventory_deliver(std::span<const inventory_definition> owners, std::vector<inventory_instance>& inventories, const item_stack& stack) -> bool;
 // Takes up to count items of a kind that are not container items, depth first: each inventory's
 // stacks in order, a container item's inventories at its place. Returns how many it took.

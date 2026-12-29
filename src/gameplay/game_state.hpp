@@ -87,6 +87,7 @@ private:
     auto        apply_vessel_command(player_id player, const game_command& command, command_result& result) -> void;
     auto        apply_character_walker_command(player_id player, const game_command& command, command_result& result) -> void;
     auto        apply_inventory_command(player_id player, const game_command& command, command_result& result) -> void;
+    auto        apply_loose_item_command(player_id player, const game_command& command, command_result& result) -> void;
     auto        apply_faction_command(player_id player, const game_command& command, command_result& result) -> void;
     // A container at the top of its nesting, a character or a vessel part with storage, with a draft
     // of its inventories that a command commits once it succeeds.
@@ -100,9 +101,14 @@ private:
         bool                                  wz_touched{};
     };
     auto        find_material_source(container_ref ref) -> std::optional<material_source>;
+    // The source at the top of the nesting holding the address.
+    auto        find_address_source(const inventory_address& address) -> std::optional<material_source>;
+    // The character itself, or a source in its group within its inventory reach.
+    static auto wz_within_inventory_reach(character_walker_id character, const group_sim_physics& physics, glm::dvec3 position, const material_source& source) -> bool;
     // The character, then parts with storage within its inventory reach, by vessel and part
     // (docs/crafting.md#recipes).
     auto        material_sources(character_walker_id character) -> std::vector<material_source>;
+    // Loose items vessels it empties are removed and the rest resized.
     auto        commit_material_source(material_source& source) -> void;
     // Take from the sources in order; false, with the drafts partly changed, if they hold too few.
     static auto take_materials(std::vector<material_source>& sources, item_kind kind, uint32_t count) -> bool;
@@ -174,6 +180,10 @@ private:
     static auto unlink_vessel_bodies(physics_world& world, simulated_vessel& vessel) -> void;
     static auto destroy_vessel_bodies(physics_world& world, simulated_vessel& vessel) -> void;
     static auto refresh_posed_layout(const physics_world& world, simulated_vessel& vessel) -> void;
+    // A one-part vessel lying free, as dropped items do; contents go to its part.
+    auto        spawn_loose_vessel(group_sim_physics& physics, faction_id faction, const structure_part& part, glm::dvec3 position, glm::quat rotation, glm::vec3 velocity, std::vector<inventory_instance> contents) -> vessel_id;
+    // A loose items vessel is removed once empty and otherwise sized to what it holds.
+    static auto settle_loose_items(group_sim_physics& physics, vessel_id id) -> void;
     static auto body_poses(const physics_world& world, const simulated_vessel& vessel) -> std::vector<structure_body_pose>;
     struct simulated_character_walker {
         faction_id                                             faction{};

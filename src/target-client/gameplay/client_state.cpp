@@ -1,4 +1,5 @@
 #include "gameplay/client_state.hpp"
+#include "gameplay/game_content.hpp"
 #include "gameplay/game_state.hpp"
 #include "gameplay/orientation.hpp"
 #include "input/controls.hpp"
@@ -517,6 +518,32 @@ auto aimed_storage(const client_state& client) -> std::optional<container_ref> {
             continue;
         nearest = hit->distance;
         aimed   = container_ref{container_kind::vessel_part, v.id, hit->part};
+    }
+    return aimed;
+}
+
+auto aimed_loose(const client_state& client) -> std::optional<vessel_id> {
+    const auto walker = std::ranges::find(client.displayed_character_walkers, client.focus.character, &character_walker_state::id);
+    const auto ahead  = client.camera.target - client.camera.position;
+    if (client.focus.mode != player_game_control_mode::walker || walker == client.displayed_character_walkers.end() || glm::length(ahead) <= 0)
+        return std::nullopt;
+    const auto               reach     = character_walker_capabilities_of().inventory_reach + 2;
+    const auto               direction = glm::vec3{glm::normalize(ahead)};
+    std::optional<vessel_id> aimed;
+    float                    nearest = reach;
+    for (const auto& v : client.displayed_vessels) {
+        const auto delta = client.camera.position - v.position;
+        if (!v.posed || v.posed->parts.size() != 1 || glm::length(delta) > reach + structure_radius(*v.posed))
+            continue;
+        const auto& part = v.posed->parts.front();
+        if (part.kind != game_content().loose_items && !game_content().part_items[part.kind.value])
+            continue;
+        const auto inverse = glm::conjugate(v.rotation);
+        const auto hit     = pick_structure(*v.posed, inverse * glm::vec3{delta}, inverse * direction, nearest);
+        if (!hit || glm::distance(walker->position, v.position + glm::dvec3{v.rotation * part.position}) > character_walker_capabilities_of().inventory_reach)
+            continue;
+        nearest = hit->distance;
+        aimed   = v.id;
     }
     return aimed;
 }

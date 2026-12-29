@@ -237,6 +237,11 @@ auto bent_corridor(const bent_corridor_shape& shape, float degrees) -> part_geom
     }
     return geometry;
 }
+auto cube(float edge) -> part_geometry {
+    part_geometry geometry;
+    geometry.pieces.push_back(hexahedron([&](int x, int y, int z) { return (glm::vec3{static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)} - 0.5f) * edge; }));
+    return geometry;
+}
 auto hinged_corridor(const hinged_corridor_shape& shape, float degrees) -> part_geometry {
     const float   length = shape.half_length;
     const auto    turn   = deterministic_math::angle_axis(glm::radians(degrees), glm::vec3{0, 1, 0});
@@ -330,6 +335,8 @@ auto compile_part_definition(structure_part_definition& definition) -> void {
             if (!positive(p_hinged->motor_torque))
                 throw game_data_field_error("shape/kind/motor_torque", "needs a positive motor torque");
         }
+        if (const auto* p_cube = std::get_if<cube_shape>(&*kind); p_cube && !(p_cube->edge_minimum > 0.02f && p_cube->edge_maximum >= p_cube->edge_minimum && std::isfinite(p_cube->edge_maximum)))
+            throw game_data_field_error("shape/kind/edge_maximum", "needs a minimum edge of more than 0.02 m no greater than a finite maximum");
         if (find_module<compartment_module>(definition))
             throw game_data_field_error("modules", "has a compartment module besides a shape kind, which makes its compartments");
         if (std::holds_alternative<hinged_corridor_shape>(*kind) && find_module<foundation_module>(definition))
@@ -438,6 +445,10 @@ auto part_parameters(part_kind kind) -> std::vector<part_parameter> {
         return {
             {.name = "Length", .unit = "m", .minimum = p_straight->length_minimum, .maximum = p_straight->length_maximum, .increment = 0.1f}
         };
+    if (const auto* p_cube = std::get_if<cube_shape>(&*shape))
+        return {
+            {.name = "Edge", .unit = "m", .minimum = p_cube->edge_minimum, .maximum = p_cube->edge_maximum, .increment = 0.01f}
+        };
     const auto [minimum, maximum] = std::visit([](const auto& angled) -> std::pair<float, float> {
         if constexpr (requires { angled.angle_minimum; })
             return {angled.angle_minimum, angled.angle_maximum};
@@ -492,6 +503,8 @@ auto part_geometry_of(part_kind kind, std::span<const float> parameters) -> std:
             return straight_corridor(shape, parameters[0]);
         else if constexpr (std::is_same_v<shape_type, bent_corridor_shape>)
             return bent_corridor(shape, parameters[0]);
+        else if constexpr (std::is_same_v<shape_type, cube_shape>)
+            return cube(parameters[0]);
         else
             return hinged_corridor(shape, parameters[0]);
     },

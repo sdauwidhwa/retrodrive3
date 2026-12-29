@@ -13,6 +13,12 @@ namespace {
 constexpr float k_label_width{190}, k_list_width{260};
 
 constexpr std::array k_carry_names{"Deferred reaction", "Resting reaction"};
+constexpr std::array k_loose_item_names{"Piles", "One per stack", "One per item"};
+constexpr std::array k_loose_item_descriptions{
+    "A drop joins the nearest pile within reach that has room, or starts one.",
+    "Each drop lies as its own object.",
+    "Each dropped item lies as its own object, a stress test of the vessel system.",
+};
 constexpr std::array k_carry_descriptions{
     "Local gravity pushes what an actor rests on. Momentum gained in a fall or a jump is owed and "
     "paid on landing, so jumping inside a vessel does not move it.",
@@ -369,6 +375,15 @@ auto world_menu_page::add_options(handle_dom_node parent, bool wz_fixed_editable
     toggle("Piloting", "Players fly their vessels, walk their characters and move their items.", m_options.allowed_control_modes.piloting);
     toggle("Player versus player", "Player factions may set each other hostile.", m_options.rules.wz_player_versus_player);
     toggle("Free construction", "Building takes no materials; otherwise a character within 10 m of the part pays for it.", m_options.rules.wz_free_construction);
+    const auto loose = dom_row(tree, parent);
+    dom_caption(tree, loose, "Dropped items", ui_theme::k_text, k_label_width);
+    const auto lying = std::to_underlying(m_options.rules.loose_items);
+    for (size_t i = 0; i < k_loose_item_names.size(); ++i)
+        button(tree, loose, k_loose_item_names[i], i == lying, fmt::format("loose/{}", i), [this, i] {
+            m_options.rules.loose_items = static_cast<loose_item_grouping>(i);
+            m_wz_stale                  = true;
+        });
+    dom_caption(tree, loose, k_loose_item_descriptions[lying], ui_theme::k_text_muted);
     const auto characters = dom_row(tree, parent);
     dom_caption(tree, characters, "Player characters", ui_theme::k_text, k_label_width);
     tree.get(m_character_limit.create(tree, characters, *m_p_atlas, {.width_mode = dom_size_mode::fixed, .width = 100, .flex_shrink = 0}))->key = dom_key("rules/characters");

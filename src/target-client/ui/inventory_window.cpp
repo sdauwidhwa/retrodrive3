@@ -76,6 +76,7 @@ auto item_label(const item_stack& stack, uint64_t tick, const world_engine_setti
 
 auto inventory_window::prepare(dom_tree& tree, handle_dom_node parent, const vessel_snapshot& snapshot, const world_engine_settings& engine, player_id player, std::string_view status, bool wz_split, glm::vec2 extent, glm::vec2 pointer, dom_interaction_state& interaction) -> void {
     m_p_tree                                               = &tree;
+    m_parent                                               = parent;
     m_tick                                                 = snapshot.tick;
     m_engine                                               = engine;
     m_wz_split                                             = wz_split;
@@ -123,7 +124,7 @@ auto inventory_window::prepare(dom_tree& tree, handle_dom_node parent, const ves
     if (auto* p_status = tree.get(m_status_text))
         p_status->text = to_u32string(m_status);
     if (auto* p_split = tree.get(m_split_text))
-        p_split->text = m_wz_split ? U"Dragging half stacks" : U"Hold Shift to drag half";
+        p_split->text = m_wz_split ? U"Dragging half stacks · out of the window drops" : U"Hold Shift to drag half · out of the window drops";
     m_window.layout(tree, extent);
 }
 
@@ -241,7 +242,7 @@ auto inventory_window::rebuild(handle_dom_node parent, glm::vec2 extent, dom_int
     const auto footer  = dom_row(tree, content);
     fitted(tree, footer, fmt::format("Character {} · carrying {}", kilograms(actor_definition_of(container_kind::character_walker).mass + carried), kilograms(carried)), ui_theme::k_text_muted);
     m_status_text = text(tree, tree.create_box({.width_mode = dom_size_mode::fixed, .flex_grow = 1}, footer), "", ui_theme::k_info);
-    m_split_text  = fitted(tree, footer, "Hold Shift to drag half", ui_theme::k_text_muted);
+    m_split_text  = fitted(tree, footer, "Hold Shift to drag half · out of the window drops", ui_theme::k_text_muted);
     m_window.layout(tree, extent);
 }
 
@@ -388,8 +389,13 @@ auto inventory_window::fill_recipes(handle_dom_node pane, const character_walker
 }
 
 auto inventory_window::drop(glm::vec2 point) -> void {
-    auto& tree = *m_p_tree;
-    for (auto node = hit_test(tree, tree.root(), point); node.wz_valid(); node = tree.get(node)->parent) {
+    auto&      tree = *m_p_tree;
+    const auto hit  = hit_test(tree, tree.root(), point);
+    if (!hit.wz_valid() || hit == tree.root() || hit == m_parent) {
+        requests.push_back(drop_item_command{.character = m_walker, .source = m_drag->source, .stack = m_drag->stack, .kind = m_drag->kind, .count = m_wz_split ? (m_drag->count + 1) / 2 : m_drag->count});
+        return;
+    }
+    for (auto node = hit; node.wz_valid(); node = tree.get(node)->parent) {
         const auto target = std::ranges::find(m_v_targets, node, &drop_target::node);
         if (target == m_v_targets.end())
             continue;

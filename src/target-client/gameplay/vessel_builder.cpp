@@ -66,6 +66,10 @@ auto vessel_status_text(command_status status) -> std::string_view {
         return "No recipe builds that part.";
     case command_status::built_in_place_only:
         return "That recipe makes a part with parameters: build it in place.";
+    case command_status::not_storable:
+        return "That part has no stored form: it has parameters.";
+    case command_status::not_buildable:
+        return "Loose items can't be built, built onto or attached; pick them up instead.";
     case command_status::hinge_turned:
         return "Straighten the hinge first: the part would join bodies that have turned apart.";
     case command_status::queue_full:

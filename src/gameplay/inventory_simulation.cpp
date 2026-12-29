@@ -57,6 +57,29 @@ auto game_state::find_material_source(container_ref ref) -> std::optional<materi
     return std::nullopt;
 }
 
+auto game_state::find_address_source(const inventory_address& address) -> std::optional<material_source> {
+    if (address.container.kind != container_kind::item)
+        return find_material_source(address.container);
+    for (const auto& tick_group : m_v_group_sim_tick)
+        for (const auto& physics : tick_group.v_group_sim_physics) {
+            for (const auto& [id, walker] : physics.character_walkers)
+                if (wz_holds_item(*walker.inventories, address.container.id))
+                    return find_material_source({container_kind::character_walker, id});
+            for (const auto& [id, vessel] : physics.vessels)
+                if (vessel.inventories)
+                    for (const auto& entry : *vessel.inventories)
+                        if (wz_holds_item(entry.inventories, address.container.id))
+                            return find_material_source({container_kind::vessel_part, id, entry.part});
+        }
+    return std::nullopt;
+}
+
+auto game_state::wz_within_inventory_reach(character_walker_id character, const group_sim_physics& physics, glm::dvec3 position, const material_source& source) -> bool {
+    if (source.ref.kind == container_kind::character_walker)
+        return source.ref.id == character;
+    return source.p_physics == &physics && glm::length(source.position - position) <= character_walker_capabilities_of().inventory_reach;
+}
+
 auto game_state::material_sources(character_walker_id character) -> std::vector<material_source> {
     std::vector<material_source> sources;
     const auto                   walker = find_character_walker(character);
@@ -77,6 +100,7 @@ auto game_state::commit_material_source(material_source& source) -> void {
     auto& world = *source.p_physics->world;
     if (source.ref.kind == container_kind::vessel_part) {
         store_part_inventories(world, *find_vessel(source.ref.id).p_vessel, source.ref.part, std::move(source.draft));
+        settle_loose_items(*source.p_physics, source.ref.id);
         return;
     }
     auto&      walker  = *find_character_walker(source.ref.id).p_walker;
@@ -160,23 +184,7 @@ auto game_state::take_construction_materials(std::vector<material_source>& sourc
 
 auto game_state::apply_inventory_command(player_id player, const game_command& command, command_result& result) -> void {
     using holder          = material_source;
-    const auto find_actor = [&](container_ref ref) { return find_material_source(ref); };
-    const auto actor_of   = [&](const inventory_address& address) -> std::optional<holder> {
-        if (address.container.kind != container_kind::item)
-            return find_actor(address.container);
-        for (const auto& tick_group : m_v_group_sim_tick)
-            for (const auto& physics : tick_group.v_group_sim_physics) {
-                for (const auto& [id, walker] : physics.character_walkers)
-                    if (wz_holds_item(*walker.inventories, address.container.id))
-                        return find_actor({container_kind::character_walker, id});
-                for (const auto& [id, vessel] : physics.vessels)
-                    if (vessel.inventories)
-                        for (const auto& entry : *vessel.inventories)
-                            if (wz_holds_item(entry.inventories, address.container.id))
-                                return find_actor({container_kind::vessel_part, id, entry.part});
-            }
-        return std::nullopt;
-    };
+    const auto actor_of   = [&](const inventory_address& address) { return find_address_source(address); };
     const auto commit     = [&](holder& actor) { commit_material_source(actor); };
     const auto name_actor = [&](const holder& actor) {
         if (actor.ref.kind == container_kind::vessel_part)
@@ -290,11 +298,7 @@ auto game_state::apply_inventory_command(player_id player, const game_command& c
         return;
     }
     const auto here      = walker.p_physics->world->get_world_transform(walker.p_walker->body).position;
-    const auto reachable = [&](const holder& actor) {
-        if (actor.ref.kind == container_kind::character_walker)
-            return actor.ref.id == move.character;
-        return actor.p_physics == walker.p_physics && glm::length(actor.position - here) <= character_walker_capabilities_of().inventory_reach;
-    };
+    const auto reachable = [&](const holder& actor) { return wz_within_inventory_reach(move.character, *walker.p_physics, here, actor); };
     if (!reachable(*source) || !reachable(*destination)) {
         result.status = command_status::out_of_reach;
         return;

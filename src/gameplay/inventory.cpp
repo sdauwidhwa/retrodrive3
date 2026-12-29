@@ -220,7 +220,7 @@ auto deliver(std::span<const inventory_definition> definitions, std::vector<inve
 }
 
 auto inventory_deliver(std::span<const inventory_definition> owners, std::vector<inventory_instance>& inventories, const item_stack& stack) -> bool {
-    return !wz_container(stack.kind) && deliver(owners, inventories, stack);
+    return (!wz_container(stack.kind) || stack.id) && deliver(owners, inventories, stack);
 }
 
 auto inventory_loose_count(const std::vector<inventory_instance>& inventories, item_kind kind) -> uint64_t {

@@ -124,6 +124,7 @@ auto game_state::extract_deposits() -> void {
                             auto        draft  = p_held ? p_held->inventories : std::vector<inventory_instance>(owners.size());
                             if (inventory_deliver(owners, draft, unit)) {
                                 store_part_inventories(world, other, stored.id, std::move(draft));
+                                settle_loose_items(physics, other_id);
                                 wz_delivered = true;
                                 break;
                             }

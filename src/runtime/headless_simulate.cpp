@@ -2344,24 +2344,35 @@ auto run_deposit_check(uint64_t seed) -> void {
 // A character, a crate and a small vessel dropped 3 m above a link surface come to rest on its
 // colliders; digging under the crate drops it into the hole. Serial and parallel stepping must
 // hash equal.
-auto run_terrain_gravity_check(uint64_t seed, thread_pool& workers) -> void {
+// The generated surface beside the first link: a point on it, gravity's up there and the link's direction.
+struct link_surface {
+    glm::dvec3 surface, up, along;
+};
+auto find_link_surface(uint64_t seed) -> std::optional<link_surface> {
     const auto junctions = terrain_system::generate_junctions_near(seed, glm::dvec3{-200000}, glm::dvec3{200000});
     const auto links     = terrain_system::generate_links(seed, junctions);
     if (links.links.empty())
-        return;
+        return std::nullopt;
     const auto& link   = links.links.front();
     const auto  axis   = (link[0] + link[1]) * 0.5;
     const auto  along  = glm::normalize(link[1] - link[0]);
     const auto  out    = glm::normalize(glm::cross(along, std::abs(along.y) < 0.9 ? glm::dvec3{0, 1, 0} : glm::dvec3{1, 0, 0}));
-    const auto  solid  = [&](glm::dvec3 point) { return terrain_system::generated_signed_distance(seed, point, 0) < 0; };
     double      radius = 0;
-    while (radius < 40000 && solid(axis + out * radius))
+    while (radius < 40000 && terrain_system::generated_signed_distance(seed, axis + out * radius, 0) < 0)
         radius += 1;
-    const auto surface   = axis + out * radius;
-    const auto up        = -glm::normalize(terrain_system::environment_at(seed, surface).gravity);
-    const auto side      = glm::normalize(glm::cross(up, along));
+    const auto surface = axis + out * radius;
+    return link_surface{surface, -glm::normalize(terrain_system::environment_at(seed, surface).gravity), along};
+}
+
+auto run_terrain_gravity_check(uint64_t seed, thread_pool& workers) -> void {
+    const auto found = find_link_surface(seed);
+    if (!found)
+        return;
+    const auto [surface, up, along] = *found;
+    const auto solid                = [&](glm::dvec3 point) { return terrain_system::generated_signed_distance(seed, point, 0) < 0; };
+    const auto side                 = glm::normalize(glm::cross(up, along));
     // Clearance down gravity to generated rock, to the nearest centimetre.
-    const auto clearance = [&](glm::dvec3 point) {
+    const auto clearance            = [&](glm::dvec3 point) {
         double distance = 0;
         while (distance < 50 && !solid(point - up * distance))
             distance += 0.01;
@@ -2422,6 +2433,187 @@ auto run_terrain_gravity_check(uint64_t seed, thread_pool& workers) -> void {
                serial_hash,
                parallel_hash,
                serial_hash == parallel_hash && serial_removed == parallel_removed ? "equal" : "DIFFER");
+}
+
+// Dropped items (docs/inventory.md#loose-items) on a link surface. For each grouping, 4 and then 3
+// of 8 stones from the backpack, then a small crate put in it, which lies as its part, and the
+// backpack with the rest; then everything is picked up again, in two passes since the pockets fill
+// before the backpack is back. Then 700 stones dropped one per item from a cargo crate
+// fall into a heap, timed against the ticks before.
+auto run_loose_item_check(uint64_t seed, thread_pool& workers) -> void {
+    const auto found = find_link_surface(seed);
+    if (!found)
+        return;
+    const auto [surface, up, along] = *found;
+    const auto loose_items          = game_content().loose_items;
+    const auto small_crate          = part_named("small_crate");
+    const auto stone                = item_named("stone");
+    const auto set_up               = [&](game_state& state) {
+        vessel_checkpoint scenario{.next_vessel = 1, .next_player = 2, .next_character_walker = 2, .next_item = 1};
+        scenario.character_walkers.push_back({.id = 1, .faction = test_faction(1), .player = 1, .position = surface + up * 1.0});
+        in_one_group_sim(scenario, surface);
+        add_test_players(scenario, 1);
+        state.restore_world(scenario, {});
+        return state.register_player(test_identity(1));
+    };
+    const auto count_items = [](this const auto& self, const std::vector<inventory_instance>& inventories, item_kind kind) -> uint64_t {
+        uint64_t total{};
+        for (const auto& inventory : inventories)
+            for (const auto& stack : inventory.content)
+                total += (stack.kind == kind ? stack.count : 0) + self(stack.inventories, kind);
+        return total;
+    };
+    for (const auto grouping : {loose_item_grouping::pile, loose_item_grouping::stack, loose_item_grouping::item}) {
+        game_state state(seed, false, {}, {}, {}, world_game_rules{.wz_free_construction = true, .loose_items = grouping});
+        const auto player = set_up(state);
+        uint64_t   sequence{};
+        const auto run = [&](game_command command) {
+            state.submit_command(player, {++sequence, std::move(command)});
+            gameplay_tick(state);
+            const auto results = state.take_command_results(player);
+            return static_cast<int>(results.empty() ? command_status::count : results.back().status);
+        };
+        const auto ticks = [&](int count) {
+            for (int i = 0; i < count; ++i)
+                gameplay_tick(state);
+        };
+        ticks(120);
+        const auto crate_item = *game_content().part_items[small_crate.value];
+        run(spawn_item_command{
+            .destination = {{container_kind::character_walker, 1}, 0},
+            .kind        = item_named("backpack")
+        });
+        const auto              carried = [&] { return *state.vessels().character_walkers.front().inventories; };
+        const inventory_address backpack{
+            {container_kind::item, carried().front().content.front().id},
+            0
+        };
+        run(spawn_item_command{.destination = backpack, .kind = stone, .count = 8});
+        const auto drop_from_backpack = [&](item_kind kind, uint32_t count) {
+            const auto  inventories = carried();
+            const auto& content     = inventories.front().content.front().inventories.front().content;
+            const auto  stack       = std::ranges::find(content, kind, &item_stack::kind) - content.begin();
+            return run(drop_item_command{.character = 1, .source = backpack, .stack = static_cast<uint32_t>(stack), .kind = kind, .count = count});
+        };
+        struct lying_count {
+            size_t   piles{}, crates{};
+            uint64_t stones{};
+            float    edge{};
+        };
+        const auto lying = [&] {
+            lying_count counted;
+            for (const auto& vessel : state.vessels().vessels) {
+                const auto& part = vessel.layout->parts.front();
+                if (vessel.layout->parts.size() != 1)
+                    continue;
+                if (part.kind == small_crate)
+                    ++counted.crates;
+                if (part.kind != loose_items)
+                    continue;
+                ++counted.piles;
+                counted.edge = std::max(counted.edge, part.parameters.front());
+                if (vessel.inventories && !vessel.inventories->empty())
+                    counted.stones += count_items(vessel.inventories->front().inventories, stone);
+            }
+            return counted;
+        };
+        std::vector<int> v_drops{drop_from_backpack(stone, 4), drop_from_backpack(stone, 3)};
+        const auto       stones_dropped = lying();
+        run(spawn_item_command{.destination = backpack, .kind = crate_item});
+        v_drops.push_back(drop_from_backpack(crate_item, 1));
+        ticks(30);
+        v_drops.push_back(run(drop_item_command{
+            .character = 1,
+            .source    = {{container_kind::character_walker, 1}, 0},
+            .stack     = 0,
+            .kind      = item_named("backpack"),
+            .count     = 1
+        }));
+        ticks(120);
+        const auto       everything = lying();
+        std::vector<int> v_picks;
+        for (int pass = 0; pass < 2; ++pass) {
+            std::vector<vessel_id> v_lying;
+            for (const auto& vessel : state.vessels().vessels)
+                v_lying.push_back(vessel.id);
+            for (const auto id : v_lying)
+                if (const auto status = run(pick_up_command{.character = 1, .vessel = id}); !pass)
+                    v_picks.push_back(status);
+        }
+        const auto left = lying();
+        fmt::print("Loose items, {}: drops {}; 4 and 3 stones lie as {} objects (largest edge {:.2f} m), with the crate and backpack {} lying items objects holding {} stones and {} small crate parts; "
+                   "first pick-ups {}; left {} objects, held {} stones, {} small crates, backpack on the back {}\n",
+                   std::array{"piles", "one per stack", "one per item"}[std::to_underlying(grouping)],
+                   v_drops,
+                   stones_dropped.piles,
+                   stones_dropped.edge,
+                   everything.piles,
+                   everything.stones,
+                   everything.crates,
+                   v_picks,
+                   state.vessels().vessels.size(),
+                   count_items(carried(), stone),
+                   count_items(carried(), crate_item),
+                   !carried().front().content.empty() && carried().front().content.front().kind == item_named("backpack"));
+    }
+
+    game_state state(seed, false, {}, {}, {}, world_game_rules{.wz_free_construction = true, .loose_items = loose_item_grouping::item});
+    const auto player = set_up(state);
+    uint64_t   sequence{};
+    const auto run = [&](game_command command) {
+        state.submit_command(player, {++sequence, std::move(command)});
+        gameplay_tick(state, &workers);
+        const auto results = state.take_command_results(player);
+        return results.empty() ? command_result{.status = command_status::count} : results.back();
+    };
+    const auto timed = [&](int count) {
+        const auto start = std::chrono::steady_clock::now();
+        for (int i = 0; i < count; ++i)
+            gameplay_tick(state, &workers);
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / count;
+    };
+    timed(120);
+    const auto walker  = state.vessels().character_walkers.front();
+    const auto forward = walker.stance * glm::vec3{0, 0, 1};
+    const auto crate   = run(spawn_vessel_command{.position = walker.position - glm::dvec3{forward * 1.6f}, .rotation = walker.stance, .part = {.kind = part_named("cargo_crate")}}).vessel;
+    run(spawn_item_command{
+        .destination = {{container_kind::vessel_part, crate, 1}, 0},
+        .kind        = stone,
+        .count       = 700
+    });
+    const auto before  = timed(120);
+    const auto dropped = run(drop_item_command{
+                                 .character = 1,
+                                 .source    = {{container_kind::vessel_part, crate, 1}, 0},
+                                 .stack     = 0,
+                                 .kind      = stone,
+                                 .count     = 700
+    })
+                             .status;
+    const auto falling = timed(60);
+    const auto after   = timed(240);
+    size_t     count{}, resting{}, buried{};
+    double     lowest = std::numeric_limits<double>::max(), highest = std::numeric_limits<double>::lowest();
+    for (const auto& vessel : state.vessels().vessels)
+        if (vessel.layout->parts.front().kind == loose_items) {
+            ++count;
+            resting           += glm::length(vessel.linear_velocity) < 0.05f;
+            buried            += terrain_system::generated_signed_distance(seed, vessel.position, 0) < 0;
+            const auto height  = glm::dot(vessel.position - walker.position, up);
+            lowest             = std::min(lowest, height);
+            highest            = std::max(highest, height);
+        }
+    fmt::print("Loose item stress: 700 stones dropped one per item (result {}) lie as {} vessels; {:.2f} ms per tick before, {:.2f} ms while they fall, {:.2f} ms over the next 4 s; {} at rest, "
+               "{} with their centre in rock, heap from {:.2f} to {:.2f} m above the character's centre\n",
+               static_cast<int>(dropped),
+               count,
+               before,
+               falling,
+               after,
+               resting,
+               buried,
+               lowest,
+               highest);
 }
 
 // Digs around a link surface, bakes part of the edits away, and compares chunks with an unbaked
@@ -2838,5 +3030,6 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     run_chat_check(0xC0FFEE1234ULL, workers);
     run_script_check(workers, paths.data);
     run_terrain_gravity_check(0xC0FFEE1234ULL, workers);
+    run_loose_item_check(0xC0FFEE1234ULL, workers);
     return 0;
 }

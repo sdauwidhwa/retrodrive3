@@ -322,6 +322,10 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
             result.status = command_status::building_disabled;
             return;
         }
+        if (create->part.kind == game_content().loose_items) {
+            result.status = command_status::not_buildable;
+            return;
+        }
         if (vessel_count() >= engine.vessels) {
             result.status = command_status::vessel_limit;
             return;
@@ -359,7 +363,7 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
         return;
     }
     std::visit([&](const auto& edit) {
-        if constexpr (requires { edit.vessel; } && !std::is_same_v<std::decay_t<decltype(edit)>, take_seat_command>) {
+        if constexpr (requires { edit.vessel; } && !std::is_same_v<std::decay_t<decltype(edit)>, take_seat_command> && !std::is_same_v<std::decay_t<decltype(edit)>, pick_up_command>) {
             using T                          = std::decay_t<decltype(edit)>;
             result.vessel                    = edit.vessel;
             const auto [p_physics, p_vessel] = find_vessel(edit.vessel);
@@ -383,6 +387,18 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
             } else {
                 if (!allowed_control_modes.spectator) {
                     result.status = command_status::building_disabled;
+                    return;
+                }
+                // Loose items lie as they are: nothing is built from them, onto them or out of them.
+                const auto wz_loose_items = [](const structure_layout& layout) { return std::ranges::contains(layout.parts, game_content().loose_items, &structure_part::kind); };
+                bool       wz_refused     = wz_loose_items(*vessel.layout);
+                if constexpr (std::is_same_v<T, weld_part_command>)
+                    wz_refused = wz_refused || edit.part.kind == game_content().loose_items;
+                if constexpr (std::is_same_v<T, attach_part_command>)
+                    if (const auto loose = physics.vessels.find(edit.loose); loose != physics.vessels.end())
+                        wz_refused = wz_refused || wz_loose_items(*loose->second.layout);
+                if (wz_refused) {
+                    result.status = command_status::not_buildable;
                     return;
                 }
                 if (edit.revision != vessel.layout->revision || edit.revision == UINT32_MAX) {

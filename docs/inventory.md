@@ -1,11 +1,12 @@
 # Inventory
 
-Status: the first slice is implemented. Characters and parts with storage, such as the cargo crate, hold inventories, only characters move items, contents count toward body mass, and an inventory window moves stacks by drag and drop.
+Status: the first slice is implemented. Characters and parts with storage, such as the cargo crate, hold inventories, only characters move items, contents count toward body mass, and an inventory window moves stacks by drag and drop. Dropped items lie in the world and are picked up again ([Loose items](#loose-items)).
 
 | File | Contents |
 |---|---|
 | `src/gameplay/inventory.*` | Item and inventory definitions, volume and mass, admission, lookup, validation |
-| `src/gameplay/inventory_simulation.cpp` | `move_item_command` and `spawn_item_command` on the authority |
+| `src/gameplay/inventory_simulation.cpp` | `move_item_command`, `spawn_item_command` and `craft_recipe_command` on the authority |
+| `src/gameplay/loose_item_simulation.cpp` | `drop_item_command` and `pick_up_command`, and loose items vessels |
 | `src/target-client/ui/inventory_window.*` | The inventory window |
 
 Inventory holds countable items: parts, tools, wearables, boxed goods. Fluids, gases and heat belong to `group_sim_circuit` (see [simulation.md](simulation.md)), never to an inventory. A tank is a circuit node, not an inventory.
@@ -16,7 +17,7 @@ Inventory holds countable items: parts, tools, wearables, boxed goods. Fluids, g
 
 | Name | Meaning |
 |---|---|
-| item | A storable thing. Data while stored, a body only when dropped (not built yet). |
+| item | A storable thing. Data while stored; dropped, it lies in a loose items vessel ([Loose items](#loose-items)). |
 | `item_kind` | Which item it is: an index into the item catalog, `data/vanilla_000/items.json` (see [game_data.md](game_data.md)). Ration pack, tool kit, flour sack, backpack, tactical vest, coal, white metal ore and shards, stone, plant fiber, wood stick, the stone and crude white metal tools, hand extractor, and each part without parameters, fully assembled ([construction.md](construction.md#assembled-parts)). |
 | `item_definition` | Per-kind data: record ID, editor name, name, category, mass, folded and full volume, the inventories it has, its modules (`hand_extractor`, `crafting_environment`) |
 | `item_category` | What an item counts as for admission: general, back, torso |
@@ -81,11 +82,31 @@ The change is made on copies of the actors' inventories and committed whole: rev
 ## Interaction and window
 
 - The inventory window opens from the character (keys in [key_bindings.md](key_bindings.md#character)), either on the character or on the part with storage under the view ray within reach, loose or fixed.
-- The left side lists the character and the parts with storage in reach. A container with one inventory is one row; with several, a header and a row per inventory. Container items appear under the inventory holding them.
+- The left side lists the character and the parts with storage in reach, loose items among them. A container with one inventory is one row; with several, a header and a row per inventory. Container items appear under the inventory holding them.
 - The right side shows the selected inventory: its path, a capacity bar in litres (or the worn limit), and rows with quantity, volume and mass. Clicking a container row opens it.
-- Drag a stack onto any inventory row, onto a container row with one inventory, or onto the right side. Holding `inventory.split` (Shift) moves half, rounded up. The footer shows the character's mass and the last refusal.
+- Drag a stack onto any inventory row, onto a container row with one inventory, or onto the right side. Holding `inventory.split` (Shift) moves half, rounded up. Released outside every window, it is dropped ([Loose items](#loose-items)). The footer shows the character's mass and the last refusal.
 - The Crafting row, below the containers, shows the recipes instead of an inventory ([crafting.md](crafting.md#built)).
 - Ores from deposits arrive in the character's inventories, or a part with storage within storage reach of a core drill; see [natural_resources.md](natural_resources.md).
+
+## Loose items
+
+Dropped items lie in the world as vessels, so they are carried, grouped, saved and sent as any vessel and need no paths of their own.
+
+- **Loose items vessels.** Items lie in a one-part vessel of the Loose items part (`vanilla_000:126`, an engine reference): a cube with one 1 m³ inventory and almost no mass of its own, its edge the smallest whole centimetre whose cube holds what it holds, from 5 cm to 1 m. It is resized whenever what it holds changes, including by a core drill filling it, and removed once empty. It is not in the Build window (its category is empty), and nothing is built from it, onto it or out of it, nor is it attached (`not_buildable`).
+- **Dropping.** `drop_item_command` names the character, the source stack, its kind and a count, as a move does, and is checked the same way. Released outside every window, a dragged stack is dropped. What is dropped lies ahead of the character, from its centre's height up, facing as it does, moving as it moves, and is lifted up to 2.5 m clear of whatever lies there; otherwise `occupied_space`.
+- **Grouping** of plain items is a world rule, Dropped items, which can change before loading; see the table below. A container item lies whole in one loose items vessel with what it holds, under every rule.
+- **Parts.** An assembled part's item ([construction.md](construction.md#assembled-parts)) lies as that part, one loose one-part vessel per item, under every rule.
+- **Limits.** A drop needing more vessels than the world's vessel limit allows is refused (`vessel_limit`), and a stack too big for one loose items vessel cannot be dropped whole.
+- **Picking up.** `pick_up_command` names the character and a loose one-part vessel within its inventory reach. From loose items it takes as much of each stack as fits into the character's inventories, its own first and then the container items it holds, splitting stacks; `container_full` if nothing fits. A part with an item form comes back as that item, unless it stores anything (`storage_not_empty`), someone sits on it (`seat_taken`), it belongs to another faction (`not_owner`) or it has no item form, as parts with parameters do (`not_storable`). Loose items belong to whoever dropped them but anyone may take from them, as from any storage in reach. Opening loose items like storage, with the interact key, moves stacks one by one.
+- **Keys.** P picks up the loose object aimed at within reach; the status line names it ([key_bindings.md](key_bindings.md#character)).
+
+| Dropped items rule | A drop of plain items |
+|---|---|
+| Piles (default) | Joins the nearest loose items vessel within the character's inventory reach that admits it, other than the one it came from; otherwise starts one. |
+| One per stack | Lies as its own loose items vessel. |
+| One per item | Each item lies as its own loose items vessel, as a stress test of the vessel system. |
+
+Under one per item, 700 stones dropped at once on the ground fall into a heap that comes to rest with none in the rock. Ticks then take about 11 ms instead of 0.05 ms on the Windows development machine and 22 ms on the Linux laptop, against 16.7 ms per tick at 60 ticks per second. On Windows that is mostly per-vessel upkeep outside the physics step: terrain colliders around each actor (about 2.7 ms), terrain gravity looked up per vessel (2 ms), air forces and carriers (about 1 ms), and the physics step itself (3.5 ms).
 
 ## Requirements not built yet
 
@@ -94,7 +115,6 @@ The change is made on copies of the actors' inventories and committed whole: rev
 - **Character action state machine.** Carrying, picking up, dropping and using items become states of the character, with timings ([character_action_state_machine.md](character_action_state_machine.md), step 2).
 - **An editor UI** for that state machine and for item definitions.
 - **A player-facing wiki UI** that explains items, containers and actions.
-- Loose items: a dropped item becomes an actor of its own, carried as vessels are; picking it up turns it back into data. Only items that exist for crafting drop this way: anything with interactions is a part, loose as a one-part vessel. The crate is such a part; chairs and tables follow as furniture that can be fixed, loose, held or packed; see [furniture.md](furniture.md).
 
 ## Open questions
 

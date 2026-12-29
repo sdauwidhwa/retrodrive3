@@ -89,10 +89,21 @@ constexpr auto game_data_notes(const hinged_corridor_shape*) {
         game_data_note{"motor_torque",  "N·m", "The most the hinge's motor applies."},
     };
 }
+// A solid cube centred on the part origin, its edge the part's parameter.
+struct cube_shape {
+    float edge_minimum{}, edge_maximum{};
+};
+constexpr auto game_data_notes(const cube_shape*) {
+    return std::array{
+        game_data_note{"edge_minimum", "m", "More than 0.02."},
+        game_data_note{"edge_maximum", "m", ""               },
+    };
+}
 constexpr auto serial_tag(const straight_corridor_shape*) -> std::string_view { return "straight_corridor"; }
 constexpr auto serial_tag(const bent_corridor_shape*) -> std::string_view { return "bent_corridor"; }
 constexpr auto serial_tag(const hinged_corridor_shape*) -> std::string_view { return "hinged_corridor"; }
-using part_shape_kind = std::variant<straight_corridor_shape, bent_corridor_shape, hinged_corridor_shape>;
+constexpr auto serial_tag(const cube_shape*) -> std::string_view { return "cube"; }
+using part_shape_kind = std::variant<straight_corridor_shape, bent_corridor_shape, hinged_corridor_shape, cube_shape>;
 // A part either writes out its pieces or names a shape kind built into the engine, whose pieces and
 // mounts follow the part's parameters (docs/construction.md#parametric-parts). Pieces taken from
 // glTF meshes are planned; every consumer reads the resolved geometry.
@@ -420,7 +431,7 @@ struct structure_part_definition {
 constexpr auto serial_skip(const structure_part_definition*) { return std::array<std::string_view, 1>{"geometry"}; }
 constexpr auto game_data_notes(const structure_part_definition*) {
     return std::array{
-        game_data_note{"category",         "",      "Groups the part in the Build window."                                                              },
+        game_data_note{"category",         "",      "Groups the part in the Build window; empty keeps it out."                                          },
         game_data_note{"density",          "kg/m³", "Of the part's pieces."                                                                             },
         game_data_note{"drag_coefficient", "",      "Of the area its bounding box shows the airflow; docs/flight.md#drag. Parts inside a hull drag too."}
     };

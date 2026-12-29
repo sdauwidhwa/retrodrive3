@@ -18,7 +18,7 @@ template <class Kind, class Definition>
 auto append_by_category(std::vector<build_palette_entry>& entries, const std::vector<Definition>& catalog) -> void {
     std::vector<std::string_view> categories;
     for (const auto& definition : catalog)
-        if (std::ranges::find(categories, definition.category) == categories.end())
+        if (!definition.category.empty() && std::ranges::find(categories, definition.category) == categories.end())
             categories.push_back(definition.category);
     for (const auto category : categories)
         for (size_t i = 0; i < catalog.size(); ++i)

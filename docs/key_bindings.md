@@ -49,7 +49,7 @@ A click places the caret and a drag selects.
 | Shift | Profiler and logs, under the pointer | Wheel scrolls lanes instead of zooming |
 | Shift | Inventory, under the pointer | Drop half a stack, rounded up |
 
-Pointer use inside windows that is not rebindable: in the timeline, wheel zooms and drag pans; in the inventory, drag a stack or a container onto an inventory, and click a container to open it.
+Pointer use inside windows that is not rebindable: in the timeline, wheel zooms and drag pans; in the inventory, drag a stack or a container onto an inventory, or out of every window to drop it, and click a container to open it.
 
 ## Game
 
@@ -110,6 +110,7 @@ Pipes, cables and shafts are chosen in the Build window like parts, after them. 
 | I | Open or close the inventory |
 | T | Get off the seat you are on; otherwise get on the nearest free seat of the part you aim at, or open the inventory on the part with storage you aim at, such as a crate, within 3 m |
 | Hold H | Extract the deposit you aim at, within the reach of a tool for it in the inventory or of bare hands ([natural_resources.md](natural_resources.md#extraction)) |
+| P | Pick up the loose object you aim at within 3 m: as much of loose items as fits, or a loose part with an item form, such as a small crate, as that item ([inventory.md](inventory.md#loose-items)) |
 
 ## Seat
 

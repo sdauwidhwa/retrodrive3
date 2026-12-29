@@ -126,6 +126,7 @@ enum class act : int {
     walker_inventory,
     walker_interact,
     walker_extract,
+    walker_pick_up,
     walker_roll,
 
     seat_axis_1,

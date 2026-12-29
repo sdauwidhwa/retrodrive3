@@ -227,6 +227,11 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
     content.character_walker = required<actor_definition>(content, engine_records::character_walker);
     if (!content.actors[content.character_walker.value].walker)
         throw game_data_error(std::string{engine_records::character_walker}, "walker", "needs walker capabilities", fmt::format("{} (the character walker) needs walker capabilities", engine_records::character_walker));
+    content.loose_items       = required<structure_part_definition>(content, engine_records::loose_items);
+    const auto& loose_items   = content.parts[content.loose_items.value];
+    const auto* p_loose_store = find_module<gameplay_container_module>(loose_items);
+    if (!loose_items.shape.kind || !std::holds_alternative<cube_shape>(*loose_items.shape.kind) || !p_loose_store || p_loose_store->inventories.size() != 1)
+        throw game_data_error(std::string{engine_records::loose_items}, "shape", "needs a cube shape and one inventory", fmt::format("{} (loose items) needs a cube shape and a gameplay container with one inventory", engine_records::loose_items));
 
     uint64_t   hash = 14695981039346656037ull;
     const auto mix  = [&](const auto& catalog) {

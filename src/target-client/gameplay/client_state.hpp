@@ -119,6 +119,9 @@ auto submit_first_part(client_state& client, net::client_session& session, const
 auto request_character_walker_creation(client_state& client, net::client_session& session, const vessel_snapshot& latest) -> void;
 // A vessel part with storage under the view ray, within the character's reach.
 auto aimed_storage(const client_state& client) -> std::optional<container_ref>;
+// A loose one-part vessel under the view ray within the character's reach that can be picked up:
+// lying items, or a part that has an item form.
+auto aimed_loose(const client_state& client) -> std::optional<vessel_id>;
 struct aimed_seat_place {
     vessel_id         vessel{};
     structure_part_id part{};

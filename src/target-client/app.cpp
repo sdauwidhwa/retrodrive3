@@ -607,6 +607,12 @@ void application::run() {
                 } else
                     client->build_status = "No seat or storage within reach there.";
             }
+            if (player_input.fired(act::walker_pick_up)) {
+                if (const auto loose = aimed_loose(*client))
+                    session->submit(pick_up_command{.character = client->focus.character, .vessel = *loose});
+                else
+                    client->build_status = "Nothing to pick up within reach there.";
+            }
             if (inventory.open && !inventory.window().instance())
                 opened(inventory.window());
             if (inventory.open)
@@ -709,6 +715,17 @@ void application::run() {
                             how = tools.empty() ? std::string{"no tool extracts it"} : fmt::format("needs a {}", fmt::join(tools, " or "));
                         }
                         status += fmt::format(" | {}, {} {} of {} left, {}", deposit_name(p_deposit->value), p_deposit->remaining, item_definition_of(p_deposit->value.content.kind).name, p_deposit->value.content.count, how);
+                    } else if (const auto loose = aimed_loose(*client)) {
+                        const auto  lying = std::ranges::find(client->displayed_vessels, *loose, &vessel_state::id);
+                        const auto& part  = lying->posed->parts.front();
+                        std::string what{part_definition(part.kind).name};
+                        if (part.kind == game_content().loose_items && lying->inventories && !lying->inventories->empty()) {
+                            std::vector<std::string> v_stacks;
+                            for (const auto& stack : lying->inventories->front().inventories.front().content)
+                                v_stacks.push_back(fmt::format("{} × {}", item_definition_of(stack.kind).name, stack.count));
+                            what = fmt::format("{}", fmt::join(v_stacks, ", "));
+                        }
+                        status += fmt::format(" | {}, {} picks up", what, player_input.keys_text(act::walker_pick_up));
                     }
                 }
             }

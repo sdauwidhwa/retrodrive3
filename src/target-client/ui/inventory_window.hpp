@@ -8,7 +8,8 @@
 #include <deque>
 
 // Containers within the character's reach on the left, the selected inventory's content on the
-// right. Stacks are dragged onto any inventory in either pane; holding the split action drags half.
+// right. Stacks are dragged onto any inventory in either pane, or out of every window to drop them;
+// holding the split action drags half.
 // Crafting, below the containers, lists the recipes instead (docs/crafting.md).
 // Rebuilds when an inventory revision, the containers in reach or the selection change.
 class inventory_window {
@@ -54,6 +55,7 @@ private:
     auto drop(glm::vec2 point) -> void;
 
     dom_tree*                                       m_p_tree{};
+    handle_dom_node                                 m_parent; // Releasing a drag over it drops into the world.
     floating_window                                 m_window;
     dom_scroll_view                                 m_tree_view, m_content_view;
     handle_dom_node                                 m_ghost, m_status_text, m_split_text;

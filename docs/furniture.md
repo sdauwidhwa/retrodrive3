@@ -1,6 +1,6 @@
 # Furniture
 
-Status: part storage and crates as parts are built ([Order of work](#order-of-work), steps 1 and 2); the rest is design only. Until furniture records say which parts may be detached, any part may be attached and detached.
+Status: part storage and crates as parts are built ([Order of work](#order-of-work), steps 1 and 2), and so are loose items and packing a loose part by picking it up (part of step 5); the rest is design only. Until furniture records say which parts may be detached, any part may be attached and detached.
 
 Furniture is anything that can be attached to a vessel or a building, and also moved around: crates, chairs, tables, lockers, lamps, a stove. A folding table can be attached in a cabin, detached and carried out by hand, set on the ground for a picnic, then folded into a backpack.
 
@@ -19,12 +19,12 @@ A piece of furniture keeps one identity, its contents and its condition through 
   - attach (built): loose to attached, by the weld rules: contact, clearance, part limit; its vessel merges into the structure. The client squares it up against the face nearest it, and the authority accepts a pose within 0.5 m and 45° of where it stands;
   - detach (built): attached to loose, taken off as a one-part vessel at the part's pose and with its structure's velocity at that point;
   - pick up and put down: loose to held and back;
-  - pack and unpack: held or loose to packed and back.
+  - pack and unpack: held or loose to packed and back. Picking up a loose part with nothing stored in it, and dropping its item, are built ([inventory.md](inventory.md#loose-items)).
 - **The loose and packed forms are not furniture's alone.** Any part can be detached, loose or stored, and any part or item record can have a folded form ([construction.md](construction.md#assembled-parts)). Detaching furniture is detaching with detached parts allowed to fall loose ([construction.md](construction.md#assembled-parts)). What furniture adds is the held form and being detached in everyday use.
 - **Furniture kinds are part records** with an extra `furniture` block that says which forms they allow: whether they can be detached and how many hands carry them (one, two, or a lifter, see [gameplay_colony_jobs.md](gameplay_colony_jobs.md)). Shape, mass, look and modules come from the part record in every form.
 - **Modules work in every form where they make sense.** A crate's storage holds the same items attached, loose or held. A chair's seat works attached or loose. A stove may require being attached. Each module says which forms it works in.
 - **Loose objects with interactions are one-part vessels.** A loose part or piece of furniture is a vessel of that one part, so its modules work loose as they do attached, and it is carried, grouped, saved and sent as any vessel. The crate is a part and the `cargo_crate` actor is gone. The world's vessel limit is 4096 by default. A vessel spawned inside a compartment starts with the compartment's velocity at that point.
-- **Items stay items.** Items that exist only for crafting are not parts: dropped, they become loose items, an actor of their own with no modules ([inventory.md](inventory.md#requirements-not-built-yet)).
+- **Items stay items.** Items that exist only for crafting are not parts: dropped, they lie in a loose items vessel, a one-part vessel of an engine part that only holds them ([inventory.md](inventory.md#loose-items)).
 - **Buildings** are vessels with a foundation part ([construction.md](construction.md#starting-vessels-and-buildings)). Attaching furniture to a house is the same command as attaching it to a vessel. Furniture set on the ground for a picnic is loose, not attached.
 
 ## Storage
@@ -49,7 +49,7 @@ Stages refer to [roadmap.md](roadmap.md): steps 1 and 2 are R5, steps 3 to 5 are
 2. **Crates as parts (built).** A crate part kind, loose as a one-part vessel in place of the `cargo_crate` actor; attach and detach commands merging its vessel into a structure and taking it off as its own; dismantling refused while it holds anything, and detaching while it would cut its vessel in two.
 3. **Loose furniture.** Chairs and tables, loose as one-part vessels.
 4. **Held form.** Carrying by hand, with the character action state machine ([inventory.md](inventory.md#requirements-not-built-yet)).
-5. **Packed form and loose items.** Folding furniture into inventories; dropped items as loose items.
+5. **Packed form and loose items.** Dropped items as loose items and picking up a loose part as its item are built; folding furniture, and packing it with its contents, are not.
 6. **Damage.** Breaches, leaking and capped disintegration, with the damage system.
 7. **Buildings.** Attaching furniture to buildings ([construction.md](construction.md#starting-vessels-and-buildings)).
 

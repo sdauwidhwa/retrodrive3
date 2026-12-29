@@ -2822,5 +2822,44 @@
         "environment": 90
       }
     ]
+  },
+  {
+    "id": 126,
+    "editor_name": "loose_items",
+    "engine_hardcoded_referenced": "Dropped items lie in it, a one-part vessel sized to what it holds (docs/inventory.md#loose-items). It needs a cube shape and one inventory.",
+    "name": "Loose items",
+    "category": "",
+    "description": "Items lying where they were dropped. Pick them up with P, or open it like storage.",
+    "density": 1,
+    "drag_coefficient": 1,
+    "shape": {
+      "pieces": [],
+      "kind": {
+        "type": "cube",
+        "edge_minimum": 0.05,
+        "edge_maximum": 1
+      }
+    },
+    "appearance": {
+      "color": [0.62, 0.55, 0.42, 1],
+      "metalness": 0,
+      "roughness": 0.9
+    },
+    "mounts": [],
+    "sockets": [],
+    "modules": [
+      {
+        "type": "gameplay_container",
+        "inventories": [
+          {
+            "name": "Lying",
+            "capacity_volume": 1,
+            "item_limit": 0,
+            "categories": 7,
+            "wz_worn": false
+          }
+        ]
+      }
+    ]
   }
 ]
