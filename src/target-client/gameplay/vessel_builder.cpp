@@ -60,6 +60,12 @@ auto vessel_status_text(command_status status) -> std::string_view {
         return "Not enough materials in reach.";
     case command_status::no_crafting_environment:
         return "That recipe needs a tool or a station in reach.";
+    case command_status::no_builder_in_reach:
+        return "None of your characters is close enough to build there.";
+    case command_status::no_construction_recipe:
+        return "No recipe builds that part.";
+    case command_status::built_in_place_only:
+        return "That recipe makes a part with parameters: build it in place.";
     case command_status::hinge_turned:
         return "Straighten the hinge first: the part would join bodies that have turned apart.";
     case command_status::queue_full:
@@ -72,6 +78,61 @@ auto vessel_status_text(command_status status) -> std::string_view {
 }
 
 namespace {
+// What placing the part at the site will take, as the authority decides it
+// (docs/construction.md#building-from-materials); empty while construction is free.
+auto construction_readout(const client_state& client, const game_state& state, const structure_part& part, glm::dvec3 site) -> std::string {
+    if (state.rules.wz_free_construction)
+        return {};
+    const auto&                   walking   = character_walker_capabilities_of();
+    const character_walker_state* p_builder = nullptr;
+    double                        best      = walking.build_reach;
+    for (const auto& walker : client.displayed_character_walkers)
+        if (const auto distance = glm::length(walker.position - site); walker.player == client.player && walker.inventories && distance <= best) {
+            best      = distance;
+            p_builder = &walker;
+        }
+    if (!p_builder)
+        return fmt::format("Materials: none of your characters is within {:.0f} m to build it.", walking.build_reach);
+    std::vector<const std::vector<inventory_instance>*> sources{p_builder->inventories.get()};
+    for (const auto& vessel : client.displayed_vessels)
+        if (vessel.posed && vessel.inventories)
+            for (const auto& entry : *vessel.inventories)
+                if (const auto stored = std::ranges::find(vessel.posed->parts, entry.part, &structure_part::id); stored != vessel.posed->parts.end() && glm::length(vessel.position + glm::dvec3{vessel.rotation * stored->position} - p_builder->position) <= walking.inventory_reach)
+                    sources.push_back(&entry.inventories);
+    const auto have = [&](item_kind kind) {
+        uint64_t total{};
+        for (const auto* p_source : sources)
+            total += inventory_loose_count(*p_source, kind);
+        return total;
+    };
+    if (const auto item = game_content().part_items[part.kind.value]; item && have(*item))
+        return fmt::format("Materials: a stored {} near character {}.", part_definition(part.kind).name, p_builder->id);
+    const auto  scale = construction_scale(part);
+    std::string lacking;
+    for (const auto& recipe : game_content().recipes) {
+        if (!wz_recipe_builds(recipe, part.kind))
+            continue;
+        std::string needs, missing;
+        for (const auto& input : recipe.inputs) {
+            const auto kind   = recipe_stack_item(input);
+            const auto count  = construction_count(input.count, scale);
+            const auto held   = have(kind);
+            needs            += fmt::format("{}{} × {}", needs.empty() ? "" : ", ", count, item_definition_of(kind).name);
+            if (held < count)
+                missing += fmt::format("{}{} more {}", missing.empty() ? "" : ", ", count - held, item_definition_of(kind).name);
+        }
+        if (missing.empty())
+            return fmt::format("Materials: {} near character {} ({}).", needs, p_builder->id, recipe.name);
+        if (lacking.empty())
+            lacking = fmt::format("Materials: {} ({}); character {} lacks {}.", needs, recipe.name, p_builder->id, missing);
+    }
+    return lacking.empty() ? std::string{"Materials: no recipe builds this part."} : lacking;
+}
+auto append_line(std::string& text, std::string_view line) -> void {
+    if (!line.empty())
+        text += text.empty() ? std::string{line} : fmt::format("\n{}", line);
+}
+
 auto update_connection_builder(client_state& client, net::client_session& session, const input::controls& input, const vessel_state& vessel, connection_kind kind, glm::vec3 origin, glm::vec3 ray) -> void {
     using input::act;
     constexpr float reach  = 100.f;
@@ -161,6 +222,7 @@ auto update_first_part_placement(client_state& client, net::client_session& sess
     client.preview_anchor    = anchor;
     client.preview_valid     = (!foundation || touches) && std::ranges::none_of(client.displayed_vessels, [&](const auto& v) { return v.posed && overlaps_structure(candidate, anchor, rotation, *v.posed, v.position, v.rotation); });
     client.build_hint        = foundation ? "Click to lay the foundation where it touches the ground." : "Click to place the first part.";
+    append_line(client.build_hint, construction_readout(client, state, candidate, anchor));
     if (input.fired(act::build_weld)) {
         if (client.preview_valid)
             submit_first_part(client, session, state.vessels(), anchor, rotation, candidate);
@@ -298,6 +360,8 @@ auto update_vessel_builder(client_state& client, net::client_session& session, c
     else if (snapped || !client.fit_start)
         client.preview = snapped ? *snapped : place_on_surface(*hit, candidate, client.wz_build_centered || input.active(act::build_center));
     client.preview_valid = client.preview && (client.fit_start ? wz_fitted : snapped || !wz_requires_mount(build_part)) && layout.parts.size() < session.state().engine.parts_per_vessel && can_weld(layout, *client.preview) && std::ranges::none_of(client.displayed_vessels, [&](const auto& v) { return v.id != nearest->id && overlaps_structure(*client.preview, nearest->position, nearest->rotation, *v.posed, v.position, v.rotation); });
+    if (client.preview)
+        append_line(client.build_hint, construction_readout(client, session.state(), *client.preview, nearest->position + glm::dvec3{nearest->rotation * client.preview->position}));
     if (input.fired(act::build_remove)) {
         session.submit(remove_part_command{nearest->id, nearest->layout_revision, hit->part});
         client.build_status.clear();

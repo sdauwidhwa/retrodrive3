@@ -106,6 +106,7 @@ struct character_walker_capabilities {
     float                                                thrust_force{};
     float                                                seat_reach{};
     float                                                inventory_reach{};
+    float                                                build_reach{};
     catalog_reference<character_action_state_definition> action_state_root;
     hand_extractor_module                                bare_hands;
 };
@@ -117,6 +118,7 @@ constexpr auto game_data_notes(const character_walker_capabilities*) {
         game_data_note{"thrust_force",      "N",    "EVA backpack."                                                                      },
         game_data_note{"seat_reach",        "m",    "Capsule centre to seat handle."                                                     },
         game_data_note{"inventory_reach",   "m",    "Between the character's centre and a container's."                                  },
+        game_data_note{"build_reach",       "m",    "Between the character's centre and a part it builds."                               },
         game_data_note{"action_state_root", "",     "The root of the character's action states (docs/character_action_state_machine.md)."},
         game_data_note{"bare_hands",        "",     "What the character takes from deposits holding no tool for them."                   },
     };
@@ -201,6 +203,8 @@ auto inventory_deliver(std::span<const inventory_definition> owners, std::vector
 // Takes up to count items of a kind that are not container items, depth first: each inventory's
 // stacks in order, a container item's inventories at its place. Returns how many it took.
 auto inventory_take(std::vector<inventory_instance>& inventories, item_kind kind, uint32_t count) -> uint32_t;
+// How many inventory_take could take.
+auto inventory_loose_count(const std::vector<inventory_instance>& inventories, item_kind kind) -> uint64_t;
 // The first module of the given type on any item in the inventories, depth first.
 template <class Module>
 auto held_module(const std::vector<inventory_instance>& inventories) -> const Module* {

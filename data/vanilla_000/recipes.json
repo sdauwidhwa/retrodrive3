@@ -273,5 +273,586 @@
         "count": 1
       }
     ]
+  },
+  {
+    "id": 100,
+    "editor_name": "frame",
+    "engine_hardcoded_referenced": "",
+    "name": "Frame",
+    "environment": 73,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 30
+      },
+      {
+        "item": 79,
+        "part": null,
+        "count": 20
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 1,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 101,
+    "editor_name": "main_engine",
+    "engine_hardcoded_referenced": "",
+    "name": "Rocket engine",
+    "environment": 73,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 60
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 2,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 102,
+    "editor_name": "hull_section",
+    "engine_hardcoded_referenced": "",
+    "name": "Hull section",
+    "environment": 73,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 80
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 3,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 103,
+    "editor_name": "hull_bulkhead",
+    "engine_hardcoded_referenced": "",
+    "name": "Bulkhead",
+    "environment": 73,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 30
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 4,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 104,
+    "editor_name": "port_cover",
+    "engine_hardcoded_referenced": "",
+    "name": "Port cover",
+    "environment": 73,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 6
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 5,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 105,
+    "editor_name": "propeller_engine",
+    "engine_hardcoded_referenced": "",
+    "name": "Propeller engine",
+    "environment": 73,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 40
+      },
+      {
+        "item": 79,
+        "part": null,
+        "count": 10
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 6,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 106,
+    "editor_name": "control_surface",
+    "engine_hardcoded_referenced": "",
+    "name": "Control surface",
+    "environment": 73,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 12
+      },
+      {
+        "item": 78,
+        "part": null,
+        "count": 20
+      },
+      {
+        "item": 79,
+        "part": null,
+        "count": 10
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 7,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 107,
+    "editor_name": "burner",
+    "engine_hardcoded_referenced": "",
+    "name": "Burner",
+    "environment": 73,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 25
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 8,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 108,
+    "editor_name": "gas_envelope",
+    "engine_hardcoded_referenced": "",
+    "name": "Gas envelope",
+    "environment": 72,
+    "inputs": [
+      {
+        "item": 78,
+        "part": null,
+        "count": 200
+      },
+      {
+        "item": 79,
+        "part": null,
+        "count": 20
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 9,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 109,
+    "editor_name": "core_drill",
+    "engine_hardcoded_referenced": "",
+    "name": "Core drill",
+    "environment": 73,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 50
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 10,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 110,
+    "editor_name": "small_pipe_junction",
+    "engine_hardcoded_referenced": "",
+    "name": "Small pipe junction",
+    "environment": 73,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 2
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 11,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 111,
+    "editor_name": "large_pipe_junction",
+    "engine_hardcoded_referenced": "",
+    "name": "Large pipe junction",
+    "environment": 73,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 6
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 12,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 112,
+    "editor_name": "cable_junction_box",
+    "engine_hardcoded_referenced": "",
+    "name": "Cable junction box",
+    "environment": 73,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 3
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 13,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 113,
+    "editor_name": "utility_pass_through",
+    "engine_hardcoded_referenced": "",
+    "name": "Utility pass-through",
+    "environment": 73,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 4
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 14,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 114,
+    "editor_name": "small_tank",
+    "engine_hardcoded_referenced": "",
+    "name": "Small tank",
+    "environment": 73,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 20
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 15,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 115,
+    "editor_name": "right_angle_gearbox",
+    "engine_hardcoded_referenced": "",
+    "name": "Right-angle gearbox",
+    "environment": 73,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 6
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 16,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 116,
+    "editor_name": "reduction_gearbox",
+    "engine_hardcoded_referenced": "",
+    "name": "Reduction gearbox",
+    "environment": 73,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 8
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 17,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 117,
+    "editor_name": "transfer_gearbox",
+    "engine_hardcoded_referenced": "",
+    "name": "Transfer gearbox",
+    "environment": 73,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 8
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 18,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 118,
+    "editor_name": "heavy_right_angle_gearbox",
+    "engine_hardcoded_referenced": "",
+    "name": "Heavy right-angle gearbox",
+    "environment": 73,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 20
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 19,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 119,
+    "editor_name": "step_gearbox",
+    "engine_hardcoded_referenced": "",
+    "name": "Step gearbox",
+    "environment": 73,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 15
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 20,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 120,
+    "editor_name": "straight_corridor",
+    "engine_hardcoded_referenced": "",
+    "name": "Corridor",
+    "environment": 73,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 20
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 54,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 121,
+    "editor_name": "bent_corridor",
+    "engine_hardcoded_referenced": "",
+    "name": "Bent corridor",
+    "environment": 73,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 5
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 55,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 122,
+    "editor_name": "hinged_corridor",
+    "engine_hardcoded_referenced": "",
+    "name": "Hinged corridor",
+    "environment": 73,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 100
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 56,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 123,
+    "editor_name": "foundation",
+    "engine_hardcoded_referenced": "",
+    "name": "Foundation",
+    "environment": 72,
+    "inputs": [
+      {
+        "item": 77,
+        "part": null,
+        "count": 60
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 57,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 124,
+    "editor_name": "cargo_crate",
+    "engine_hardcoded_referenced": "",
+    "name": "Cargo crate",
+    "environment": 73,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 10
+      },
+      {
+        "item": 79,
+        "part": null,
+        "count": 20
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 58,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 125,
+    "editor_name": "helm",
+    "engine_hardcoded_referenced": "",
+    "name": "Helm",
+    "environment": 73,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 10
+      },
+      {
+        "item": 79,
+        "part": null,
+        "count": 5
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 71,
+        "count": 1
+      }
+    ]
   }
 ]

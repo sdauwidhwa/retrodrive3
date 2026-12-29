@@ -34,6 +34,7 @@
       "thrust_force": 400,
       "seat_reach": 1.6,
       "inventory_reach": 3,
+      "build_reach": 10,
       "action_state_root": 59,
       "bare_hands": {
         "reach": 2,

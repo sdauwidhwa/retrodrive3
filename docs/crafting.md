@@ -19,8 +19,9 @@ A recipe is a record in a recipe catalog of the data patches ([game_data.md](gam
 
 - **Catalogs.** `recipes.json` and `crafting_environments.json` in each data patch, edited in the Game Data Editor like the others.
 - **A crafting environment** is a record with a name and `wz_always_available`. By hand has it set; others come from a `crafting_environment` module naming the record, on an item the character holds anywhere in its inventories (the tool kit gives Building tools) or on a part within the character's inventory reach. A data patch adds a station with data alone.
-- **A recipe** names one environment, its inputs and its outputs. Each stack names exactly one of an item or a part, with a count; a part is the fully assembled part, held as an item ([construction.md](construction.md#assembled-parts)). Container items and parametric parts cannot be inputs or outputs yet.
-- **`craft_recipe_command`** runs a recipe once for a character of the player. The authority checks the environment, takes the inputs from the character's inventories (depth first, into container items) and then from parts with storage within reach, by vessel and part, and puts each output in the first of those places that admits it. All or nothing: `no_crafting_environment`, `missing_materials` or `container_full` change nothing.
+- **A recipe** names one environment, its inputs and its outputs. Each stack names exactly one of an item or a part, with a count; a part is the fully assembled part, held as an item ([construction.md](construction.md#assembled-parts)). Container items cannot be inputs or outputs yet; a parametric part can only be a single output, built in place ([construction.md](construction.md#building-from-materials)).
+- **Building in place** runs recipes that make the part being placed ([construction.md](construction.md#building-from-materials)).
+- **`craft_recipe_command`** runs a recipe once for a character of the player; a recipe making a parametric part is refused (`built_in_place_only`). The authority checks the environment, takes the inputs from the character's inventories (depth first, into container items) and then from parts with storage within reach, by vessel and part, and puts each output in the first of those places that admits it. All or nothing: `no_crafting_environment`, `missing_materials` or `container_full` change nothing.
 - **In the inventory window**, the Crafting row below the containers lists every recipe with its environment, inputs and outputs, and what the character lacks: the environment, or materials in its inventories and storage within reach. Craft is enabled when nothing is lacking; room for the outputs is left to the authority, whose refusal shows in the footer.
 - **Vanilla:** By hand, Building tools and Furnace; the [first material chain](#first-material-chain); a tool kit from 8 white metal shards by hand, and a small crate (a 0.32 m part with a 25 L hold, which fits in a backpack) from 6 shards with building tools.
 
@@ -52,7 +53,7 @@ Built. The raw materials come from [natural_resources.md](natural_resources.md#s
 | 2 white metal ore, 1 coal | Furnace | 1 white metal shards |
 | 2 or 3 white metal shards, 1 plant fiber, 1 wood stick | By hand | Crude white metal spear, shovel or pickaxe |
 
-Spears have no use until there is combat. The furnace is too big for any inventory, so it is built in place ([construction.md](construction.md#adding-a-part)); until building from materials comes, it is placed for free.
+Spears have no use until there is combat. The furnace is too big for any inventory, so it is built in place from 30 stones in build mode ([construction.md](construction.md#building-from-materials)).
 
 - **Wood (planned).** Trees chopped into logs with an axe. Logs sawn into planks by hand with building tools, or at a sawbench.
 

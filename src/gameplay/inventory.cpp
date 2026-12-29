@@ -223,6 +223,14 @@ auto inventory_deliver(std::span<const inventory_definition> owners, std::vector
     return !wz_container(stack.kind) && deliver(owners, inventories, stack);
 }
 
+auto inventory_loose_count(const std::vector<inventory_instance>& inventories, item_kind kind) -> uint64_t {
+    uint64_t total{};
+    for (const auto& inventory : inventories)
+        for (const auto& stack : inventory.content)
+            total += (stack.kind == kind && !stack.id ? stack.count : 0) + inventory_loose_count(stack.inventories, kind);
+    return total;
+}
+
 auto inventory_take(std::vector<inventory_instance>& inventories, item_kind kind, uint32_t count) -> uint32_t {
     uint32_t taken{};
     for (auto& inventory : inventories)

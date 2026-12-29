@@ -178,6 +178,9 @@ enum class command_status { queued,
                             already_loose,
                             missing_materials,
                             no_crafting_environment,
+                            no_builder_in_reach,
+                            no_construction_recipe,
+                            built_in_place_only,
                             count };
 struct command_receipt {
     command_status    status;

@@ -46,13 +46,6 @@ auto for_each_storage_in_reach(const vessel_snapshot& snapshot, glm::dvec3 posit
 }
 
 // Items of a kind that are not container items, nested ones included, as crafting takes them.
-auto loose_count(const std::vector<inventory_instance>& inventories, item_kind kind) -> uint64_t {
-    uint64_t total{};
-    for (const auto& inventory : inventories)
-        for (const auto& stack : inventory.content)
-            total += (stack.kind == kind && !stack.id ? stack.count : 0) + loose_count(stack.inventories, kind);
-    return total;
-}
 auto provides(std::span<const item_module> modules, crafting_environment environment) -> bool {
     return std::ranges::any_of(modules, [&](const item_module& module) {
         const auto* p_environment = std::get_if<crafting_environment_module>(&module);
@@ -67,7 +60,7 @@ auto holds_environment(const std::vector<inventory_instance>& inventories, craft
 auto stacks_text(const std::vector<recipe_stack>& stacks) -> std::string {
     std::string out;
     for (const auto& stack : stacks)
-        out += fmt::format("{}{} × {}", out.empty() ? "" : ", ", stack.count, item_definition_of(recipe_stack_item(stack)).name);
+        out += fmt::format("{}{} × {}", out.empty() ? "" : ", ", stack.count, recipe_stack_name(stack));
     return out.empty() ? "nothing" : out;
 }
 
@@ -373,12 +366,14 @@ auto inventory_window::fill_recipes(handle_dom_node pane, const character_walker
             const auto kind = recipe_stack_item(input);
             uint64_t   have{};
             for (const auto* p_source : v_sources)
-                have += loose_count(*p_source, kind);
+                have += inventory_loose_count(*p_source, kind);
             if (have < input.count)
                 missing += fmt::format("{}{} more {}", missing.empty() ? "" : ", ", input.count - have, item_definition_of(kind).name);
         }
-        const auto problem = !wz_present ? fmt::format("Needs {}.", game_content().crafting_environments[environment.value].name) : missing.empty() ? std::string{}
-                                                                                                                                                    : fmt::format("Needs {}.", missing);
+        const auto problem = wz_recipe_built_in_place(recipe) ? std::string{"Built in place in build mode, with counts for its smallest size."}
+                             : !wz_present                    ? fmt::format("Needs {}.", game_content().crafting_environments[environment.value].name)
+                             : missing.empty()                ? std::string{}
+                                                              : fmt::format("Needs {}.", missing);
         const auto row     = dom_row(tree, m_content_view.content(), {.padding_left = 4, .padding_right = 4, .padding_top = 2, .padding_bottom = 2});
         tree.get(row)->key = dom_key(fmt::format("inventory/recipe/{}", recipe.id));
         const auto details = tree.create_box({.width_mode = dom_size_mode::fixed, .flex_grow = 1}, row);

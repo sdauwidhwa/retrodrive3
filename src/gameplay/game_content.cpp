@@ -160,7 +160,8 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
                      {"jump_speed",        walker->jump_speed       },
                      {"thrust_force",      walker->thrust_force     },
                      {"seat_reach",        walker->seat_reach       },
-                     {"inventory_reach",   walker->inventory_reach  }
+                     {"inventory_reach",   walker->inventory_reach  },
+                     {"build_reach",       walker->build_reach      }
             })
                 if (!positive(value))
                     throw game_data_field_error(fmt::format("walker/{}", name), "needs positive movement and reach");
@@ -210,13 +211,18 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
                     item = stack.item->index;
                 } else {
                     resolve(content, *stack.part, path + "/part");
-                    if (!content.part_items[stack.part->index.value])
-                        throw game_data_field_error(path + "/part", "has parameters, and parametric parts cannot be crafted yet");
+                    if (!content.part_items[stack.part->index.value]) {
+                        if (stacks == &record.inputs || stack.count != 1)
+                            throw game_data_field_error(path + "/part", "has parameters, so it can only be a single output, built in place");
+                        continue;
+                    }
                     item = *content.part_items[stack.part->index.value];
                 }
                 if (!content.items[item.value].inventories.empty())
                     throw game_data_field_error(path, "is a container item, and container items cannot be crafted yet");
             }
+        if (std::ranges::count_if(record.outputs, [&](const recipe_stack& stack) { return stack.part && !content.part_items[stack.part->index.value]; }) > 1)
+            throw game_data_field_error("outputs", "has more than one part with parameters, but building in place places one");
     });
     content.character_walker = required<actor_definition>(content, engine_records::character_walker);
     if (!content.actors[content.character_walker.value].walker)

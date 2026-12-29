@@ -368,6 +368,7 @@ auto world_menu_page::add_options(handle_dom_node parent, bool wz_fixed_editable
     toggle("Spectating and building", "Free camera, building, and creating vessels, characters and items.", m_options.allowed_control_modes.spectator);
     toggle("Piloting", "Players fly their vessels, walk their characters and move their items.", m_options.allowed_control_modes.piloting);
     toggle("Player versus player", "Player factions may set each other hostile.", m_options.rules.wz_player_versus_player);
+    toggle("Free construction", "Building takes no materials; otherwise a character within 10 m of the part pays for it.", m_options.rules.wz_free_construction);
     const auto characters = dom_row(tree, parent);
     dom_caption(tree, characters, "Player characters", ui_theme::k_text, k_label_width);
     tree.get(m_character_limit.create(tree, characters, *m_p_atlas, {.width_mode = dom_size_mode::fixed, .width = 100, .flex_shrink = 0}))->key = dom_key("rules/characters");

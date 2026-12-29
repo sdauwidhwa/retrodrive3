@@ -23,8 +23,8 @@ struct recipe_stack {
 };
 constexpr auto game_data_notes(const recipe_stack*) {
     return std::array{
-        game_data_note{"item", "", "Exactly one of item and part."                                                     },
-        game_data_note{"part", "", "A fully assembled part, held in inventories as an item. Not a parametric part yet."},
+        game_data_note{"item", "", "Exactly one of item and part."                                                                                                                                          },
+        game_data_note{"part", "", "A fully assembled part, held in inventories as an item. A part with parameters can only be a recipe's single output, built in place, with counts for its smallest form."},
     };
 }
 struct recipe_definition {
@@ -45,5 +45,15 @@ using recipe_kind = catalog_index<recipe_definition>;
 template <>
 auto catalog_size<recipe_definition>() noexcept -> size_t;
 auto recipe_definition_of(recipe_kind kind) -> const recipe_definition&;
-// The item a recipe stack takes or gives: its item, or the item holding its part assembled.
+// The item a recipe stack takes or gives: its item, or the item holding its part assembled. Not for
+// a part with parameters, which no item holds.
 auto recipe_stack_item(const recipe_stack& stack) -> item_kind;
+auto recipe_stack_name(const recipe_stack& stack) -> std::string_view;
+// A recipe making a part with parameters runs only by building it in place.
+auto wz_recipe_built_in_place(const recipe_definition& recipe) -> bool;
+// Whether building the part in place can run the recipe: one of its outputs is the part's kind.
+auto wz_recipe_builds(const recipe_definition& recipe, part_kind kind) -> bool;
+// How many times its smallest form's mass a part with parameters weighs; 1 for other parts. Recipe
+// inputs for building it in place grow by this, rounded up.
+auto construction_scale(const structure_part& part) -> double;
+auto construction_count(uint32_t count, double scale) -> uint32_t;

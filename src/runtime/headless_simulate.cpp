@@ -83,14 +83,17 @@ auto           add_test_players(vessel_checkpoint& scenario, uint8_t count) -> v
     }
 }
 
-auto frame_layout() -> structure_layout { return {.parts = {{.id = 1, .kind = *find_record_by_editor_name<structure_part_definition>(k_root_data_patch, "frame")}}}; }
+auto                       frame_layout() -> structure_layout { return {.parts = {{.id = 1, .kind = *find_record_by_editor_name<structure_part_definition>(k_root_data_patch, "frame")}}}; }
+// Checks that build without materials; the construction check builds from them.
+constexpr world_game_rules k_free_construction{.wz_free_construction = true};
+
 auto crate_layout() -> structure_layout { return {.parts = {{.id = 1, .kind = *find_record_by_editor_name<structure_part_definition>(k_root_data_patch, "cargo_crate")}}}; }
 
 // Vessels 1 and 2 pass 8 m apart at a closing speed of 20 m/s while vessel 3 waits 100 km away,
 // and a crate is spawned as a vessel another 100 km out. Serial and parallel stepping must hash equal.
 auto run_group_sim_check(thread_pool& workers) -> void {
     const auto run = [&](thread_pool* p_workers) {
-        game_state        state(0xC0FFEE1234ULL);
+        game_state        state(0xC0FFEE1234ULL, false, {}, {}, {}, k_free_construction);
         vessel_checkpoint scenario{.next_vessel = 4, .next_player = 4, .next_character_walker = 1, .next_item = 1, .next_group_sim = 4};
         scenario.groups_sim = {
             {.id = 1, .origin = {-200, 0, 0}  },
@@ -466,7 +469,7 @@ auto run_hinge_check() -> void {
     auto          rigid                                                  = layout.layout;
     std::ranges::find(rigid.parts, hinge, &structure_part::id)->wz_rigid = true;
     const auto        bodies                                             = map_structure_bodies(layout.layout);
-    game_state        state(0xC0FFEE1234ULL);
+    game_state        state(0xC0FFEE1234ULL, false, {}, {}, {}, k_free_construction);
     vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 1, .next_item = 1};
     scenario.vessels.push_back({.id = 1, .faction = test_faction(1), .layout = layout.layout, .bodies = {{}}, .hinges = {{hinge, 45}}});
     in_one_group_sim(scenario);
@@ -575,7 +578,7 @@ auto run_hinge_seat_check() -> void {
 // removing the hinge is refused; and removing the parts one by one deletes the vessel with the last.
 auto run_start_check() -> void {
     constexpr uint64_t k_seed = 0xC0FFEE1234ULL;
-    game_state         state(k_seed);
+    game_state         state(k_seed, false, {}, {}, {}, k_free_construction);
     vessel_checkpoint  scenario{.next_vessel = 1, .next_player = 2, .next_character_walker = 1, .next_item = 1};
     add_test_players(scenario, 1);
     state.restore_world(scenario, {});
@@ -677,7 +680,7 @@ auto run_foundation_check(uint64_t seed) -> void {
         drop += 0.01;
     const auto        ground = surface - up * drop;
     const auto        turn   = view_toward(glm::vec3{along}, glm::vec3{up});
-    game_state        state(seed);
+    game_state        state(seed, false, {}, {}, {}, k_free_construction);
     vessel_checkpoint scenario{.next_vessel = 1, .next_player = 2, .next_character_walker = 1, .next_item = 1};
     add_test_players(scenario, 1);
     state.restore_world(scenario, {});
@@ -1206,7 +1209,7 @@ auto run_attach_check(uint64_t seed) -> void {
     const glm::dvec3  where{0, 100000, 0};
     const glm::vec3   drift{20, 0, 0}, spin{0, 0.5f, 0};
     const auto        coal = item_named("coal");
-    game_state        state(seed);
+    game_state        state(seed, false, {}, {}, {}, k_free_construction);
     vessel_checkpoint scenario{.next_vessel = 3, .next_player = 2, .next_character_walker = 1, .next_item = 1};
     scenario.vessels.push_back({.id = 1, .faction = test_faction(1), .position = where, .linear_velocity = drift, .angular_velocity = spin, .layout = rig.layout});
     scenario.vessels.push_back({.id               = 2,
@@ -1438,6 +1441,88 @@ auto run_crafting_check(uint64_t seed) -> void {
                count(chained, item_named("crude_white_metal_spear")),
                count(chained, item_named("white_metal_ore")),
                count(chained, item_named("coal")));
+}
+
+// Building from materials (docs/construction.md#building-from-materials), without free construction,
+// by a character in space: a small crate is refused 30 m away and with nothing to pay, placed from
+// one stored in the backpack, then built from 6 shards; a 3 m corridor takes its recipe's count for
+// 1 m grown by mass, and one shard fewer is refused; a crate welded onto the first takes 6 shards,
+// and a second weld with none is refused. Crafting the corridor's recipe is refused.
+auto run_construction_check(uint64_t seed) -> void {
+    const glm::dvec3  where{0, 100000, 0};
+    game_state        state(seed);
+    vessel_checkpoint scenario{.next_vessel = 1, .next_player = 2, .next_character_walker = 2, .next_item = 1};
+    scenario.character_walkers.push_back({.id = 1, .faction = test_faction(1), .player = 1, .position = where});
+    in_one_group_sim(scenario, where);
+    add_test_players(scenario, 1);
+    state.restore_world(scenario, {});
+    const auto player = state.register_player(test_identity(1));
+    uint64_t   sequence{};
+    const auto run = [&](game_command command) {
+        state.submit_command(player, {++sequence, std::move(command)});
+        gameplay_tick(state);
+        const auto results = state.take_command_results(player);
+        return results.empty() ? command_result{.status = command_status::count} : results.back();
+    };
+    const auto crate  = part_named("small_crate");
+    const auto shards = item_named("white_metal_shards");
+    run(spawn_item_command{
+        .destination = {{container_kind::character_walker, 1}, 0},
+        .kind        = item_named("backpack")
+    });
+    const inventory_address backpack{
+        {container_kind::item, state.vessels().character_walkers.front().inventories->front().content.front().id},
+        0
+    };
+    const auto       give  = [&](item_kind kind, uint32_t count) { run(spawn_item_command{.destination = backpack, .kind = kind, .count = count}); };
+    const auto       held  = [&](item_kind kind) { return inventory_loose_count(*state.vessels().character_walkers.front().inventories, kind); };
+    const auto       place = [&](part_kind kind, glm::dvec3 offset, std::vector<float> parameters = {}) { return run(spawn_vessel_command{
+                                                                                                              .position = where + offset,
+                                                                                                              .part     = {.kind = kind, .parameters = std::move(parameters)}
+ }); };
+    std::vector<int> v_results;
+    v_results.push_back(static_cast<int>(place(crate, {30, 0, 0}).status));
+    v_results.push_back(static_cast<int>(place(crate, {2, 0, 0}).status));
+    give(*game_content().part_items[crate.value], 1);
+    const auto stored = place(crate, {2, 0, 0});
+    v_results.push_back(static_cast<int>(stored.status));
+    const auto stored_left = held(*game_content().part_items[crate.value]);
+    give(shards, 6);
+    v_results.push_back(static_cast<int>(place(crate, {-2, 0, 0}).status));
+    const auto           shards_after_crate = held(shards);
+    const auto           corridor           = part_named("straight_corridor");
+    const structure_part three_metres{.kind = corridor, .parameters = {3}};
+    const auto           needed = construction_count(recipe_definition_of(vanilla_named<recipe_definition>("straight_corridor")).inputs.front().count, construction_scale(three_metres));
+    give(shards, needed - 1);
+    v_results.push_back(static_cast<int>(place(corridor, {0, 0, -6}, {3}).status));
+    give(shards, 1);
+    v_results.push_back(static_cast<int>(place(corridor, {0, 0, -6}, {3}).status));
+    const auto shards_after_corridor = held(shards);
+    give(shards, 6);
+    const auto onto_face = [&](glm::vec3 normal) {
+        const auto vessels = state.vessels().vessels;
+        const auto first   = std::ranges::find(vessels, stored.vessel, &vessel_state::id);
+        const auto at      = std::ranges::find(first->posed->parts, structure_part_id{1}, &structure_part::id)->position + normal * 0.16f;
+        return weld_part_command{stored.vessel, first->layout_revision, place_on_surface({.part = 1, .point = at, .normal = normal, .face_center = at}, {.kind = crate}, true)};
+    };
+    v_results.push_back(static_cast<int>(run(onto_face({0, 1, 0})).status));
+    v_results.push_back(static_cast<int>(run(onto_face({1, 0, 0})).status));
+    v_results.push_back(static_cast<int>(run(craft_recipe_command{.character = 1, .recipe = vanilla_named<recipe_definition>("straight_corridor")}).status));
+    const auto final_vessels  = state.vessels().vessels;
+    const auto parts_in_first = std::ranges::find(final_vessels, stored.vessel, &vessel_state::id)->layout->parts.size();
+    fmt::print("Construction: results {} (applied {}, no builder in reach {}, missing materials {}, built in place only {}); stored crates left {}, shards left {} after the crate recipe and {} after a 3 m corridor of {} shards ({} for 1 m), {} parts in the welded crate stack, {} shards left\n",
+               v_results,
+               static_cast<int>(command_status::applied),
+               static_cast<int>(command_status::no_builder_in_reach),
+               static_cast<int>(command_status::missing_materials),
+               static_cast<int>(command_status::built_in_place_only),
+               stored_left,
+               shards_after_crate,
+               shards_after_corridor,
+               needed,
+               recipe_definition_of(vanilla_named<recipe_definition>("straight_corridor")).inputs.front().count,
+               parts_in_first,
+               held(shards));
 }
 
 auto run_storage_check(uint64_t seed) -> void {
@@ -2728,6 +2813,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     run_control_surface_check(0xC0FFEE1234ULL);
     run_storage_check(0xC0FFEE1234ULL);
     run_crafting_check(0xC0FFEE1234ULL);
+    run_construction_check(0xC0FFEE1234ULL);
     run_corridor_check();
     run_hinge_check();
     run_hinge_seat_check();

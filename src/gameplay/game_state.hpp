@@ -88,6 +88,32 @@ private:
     auto        apply_character_walker_command(player_id player, const game_command& command, command_result& result) -> void;
     auto        apply_inventory_command(player_id player, const game_command& command, command_result& result) -> void;
     auto        apply_faction_command(player_id player, const game_command& command, command_result& result) -> void;
+    // A container at the top of its nesting, a character or a vessel part with storage, with a draft
+    // of its inventories that a command commits once it succeeds.
+    struct group_sim_physics;
+    struct material_source {
+        container_ref                         ref;
+        group_sim_physics*                    p_physics{};
+        glm::dvec3                            position{}; // World centre, for reach.
+        std::span<const inventory_definition> owners;
+        std::vector<inventory_instance>       draft;
+        bool                                  wz_touched{};
+    };
+    auto        find_material_source(container_ref ref) -> std::optional<material_source>;
+    // The character, then parts with storage within its inventory reach, by vessel and part
+    // (docs/crafting.md#recipes).
+    auto        material_sources(character_walker_id character) -> std::vector<material_source>;
+    auto        commit_material_source(material_source& source) -> void;
+    // Take from the sources in order; false, with the drafts partly changed, if they hold too few.
+    static auto take_materials(std::vector<material_source>& sources, item_kind kind, uint32_t count) -> bool;
+    // Into the first source that admits the stack.
+    static auto deliver_materials(std::vector<material_source>& sources, const item_stack& stack) -> bool;
+    // The player's character nearest the site within its build reach.
+    auto        builder_near(player_id player, glm::dvec3 site) -> std::optional<character_walker_id>;
+    // Takes what building the part takes from the sources (docs/construction.md#building-from-materials).
+    static auto take_construction_materials(std::vector<material_source>& sources, const structure_part& part) -> command_status;
+    // Unless construction is free, the player's builder near the site pays for the part.
+    auto        take_building_materials(player_id player, const structure_part& part, glm::dvec3 site) -> command_status;
     auto        faction_of_player(player_id player) const -> faction_id;
     // Callers of the rest hold m_command_mutex.
     auto        wz_faction_attended(faction_id faction) const -> bool;

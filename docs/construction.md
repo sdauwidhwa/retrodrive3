@@ -1,6 +1,6 @@
 # Construction
 
-Status: design only, except the corridors of [Parametric parts](#parametric-parts) and the bodies and hinges of [Joints](#joints). [Starting vessels and buildings](#starting-vessels-and-buildings) is built. Today construction is free: welding creates a part from nothing and removing one destroys it (see [main.md](main.md#building-and-piloting-a-vessel)).
+Status: design only, except the corridors of [Parametric parts](#parametric-parts), the bodies and hinges of [Joints](#joints), [Starting vessels and buildings](#starting-vessels-and-buildings) and [Building from materials](#building-from-materials). Removing a part still destroys it, whatever it took.
 
 Construction is how parts join and leave structures: vessels now, buildings later ([furniture.md](furniture.md#order-of-work), step 7).
 
@@ -22,6 +22,20 @@ There are two ways, and both end with the same weld, checked by today's rules: c
 - **Welding an assembled part.** The part comes from the material sources, or is a loose part within reach. It keeps its identity, contents and condition, as furniture does ([furniture.md](furniture.md#one-object-four-forms)).
 - **Building in place.** A construction recipe runs at the site. Its inputs come from the material sources and its primary output is the part ([crafting.md](crafting.md#recipes)). It needs the recipe's crafting environment at the site, so a part a 3D printer makes can be built in build mode only where printing arms point at the site.
 
+## Building from materials
+
+Built: adding a part without its crafting environment, and removing without dismantling or detaching.
+
+- **Free construction** is a world rule (`wz_free_construction` in `world_game_rules`), off by default and changeable whenever the world loads. While it is on, placing a part takes nothing, as before. The headless checks that build turn it on.
+- **The builder.** Placing a part, as a new vessel's first part or welded onto one, is paid for by the player's character nearest to the part's position within its build reach (`build_reach` on the character record, 10 m). With none that close, it is refused (`no_builder_in_reach`).
+- **Material sources** are the builder's inventories, then parts with storage within its inventory reach, as for crafting ([crafting.md](crafting.md#built)).
+- **A stored part first.** If the material sources hold the part assembled, as an item, one is taken and placed: a crafted small crate becomes a loose one-part vessel, or welds onto a vessel. Contents are not kept yet, since assembled part items have no inventories.
+- **Otherwise a recipe.** Building in place runs the first recipe, in catalog order, that makes the part and whose inputs the material sources hold. The part is the primary output; whatever else the recipe makes goes to the material sources, all or nothing. Nothing holding enough is `missing_materials`, no recipe for the part `no_construction_recipe`.
+- **Parametric parts** can be a recipe's single output, built in place only: no item holds their parameters, so crafting such a recipe is refused (`built_in_place_only`) and the inventory window says so. Its input counts are for the part at its smallest parameters and grow with the part's mass, rounded up: a 3 m straight corridor takes 60 shards where 1 m takes 20.
+- **The crafting environment is not checked** when building in place yet: what services building needs is left blank for now.
+- **The build hint** shows, below the placement hint, what placing the previewed part will take: the stored part, or the recipe's scaled inputs and what the builder lacks.
+- **Vanilla** has a construction recipe for every part, made of white metal shards, wood sticks, plant fiber or stone; the counts are placeholders, not mass balanced.
+
 ## Removing a part
 
 Two build mode toggles decide what removing does. The player sets them, and they apply to every removal until changed.
@@ -39,7 +53,7 @@ Rules carried over from [furniture.md](furniture.md#storage):
 ## Assembled parts
 
 - **Any part can be stored** in a gameplay container big enough. Its stack names the part kind, and its volume and mass come from the part record.
-- **Built: assembled parts as items.** Compiling game data appends an item to the item catalog for each part without parameters, under the part's own record ID: the part's name, the mass of its pieces, the volume of its bounding box, category general, no inventories. Inventories, moves, saves and the wire treat it as any item; recipes output it ([crafting.md](crafting.md)). Placing a stored part, and storing a loose one, come later ([furniture.md](furniture.md#order-of-work), step 5). Parametric parts are not items yet, since a stack would lose their parameters.
+- **Built: assembled parts as items.** Compiling game data appends an item to the item catalog for each part without parameters, under the part's own record ID: the part's name, the mass of its pieces, the volume of its bounding box, category general, no inventories. Inventories, moves, saves and the wire treat it as any item; recipes output it ([crafting.md](crafting.md)), and building places it ([Building from materials](#building-from-materials)). Storing a loose part comes later ([furniture.md](furniture.md#order-of-work), step 5). Parametric parts are not items yet, since a stack would lose their parameters.
 - **Folding is a property of the record**, not of furniture: a part or item record may have a folded form with a smaller volume. Today's container item rule stays: only an empty container folds.
 - **Any part can be loose**, as a one-part vessel, not just furniture. Welding it merges its vessel into the structure ([furniture.md](furniture.md#one-object-four-forms)).
 
@@ -111,12 +125,11 @@ A player who builds as an engineer would must never lose to one who exploits the
 These steps are not on the [roadmap](roadmap.md) yet.
 
 1. **Recipes and crafting environments** ([crafting.md](crafting.md)).
-2. **Building in place and dismantling** from the material sources.
+2. **Building in place** from the material sources (built, without the crafting environment), then **dismantling**.
 3. **Assembled parts in storage**: the part stack, folded part forms, welding from storage, and detaching into storage. This needs part storage (R5).
 4. **Loose parts (built)**: detaching into the world as a one-part vessel, and attaching a loose part by merging its vessel, with B in build mode ([furniture.md](furniture.md)). Detaching a part that would cut its vessel in two is refused.
 
 ## Open questions
 
 - **What dismantling yields when a part has several recipes.** One option is that a part remembers the recipe that built it and dismantling returns that recipe's inputs. Another is that each part record names a dismantling recipe.
-- **Whether free construction stays** as a world setting for creative play and tests.
 - **Who may dismantle or detach** parts of someone else's vessel or building ([roadmap.md](roadmap.md#factions)).
