@@ -1,4 +1,5 @@
 #include "ui/inventory_window.hpp"
+#include "gameplay/game_content.hpp"
 #include "ui/dom_widgets.hpp"
 #include "ui/gameplay_tooltips.hpp"
 
@@ -42,6 +43,32 @@ auto for_each_storage_in_reach(const vessel_snapshot& snapshot, glm::dvec3 posit
             for (const auto& part : vessel.posed->parts)
                 if (!part_inventory_definitions(part.kind).empty() && glm::length(vessel.position + glm::dvec3{vessel.rotation * part.position} - position) <= character_walker_capabilities_of().inventory_reach)
                     visit(vessel, part);
+}
+
+// Items of a kind that are not container items, nested ones included, as crafting takes them.
+auto loose_count(const std::vector<inventory_instance>& inventories, item_kind kind) -> uint64_t {
+    uint64_t total{};
+    for (const auto& inventory : inventories)
+        for (const auto& stack : inventory.content)
+            total += (stack.kind == kind && !stack.id ? stack.count : 0) + loose_count(stack.inventories, kind);
+    return total;
+}
+auto provides(std::span<const item_module> modules, crafting_environment environment) -> bool {
+    return std::ranges::any_of(modules, [&](const item_module& module) {
+        const auto* p_environment = std::get_if<crafting_environment_module>(&module);
+        return p_environment && p_environment->environment.index == environment;
+    });
+}
+auto holds_environment(const std::vector<inventory_instance>& inventories, crafting_environment environment) -> bool {
+    return std::ranges::any_of(inventories, [&](const inventory_instance& inventory) {
+        return std::ranges::any_of(inventory.content, [&](const item_stack& stack) { return provides(item_definition_of(stack.kind).modules, environment) || holds_environment(stack.inventories, environment); });
+    });
+}
+auto stacks_text(const std::vector<recipe_stack>& stacks) -> std::string {
+    std::string out;
+    for (const auto& stack : stacks)
+        out += fmt::format("{}{} × {}", out.empty() ? "" : ", ", stack.count, item_definition_of(recipe_stack_item(stack)).name);
+    return out.empty() ? "nothing" : out;
 }
 
 auto item_label(const item_stack& stack, uint64_t tick, const world_engine_settings& engine) -> std::string {
@@ -160,10 +187,25 @@ auto inventory_window::rebuild(handle_dom_node parent, glm::vec2 extent, dom_int
     if (!m_selected || std::ranges::find(m_v_listed, *m_selected, &listed_inventory::address) == m_v_listed.end())
         m_selected = m_v_listed.front().address;
     for (const auto& target : m_v_targets)
-        if (target.address == *m_selected)
+        if (target.address == *m_selected && !m_wz_recipes_shown)
             tree.get(target.node)->style.background_color = ui_theme::k_selected;
+    const auto crafting = tree.create_box({.padding_left = 6, .padding_right = 6, .padding_top = 6, .padding_bottom = 2, .highlight_color = ui_theme::k_hover, .background_color = m_wz_recipes_shown ? ui_theme::k_selected : glm::vec4{}}, m_tree_view.content());
+    tree.create_text(U"Crafting", {.color = ui_theme::k_text, .warn_fractional_glyphs = true}, {}, crafting);
+    tree.get(crafting)->key      = dom_key("inventory/crafting");
+    tree.get(crafting)->on_click = [this] {
+        m_wz_recipes_shown = true;
+        m_wz_dirty         = true;
+    };
 
     const auto pane = tree.create_box({.width_mode = dom_size_mode::fixed, .gap = ui_theme::k_gap, .flex_grow = 1}, body);
+    if (m_wz_recipes_shown) {
+        fill_recipes(pane, *walker);
+        const auto footer = dom_row(tree, content);
+        m_status_text     = text(tree, tree.create_box({.width_mode = dom_size_mode::fixed, .flex_grow = 1}, footer), "", ui_theme::k_info);
+        m_split_text      = {};
+        m_window.layout(tree, extent);
+        return;
+    }
     m_v_targets.push_back({pane, *m_selected});
     const auto& shown = *std::ranges::find(m_v_listed, *m_selected, &listed_inventory::address);
     fill_content(pane, shown);
@@ -191,8 +233,9 @@ auto inventory_window::rebuild(handle_dom_node parent, glm::vec2 extent, dom_int
             tree.get(row)->on_click = [this, inside] {
                 if (m_drag && m_drag->wz_moved)
                     return;
-                m_selected = inside;
-                m_wz_dirty = true;
+                m_selected         = inside;
+                m_wz_recipes_shown = false;
+                m_wz_dirty         = true;
             };
             if (stack.inventories.size() == 1)
                 m_v_targets.push_back({row, inside});
@@ -246,8 +289,9 @@ auto inventory_window::add_tree_row(std::u32string label, size_t depth, std::opt
     tree.get(row)->on_click = [this, chosen = *address] {
         if (m_drag && m_drag->wz_moved)
             return;
-        m_selected = chosen;
-        m_wz_dirty = true;
+        m_selected         = chosen;
+        m_wz_recipes_shown = false;
+        m_wz_dirty         = true;
     };
     m_v_targets.push_back({row, *address});
 }
@@ -292,6 +336,60 @@ auto inventory_window::fill_content(handle_dom_node pane, const listed_inventory
     cell(tree, header, k_count_width, "Qty", ui_theme::k_text_muted);
     cell(tree, header, k_volume_width, "Volume", ui_theme::k_text_muted);
     cell(tree, header, k_mass_width, "Mass", ui_theme::k_text_muted);
+}
+
+// Each recipe with what it takes and gives, and what keeps the character from crafting it now:
+// its environment, or materials in the character's inventories and storage within reach. Room for
+// the outputs is left to the authority, whose refusal shows in the footer.
+auto inventory_window::fill_recipes(handle_dom_node pane, const character_walker_state& walker) -> void {
+    auto&                                               tree = *m_p_tree;
+    std::vector<const std::vector<inventory_instance>*> v_sources{walker.inventories.get()};
+    for (const auto& [ref, revision] : m_signature) {
+        if (ref.kind != container_kind::vessel_part)
+            continue;
+        const auto vessel = std::ranges::find(m_p_snapshot->vessels, ref.id, &vessel_state::id);
+        if (vessel != m_p_snapshot->vessels.end() && vessel->inventories)
+            if (const auto* p_held = find_part_inventories(*vessel->inventories, ref.part))
+                v_sources.push_back(&p_held->inventories);
+    }
+    text(tree, pane, "Recipes");
+    text(tree, pane, "Materials come from the character, then storage within reach; what is made goes to the first place with room.", ui_theme::k_text_muted);
+    m_content_view.create(tree, pane, {.flex_grow = 1});
+    tree.get(m_content_view.content())->style.gap = 4;
+    const auto& recipes                           = game_content().recipes;
+    for (uint16_t r = 0; r < recipes.size(); ++r) {
+        const auto& recipe      = recipes[r];
+        const auto  environment = recipe.environment.index;
+        bool        wz_present  = game_content().crafting_environments[environment.value].wz_always_available || holds_environment(*walker.inventories, environment);
+        for (const auto& vessel : m_p_snapshot->vessels)
+            if (vessel.posed)
+                for (const auto& part : vessel.posed->parts)
+                    if (!wz_present && glm::length(vessel.position + glm::dvec3{vessel.rotation * part.position} - walker.position) <= character_walker_capabilities_of().inventory_reach)
+                        for (const auto& module : part_definition(part.kind).modules)
+                            if (const auto* p_environment = std::get_if<crafting_environment_module>(&module); p_environment && p_environment->environment.index == environment)
+                                wz_present = true;
+        std::string missing;
+        for (const auto& input : recipe.inputs) {
+            const auto kind = recipe_stack_item(input);
+            uint64_t   have{};
+            for (const auto* p_source : v_sources)
+                have += loose_count(*p_source, kind);
+            if (have < input.count)
+                missing += fmt::format("{}{} more {}", missing.empty() ? "" : ", ", input.count - have, item_definition_of(kind).name);
+        }
+        const auto problem = !wz_present ? fmt::format("Needs {}.", game_content().crafting_environments[environment.value].name) : missing.empty() ? std::string{}
+                                                                                                                                                    : fmt::format("Needs {}.", missing);
+        const auto row     = dom_row(tree, m_content_view.content(), {.padding_left = 4, .padding_right = 4, .padding_top = 2, .padding_bottom = 2});
+        tree.get(row)->key = dom_key(fmt::format("inventory/recipe/{}", recipe.id));
+        const auto details = tree.create_box({.width_mode = dom_size_mode::fixed, .flex_grow = 1}, row);
+        text(tree, details, fmt::format("{} · {}", recipe.name, game_content().crafting_environments[environment.value].name));
+        text(tree, details, fmt::format("{} → {}", stacks_text(recipe.inputs), stacks_text(recipe.outputs)), ui_theme::k_text_muted);
+        if (!problem.empty())
+            text(tree, details, problem, ui_theme::k_accent);
+        dom_button(tree, row, {.label = U"Craft", .on_click = [this, kind = recipe_kind{r}] { requests.push_back(craft_recipe_command{.character = m_walker, .recipe = kind}); }, .wz_enabled = problem.empty()}, dom_fit());
+    }
+    if (recipes.empty())
+        text(tree, m_content_view.content(), "This game has no recipes.", ui_theme::k_text_muted);
 }
 
 auto inventory_window::drop(glm::vec2 point) -> void {

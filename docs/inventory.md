@@ -84,6 +84,7 @@ The change is made on copies of the actors' inventories and committed whole: rev
 - The left side lists the character and the parts with storage in reach. A container with one inventory is one row; with several, a header and a row per inventory. Container items appear under the inventory holding them.
 - The right side shows the selected inventory: its path, a capacity bar in litres (or the worn limit), and rows with quantity, volume and mass. Clicking a container row opens it.
 - Drag a stack onto any inventory row, onto a container row with one inventory, or onto the right side. Holding `inventory.split` (Shift) moves half, rounded up. The footer shows the character's mass and the last refusal.
+- The Crafting row, below the containers, shows the recipes instead of an inventory ([crafting.md](crafting.md#built)).
 - Ores from deposits arrive in the character's inventories, or a part with storage within storage reach of a core drill; see [natural_resources.md](natural_resources.md).
 
 ## Requirements not built yet

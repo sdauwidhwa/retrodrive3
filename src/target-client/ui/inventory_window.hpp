@@ -9,6 +9,7 @@
 
 // Containers within the character's reach on the left, the selected inventory's content on the
 // right. Stacks are dragged onto any inventory in either pane; holding the split action drags half.
+// Crafting, below the containers, lists the recipes instead (docs/crafting.md).
 // Rebuilds when an inventory revision, the containers in reach or the selection change.
 class inventory_window {
 public:
@@ -49,6 +50,7 @@ private:
     auto add_tree_row(std::u32string label, size_t depth, std::optional<inventory_address> address, const std::optional<dragged_stack>& dragged) -> void;
     auto make_draggable(handle_dom_node node, dragged_stack dragged) -> void;
     auto fill_content(handle_dom_node pane, const listed_inventory& shown) -> void;
+    auto fill_recipes(handle_dom_node pane, const character_walker_state& walker) -> void;
     auto drop(glm::vec2 point) -> void;
 
     dom_tree*                                       m_p_tree{};
@@ -62,6 +64,7 @@ private:
     std::deque<std::vector<inventory_instance>>     m_v_empty_parts; // Listed for storage parts that hold nothing.
     std::vector<drop_target>                        m_v_targets;
     std::optional<inventory_address>                m_selected;
+    bool                                            m_wz_recipes_shown{};
     std::optional<dragged_stack>                    m_drag;
     std::string                                     m_status;
     uint64_t                                        m_tick{};

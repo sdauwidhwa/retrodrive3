@@ -58,6 +58,8 @@ Simulation phase 4 (lag and warp, [simulation.md](simulation.md#phases)) is need
 
 Built and checked headless, not yet seen in the game (added 2026-12-24):
 
+- **Crafting** (added 2026-12-28). The inventory window's Crafting row lists the tool kit and small crate recipes; with white metal in the pockets, Craft makes a tool kit, then small crates, which land in the backpack or a cargo crate in reach; what is lacking shows under each recipe and refusals in the footer.
+- **Flight** (added 2026-12-28). The helm's keys, propellers, buoyancy from the burner, drag and control surfaces on an airship ([flight.md](flight.md)).
 - **Character action states** (added 2026-12-27). Walking, jumping, EVA, seats and hand extraction feel as before; F3 shows Idle + Walking, Extracting + Floating, Seated and so on for the focused character.
 - **Biome tree.** Red dunes and Rust crags as 1024 m patches inside Rust barrens up close; distant terrain beyond about 32 km shows Rust barrens instead ([natural_resources.md](natural_resources.md#biome-tree)).
 - **Biome climate.** Snow on warm peaks, snowy cold areas with bare valleys, next to no snow in hot places; every biome border zig-zags, climate borders as staircases of about 1 km roughened down to 64 m, with rare spills of a biome into the wrong climate ([natural_resources.md](natural_resources.md#regions-pick-and-colour)).

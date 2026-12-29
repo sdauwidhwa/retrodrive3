@@ -1,6 +1,6 @@
 # Crafting
 
-Status: recipes, crafting environments and the craft command are built ([Order of work](#order-of-work), step 1); no window offers them yet.
+Status: recipes, crafting environments, the craft command and the recipe list in the inventory window are built ([Order of work](#order-of-work), steps 1 and 2); part environments are next.
 
 Crafting turns items into other items and parts. Construction uses the same recipes to build parts in place ([construction.md](construction.md)).
 
@@ -21,6 +21,7 @@ A recipe is a record in a recipe catalog of the data patches ([game_data.md](gam
 - **A crafting environment** is a record with a name and `wz_always_available`. By hand has it set; others come from a `crafting_environment` module naming the record, on an item the character holds anywhere in its inventories (the tool kit gives Building tools) or on a part within the character's inventory reach. A data patch adds a station with data alone.
 - **A recipe** names one environment, its inputs and its outputs. Each stack names exactly one of an item or a part, with a count; a part is the fully assembled part, held as an item ([construction.md](construction.md#assembled-parts)). Container items and parametric parts cannot be inputs or outputs yet.
 - **`craft_recipe_command`** runs a recipe once for a character of the player. The authority checks the environment, takes the inputs from the character's inventories (depth first, into container items) and then from parts with storage within reach, by vessel and part, and puts each output in the first of those places that admits it. All or nothing: `no_crafting_environment`, `missing_materials` or `container_full` change nothing.
+- **In the inventory window**, the Crafting row below the containers lists every recipe with its environment, inputs and outputs, and what the character lacks: the environment, or materials in its inventories and storage within reach. Craft is enabled when nothing is lacking; room for the outputs is left to the authority, whose refusal shows in the footer.
 - **Vanilla:** By hand and Building tools; a tool kit from 8 white metal by hand, and a small crate (a 0.32 m part with a 25 L hold, which fits in a backpack) from 6 white metal with building tools.
 
 ## Crafting environments
@@ -49,5 +50,5 @@ The raw materials come from [natural_resources.md](natural_resources.md#planned-
 These steps come next on the [roadmap](roadmap.md#stages), before damage.
 
 1. **The recipe catalog**, its editor view, and a craft command checked by the authority (built).
-2. **By hand and tool environments**, with a recipe list in the inventory window.
+2. **By hand and tool environments**, with a recipe list in the inventory window (built).
 3. **Part environments**: the crafting table and the furnace. Then the press and the 3D printer, which wait for the machine stratum (R7 to R10).
