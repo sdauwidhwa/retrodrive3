@@ -109,7 +109,7 @@ auto construction_readout(const client_state& client, const game_state& state, c
             total += inventory_loose_count(*p_source, kind);
         return total;
     };
-    if (const auto item = game_content().part_items[part.kind.value]; item && have(*item))
+    if (const auto item = game_content().part_items[part.kind.value]; item && std::ranges::any_of(sources, [&](const auto* p_source) { return inventory_holds_kind(*p_source, *item); }))
         return fmt::format("Materials: a stored {} near character {}.", part_definition(part.kind).name, p_builder->id);
     const auto  scale = construction_scale(part);
     std::string lacking;

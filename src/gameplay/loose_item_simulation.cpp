@@ -157,18 +157,21 @@ auto game_state::apply_loose_item_command(player_id player, const game_command& 
             result.status = command_status::not_owner;
             return;
         }
-        if (vessel.inventories && !vessel.inventories->empty()) {
-            result.status = command_status::storage_not_empty;
-            return;
-        }
         if (std::ranges::any_of(physics.character_walkers, [&](const auto& entry) { return entry.second.seat_vessel == p_pick->vessel; })) {
             result.status = command_status::seat_taken;
             return;
         }
-        if (!inventory_deliver(carrier.owners, carrier.draft, new_item_stack(*item, 1))) {
+        auto stored = new_item_stack(*item, 1, wz_container(*item) ? m_next_item : 0);
+        if (stored.id && !m_next_item)
+            throw std::overflow_error("item identities exhausted");
+        if (const auto* p_held = vessel.inventories ? find_part_inventories(*vessel.inventories, part.id) : nullptr)
+            stored.inventories = p_held->inventories;
+        if (!inventory_deliver(carrier.owners, carrier.draft, stored)) {
             result.status = command_status::container_full;
             return;
         }
+        if (stored.id)
+            ++m_next_item;
         commit_material_source(carrier);
         destroy_vessel_bodies(world, vessel);
         physics.vessels.erase(found);
@@ -225,7 +228,12 @@ auto game_state::apply_loose_item_command(player_id player, const game_command& 
             .contents = std::move(contents)
         };
     };
-    if (part)
+    if (part && dropped.id)
+        v_pieces.push_back({
+            .part     = {.id = 1, .kind = *part},
+            .contents = std::move(dropped.inventories)
+        });
+    else if (part)
         v_pieces.resize(dropped.count, {
                                            .part = {.id = 1, .kind = *part}
         });

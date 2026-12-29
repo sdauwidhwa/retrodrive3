@@ -114,12 +114,15 @@ private:
     static auto take_materials(std::vector<material_source>& sources, item_kind kind, uint32_t count) -> bool;
     // Into the first source that admits the stack.
     static auto deliver_materials(std::vector<material_source>& sources, const item_stack& stack) -> bool;
+    // A recipe output: plain items as one stack, container items one at a time with new IDs.
+    auto        deliver_output(std::vector<material_source>& sources, item_kind kind, uint32_t count) -> bool;
     // The player's character nearest the site within its build reach.
     auto        builder_near(player_id player, glm::dvec3 site) -> std::optional<character_walker_id>;
-    // Takes what building the part takes from the sources (docs/construction.md#building-from-materials).
-    static auto take_construction_materials(std::vector<material_source>& sources, const structure_part& part) -> command_status;
+    // Takes what building the part takes from the sources (docs/construction.md#building-from-materials);
+    // a stored part brings what it holds into contents.
+    auto        take_construction_materials(std::vector<material_source>& sources, const structure_part& part, std::vector<inventory_instance>& contents) -> command_status;
     // Unless construction is free, the player's builder near the site pays for the part.
-    auto        take_building_materials(player_id player, const structure_part& part, glm::dvec3 site) -> command_status;
+    auto        take_building_materials(player_id player, const structure_part& part, glm::dvec3 site, std::vector<inventory_instance>& contents) -> command_status;
     auto        faction_of_player(player_id player) const -> faction_id;
     // Callers of the rest hold m_command_mutex.
     auto        wz_faction_attended(faction_id faction) const -> bool;

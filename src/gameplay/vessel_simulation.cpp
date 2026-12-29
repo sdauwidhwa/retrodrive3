@@ -301,14 +301,14 @@ auto game_state::placement_blocked(const group_sim_physics& physics, vessel_id i
     return false;
 }
 
-auto game_state::take_building_materials(player_id player, const structure_part& part, glm::dvec3 site) -> command_status {
+auto game_state::take_building_materials(player_id player, const structure_part& part, glm::dvec3 site, std::vector<inventory_instance>& contents) -> command_status {
     if (rules.wz_free_construction)
         return command_status::applied;
     const auto builder = builder_near(player, site);
     if (!builder)
         return command_status::no_builder_in_reach;
     auto sources = material_sources(*builder);
-    if (const auto status = take_construction_materials(sources, part); status != command_status::applied)
+    if (const auto status = take_construction_materials(sources, part, contents); status != command_status::applied)
         return status;
     for (auto& source : sources)
         if (source.wz_touched)
@@ -346,7 +346,8 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
             result.status = command_status::foundation_off_ground;
             return;
         }
-        if (result.status = take_building_materials(player, layout->parts.front(), position); result.status != command_status::applied)
+        std::vector<inventory_instance> contents;
+        if (result.status = take_building_materials(player, layout->parts.front(), position, contents); result.status != command_status::applied)
             return;
         // Inside a compartment, it starts moving with the compartment's body.
         const auto carrier  = carrier_at(target, position);
@@ -355,7 +356,13 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
             const auto motion = physics.motion(reading->body);
             velocity          = glm::vec3{motion.linear_velocity} + glm::cross(motion.angular_velocity, glm::vec3{position - motion.center_of_mass});
         }
-        simulated_vessel                     vessel{.faction = faction_of_player(player), .layout = layout, .carrier = carrier};
+        simulated_vessel vessel{.faction = faction_of_player(player), .layout = layout, .carrier = carrier};
+        if (std::ranges::any_of(contents, [](const inventory_instance& inventory) { return !inventory.content.empty(); })) {
+            vessel.inventories        = std::make_shared<const vessel_contents_list>(vessel_contents_list{
+                {.part = 1, .inventories = std::move(contents)}
+            });
+            vessel.inventory_revision = 1;
+        }
         const std::vector<vessel_body_state> others(map_structure_bodies(*layout).count - 1, {.position = position, .rotation = rotation, .linear_velocity = velocity});
         build_vessel_bodies(physics, vessel, {.position = position, .rotation = rotation, .linear_velocity = velocity}, others);
         result.vessel = m_next_vessel++;
@@ -474,9 +481,13 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
                             return;
                         }
                     }
-                    if constexpr (std::is_same_v<T, weld_part_command>)
-                        if (result.status = take_building_materials(player, part, pose.position + glm::dvec3{pose.rotation * part.position}); result.status != command_status::applied)
+                    if constexpr (std::is_same_v<T, weld_part_command>) {
+                        std::vector<inventory_instance> contents;
+                        if (result.status = take_building_materials(player, part, pose.position + glm::dvec3{pose.rotation * part.position}, contents); result.status != command_status::applied)
                             return;
+                        if (std::ranges::any_of(contents, [](const inventory_instance& inventory) { return !inventory.content.empty(); }))
+                            attached_contents = std::move(contents);
+                    }
                     part.position = glm::conjugate(held.rotation) * (part.position - held.position);
                     part.rotation = glm::normalize(glm::conjugate(held.rotation) * part.rotation);
                     layout->parts.push_back(part);

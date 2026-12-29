@@ -204,6 +204,10 @@ auto inventory_deliver(std::span<const inventory_definition> owners, std::vector
 // Takes up to count items of a kind that are not container items, depth first: each inventory's
 // stacks in order, a container item's inventories at its place. Returns how many it took.
 auto inventory_take(std::vector<inventory_instance>& inventories, item_kind kind, uint32_t count) -> uint32_t;
+// Whether a stack of the kind lies anywhere in the inventories, container items included.
+auto inventory_holds_kind(const std::vector<inventory_instance>& inventories, item_kind kind) -> bool;
+// Takes out the first container item of the kind, depth first, with what it holds.
+auto inventory_take_container(std::vector<inventory_instance>& inventories, item_kind kind) -> std::optional<item_stack>;
 // How many inventory_take could take.
 auto inventory_loose_count(const std::vector<inventory_instance>& inventories, item_kind kind) -> uint64_t;
 // The first module of the given type on any item in the inventories, depth first.

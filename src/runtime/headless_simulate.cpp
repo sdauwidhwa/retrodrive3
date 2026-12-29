@@ -1445,7 +1445,7 @@ auto run_crafting_check(uint64_t seed) -> void {
 
 // Building from materials (docs/construction.md#building-from-materials), without free construction,
 // by a character in space: a small crate is refused 30 m away and with nothing to pay, placed from
-// one stored in the backpack, then built from 6 shards; a 3 m corridor takes its recipe's count for
+// one stored in the backpack with the 2 coal it holds, then built from 6 shards; a 3 m corridor takes its recipe's count for
 // 1 m grown by mass, and one shard fewer is refused; a crate welded onto the first takes 6 shards,
 // and a second weld with none is refused. Crafting the corridor's recipe is refused.
 auto run_construction_check(uint64_t seed) -> void {
@@ -1474,19 +1474,31 @@ auto run_construction_check(uint64_t seed) -> void {
         {container_kind::item, state.vessels().character_walkers.front().inventories->front().content.front().id},
         0
     };
-    const auto       give  = [&](item_kind kind, uint32_t count) { run(spawn_item_command{.destination = backpack, .kind = kind, .count = count}); };
-    const auto       held  = [&](item_kind kind) { return inventory_loose_count(*state.vessels().character_walkers.front().inventories, kind); };
-    const auto       place = [&](part_kind kind, glm::dvec3 offset, std::vector<float> parameters = {}) { return run(spawn_vessel_command{
-                                                                                                              .position = where + offset,
-                                                                                                              .part     = {.kind = kind, .parameters = std::move(parameters)}
+    const auto       give_into = [&](inventory_address destination, item_kind kind, uint32_t count) { run(spawn_item_command{.destination = destination, .kind = kind, .count = count}); };
+    const auto       give      = [&](item_kind kind, uint32_t count) { give_into(backpack, kind, count); };
+    const auto       held      = [&](item_kind kind) { return inventory_loose_count(*state.vessels().character_walkers.front().inventories, kind); };
+    const auto       place     = [&](part_kind kind, glm::dvec3 offset, std::vector<float> parameters = {}) { return run(spawn_vessel_command{
+                                                                                                                  .position = where + offset,
+                                                                                                                  .part     = {.kind = kind, .parameters = std::move(parameters)}
  }); };
     std::vector<int> v_results;
     v_results.push_back(static_cast<int>(place(crate, {30, 0, 0}).status));
     v_results.push_back(static_cast<int>(place(crate, {2, 0, 0}).status));
     give(*game_content().part_items[crate.value], 1);
+    const auto in_backpack = state.vessels().character_walkers.front().inventories->front().content.front().inventories.front().content;
+    give_into({
+                  {container_kind::item, in_backpack.front().id},
+                  0
+    },
+              item_named("coal"),
+              2);
     const auto stored = place(crate, {2, 0, 0});
+    uint64_t   coal_in_placed{};
+    for (const auto& vessel : state.vessels().vessels)
+        if (vessel.id == stored.vessel && vessel.inventories && !vessel.inventories->empty())
+            coal_in_placed = inventory_loose_count(vessel.inventories->front().inventories, item_named("coal"));
     v_results.push_back(static_cast<int>(stored.status));
-    const auto stored_left = held(*game_content().part_items[crate.value]);
+    const auto stored_left = inventory_holds_kind(*state.vessels().character_walkers.front().inventories, *game_content().part_items[crate.value]) ? 1 : 0;
     give(shards, 6);
     v_results.push_back(static_cast<int>(place(crate, {-2, 0, 0}).status));
     const auto           shards_after_crate = held(shards);
@@ -1510,13 +1522,14 @@ auto run_construction_check(uint64_t seed) -> void {
     v_results.push_back(static_cast<int>(run(craft_recipe_command{.character = 1, .recipe = vanilla_named<recipe_definition>("straight_corridor")}).status));
     const auto final_vessels  = state.vessels().vessels;
     const auto parts_in_first = std::ranges::find(final_vessels, stored.vessel, &vessel_state::id)->layout->parts.size();
-    fmt::print("Construction: results {} (applied {}, no builder in reach {}, missing materials {}, built in place only {}); stored crates left {}, shards left {} after the crate recipe and {} after a 3 m corridor of {} shards ({} for 1 m), {} parts in the welded crate stack, {} shards left\n",
+    fmt::print("Construction: results {} (applied {}, no builder in reach {}, missing materials {}, built in place only {}); stored crates left {}, coal it held now in the placed crate {}, shards left {} after the crate recipe and {} after a 3 m corridor of {} shards ({} for 1 m), {} parts in the welded crate stack, {} shards left\n",
                v_results,
                static_cast<int>(command_status::applied),
                static_cast<int>(command_status::no_builder_in_reach),
                static_cast<int>(command_status::missing_materials),
                static_cast<int>(command_status::built_in_place_only),
                stored_left,
+               coal_in_placed,
                shards_after_crate,
                shards_after_corridor,
                needed,
@@ -2436,7 +2449,8 @@ auto run_terrain_gravity_check(uint64_t seed, thread_pool& workers) -> void {
 }
 
 // Dropped items (docs/inventory.md#loose-items) on a link surface. For each grouping, 4 and then 3
-// of 8 stones from the backpack, then a small crate put in it, which lies as its part, and the
+// of 8 stones from the backpack, then a small crate put in it holding 2 more, which lies as its part
+// with them, and the
 // backpack with the rest; then everything is picked up again, in two passes since the pockets fill
 // before the backpack is back. Then 700 stones dropped one per item from a cargo crate
 // fall into a heap, timed against the ticks before.
@@ -2497,7 +2511,7 @@ auto run_loose_item_check(uint64_t seed, thread_pool& workers) -> void {
         };
         struct lying_count {
             size_t   piles{}, crates{};
-            uint64_t stones{};
+            uint64_t stones{}, crate_stones{};
             float    edge{};
         };
         const auto lying = [&] {
@@ -2506,8 +2520,11 @@ auto run_loose_item_check(uint64_t seed, thread_pool& workers) -> void {
                 const auto& part = vessel.layout->parts.front();
                 if (vessel.layout->parts.size() != 1)
                     continue;
-                if (part.kind == small_crate)
+                if (part.kind == small_crate) {
                     ++counted.crates;
+                    if (vessel.inventories && !vessel.inventories->empty())
+                        counted.crate_stones += count_items(vessel.inventories->front().inventories, stone);
+                }
                 if (part.kind != loose_items)
                     continue;
                 ++counted.piles;
@@ -2520,6 +2537,15 @@ auto run_loose_item_check(uint64_t seed, thread_pool& workers) -> void {
         std::vector<int> v_drops{drop_from_backpack(stone, 4), drop_from_backpack(stone, 3)};
         const auto       stones_dropped = lying();
         run(spawn_item_command{.destination = backpack, .kind = crate_item});
+        {
+            const auto inventories = carried();
+            const auto in_backpack = inventories.front().content.front().inventories.front().content;
+            run(spawn_item_command{
+                .destination = {{container_kind::item, std::ranges::find(in_backpack, crate_item, &item_stack::kind)->id}, 0},
+                .kind        = stone,
+                .count       = 2
+            });
+        }
         v_drops.push_back(drop_from_backpack(crate_item, 1));
         ticks(30);
         v_drops.push_back(run(drop_item_command{
@@ -2541,7 +2567,7 @@ auto run_loose_item_check(uint64_t seed, thread_pool& workers) -> void {
                     v_picks.push_back(status);
         }
         const auto left = lying();
-        fmt::print("Loose items, {}: drops {}; 4 and 3 stones lie as {} objects (largest edge {:.2f} m), with the crate and backpack {} lying items objects holding {} stones and {} small crate parts; "
+        fmt::print("Loose items, {}: drops {}; 4 and 3 stones lie as {} objects (largest edge {:.2f} m), with the crate and backpack {} lying items objects holding {} stones and {} small crate parts holding {}; "
                    "first pick-ups {}; left {} objects, held {} stones, {} small crates, backpack on the back {}\n",
                    std::array{"piles", "one per stack", "one per item"}[std::to_underlying(grouping)],
                    v_drops,
@@ -2550,6 +2576,7 @@ auto run_loose_item_check(uint64_t seed, thread_pool& workers) -> void {
                    everything.piles,
                    everything.stones,
                    everything.crates,
+                   everything.crate_stones,
                    v_picks,
                    state.vessels().vessels.size(),
                    count_items(carried(), stone),

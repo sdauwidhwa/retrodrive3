@@ -130,6 +130,18 @@ auto game_state::deliver_materials(std::vector<material_source>& sources, const 
     return false;
 }
 
+auto game_state::deliver_output(std::vector<material_source>& sources, item_kind kind, uint32_t count) -> bool {
+    if (!wz_container(kind))
+        return deliver_materials(sources, new_item_stack(kind, count));
+    for (uint32_t i = 0; i < count; ++i) {
+        if (!m_next_item)
+            throw std::overflow_error("item identities exhausted");
+        if (!deliver_materials(sources, new_item_stack(kind, 1, m_next_item++)))
+            return false;
+    }
+    return true;
+}
+
 auto game_state::builder_near(player_id player, glm::dvec3 site) -> std::optional<character_walker_id> {
     std::optional<character_walker_id> nearest;
     double                             best = character_walker_capabilities_of().build_reach;
@@ -144,16 +156,24 @@ auto game_state::builder_near(player_id player, glm::dvec3 site) -> std::optiona
     return nearest;
 }
 
-auto game_state::take_construction_materials(std::vector<material_source>& sources, const structure_part& part) -> command_status {
+auto game_state::take_construction_materials(std::vector<material_source>& sources, const structure_part& part, std::vector<inventory_instance>& contents) -> command_status {
     if (const auto item = game_content().part_items[part.kind.value]) {
+        if (wz_container(*item))
+            for (auto& source : sources)
+                if (auto stored = inventory_take_container(source.draft, *item)) {
+                    source.wz_touched = true;
+                    contents          = std::move(stored->inventories);
+                    return command_status::applied;
+                }
         auto trial = sources;
-        if (take_materials(trial, *item, 1)) {
+        if (!wz_container(*item) && take_materials(trial, *item, 1)) {
             sources = std::move(trial);
             return command_status::applied;
         }
     }
-    const auto scale  = construction_scale(part);
-    auto       status = command_status::no_construction_recipe;
+    const auto first_item = m_next_item;
+    const auto scale      = construction_scale(part);
+    auto       status     = command_status::no_construction_recipe;
     for (const auto& recipe : game_content().recipes) {
         if (!wz_recipe_builds(recipe, part.kind))
             continue;
@@ -170,10 +190,11 @@ auto game_state::take_construction_materials(std::vector<material_source>& sourc
                 --count;
             }
             if (count)
-                wz_delivered = wz_delivered && deliver_materials(trial, new_item_stack(recipe_stack_item(output), count));
+                wz_delivered = wz_delivered && deliver_output(trial, recipe_stack_item(output), count);
         }
         if (!wz_delivered) {
-            status = command_status::container_full;
+            m_next_item = first_item;
+            status      = command_status::container_full;
             continue;
         }
         sources = std::move(trial);
@@ -270,8 +291,10 @@ auto game_state::apply_inventory_command(player_id player, const game_command& c
                 result.status = command_status::missing_materials;
                 return;
             }
+        const auto first_item = m_next_item;
         for (const auto& output : recipe.outputs)
-            if (!deliver_materials(sources, new_item_stack(recipe_stack_item(output), output.count))) {
+            if (!deliver_output(sources, recipe_stack_item(output), output.count)) {
+                m_next_item   = first_item;
                 result.status = command_status::container_full;
                 return;
             }

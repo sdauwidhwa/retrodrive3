@@ -231,6 +231,26 @@ auto inventory_loose_count(const std::vector<inventory_instance>& inventories, i
     return total;
 }
 
+auto inventory_holds_kind(const std::vector<inventory_instance>& inventories, item_kind kind) -> bool {
+    return std::ranges::any_of(inventories, [&](const inventory_instance& inventory) {
+        return std::ranges::any_of(inventory.content, [&](const item_stack& stack) { return stack.kind == kind || inventory_holds_kind(stack.inventories, kind); });
+    });
+}
+
+auto inventory_take_container(std::vector<inventory_instance>& inventories, item_kind kind) -> std::optional<item_stack> {
+    for (auto& inventory : inventories)
+        for (auto stack = inventory.content.begin(); stack != inventory.content.end(); ++stack) {
+            if (stack->kind == kind && stack->id) {
+                auto taken = std::move(*stack);
+                inventory.content.erase(stack);
+                return taken;
+            }
+            if (auto taken = inventory_take_container(stack->inventories, kind))
+                return taken;
+        }
+    return std::nullopt;
+}
+
 auto inventory_take(std::vector<inventory_instance>& inventories, item_kind kind, uint32_t count) -> uint32_t {
     uint32_t taken{};
     for (auto& inventory : inventories)

@@ -141,7 +141,13 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
         const auto  volume    = double{bounds.x} * bounds.y * bounds.z;
         content.part_items[p] = item_kind{static_cast<uint16_t>(content.items.size())};
         content.item_parts.push_back(part_kind{static_cast<uint16_t>(p)});
-        content.items.push_back({.id = part.id, .editor_name = part.editor_name, .name = part.name, .category = item_category::general, .mass = part.geometry->volume * part.density, .volume_folded = volume, .volume_full = volume});
+        const auto* p_storage = find_module<gameplay_container_module>(part);
+        content.items.push_back({.id = part.id, .editor_name = part.editor_name, .name = part.name, .category = item_category::general, .mass = part.geometry->volume * part.density, .volume_folded = volume, .volume_full = volume, .inventories = p_storage ? p_storage->inventories : std::vector<inventory_definition>{}});
+        try {
+            compile_item_definition(content.items.back());
+        } catch (const game_data_field_error& error) {
+            throw game_data_error(part.id, "modules", error.what(), fmt::format("{} stored as an item {}", part.id, error.what()));
+        }
     }
     compile_catalog(content.character_action_states, patches, "character action state", [&](auto& record) {
         if (record.parent)
@@ -218,8 +224,8 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
                     }
                     item = *content.part_items[stack.part->index.value];
                 }
-                if (!content.items[item.value].inventories.empty())
-                    throw game_data_field_error(path, "is a container item, and container items cannot be crafted yet");
+                if (stacks == &record.inputs && !content.items[item.value].inventories.empty())
+                    throw game_data_field_error(path, "is a container item, and container items cannot be crafting inputs yet");
             }
         if (std::ranges::count_if(record.outputs, [&](const recipe_stack& stack) { return stack.part && !content.part_items[stack.part->index.value]; }) > 1)
             throw game_data_field_error("outputs", "has more than one part with parameters, but building in place places one");
