@@ -38,7 +38,7 @@ The raw materials come from [natural_resources.md](natural_resources.md#planned-
 
 ## Order of work
 
-These steps are not on the [roadmap](roadmap.md) yet.
+These steps come next on the [roadmap](roadmap.md#stages), before damage.
 
 1. **The recipe catalog**, its editor view, and a craft command checked by the authority.
 2. **By hand and tool environments**, with a recipe list in the inventory window.

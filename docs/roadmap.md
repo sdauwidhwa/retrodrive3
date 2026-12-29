@@ -33,7 +33,16 @@ Status: agreed. The order of implementation across the design docs. Each stage l
 
 Built ahead of R3: parametric corridors and joints, since damage, furniture, docking and wheels all build on how a vessel's bodies are laid out, then starting vessels from any part and foundations, which make buildings vessels with a static body ([construction.md](construction.md#order-of-work-for-structures)), then the core of the character action state machine, which walking, EVA, seats and extraction run on, and seats with seat kinds ([flight.md](flight.md#seats), step 1) ([character_action_state_machine.md](character_action_state_machine.md#order-of-work), step 1).
 
-Planned but not yet staged: crafting and the first material chains ([crafting.md](crafting.md)), construction from materials with dismantling and detaching ([construction.md](construction.md)), and felled trees as structures ([natural_resources.md](natural_resources.md#planned)). Biomes are built ([natural_resources.md](natural_resources.md#biomes)).
+**Next (decided 2026-12-28):**
+
+1. **Crafting**, the recipe catalog through the crafting table and furnace ([crafting.md](crafting.md#order-of-work), steps 1 to 3).
+2. **Damage (R6)**, first from overheating, overpressure, over-tension and collision ([Damage](#damage)).
+3. **The inspector (R3), showing full state for now.** Every object's complete state is shown live, without readouts by characters. Later, monitor screen parts show a dashboard of picked parts and picked states ([Object inspector](#object-inspector)).
+4. **The machine stratum core (R7) and shafts (R8).**
+
+Vanilla seats keep a small set of built-in behaviours; seat script hooks are deferred ([flight.md](flight.md#seats)).
+
+Planned but not yet staged: the first material chains beyond crafting ([crafting.md](crafting.md)), construction from materials with dismantling and detaching ([construction.md](construction.md)), and felled trees as structures ([natural_resources.md](natural_resources.md#planned)). Biomes are built ([natural_resources.md](natural_resources.md#biomes)).
 
 Simulation phase 4 (lag and warp, [simulation.md](simulation.md#phases)) is needed once distant sites run unattended, at the latest with R15.
 
@@ -78,6 +87,7 @@ A formal standard for inspecting any object in the game, in the manner of Oxygen
 - **Pinned fields.** In the inspector window the player marks the fields they care about for each kind of object. While the pointer or crosshair rests on an object, a small panel fixed in one place on screen shows just those fields, for fast interaction: properties, and readouts as last read or live. Pins are saved with the player's settings.
 - **Generic by construction.** Property fields come from reflection and the same metadata hook the editor uses (names, units, descriptions). Each kind of state supplies its readouts the same way, so a new module needs no inspector code.
 - **On the wire.** Properties come from the game data every client has. Readout values come from the authority, which sends only what a character has read or electronics report.
+- **For now (decided 2026-12-28)** the inspector shows every object's full state, live, with no readouts, gameplay colony jobs or pins. Later, **monitor screen parts** show a dashboard of the parts and states a player picks; readouts by characters come with them.
 - **Show all state (cheat).** A world game rule, `wz_inspector_shows_all_state`, off by default and changeable before loading, makes every readout live for every player, for tuning and debugging (see Principles).
 
 ## Window modes
@@ -131,3 +141,4 @@ Two kinds: part damage and module damage. A part contains its modules.
 - **Module damage** is functional: overheating, overspeed, overload, running outside a rated band, wear. It lowers a module's performance and then stops it, without harming the part around it, and is repaired in place. A part whose structure is badly damaged also stops its modules.
 - **Pipes, cables and shafts** take part damage: they have no modules. A pipe bursts past its pressure rating and a shaft snaps past its torque rating; once broken, the connection is removed, splitting its network.
 - **Character health** is separate and belongs with factions and combat.
+- **First causes (decided 2026-12-28):** overheating, overpressure, over-tension and collision.
