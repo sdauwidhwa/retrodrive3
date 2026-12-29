@@ -4,6 +4,7 @@
 #include "gameplay/data_patch.hpp"
 #include "gameplay/game_state.hpp"
 #include "gameplay/orientation.hpp"
+#include "gameplay/script_host.hpp"
 #include "log/log.hpp"
 #include "network/client_auth.hpp"
 #include "network/host_status_query.hpp"
@@ -13,6 +14,7 @@
 #include "utils/deterministic_math.hpp"
 #include "utils/platform_specific.hpp"
 #include "utils/serial/binary.hpp"
+#include "utils/serial/json.hpp"
 #include <charconv>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
@@ -827,15 +829,36 @@ auto run_chat_check(uint64_t seed, thread_pool& workers) -> void {
                wz_empty_refused);
 }
 
-// Server scripts are the SDK examples built beside the executables, copied into a saved world's
-// server_scripts folder and invoked through chat; factions is refused until permissions.json
-// grants it read_factions, then allowed after the world loads again.
-auto run_server_script_check(thread_pool& workers) -> void {
-    const auto directory = std::filesystem::temp_directory_path() / fmt::format("retrodrive-server-script-check-{}", process_run_id());
+// Scripts from both places, the SDK examples built beside the executables, invoked through chat: the
+// data patch script_check carries hello and factions and asks read_factions for factions, which
+// creating the world grants; the world's server_scripts folder holds them too, where factions is
+// refused until permissions.json grants it, then allowed after the world loads again. One /hello
+// runs both.
+auto run_script_check(thread_pool& workers, const std::vector<std::filesystem::path>& data_directories) -> void {
+    const auto root      = std::filesystem::temp_directory_path() / fmt::format("retrodrive-script-check-{}", process_run_id());
+    const auto directory = root / "world";
+    const auto patch     = root / "data" / "script_check";
     const auto scripts   = directory / "server_scripts";
-    defer      cleanup{[&] { std::filesystem::remove_all(directory); }};
-    net::server_session::create_world(directory, {.seed = 0xC0FFEE1234ULL});
-    std::filesystem::create_directories(scripts);
+    defer      cleanup{[&] {
+        set_game_data_directories(data_directories);
+        std::filesystem::remove_all(root);
+    }};
+    std::filesystem::create_directories(patch / "scripts");
+    std::ofstream{patch / "manifest.json"} << R"({"display_name": "Script check", "dependencies": {}, "next_record_number": 1})";
+    std::ofstream{patch / "scripts" / "permissions.json"} << R"({"factions": ["read_factions"]})";
+    auto directories = data_directories;
+    directories.push_back(root / "data");
+    set_game_data_directories(directories);
+    for (const auto* name : {"hello.wasm", "factions.wasm"})
+        std::filesystem::copy_file(executable_directory() / "sdk_examples" / name, patch / "scripts" / name);
+    const std::array<std::string, 1> chosen{"script_check"};
+    net::server_session::create_world(directory, {.seed = 0xC0FFEE1234ULL}, load_game_content(new_game_load_order(chosen)));
+    std::vector<std::string> granted;
+    {
+        std::ifstream stream(scripts / "permissions.json", std::ios::binary);
+        for (const auto& [key, permissions] : serial::from_json<script_permissions>(std::string{std::istreambuf_iterator<char>(stream), {}}))
+            granted.push_back(fmt::format("{} {}", key, fmt::join(permissions | std::views::transform(script_permission_name), " ")));
+    }
     for (const auto* name : {"hello.wasm", "factions.wasm"})
         std::filesystem::copy_file(executable_directory() / "sdk_examples" / name, scripts / name);
     std::ofstream{scripts / "not_webassembly.wasm"} << "not webassembly";
@@ -870,11 +893,11 @@ auto run_server_script_check(thread_pool& workers) -> void {
     constexpr std::array<std::string_view, 5> first{"/", "/hello", "/hello the world", "/factions", "/nope"};
     const auto [alice_before, bob_before] = converse(*first_load, first);
     first_load.reset();
-    std::ofstream{scripts / "permissions.json"} << R"({"factions": ["read_factions"]})";
+    std::ofstream{scripts / "permissions.json"} << R"({"factions": ["read_factions"], "script_check:factions": ["read_factions"]})";
     auto                                      loaded = net::server_session::load_world(directory);
     constexpr std::array<std::string_view, 1> second{"/factions"};
     const auto [alice_after, bob_after] = converse(*loaded, second);
-    fmt::print("Server scripts: alice heard {}; bob heard {}; after permission alice heard {}; bob heard {}\n", alice_before, bob_before, alice_after, bob_after);
+    fmt::print("Scripts: creating the world granted {}; alice heard {}; bob heard {}; after permission alice heard {}; bob heard {}\n", granted, alice_before, bob_before, alice_after, bob_after);
 }
 
 // Pipes and cables inside a hull: the building rules, the commands, removal with a part, and a
@@ -2595,7 +2618,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     run_group_sim_check(workers);
     run_host_status_check(0xC0FFEE1234ULL, workers);
     run_chat_check(0xC0FFEE1234ULL, workers);
-    run_server_script_check(workers);
+    run_script_check(workers, paths.data);
     run_terrain_gravity_check(0xC0FFEE1234ULL, workers);
     return 0;
 }

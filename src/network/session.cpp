@@ -1,15 +1,16 @@
 #include "network/session.hpp"
 #include "core/thread_pool.hpp"
 #include "gameplay/game_content.hpp"
+#include "gameplay/script_host.hpp"
 #include "gameplay/world_checkpoint.hpp"
 #include "log/log.hpp"
-#include "network/server_scripts.hpp"
 #include "perf/zone_marker.hpp"
 #include "utils/defer.hpp"
 #include "utils/platform_specific.hpp"
 #include <deque>
 #include <fmt/ranges.h>
 #include <fstream>
+#include <ranges>
 
 namespace net {
 namespace {
@@ -155,8 +156,15 @@ struct server_session::impl {
         std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds{10};
     };
     std::vector<std::unique_ptr<peer>> peers;
-    server_scripts                     scripts;
-    auto                               broadcast(const chat_line& line) -> void {
+    script_host                        scripts;
+    // Creating a world grants its data patches' scripts what they ask for (docs/game_data.md#scripts-built).
+    auto                               grant_requested_scripts(const std::filesystem::path& directory) -> void {
+        const auto requested = requested_script_permissions(game_content());
+        for (const auto& [key, permissions] : requested)
+            log_info("scripts: creating the world grants {} {}", key, fmt::join(permissions | std::views::transform(script_permission_name), ", "));
+        grant_script_permissions(directory, requested);
+    }
+    auto broadcast(const chat_line& line) -> void {
         for (auto& other : peers)
             if (other->connection && other->player && !other->rejected)
                 other->connection->queue(line);
@@ -255,6 +263,7 @@ auto server_session::create_world(const std::filesystem::path& directory, const 
     auto game  = std::make_unique<server_session>(options.seed, options.allowed_control_modes, options.carry, std::move(content), options.engine, options.rules);
     game->name = options.name;
     game->save_world(directory);
+    game->m_impl->grant_requested_scripts(directory);
     game->m_impl->scripts.load(directory);
     return game;
 }
@@ -280,6 +289,7 @@ auto server_session::inspect_world(const std::filesystem::path& directory) -> wo
 auto server_session::load_world(const std::filesystem::path& directory, std::optional<uint64_t> new_world_seed, bool wipe_incompatible_build, const std::optional<world_options>& changes, std::span<const std::string> new_world_data_patches) -> std::unique_ptr<server_session> {
     const auto new_world = [&] {
         auto result = std::make_unique<server_session>(*new_world_seed, player_game_control_mode_allowed{}, carry_model{}, load_game_content(new_world_data_patches));
+        result->m_impl->grant_requested_scripts(directory);
         result->m_impl->scripts.load(directory);
         return result;
     };
@@ -447,10 +457,10 @@ auto server_session::pump(thread_pool& workers) -> void {
                             const auto arguments = rest.substr(std::min(rest.size(), rest.find_first_not_of(' ')));
                             log_info("chat {}: {}", peer.identity.profile, say->text);
                             if (name.empty()) {
-                                const auto names = self.scripts.names();
-                                peer.connection->queue(chat_line{.text = names.empty() ? "This world has no server scripts." : fmt::format("Server scripts: /{}", fmt::join(names, ", /"))});
+                                const auto names = self.scripts.command_names();
+                                peer.connection->queue(chat_line{.text = names.empty() ? "This world has no script commands." : fmt::format("Script commands: /{}", fmt::join(names, ", /"))});
                             } else
-                                for (auto& line : self.scripts.run(name, server_script_caller(peer.identity), arguments, self.game)) {
+                                for (auto& line : self.scripts.run_command(name, script_caller(peer.identity), arguments, self.game)) {
                                     if (line.wz_broadcast)
                                         self.broadcast({.text = std::move(line.text)});
                                     else

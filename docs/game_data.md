@@ -24,7 +24,7 @@ How game data becomes editable by players and data patches, and how WebAssembly 
 - **Two editing models.** Like the StarCraft II editor, every definition is a record with typed fields that a generic editor can show. Like xEdit, the editor shows how every loaded data patch changes each record, field by field, and which change wins.
 - **Data patches and batched patches.** A data patch can change single fields by hand, or run a script over the data at load time ("every hull part 20% lighter").
 - **No cost in the simulation.** Strings, patch layers and editor metadata exist only while loading. Ticks see dense arrays indexed by small integers, as they did with enums.
-- **WebAssembly for code.** The same runtime runs patcher scripts, community server scripts and player vessel and building controllers.
+- **WebAssembly for code.** The same runtime runs data patch and world scripts, patchers among them, and player vessel and building controllers.
 
 ## Terms
 
@@ -148,7 +148,7 @@ As in xEdit, a record's identity never names its data patch inside that patch's 
 
 ### Runtime
 
-Built: `webassembly_module` (`webassembly/webassembly_runtime.hpp`) compiles a module once and runs an export in a fresh instance per call, with host functions as imports. CTest's `webassembly` test checks imports, fuel, the memory limit, canonical NaNs and traps. Host functions read and write the calling module's memory with bounds checks and charge fuel for their own work. [Server scripts](#server-scripts-built) are its first use in the game.
+Built: `webassembly_module` (`webassembly/webassembly_runtime.hpp`) compiles a module once and runs an export in a fresh instance per call, with host functions as imports. CTest's `webassembly` test checks imports, fuel, the memory limit, canonical NaNs and traps. Host functions read and write the calling module's memory with bounds checks and charge fuel for their own work. [Scripts](#scripts-built) are its first use in the game.
 
 - **Wasmtime** 52.0.1, its official prebuilt C library for Windows and Linux x64, fetched by CMake with its SHA-256 and linked statically.
 - **Deterministic configuration:**
@@ -162,29 +162,39 @@ Built: `webassembly_module` (`webassembly/webassembly_runtime.hpp`) compiles a m
 
 ### Kinds of script
 
-| Kind | Runs | Sees | Example |
+A script is one module. The functions it exports decide what it does; where it comes from decides who chose it.
+
+| Hook | Runs | Sees | Example |
 |---|---|---|---|
-| patcher | Once, while game data compiles, at its data patch's position in load order | Records of the layers below it, read and write | Scale every hull part's density |
-| server script | On the authority, on game events and at a fixed cadence | Game state through host APIs | A community server's economy or rules |
+| patcher (planned) | Once, while game data compiles, at its data patch's position in load order; data patch scripts only | Records of the layers below it, read and write | Scale every hull part's density |
+| commands and events | On the authority: chat commands (built), game events and a fixed cadence (planned) | Game state through host APIs, as granted | A community server's economy or rules, a turret's seat |
 | controller | In `tick_game_logic`, at the controller cadence when a trigger is pending (see [simulation.md](simulation.md)) | Its circuit's sensors and actuators, and its vessel's data | Hover hold, door sequencing, a drill rig cycle |
 
-Replicas never run server scripts or controllers; they receive results as they receive any state. In a single-player game the in-process authority runs them.
+Replicas never run scripts other than patchers; they receive results as they receive any state. In a single-player game the in-process authority runs them.
 
-### Server scripts (built)
+### Scripts (built)
 
-The firing test of the runtime: chat commands that run a server script.
+Chat commands are the firing test; data patch scripts and world scripts run through one host (`gameplay/script_host.hpp`).
 
-- **Where.** A server script is a `.wasm` file in the world's `server_scripts/` folder, beside `world.bin`. The server owner puts it there: written themselves, compiled from source they trust, or a module from someone they may not trust. The file name is the command name: 1 to 32 of `a-z`, `0-9` and `_`, at most 16 MiB. Scripts load with the world; a file that is not a valid module is left out and logged.
-- **Permissions.** A script reads no game information until the owner grants it. `server_scripts/permissions.json` maps script names to permissions, for example `{"factions": ["read_factions"]}`. A host API whose permission is missing stops the call, and the caller is told which permission is needed and where it is granted. Changes apply when the world loads again.
-- **Invoking.** Every player may invoke every script by typing `/name arguments` in chat. `/` alone lists the scripts. Authentication is the script's business: it gets the caller as a player profile (see [Players](#runtime)) and decides what to allow. Commands share chat's rate limit and run while the server handles chat, between ticks.
+- **Two places, one system.** A script is a `.wasm` file in a data patch's `scripts/` folder or in the world's `server_scripts/` folder, beside `world.bin`. Both follow the same rules for files, hooks, the SDK, permissions and faults. The file name is 1 to 32 of `a-z`, `0-9` and `_`, at most 16 MiB. A world script is named by its file name, a data patch's as `<data patch>:<file name>`. Scripts load with the world: the data patches' in load order, then the world's, each folder by file name. A file that is not a valid module is left out and logged.
+- **Who chose them.** The server owner chooses the world's data patches and puts world scripts in its folder: written themselves, compiled from source they trust, or modules from someone they may not trust.
+- **Hooks.** A script's exports name what it handles: `retrodrive_command` now; seat behaviours, game events and patchers later. Behaviour per record will be chosen by data, the record naming the script, for example a seat kind behaviour `{"script": "<data patch>:<name>"}`.
+- **Everything stacks.** Every script handling a hook runs, the data patches' in load order, then the world's: a `hello` in a data patch and another in the world both answer `/hello`. How a later data patch or a community server intercepts, alters or stacks onto an earlier data patch's scripts is [open](#open-questions).
+- **Permissions.** A script reads no game information until it is granted. The world's `server_scripts/permissions.json` holds every grant by script name, for example `{"factions": ["read_factions"], "my_patch:factions": ["read_factions"]}`.
+  - A data patch asks for its scripts in its own `scripts/permissions.json`, by file name, in the same form.
+  - Creating a world grants what its data patches ask for and writes it there. New World lists the requests above Create; `create-saved-game --data-patch` and a headless server creating its world log them.
+  - A loaded world keeps its grants: a data patch updated to ask for more gets nothing new until the owner adds it. Changes to the file apply when the world loads again.
+  - A host API whose permission is missing stops the call, and the caller is told which permission is needed and under which name it is granted.
+- **Invoking.** Every player may invoke every command by typing `/name arguments` in chat. `/` alone lists the commands. Authentication is the script's business: it gets the caller as a player profile (see [Players](#runtime)) and decides what to allow. Commands share chat's rate limit and run while the server handles chat, between ticks.
 - **Host API** (`sdk/include/retrodrive.h`): the export `retrodrive_command`; `retrodrive_caller` (`<public key hex>/<profile>`) and `retrodrive_arguments` fill a buffer; `retrodrive_reply` sends a chat line to the caller alone and `retrodrive_broadcast` to everyone, as server lines, at most 8 lines a call; `retrodrive_player_faction_count` needs `read_factions`.
-- **Faults.** A trap, running out of fuel or an invalid chat line discards every line of the call, disables the script until the world loads again, logs it and tells the caller.
-- **Examples.** `sdk/examples/hello.cpp` broadcasts "Hello, <profile>!" and the arguments; `sdk/examples/factions.cpp` broadcasts the number of player factions. The build compiles them with the reflection clang into `sdk_examples/` beside the executables, and the headless simulation copies them into a saved world and runs them through chat.
+- **Faults.** A trap, running out of fuel or an invalid chat line discards every line of that script's call, disables it until the world loads again, logs it and tells the caller. The other scripts of the command still run.
+- **Not yet.** Data patch scripts are not sent to joining clients and do not count in the content hash, since only the authority runs them; patchers will need both. An unsaved world, such as the editor's Test, runs no scripts.
+- **Examples.** `sdk/examples/hello.cpp` broadcasts "Hello, <profile>!" and the arguments; `sdk/examples/factions.cpp` broadcasts the number of player factions. The build compiles them with the reflection clang into `sdk_examples/` beside the executables, and the headless simulation puts them in a data patch and in a saved world and runs them through chat.
 
 ### State and concurrency
 
 - **All persistent state is host data** reached through host APIs. The game decides how API calls map to its own data. A module's linear memory is scratch: the game may reuse an instance or create a new one at any time. So checkpoints save no script memory, and a script update needs no memory migration.
-- **Event scripts run one at a time.** Server scripts and gameplay mods (a hit, a kill, a craft) run after every simulation group has stepped, one handler at a time in a fixed order. They read and write the whole world directly and see each change at once, their own included, so a chain lightning that hops again on every kill is a plain loop. Nothing runs beside them, so there are no races or locks, and every machine gets the same result. Factorio runs its mods the same way. The price is one core: a mod doing heavy work every tick slows the tick for everyone.
+- **Event scripts run one at a time.** Scripts handling game events (a hit, a kill, a craft) run after every simulation group has stepped, one handler at a time in a fixed order. They read and write the whole world directly and see each change at once, their own included, so a chain lightning that hops again on every kill is a plain loop. Nothing runs beside them, so there are no races or locks, and every machine gets the same result. Factorio runs its mods the same way. The price is one core: a mod doing heavy work every tick slows the tick for everyone.
 - **Controllers run in parallel**, each on the thread stepping its simulation group. A controller reads and writes its own vessel directly and reaches other vessels only by radio messages, delivered the next tick in a fixed order.
 - **No threads in a module.** Parallelism comes only from controllers in different groups.
 - **Nothing blocks.** No host API waits for a lock, another thread or another script, so scripts cannot deadlock.
@@ -202,7 +212,7 @@ The firing test of the runtime: chat commands that run a server script.
 - **Shipped compiler.** Packages include the reflection compiler's `clang` and `wasm-ld` with clang's own headers in `compiler/`, and the SDK header in `sdk/include/retrodrive.h`. `scripts/build_reflection_toolchain.py` builds them; `scripts/package_release.py` ships them. Any other compiler targeting wasm32 works too.
 - **Rust (planned).** The game looks for `rustc` and `cargo` on the system. When they are missing it points the player to https://www.google.com/search?q=how+to+install+rust+and+cargo; when present it helps run them for `wasm32-unknown-unknown` and adds the SDK.
 
-Patchers and server scripts are written outside the game in any language that compiles to WebAssembly, then placed in a data patch or, for server scripts, a world's `server_scripts/` folder. Player controllers start the same way: the editor loads a `.wasm` file and shows which game functions it imports and which entry points it exports. A built-in language that compiles inside the game is later work; until then, controllers without code (PID, timers, logic gates) stay as data in circuits.
+Scripts are written outside the game in any language that compiles to WebAssembly, then placed in a data patch's `scripts/` folder or a world's `server_scripts/` folder. Player controllers start the same way: the editor loads a `.wasm` file and shows which game functions it imports and which entry points it exports. A built-in language that compiles inside the game is later work; until then, controllers without code (PID, timers, logic gates) stay as data in circuits.
 
 ### Safety
 
@@ -217,7 +227,7 @@ How:
 
 - **Isolation.** A script reaches nothing but the host APIs.
 - **Access.** Host APIs check every object against what the script may see; a controller sees only what its vessel can sense, and hidden things are never copied in.
-- **Files.** A patcher reads only inside its own data patch, whose files count in the content hash, so every machine reads the same. A server script reads inside its own folder, or wherever the server operator allows. Controllers read no files.
+- **Files.** A patcher reads only inside its own data patch, whose files count in the content hash, so every machine reads the same. A world script reads inside its own folder, or wherever the server operator allows. Controllers read no files.
 - **Limits.** Module size, instance memory and fuel are limited.
 - **Server choice.** On a community server, the server operator chooses which data patches and scripts run. Players' controller modules are checked against the same limits before the authority accepts them.
 
@@ -228,7 +238,7 @@ How:
 3. **Data patches (built).** Manifests, selection and load order, per-field overrides, choosing them for a new world.
 4. **Editor (built, see [above](#editor-built)).** Main menu entry, record tree, layer view, writing to the data patches opened for editing, live validation with errors at the field, test games, layer columns, reference pickers. Previews are left.
 5. **Wasmtime (built), then patchers.** The runtime and the shipped compiler come first. Load-time scripts need neither concurrency nor budgets per tick.
-6. **Server scripts.** The firing test is built ([Server scripts](#server-scripts-built)): chat commands run scripts from the world's folder, with permissions granted by the owner, proving the shipped compiler, loading, host APIs, permissions and faults. Then game events and a cadence, more host APIs and the concurrency rules above.
+6. **Scripts.** The firing test is built ([Scripts](#scripts-built)): chat commands run scripts from data patches and the world's folder, with permissions asked for by data patches and granted by the owner, proving the shipped compiler, loading, host APIs, permissions and faults. Then game events and a cadence, more host APIs and the concurrency rules above.
 7. **Controllers.** Once the machine stratum and `group_sim_circuit` exist.
 8. **Later.**
    - The server sends scripts and assets on join.
@@ -244,7 +254,8 @@ How:
 - **One active game data per process.** Index validation (`serial_valid`) and some caches read the active game data, so a process runs one game at a time. Every game data loaded stays in memory until the process ends; that is small now but grows with each game started.
 - **Binary data patch files.** Combining a data patch's catalogs into one binary JSON file waits until AI agents have another way to read and edit data patches; until then text JSON serves agents, diffs and the round-trip check.
 - **Inventory categories** are still a bit mask (`categories: 7`) in the data; the editor should show them as names.
-- **Server-sent scripts.** Whether server scripts on a community server should be downloadable for players to inspect, as part of the "look inside the game" goal.
+- **Script interception.** How a later data patch or a community server intercepts, alters or stacks onto the scripts of an earlier data patch, for example replacing one command or wrapping a seat behaviour. For now every script of a hook runs, in load order, then the world's.
+- **Server-sent scripts.** Whether world scripts on a community server should be downloadable for players to inspect, as part of the "look inside the game" goal.
 
 ## Sources
 

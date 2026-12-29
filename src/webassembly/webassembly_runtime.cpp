@@ -1,4 +1,5 @@
 #include "webassembly/webassembly_runtime.hpp"
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <format>
@@ -156,7 +157,8 @@ auto webassembly_caller::charge(uint64_t fuel) -> void {
 }
 
 struct webassembly_module::implementation {
-    wasmtime_module_t* module{};
+    wasmtime_module_t*       module{};
+    std::vector<std::string> functions;
     ~implementation() {
         if (module)
             wasmtime_module_delete(module);
@@ -167,8 +169,17 @@ webassembly_module::webassembly_module(std::span<const uint8_t> code)
     : m_implementation(std::make_unique<implementation>()) {
     if (auto* error = wasmtime_module_new(engine(), code.data(), code.size(), &m_implementation->module))
         throw webassembly_error(std::format("Not a valid WebAssembly module: {}", error_text(error)));
+    wasm_exporttype_vec_t exports;
+    wasmtime_module_exports(m_implementation->module, &exports);
+    for (size_t i = 0; i < exports.size; ++i)
+        if (wasm_externtype_kind(wasm_exporttype_type(exports.data[i])) == WASM_EXTERN_FUNC) {
+            const auto* name = wasm_exporttype_name(exports.data[i]);
+            m_implementation->functions.emplace_back(name->data, name->size);
+        }
+    wasm_exporttype_vec_delete(&exports);
 }
 webassembly_module::~webassembly_module() = default;
+auto webassembly_module::exports_function(std::string_view export_name) const -> bool { return std::ranges::contains(m_implementation->functions, export_name); }
 
 auto webassembly_module::call(std::string_view export_name, std::span<const webassembly_value> arguments, std::span<webassembly_host_function> host_functions, const webassembly_limits& limits) const -> std::vector<webassembly_value> {
     const std::unique_ptr<wasmtime_store_t, decltype(&wasmtime_store_delete)> store(wasmtime_store_new(engine(), nullptr, nullptr), wasmtime_store_delete);

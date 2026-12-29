@@ -1,4 +1,5 @@
 #include "ui/world_menu_page.hpp"
+#include "gameplay/script_host.hpp"
 #include "ui/dom_widgets.hpp"
 #include <charconv>
 #include <chrono>
@@ -6,6 +7,7 @@
 #include <fmt/ranges.h>
 #include <format>
 #include <random>
+#include <ranges>
 
 namespace {
 constexpr float k_label_width{190}, k_list_width{260};
@@ -167,12 +169,19 @@ auto world_menu_page::show(page value, const std::filesystem::path& saves) -> vo
 
 auto world_menu_page::check_data_patches() -> void {
     m_p_content.reset();
+    m_script_permissions_notice.clear();
     m_data_problem = refresh_data_patch_choices(m_v_data_patch_choices);
     if (!m_data_problem.empty())
         return;
     try {
         m_p_content = load_game_content(chosen_load_order(m_v_data_patch_choices));
+        std::vector<std::string> asked;
+        for (const auto& [key, permissions] : requested_script_permissions(*m_p_content))
+            asked.push_back(fmt::format("{} ({})", key, fmt::join(permissions | std::views::transform(script_permission_name), ", ")));
+        if (!asked.empty())
+            m_script_permissions_notice = fmt::format("Creating the world grants these data patches' scripts what they ask for: {}. The world's server_scripts/permissions.json keeps the grants, where they can be taken back.", fmt::join(asked, "; "));
     } catch (const std::exception& error) {
+        m_p_content.reset();
         m_data_problem = fmt::format("Data patches: {}", error.what());
     }
 }
@@ -338,6 +347,8 @@ auto world_menu_page::add_options(handle_dom_node parent, bool wz_fixed_editable
             m_problem.clear();
             m_wz_stale = true;
         });
+        if (!m_script_permissions_notice.empty())
+            text(tree, parent, m_script_permissions_notice, ui_theme::k_error);
     } else
         dom_caption(tree, patches, fmt::format("{}", fmt::join(m_v_saved[m_selected].summary.data_patches, ", ")), ui_theme::k_text);
 

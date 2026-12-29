@@ -35,12 +35,12 @@ auto chat_window::prepare(dom_tree& tree, handle_dom_node parent, const graphics
         m_list.create(tree, panel, {.flex_grow = 1});
         tree.get(m_list.content())->style.gap = 2;
         m_field.placeholder                   = U"Say something; Enter sends it";
-        m_field.max_length                    = net::k_chat_text_bytes_maximum / 4; // Code points of up to four bytes.
+        m_field.max_length                    = k_chat_text_bytes_maximum / 4; // Code points of up to four bytes.
         m_field.on_submit                     = [this] {
             auto       text  = to_utf8(m_field.text());
             const auto first = text.find_first_not_of(' ');
             text             = first == std::string::npos ? std::string{} : text.substr(first, text.find_last_not_of(' ') - first + 1);
-            if (net::valid_chat_text(text))
+            if (valid_chat_text(text))
                 said = std::move(text);
             m_field.set_text(U"");
             open = false;

@@ -64,6 +64,7 @@ private:
     std::vector<data_patch_choice>                   m_v_data_patch_choices; // Kept between visits.
     std::shared_ptr<const compiled_game_content>     m_p_content;
     std::string                                      m_data_problem;
+    std::string                                      m_script_permissions_notice; // What creating the world grants.
     bool                                             m_wz_stale{};
     handle_dom_node                                  m_root, m_detail, m_status, m_confirm;
 };

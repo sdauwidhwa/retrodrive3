@@ -149,6 +149,7 @@ public:
 
     // Each call runs in a fresh instance, so nothing carries over from one call to the next.
     [[nodiscard]] auto call(std::string_view export_name, std::span<const webassembly_value> arguments, std::span<webassembly_host_function> host_functions, const webassembly_limits& limits) const -> std::vector<webassembly_value>;
+    auto               exports_function(std::string_view export_name) const -> bool;
 
 private:
     struct implementation;
