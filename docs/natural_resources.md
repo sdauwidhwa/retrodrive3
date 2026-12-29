@@ -22,7 +22,7 @@ The first resources are **coal** and **white metal ore**, with **loose stones**,
 
 Which resource a deposit holds comes from the [biome](#biomes) at its centre: the biome's `deposits` list, by weight. A biome with an empty list has no deposits.
 
-- **Finite deposits** sit half buried at the surface: one cell in 40 m holds at most one, and about one cell in five does. The body's centre is 0.3 radii below the surface. Placement is refused unless a ring of points under its base is all rock, so deposits never float in the air. Its count is drawn from the resource's `finite_count_minimum` and `finite_count_span`, growing with the deposit's size: 30 to 90 coal, 20 to 60 white metal ore, 8 to 24 stones, 10 to 30 plant fiber or 6 to 18 wood sticks.
+- **Finite deposits** sit half buried at the surface: one cell in 40 m holds at most one, and about one cell in five does. The body's centre is 0.3 radii below the surface. Placement is refused unless a ring of points under its base is all rock, so deposits never float in the air. Its count is drawn from the resource's `finite_count_minimum` and `finite_count_span`, growing with the deposit's size: 3000 to 9000 coal, 2000 to 6000 white metal ore, 800 to 2400 stones, 1000 to 3000 plant fiber or 600 to 1800 wood sticks, so one deposit lasts a long while.
 - **Cores** are large bodies, 25 to 45 m in radius, buried 15 to 40 m under the surface: one cell in 3 km holds at most one. Placement is refused unless rock surrounds the whole body. A core never runs out; its count is zero.
 
 A deposit's ID is its class and grid cell. The client finds deposits near the camera a few cells per frame; the debug overlay (F3) lists the nearest ones.
@@ -30,10 +30,10 @@ A deposit's ID is its class and grid cell. The client finds deposits near the ca
 ## Extraction
 
 - **By hand.** A character within reach of a finite deposit's surface holds `walker.extract` (H) while aiming at it. What it works with is the fastest extractor for the deposit's resource: a `hand_extractor` module on an item held anywhere in its inventories, or its bare hands (`bare_hands` on the character record). Each extractor lists the deposit resources it works on, with its reach and pace. Vanilla:
-  - bare hands: loose stones, fiber plants and fallen sticks, 2 m reach, 1 s a unit;
-  - stone shovel: white metal gravel, 1 s; crude white metal shovel 0.5 s;
-  - stone pickaxe: coal, 1.5 s; crude white metal pickaxe 0.75 s;
-  - the hand extractor, which is spawned only: coal and white metal gravel, 0.5 s.
+  - bare hands: loose stones, fiber plants and fallen sticks, 2 m reach, 0.6 s a unit;
+  - stone shovel: white metal gravel, 0.6 s; crude white metal shovel 0.3 s;
+  - stone pickaxe: coal, 1 s; crude white metal pickaxe 0.5 s;
+  - the hand extractor, which is spawned only: coal and white metal gravel, 0.3 s.
 
   The status line names the tools a deposit needs when none is held. One unit goes into the character's inventories each time its pace elapses: its own inventories first, then container items inside them, depth first. A full inventory wastes the unit's work but takes nothing from the deposit. An emptied deposit disappears. A deposit shrinks as it empties.
 - **Core drill.** A vessel part with a `core_drill` module, fitted in a hull port. Its module sets the rest speed, reach and pace; the core drill's are 1 m/s, 60 m and one unit a second. While the vessel moves slower than its rest speed and the drill is within its reach of a core's surface, it puts a unit into the first part with storage whose centre is within the drill's storage reach (3 m), in the same simulation group, loose or fixed, by vessel and then part ID. Without one, the unit is lost.

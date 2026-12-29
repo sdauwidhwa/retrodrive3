@@ -139,7 +139,7 @@
       {
         "type": "hand_extractor",
         "reach": 2.5,
-        "seconds_per_unit": 0.5,
+        "seconds_per_unit": 0.3,
         "resources": [38, 39]
       }
     ]
@@ -206,7 +206,7 @@
       {
         "type": "hand_extractor",
         "reach": 2.5,
-        "seconds_per_unit": 1,
+        "seconds_per_unit": 0.6,
         "resources": [39]
       }
     ]
@@ -225,7 +225,7 @@
       {
         "type": "hand_extractor",
         "reach": 2.5,
-        "seconds_per_unit": 1.5,
+        "seconds_per_unit": 1,
         "resources": [38]
       }
     ]
@@ -268,7 +268,7 @@
       {
         "type": "hand_extractor",
         "reach": 2.5,
-        "seconds_per_unit": 0.5,
+        "seconds_per_unit": 0.3,
         "resources": [39]
       }
     ]
@@ -287,7 +287,7 @@
       {
         "type": "hand_extractor",
         "reach": 2.5,
-        "seconds_per_unit": 0.75,
+        "seconds_per_unit": 0.5,
         "resources": [38]
       }
     ]
