@@ -26,6 +26,7 @@
 #include "ui/factions_window.hpp"
 #include "ui/gameplay_asset_explorer.hpp"
 #include "ui/gameplay_tooltips.hpp"
+#include "ui/inspector_window.hpp"
 #include "ui/interaction_panel.hpp"
 #include "ui/inventory_window.hpp"
 #include "ui/menu_screen.hpp"
@@ -338,6 +339,7 @@ void application::run() {
     gameplay_asset_explorer                explorer;
     inventory_window                       inventory;
     factions_window                        factions;
+    inspector_window                       inspector;
     chat_window                            chat;
     interaction_panel                      interactions;
     // When G went down while carrying; the longer it is held, the faster the throw.
@@ -581,6 +583,8 @@ void application::run() {
             explorer.hide(ui_tree, ui_interaction);
             inventory.hide(ui_tree, ui_interaction);
             factions.hide(ui_tree, ui_interaction);
+            inspector.target.reset();
+            inspector.hide(ui_tree, ui_interaction);
             chat.hide(ui_tree, ui_interaction);
             interactions.hide(ui_tree);
             quick_slots.hide(ui_tree);
@@ -659,7 +663,19 @@ void application::run() {
             if (inventory.open && !inventory.window().instance())
                 opened(inventory.window());
             if (inventory.open)
-                inventory.prepare(ui_tree, hud_layer, state->vessels(), state->engine, client->player, client->build_status, player_input.active(act::inventory_split), {window_extent.width, window_extent.height}, player_input.mouse_position(), ui_interaction);
+                inventory.prepare(ui_tree, hud_layer, state->vessels(), state->engine, client->player, client->build_status, player_input.active(act::inventory_split), player_input.fired(act::inventory_inspect), {window_extent.width, window_extent.height}, player_input.mouse_position(), ui_interaction);
+            if (const auto item = std::exchange(inventory.inspected, std::nullopt))
+                inspector.target = inspected_item{*item};
+            // While looking, the pointer is hidden and the crosshair marks the view's centre.
+            if (player_input.fired(act::game_inspect)) {
+                const glm::vec2 viewport{window_extent.width, window_extent.height};
+                if (const auto object = hovered_world_object_at(*client, viewport, player_input.active(act::view_look) ? viewport * 0.5f : player_input.mouse_position()))
+                    inspector.target = std::visit([](const auto& value) -> inspected_object { return value; }, *object);
+            } else if (inspector.window().wz_close_fired(player_input))
+                inspector.target.reset();
+            if (inspector.target && !inspector.window().instance())
+                opened(inspector.window());
+            inspector.prepare(ui_tree, hud_layer, *client, {window_extent.width, window_extent.height}, ui_interaction);
             if (player_input.fired(act::game_factions))
                 factions.open = !factions.open;
             else if (factions.window().wz_close_fired(player_input))
@@ -687,6 +703,8 @@ void application::run() {
             inventory.hide(ui_tree, ui_interaction);
         if (!factions.open)
             factions.hide(ui_tree, ui_interaction);
+        if (mode_state != app_mode::in_game)
+            inspector.hide(ui_tree, ui_interaction);
         if (!chat.open)
             chat.hide(ui_tree, ui_interaction);
         dom_tree& active_tree = mode_state == app_mode::main_menu ? menu_tree : ui_tree;

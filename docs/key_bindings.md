@@ -64,6 +64,7 @@ Pointer use inside windows that is not rebindable: in the timeline, wheel zooms 
 | Hold RMB, move mouse | View | Look, or orbit the followed vessel |
 | V | View | Detach or reattach the camera |
 | Wheel | View | Orbit distance |
+| Ctrl+LMB | View | Inspect the part, character or monolith under the pointer, or under the crosshair while looking; over the inventory window, the stack under the pointer ([roadmap.md](roadmap.md#object-inspector)). Both use `general.inspect`, so rebinding it moves both |
 
 ## Free camera
 

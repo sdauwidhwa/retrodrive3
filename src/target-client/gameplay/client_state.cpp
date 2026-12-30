@@ -414,7 +414,7 @@ auto hovered_world_object_at(const client_state& client, glm::vec2 viewport, glm
             hovered = hovered_vessel_part{v.id, hit->part};
         }
     }
-    // Characters by bounding spheres; the camera sits inside the focused character.
+    // Characters by bounding spheres; the focused character only while the camera is outside it.
     const auto sphere_distance = [&](glm::dvec3 center, float radius) -> std::optional<float> {
         const auto offset = glm::vec3{center - client.camera.position};
         const auto along  = glm::dot(offset, *ray);
@@ -423,7 +423,7 @@ auto hovered_world_object_at(const client_state& client, glm::vec2 viewport, glm
         return along;
     };
     for (const auto& walker : client.displayed_character_walkers)
-        if (const auto distance = walker.id == client.focus.character ? std::nullopt : sphere_distance(walker.position, k_character_walker_cylinder_half + k_character_walker_radius); distance && *distance < nearest) {
+        if (const auto distance = walker.id == client.focus.character && glm::distance(walker.position, client.camera.position) < k_character_walker_cylinder_half + k_character_walker_radius ? std::nullopt : sphere_distance(walker.position, k_character_walker_cylinder_half + k_character_walker_radius); distance && *distance < nearest) {
             nearest = *distance;
             hovered = hovered_character_walker{walker.id};
         }

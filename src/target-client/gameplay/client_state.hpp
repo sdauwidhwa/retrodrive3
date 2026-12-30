@@ -155,12 +155,15 @@ auto cursor_ray(const client_state& client, glm::vec2 viewport, glm::vec2 point)
 struct hovered_vessel_part {
     vessel_id         vessel{};
     structure_part_id part{};
+    auto              operator==(const hovered_vessel_part&) const -> bool = default;
 };
 struct hovered_character_walker {
     character_walker_id character{};
+    auto                operator==(const hovered_character_walker&) const -> bool = default;
 };
 struct hovered_faction_monolith {
     faction_id faction{};
+    auto       operator==(const hovered_faction_monolith&) const -> bool = default;
 };
 using hovered_world_object = std::variant<hovered_vessel_part, hovered_character_walker, hovered_faction_monolith>;
 // The nearest displayed part or character on the view ray through a viewport point.

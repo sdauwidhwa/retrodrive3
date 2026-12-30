@@ -63,7 +63,13 @@ auto item_label(const item_stack& stack, uint64_t tick, const world_engine_setti
 }
 }
 
-auto inventory_window::prepare(dom_tree& tree, handle_dom_node parent, const vessel_snapshot& snapshot, const world_engine_settings& engine, player_id player, std::string_view status, bool wz_split, glm::vec2 extent, glm::vec2 pointer, dom_interaction_state& interaction) -> void {
+auto inventory_window::prepare(dom_tree& tree, handle_dom_node parent, const vessel_snapshot& snapshot, const world_engine_settings& engine, player_id player, std::string_view status, bool wz_split, bool wz_inspect, glm::vec2 extent, glm::vec2 pointer, dom_interaction_state& interaction) -> void {
+    if (wz_inspect && &tree == m_p_tree)
+        for (auto node = interaction.hovered(tree); tree.get(node); node = tree.get(node)->parent)
+            if (const auto row = std::ranges::find(m_v_stack_rows, node, &std::pair<handle_dom_node, item_id>::first); row != m_v_stack_rows.end()) {
+                inspected = row->second;
+                break;
+            }
     m_p_tree                                               = &tree;
     m_parent                                               = parent;
     m_tick                                                 = snapshot.tick;
@@ -141,6 +147,7 @@ auto inventory_window::rebuild(handle_dom_node parent, glm::vec2 extent, dom_int
     m_v_listed.clear();
     m_v_empty_parts.clear();
     m_v_targets.clear();
+    m_v_stack_rows.clear();
     m_window.create(tree, parent, U"Inventory", std::nullopt, {.on_close = [this] { open = false; }});
     tree.get(m_window.content())->scope = static_cast<int>(input::scope_id::inventory);
     m_ghost                             = tree.create_box({.position = glm::vec2{}, .padding_left = 6, .padding_right = 6, .padding_top = 2, .padding_bottom = 2, .depth_offset = floating_window::k_above_stack}, parent);
@@ -220,6 +227,7 @@ auto inventory_window::rebuild(handle_dom_node parent, glm::vec2 extent, dom_int
         cell(tree, row, k_count_width, fmt::format("{}", stack.count));
         cell(tree, row, k_volume_width, litres(item_volume(stack)));
         cell(tree, row, k_mass_width, kilograms(item_mass(stack)));
+        m_v_stack_rows.emplace_back(row, stack.id);
         make_draggable(row, {.source = shown.address, .stack = i, .kind = stack.kind, .count = stack.count, .id = stack.id, .label = to_u32string(definition.name)});
         if (wz_container(stack.kind)) {
             const inventory_address inside{

@@ -87,6 +87,7 @@ auto build() -> schema {
     action(act::general_down, "general.down", {}, continuous, "Down", keys({"S"}));
     action(act::general_left, "general.left", {}, continuous, "Left", keys({"A"}));
     action(act::general_right, "general.right", {}, continuous, "Right", keys({"D"}));
+    action(act::general_inspect, "general.inspect", {}, once, "Inspect", keys({"Ctrl+LMB"}));
 
     action(act::ui_press, "ui.press", "ui", continuous, "Press", keys({"LMB"}));
     action(act::ui_scroll, "ui.scroll", "ui", axis, "Scroll", wheel());
@@ -127,6 +128,7 @@ auto build() -> schema {
     action(act::diagnostics_pan, "diagnostics.pan", "diagnostics", continuous, "Wheel scrolls", keys({"Shift"}));
 
     action(act::inventory_split, "inventory.split", "inventory", continuous, "Drag half a stack", keys({"Shift"}));
+    action(act::inventory_inspect, "inventory.inspect", "inventory", once, "Inspect the stack", {.entries = {ref("general.inspect")}});
 
     action(act::game_explorer, "game.explorer", "game", once, "Assets", keys({"F2"}));
     action(act::game_factions, "game.factions", "game", once, "Factions", keys({"Ctrl+F2"}));
@@ -138,6 +140,7 @@ auto build() -> schema {
     action(act::view_look, "view.look", "game.view", continuous, "Look", keys({"RMB"}), 20, "view.look");
     action(act::camera_detach, "camera.detach", "game.view", once, "Free camera", keys({"V"}), 4);
     action(act::camera_zoom, "camera.zoom", "game.view", axis, "Zoom", wheel(), 5);
+    action(act::game_inspect, "game.inspect", "game.view", once, "Inspect", {.entries = {ref("general.inspect")}}, 3);
 
     action(act::look_yaw, "look.yaw", "view.look", axis, "Turn", {.motions = {{motion::mouse_x, 1}}});
     action(act::look_pitch, "look.pitch", "view.look", axis, "Tilt", {.motions = {{motion::mouse_y, 1}}});

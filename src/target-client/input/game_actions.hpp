@@ -33,6 +33,7 @@ enum class act : int {
     general_down,
     general_left,
     general_right,
+    general_inspect,
 
     ui_press,
     ui_scroll,
@@ -73,6 +74,7 @@ enum class act : int {
     diagnostics_pan,
 
     inventory_split,
+    inventory_inspect,
 
     game_explorer,
     game_factions,
@@ -84,6 +86,7 @@ enum class act : int {
     view_look,
     camera_detach,
     camera_zoom,
+    game_inspect,
 
     look_yaw,
     look_pitch,
