@@ -117,7 +117,7 @@ Dropped items lie in the world as vessels, so they are carried, grouped, saved a
 - **Parts.** An assembled part's item ([construction.md](construction.md#assembled-parts)) lies as that part, one loose one-part vessel per item, under every rule; a part with storage is a container item and lies holding what it held.
 - **Limits.** A drop needing more vessels than the world's vessel limit allows is refused (`vessel_limit`), and a stack too big for one loose items vessel cannot be dropped whole.
 - **Picking up.** `pick_up_command` names the character and a loose one-part vessel within its inventory reach. From loose items it takes as much of each stack as fits into the character's inventories, its own first and then the container items it holds, splitting stacks; `container_full` if nothing fits. A part with an item form comes back as that item holding what the part held, unless someone sits on it (`seat_taken`), it belongs to another faction (`not_owner`) or it has no item form, as parts with parameters do (`not_storable`). Loose items belong to whoever dropped them but anyone may take from them, as from any storage in reach. Opening loose items like storage, with the interact key, moves stacks one by one.
-- **Keys.** P picks up the loose object aimed at within reach; the status line names it ([key_bindings.md](key_bindings.md#character)).
+- **Keys.** Pick up on the [interaction panel](key_bindings.md#interaction-panel), with loose items named by what they hold.
 
 | Dropped items rule | A drop of plain items |
 |---|---|

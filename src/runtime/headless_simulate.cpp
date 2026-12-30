@@ -2450,13 +2450,12 @@ auto run_deposit_check(uint64_t seed) -> void {
         state.submit_command(player, {++sequence, command});
         gameplay_tick(state);
     }
-    for (int tick = 0; tick < 400; ++tick) {
-        state.submit_command(player, {
-                                         ++sequence,
-                                         control_character_walker_command{.character = 1, .reference_epoch = state.vessels().character_walkers.front().reference_epoch, .extract = nearest.id}
-        });
+    state.submit_command(player, {
+                                     ++sequence,
+                                     gather_command{.character = 1, .target = nearest.id}
+    });
+    for (int tick = 0; tick < 400; ++tick)
         gameplay_tick(state);
-    }
     const auto after    = state.vessels();
     const auto ore      = nearest.content.kind;
     const auto core_ore = core.content.kind;
@@ -2536,10 +2535,12 @@ auto run_tree_snapping_check(uint64_t seed) -> void {
                                                   index
  }; };
     const auto snap_for = [&](int ticks) {
-        for (int tick = 0; tick < ticks; ++tick)
-            run(control_character_walker_command{.character = 1, .reference_epoch = state.vessels().character_walkers.front().reference_epoch, .extract = nearest->id});
+        run(gather_command{.character = 1, .target = nearest->id});
+        for (int tick = 1; tick < ticks; ++tick)
+            gameplay_tick(state);
         return state.tree_snapped(nearest->id);
     };
+    const auto stopped = [&] { return state.vessels().character_walkers.front().extract ? "no" : "yes"; };
     run(spawn_item_command{.destination = own(4), .kind = item_named("basket")});
     run(drop_item_command{.character = 1, .source = own(4), .stack = 0, .kind = item_named("basket"), .count = 1});
     run(spawn_item_command{.destination = own(3), .kind = item_named("hand_extractor")});
@@ -2548,9 +2549,18 @@ auto run_tree_snapping_check(uint64_t seed) -> void {
         .hand      = hand_side::main,
         .item      = held_item{own(3), item_named("hand_extractor")}
     });
-    const auto holding = snap_for(120);
+    const auto holding         = snap_for(120);
+    const auto holding_stopped = stopped();
     run(hold_item_command{.character = 1, .hand = hand_side::main});
-    const auto snapped = snap_for(2400);
+    const auto before_moving = snap_for(90);
+    run(control_character_walker_command{
+        .character       = 1,
+        .move            = {0, 0, 0.5f},
+        .reference_epoch = state.vessels().character_walkers.front().reference_epoch
+    });
+    const auto moving_stopped = stopped();
+    const auto snapped        = snap_for(2400);
+    const auto full_stopped   = stopped();
 
     const auto count_kind = [](const std::vector<inventory_instance>& inventories, std::string_view name) {
         uint64_t total = 0;
@@ -2568,12 +2578,16 @@ auto run_tree_snapping_check(uint64_t seed) -> void {
     const auto  saved   = state.save_vessels();
     game_state  restored(seed);
     restored.restore_world(saved, {});
-    fmt::print("Tree snapping: {} {:.1f} m high, {} to snap off; holding the hand extractor {}; by hand {} snapped, {} sticks and {} fiber carried, {} and {} in the dropped basket; after a save round trip {} snapped, trees saved again {}\n",
+    fmt::print("Tree snapping: {} {:.1f} m high, {} to snap off; holding the hand extractor {} snapped, stopped {}; by hand {} snapped, then moving stopped {}; gathering again {} snapped in all, stopped {}, {} sticks and {} fiber carried, {} and {} in the dropped basket; after a save round trip {} snapped, trees saved again {}\n",
                tree_species_of(nearest->species).name,
                nearest->height,
                tree_snap_count(*nearest),
                holding,
+               holding_stopped,
+               before_moving,
+               moving_stopped,
                snapped,
+               full_stopped,
                count_kind(carried, "wood_stick"),
                count_kind(carried, "plant_fiber"),
                count_kind(basket, "wood_stick"),

@@ -108,22 +108,36 @@ Pipes, cables and shafts are chosen in the Build window like parts, after them. 
 | Space / LCtrl | Jump when grounded (LCtrl is kept for stealth, not built yet); when floating, thrust up / down along the look |
 | Q / E | Roll left / right where gravity is weak; hidden where it holds the view level |
 | I | Open or close the inventory |
-| T | Get off the seat you are on; otherwise get on the nearest free seat of the part you aim at, or open the inventory on the part with storage you aim at, such as a crate, within 3 m |
-| Hold H | Gather: extract the deposit you aim at, within the reach of the tool in your main hand or of bare hands, or snap sticks and fiber off the tree trunk you aim at with bare hands ([natural_resources.md](natural_resources.md#extraction)) |
+| Wheel | Pick a row of the [interaction panel](#interaction-panel) |
+| F | Do the picked interaction |
 | 1 to 9 | Take that quick item in the main hand, or let go of it ([inventory.md](inventory.md#holding)); the inventory window shows the numbers |
 | Shift+1 to Shift+9 | The same in the off hand |
-| P | Pick up the loose object you aim at within 3 m: as much of loose items as fits, or a loose part with an item form, such as a small crate, as that item ([inventory.md](inventory.md#loose-items)) |
+
+### Interaction panel
+
+Beside the view's centre, without a background, the panel lists what the focused character can do around it, in two columns: objects on the left and their interactions on the right. An object with several interactions shows its name on the first one's row only. Objects run nearest first; rows that cannot be done now, with the reason, are dimmed. Nothing needs aiming: the object aimed at is picked first, its first row, else the nearest object's; the wheel then picks the row above or below, highlighted, until the aim moves to another object. F does the picked row. The panel hides when nothing is in reach, and its keys with it.
+
+| Interaction | Where |
+|---|---|
+| Take the (seat) | A seat's handle within 1.8 m; the nearest free seat of the part |
+| Get off | The seat the character is on |
+| Open | A part with storage within 3 m, such as a crate or loose items: opens the inventory window on it |
+| Pick up | A loose object within 3 m: as much of loose items as fits, or a loose part with an item form, such as a small crate, as that item ([inventory.md](inventory.md#loose-items)) |
+| Gather | A finite deposit within reach of the tool in the main hand or of bare hands, or a tree trunk with bare hands, which snap off sticks and fiber ([natural_resources.md](natural_resources.md#extraction)) |
+| Stop gathering | In place of Gather on what the character gathers from |
+
+Gathering is a state, like a seat: the character keeps at it until stopped by Stop gathering, a walking or thrust key, or taking a seat, or until nothing more comes of it: the source is empty or out of reach, the hand no longer works on it, or there is no room for the next unit. The status line says Gathering while it lasts.
 
 ## Seat
 
-While the focused character is seated, the seat scope takes over the walking keys and blocks the build and spectator tools. The key hints show only the slots the seat kind names, labelled with its names ([flight.md](flight.md#seats)); I, T and the look keys still work.
+While the focused character is seated, the seat scope takes over the walking keys and blocks the build and spectator tools. The key hints show only the slots the seat kind names, labelled with its names ([flight.md](flight.md#seats)); I, F with the interaction panel and the look keys still work.
 
 | Keys | Action |
 |---|---|
 | D / A | Seat axis 1 (the Hinge lever's Turn; the Helm's Yaw) |
 | W / S | Seat axis 2 (the Helm's Throttle, which stays where it is set) |
 | Space / LCtrl | Seat axis 3 (the Helm's Buoyancy, which stays where it is set) |
-| R / F | Seat axis 4 (the Helm's Pitch) |
+| T / G | Seat axis 4 (the Helm's Pitch); off F, which the interaction panel takes |
 | LMB, Z, X, C | Seat buttons 1 to 4 |
 
 ## Planned vessel commands

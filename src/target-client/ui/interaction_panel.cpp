@@ -1,0 +1,39 @@
+#include "ui/interaction_panel.hpp"
+#include "ui/ui_theme.hpp"
+#include "utils/utf8.hpp"
+#include <fmt/format.h>
+
+auto interaction_panel::prepare(dom_tree& tree, handle_dom_node parent, const std::vector<interaction_option>& options, std::optional<size_t> selected, glm::vec2 extent) -> void {
+    if (options.empty()) {
+        hide(tree);
+        return;
+    }
+    std::string shown = fmt::format("{}", selected.value_or(SIZE_MAX));
+    for (const auto& option : options)
+        shown += fmt::format("\n{}\t{}\t{}\t{}", option.key, option.object, option.label, option.action.index());
+    if (!tree.get(m_root) || shown != m_shown) {
+        hide(tree);
+        m_root = tree.create_box({.position = glm::vec2{}, .width_mode = dom_size_mode::fixed, .width = k_object_width + k_column_gap + k_label_width, .gap = 2, .wz_pointer_transparent = true}, parent);
+        for (size_t i = 0; i < options.size(); ++i) {
+            const auto& option = options[i];
+            const auto  color  = i == selected ? ui_theme::k_accent : std::holds_alternative<std::monostate>(option.action) ? ui_theme::k_text_muted
+                                                                                                                            : ui_theme::k_text;
+            const auto  row    = tree.create_box({.stack_direction = dom_stack_direction::row, .gap = k_column_gap}, m_root);
+            const auto  object = tree.create_box({.width_mode = dom_size_mode::fixed, .width = k_object_width}, row);
+            const auto  label  = tree.create_box({.width_mode = dom_size_mode::fixed, .width = k_label_width}, row);
+            if (i == 0 || options[i - 1].key != option.key)
+                tree.create_text(to_u32string(option.object), {.color = color}, {}, object);
+            tree.create_text(to_u32string(fmt::format("{}{}", i == selected ? "» " : "", option.label)), {.color = color}, {}, label);
+        }
+        m_shown = std::move(shown);
+    }
+    auto& box          = *tree.get(m_root);
+    box.style.position = glm::vec2{extent.x * 0.5f + k_offset, extent.y * 0.5f - box.computed_size.y * 0.5f};
+}
+
+auto interaction_panel::hide(dom_tree& tree) -> void {
+    if (tree.get(m_root))
+        tree.destroy(m_root);
+    m_root = {};
+    m_shown.clear();
+}

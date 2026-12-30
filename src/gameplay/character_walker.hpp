@@ -1,4 +1,5 @@
 #pragma once
+#include "gameplay/deposit.hpp"
 #include "gameplay/group_sim.hpp"
 #include "gameplay/inventory.hpp"
 #include <glm/ext/quaternion_float.hpp>
@@ -53,6 +54,7 @@ struct character_walker_state {
     uint32_t                                               seat_part{};
     uint16_t                                               seat_index{};
     std::optional<held_item>                               held_main_hand, held_off_hand;
+    std::optional<extract_target>                          extract; // What it gathers from until stopped.
     std::vector<character_action_state_entry>              action_states;
     // Resolved from the reliable inventory message before presentation.
     std::shared_ptr<const std::vector<inventory_instance>> inventories;

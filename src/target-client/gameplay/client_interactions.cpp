@@ -1,0 +1,245 @@
+#include "gameplay/character_walker.hpp"
+#include "gameplay/client_state.hpp"
+#include "gameplay/game_content.hpp"
+#include "gameplay/game_state.hpp"
+#include <fmt/format.h>
+#include <fmt/ranges.h>
+
+namespace {
+constexpr float k_aim_limit = 12.0f;
+
+auto loose_items_name(const vessel_state& vessel) -> std::string {
+    if (!vessel.inventories || vessel.inventories->empty())
+        return std::string{part_definition(vessel.posed->parts.front().kind).name};
+    std::vector<std::string> v_stacks;
+    for (const auto& stack : vessel.inventories->front().inventories.front().content)
+        v_stacks.push_back(fmt::format("{} × {}", item_definition_of(stack.kind).name, stack.count));
+    return fmt::format("{}", fmt::join(v_stacks, ", "));
+}
+
+// Along the unit ray to where it enters the sphere, if it does ahead.
+auto ray_sphere(glm::dvec3 origin, glm::dvec3 direction, glm::dvec3 center, double radius) -> std::optional<double> {
+    const auto offset = center - origin;
+    const auto along  = glm::dot(offset, direction);
+    const auto miss2  = glm::dot(offset, offset) - along * along;
+    if (miss2 > radius * radius || along + radius <= 0)
+        return std::nullopt;
+    return std::max(0.0, along - std::sqrt(radius * radius - miss2));
+}
+
+auto ray_trunk(glm::dvec3 origin, glm::dvec3 direction, const tree& value) -> std::optional<double> {
+    const glm::dvec3 up{value.up};
+    const auto       offset = origin - value.base;
+    const auto       across = direction - up * glm::dot(direction, up);
+    const auto       from   = offset - up * glm::dot(offset, up);
+    const double     a      = glm::dot(across, across);
+    const double     b      = glm::dot(from, across);
+    const double     radius = value.trunk_radius;
+    const double     disc   = b * b - a * (glm::dot(from, from) - radius * radius);
+    if (a <= 0 || disc < 0)
+        return std::nullopt;
+    const double entry = (-b - std::sqrt(disc)) / a;
+    const double along = glm::dot(offset + direction * entry, up);
+    if (entry <= 0 || along < 0 || along > value.height)
+        return std::nullopt;
+    return entry;
+}
+}
+
+auto interaction_options(const client_state& client, const game_state& state) -> std::vector<interaction_option> {
+    const auto walker = std::ranges::find(client.displayed_character_walkers, client.focus.character, &character_walker_state::id);
+    if (client.focus.mode != player_game_control_mode::walker || walker == client.displayed_character_walkers.end() || !walker->inventories)
+        return {};
+    const auto&                     capabilities = character_walker_capabilities_of();
+    const auto&                     inventories  = *walker->inventories;
+    const auto                      here         = walker->position;
+    const auto                      ahead        = client.camera.target - client.camera.position;
+    const bool                      wz_ray       = glm::length(ahead) > 0;
+    const auto                      direction    = wz_ray ? glm::normalize(ahead) : glm::dvec3{};
+    std::vector<interaction_option> out;
+
+    if (const auto seat = walker->seat_vessel ? displayed_seat(client, *walker) : std::nullopt)
+        out.push_back({.object = std::string{part_definition(seat->second->kind).name}, .label = "Get off", .key = fmt::format("v{}p{}", seat->first->id, seat->second->id), .action = game_command{take_seat_command{.character = walker->id}}});
+
+    const double vessel_reach = std::max<double>(capabilities.seat_reach + 0.2f, capabilities.inventory_reach);
+    for (const auto& v : client.displayed_vessels) {
+        if (!v.posed || glm::distance(here, v.position) > vessel_reach + structure_radius(*v.posed))
+            continue;
+        const auto inverse = glm::conjugate(v.rotation);
+        const auto hit     = wz_ray ? pick_structure(*v.posed, inverse * glm::vec3{client.camera.position - v.position}, inverse * glm::vec3{direction}, k_aim_limit) : std::nullopt;
+        const bool wz_lone = v.posed->parts.size() == 1;
+        for (const auto& part : v.posed->parts) {
+            const auto         distance = glm::distance(here, v.position + glm::dvec3{v.rotation * part.position});
+            const bool         wz_loose = wz_lone && part.kind == game_content().loose_items;
+            interaction_option row{
+                .object   = wz_loose ? loose_items_name(v) : std::string{part_definition(part.kind).name},
+                .key      = fmt::format("v{}p{}", v.id, part.id),
+                .distance = distance,
+                .aim      = hit && hit->part == part.id ? std::optional<double>{hit->distance} : std::nullopt,
+            };
+            if (!walker->seat_vessel) {
+                std::optional<uint16_t> chosen;
+                std::pair<bool, double> chosen_rank{};
+                for (uint16_t seat = 0;; ++seat) {
+                    const auto handle = seat_position(part, seat);
+                    if (!handle)
+                        break;
+                    const auto reach = glm::distance(here, v.position + glm::dvec3{v.rotation * *handle});
+                    if (reach > capabilities.seat_reach + 0.2f)
+                        continue;
+                    const bool wz_taken = std::ranges::any_of(client.displayed_character_walkers, [&](const character_walker_state& other) { return other.id != walker->id && other.seat_vessel == v.id && other.seat_part == part.id && other.seat_index == seat; });
+                    if (const std::pair rank{wz_taken, reach}; !chosen || rank < chosen_rank) {
+                        chosen      = seat;
+                        chosen_rank = rank;
+                    }
+                }
+                if (chosen) {
+                    const auto* p_kind = seat_kind_of(part, *chosen);
+                    row.label          = chosen_rank.first ? "Seat taken" : fmt::format("Take the {}", p_kind ? p_kind->name : "seat");
+                    row.action         = chosen_rank.first ? interaction_action{
+                    }
+                                                           : game_command{take_seat_command{.character = walker->id, .vessel = v.id, .part = part.id, .seat_index = *chosen}};
+                    out.push_back(row);
+                }
+            }
+            if (distance > capabilities.inventory_reach)
+                continue;
+            if (!part_inventory_definitions(part.kind).empty()) {
+                row.label  = "Open";
+                row.action = container_ref{container_kind::vessel_part, v.id, part.id};
+                out.push_back(row);
+            }
+            if (wz_lone && (wz_loose || game_content().part_items[part.kind.value])) {
+                row.label  = "Pick up";
+                row.action = game_command{
+                    pick_up_command{.character = walker->id, .vessel = v.id}
+                };
+                out.push_back(row);
+            }
+        }
+    }
+
+    // Without a tool for a deposit, the longest reach of any, so the row can name the tools.
+    double reach_any = capabilities.bare_hands.reach;
+    for (const auto& definition : game_content().items)
+        if (const auto* p_extractor = find_module<hand_extractor_module>(definition))
+            reach_any = std::max(reach_any, p_extractor->reach);
+    const bool wz_busy = wz_hands_busy(inventories);
+    for (const auto& shown : client.displayed_deposits) {
+        if (shown.value.id.kind != deposit_class::finite)
+            continue;
+        const auto* p_extractor = held_extractor(inventories, walker->id, walker->held_main_hand, shown.value.resource);
+        const auto  distance    = glm::distance(here, shown.value.center) - shown.value.radius;
+        if (distance > (p_extractor ? p_extractor->reach : reach_any))
+            continue;
+        interaction_option row{
+            .object   = std::string{deposit_name(shown.value)},
+            .key      = fmt::format("d{},{},{}", shown.value.id.x, shown.value.id.y, shown.value.id.z),
+            .distance = distance,
+            .aim      = wz_ray ? ray_sphere(client.camera.position, direction, shown.value.center, deposit_display_radius(shown)) : std::nullopt,
+        };
+        if (p_extractor) {
+            row.label  = fmt::format("Gather {} ({} left)", item_definition_of(shown.value.content.kind).name, shown.remaining);
+            row.action = game_command{
+                gather_command{.character = walker->id, .target = shown.value.id}
+            };
+        } else if (wz_busy)
+            row.label = "Hands busy carrying";
+        else {
+            std::vector<std::string_view> tools;
+            for (const auto& definition : game_content().items)
+                if (const auto* p_tool = find_module<hand_extractor_module>(definition); p_tool && std::ranges::contains(p_tool->resources, shown.value.resource, [](const auto& reference) { return reference.index; }))
+                    tools.push_back(definition.name);
+            if (std::ranges::contains(capabilities.bare_hands.resources, shown.value.resource, [](const auto& reference) { return reference.index; }))
+                tools.push_back("empty main hand");
+            row.label = tools.empty() ? std::string{"No tool gathers it"} : fmt::format("Needs a {} in hand", fmt::join(tools, " or "));
+        }
+        out.push_back(std::move(row));
+    }
+
+    // Trunks standing in the character's tree cell and the 26 around it.
+    const auto center = tree_cell_of(here);
+    for (int64_t z = -1; z <= 1; ++z)
+        for (int64_t y = -1; y <= 1; ++y)
+            for (int64_t x = -1; x <= 1; ++x)
+                for (const auto& value : *state.trees_in_cell({center.x + x, center.y + y, center.z + z})) {
+                    const auto distance = tree_trunk_distance(value, here);
+                    if (distance > capabilities.bare_hands.reach)
+                        continue;
+                    const auto&                   species = tree_species_of(value.species);
+                    const auto                    count   = tree_snap_count(value);
+                    const auto                    left    = count - std::min(state.tree_snapped(value.id), count);
+                    std::vector<std::string_view> names;
+                    for (const auto& item : species.snap_items)
+                        names.push_back(item_definition_of(item.index).name);
+                    interaction_option row{
+                        .object   = species.name,
+                        .key      = fmt::format("t{},{},{}#{}", value.id.cell.x, value.id.cell.y, value.id.cell.z, value.id.index),
+                        .distance = distance,
+                        .aim      = wz_ray ? ray_trunk(client.camera.position, direction, value) : std::nullopt,
+                    };
+                    if (!left)
+                        row.label = "Nothing left to snap off";
+                    else if (wz_bare_hands(inventories, walker->id, walker->held_main_hand)) {
+                        row.label  = fmt::format("Snap off {} ({} left)", fmt::join(names, " and "), left);
+                        row.action = game_command{
+                            gather_command{.character = walker->id, .target = value.id}
+                        };
+                    } else
+                        row.label = wz_busy ? "Hands busy carrying" : "Snap off: needs an empty main hand";
+                    out.push_back(std::move(row));
+                }
+
+    bool wz_stop_shown = false;
+    for (auto& row : out)
+        if (const auto* p_command = std::get_if<game_command>(&row.action))
+            if (const auto* p_gather = std::get_if<gather_command>(p_command); p_gather && walker->extract && p_gather->target == walker->extract) {
+                row.label     = "Stop gathering";
+                row.action    = game_command{gather_command{.character = walker->id}};
+                wz_stop_shown = true;
+            }
+    if (walker->extract && !wz_stop_shown)
+        out.push_back({.object = "Gathering", .label = "Stop gathering", .key = "gathering", .distance = -1, .action = game_command{gather_command{.character = walker->id}}});
+    std::ranges::stable_sort(out, [](const interaction_option& a, const interaction_option& b) { return std::tie(a.distance, a.key) < std::tie(b.distance, b.key); });
+    return out;
+}
+
+auto select_interaction(client_state& client, const std::vector<interaction_option>& options, float scroll) -> std::optional<size_t> {
+    if (options.empty()) {
+        client.interaction_picked.reset();
+        return std::nullopt;
+    }
+    std::string aimed;
+    double      nearest = std::numeric_limits<double>::infinity();
+    for (const auto& option : options)
+        if (option.aim && *option.aim < nearest) {
+            nearest = *option.aim;
+            aimed   = option.key;
+        }
+    const auto row_index = [&](const std::string& key, size_t row) -> std::optional<size_t> {
+        size_t seen = 0;
+        for (size_t i = 0; i < options.size(); ++i)
+            if (options[i].key == key && seen++ == row)
+                return i;
+        return std::nullopt;
+    };
+    std::optional<size_t> selected;
+    if (auto& picked = client.interaction_picked) {
+        if (picked->aimed == aimed)
+            selected = row_index(picked->key, picked->row);
+        if (!selected)
+            picked.reset();
+    }
+    if (!selected) {
+        const auto first = std::ranges::find(options, aimed, &interaction_option::key);
+        selected         = first == options.end() || aimed.empty() ? 0 : static_cast<size_t>(first - options.begin());
+    }
+    if (scroll != 0) {
+        selected   = scroll > 0 ? (*selected ? *selected - 1 : 0) : std::min(*selected + 1, options.size() - 1);
+        size_t row = 0;
+        for (size_t i = 0; i < *selected; ++i)
+            row += options[i].key == options[*selected].key;
+        client.interaction_picked = client_state::interaction_pick{options[*selected].key, row, aimed};
+    }
+    return selected;
+}

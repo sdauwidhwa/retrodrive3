@@ -1,5 +1,6 @@
 #pragma once
 #include "gameplay/inventory.hpp"
+#include "gameplay/tree.hpp"
 #include <compare>
 #include <glm/ext/quaternion_float.hpp>
 #include <glm/ext/vector_double3.hpp>
@@ -75,4 +76,10 @@ struct deposit_state {
     uint32_t   taken{};
     uint64_t   revision{};
 };
+// What a character gathers from until stopped: a finite deposit it extracts or a tree it snaps off.
+using extract_target = std::variant<deposit_id, tree_id>;
+inline auto serial_valid(const extract_target& target) noexcept -> bool {
+    return !std::holds_alternative<deposit_id>(target) || std::get<deposit_id>(target).kind == deposit_class::finite;
+}
+
 inline auto serial_valid(const deposit_state& state) noexcept -> bool { return serial_valid(state.id) && state.id.kind == deposit_class::finite && state.revision; }

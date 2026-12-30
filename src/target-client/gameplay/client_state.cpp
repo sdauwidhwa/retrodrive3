@@ -320,20 +320,14 @@ auto update_client_gameplay(client_state& client, const game_state& state, net::
         const glm::vec3 move{input.axis(act::walker_move_x).value, input.axis(act::walker_move_y).value, input.axis(act::walker_move_z).value};
         if (walking) {
             // The server takes the look in its newest frame, which the displayed one trails.
-            const auto                    look  = walker->reference_epoch == client.walker_reference_epoch ? client.walker_look : glm::normalize(glm::conjugate(walker->reference) * view);
-            const auto                    aimed = input.active(act::walker_extract) ? aimed_extract_target(client, state) : std::nullopt;
-            std::optional<extract_target> extract;
-            if (const auto* p_deposit = aimed ? std::get_if<const displayed_deposit*>(&*aimed) : nullptr)
-                extract = (*p_deposit)->value.id;
-            else if (aimed)
-                extract = std::get<tree>(*aimed).id;
+            const auto        look = walker->reference_epoch == client.walker_reference_epoch ? client.walker_look : glm::normalize(glm::conjugate(walker->reference) * view);
             seat_input_values seat_inputs;
             for (size_t i = 0; i < k_seat_axes; ++i)
                 seat_inputs.axes[i] = input.axis(static_cast<act>(std::to_underlying(act::seat_axis_1) + i)).value;
             for (size_t i = 0; i < k_seat_buttons; ++i)
                 if (input.active(static_cast<act>(std::to_underlying(act::seat_button_1) + i)))
                     seat_inputs.buttons |= static_cast<uint8_t>(1u << i);
-            session.set_control(control_character_walker_command{.character = walking, .move = move, .look = look, .reference_epoch = walker->reference_epoch, .extract = extract, .seat_inputs = seat_inputs});
+            session.set_control(control_character_walker_command{.character = walking, .move = move, .look = look, .reference_epoch = walker->reference_epoch, .seat_inputs = seat_inputs});
         }
         const auto eye         = walker_shown->position + glm::dvec3{
                                                               stance_from_look(view, gravity) * glm::vec3{0, k_character_walker_eye_height, 0}
@@ -455,102 +449,6 @@ auto hovered_world_object_at(const client_state& client, glm::vec2 viewport, glm
         }
     }
     return hovered;
-}
-
-auto aimed_seat(const client_state& client) -> std::optional<aimed_seat_place> {
-    const auto walker = std::ranges::find(client.displayed_character_walkers, client.focus.character, &character_walker_state::id);
-    const auto ahead  = client.camera.target - client.camera.position;
-    if (client.focus.mode != player_game_control_mode::walker || walker == client.displayed_character_walkers.end() || glm::length(ahead) <= 0)
-        return std::nullopt;
-    constexpr float                 k_reach   = 3.0f;
-    const auto                      direction = glm::vec3{glm::normalize(ahead)};
-    std::optional<aimed_seat_place> aimed;
-    float                           nearest = k_reach;
-    for (const auto& v : client.displayed_vessels) {
-        const auto delta = client.camera.position - v.position;
-        if (!v.posed || glm::length(delta) > k_reach + structure_radius(*v.posed))
-            continue;
-        const auto inverse = glm::conjugate(v.rotation);
-        const auto hit     = pick_structure(*v.posed, inverse * glm::vec3{delta}, inverse * direction, nearest);
-        if (!hit)
-            continue;
-        const auto part = std::ranges::find(v.posed->parts, hit->part, &structure_part::id);
-        if (part == v.posed->parts.end())
-            continue;
-        std::optional<uint16_t> chosen;
-        std::pair<bool, double> chosen_rank{};
-        for (uint16_t seat = 0;; ++seat) {
-            const auto handle = seat_position(*part, seat);
-            if (!handle)
-                break;
-            const auto distance = glm::distance(walker->position, v.position + glm::dvec3{v.rotation * *handle});
-            if (distance > character_walker_capabilities_of().seat_reach + 0.2f)
-                continue;
-            const bool wz_taken = std::ranges::any_of(client.displayed_character_walkers, [&](const character_walker_state& other) { return other.id != walker->id && other.seat_vessel == v.id && other.seat_part == hit->part && other.seat_index == seat; });
-            if (const std::pair rank{wz_taken, distance}; !chosen || rank < chosen_rank) {
-                chosen      = seat;
-                chosen_rank = rank;
-            }
-        }
-        if (!chosen)
-            continue;
-        nearest = hit->distance;
-        aimed   = aimed_seat_place{v.id, hit->part, *chosen};
-    }
-    return aimed;
-}
-
-auto aimed_storage(const client_state& client) -> std::optional<container_ref> {
-    const auto walker = std::ranges::find(client.displayed_character_walkers, client.focus.character, &character_walker_state::id);
-    const auto ahead  = client.camera.target - client.camera.position;
-    if (client.focus.mode != player_game_control_mode::walker || walker == client.displayed_character_walkers.end() || glm::length(ahead) <= 0)
-        return std::nullopt;
-    const auto                   reach     = character_walker_capabilities_of().inventory_reach + 2;
-    const auto                   direction = glm::vec3{glm::normalize(ahead)};
-    std::optional<container_ref> aimed;
-    float                        nearest = reach;
-    for (const auto& v : client.displayed_vessels) {
-        const auto delta = client.camera.position - v.position;
-        if (!v.posed || glm::length(delta) > reach + structure_radius(*v.posed))
-            continue;
-        const auto inverse = glm::conjugate(v.rotation);
-        const auto hit     = pick_structure(*v.posed, inverse * glm::vec3{delta}, inverse * direction, nearest);
-        if (!hit)
-            continue;
-        const auto part = std::ranges::find(v.posed->parts, hit->part, &structure_part::id);
-        if (part == v.posed->parts.end() || part_inventory_definitions(part->kind).empty() ||
-            glm::distance(walker->position, v.position + glm::dvec3{v.rotation * part->position}) > character_walker_capabilities_of().inventory_reach)
-            continue;
-        nearest = hit->distance;
-        aimed   = container_ref{container_kind::vessel_part, v.id, hit->part};
-    }
-    return aimed;
-}
-
-auto aimed_loose(const client_state& client) -> std::optional<vessel_id> {
-    const auto walker = std::ranges::find(client.displayed_character_walkers, client.focus.character, &character_walker_state::id);
-    const auto ahead  = client.camera.target - client.camera.position;
-    if (client.focus.mode != player_game_control_mode::walker || walker == client.displayed_character_walkers.end() || glm::length(ahead) <= 0)
-        return std::nullopt;
-    const auto               reach     = character_walker_capabilities_of().inventory_reach + 2;
-    const auto               direction = glm::vec3{glm::normalize(ahead)};
-    std::optional<vessel_id> aimed;
-    float                    nearest = reach;
-    for (const auto& v : client.displayed_vessels) {
-        const auto delta = client.camera.position - v.position;
-        if (!v.posed || v.posed->parts.size() != 1 || glm::length(delta) > reach + structure_radius(*v.posed))
-            continue;
-        const auto& part = v.posed->parts.front();
-        if (part.kind != game_content().loose_items && !game_content().part_items[part.kind.value])
-            continue;
-        const auto inverse = glm::conjugate(v.rotation);
-        const auto hit     = pick_structure(*v.posed, inverse * glm::vec3{delta}, inverse * direction, nearest);
-        if (!hit || glm::distance(walker->position, v.position + glm::dvec3{v.rotation * part.position}) > character_walker_capabilities_of().inventory_reach)
-            continue;
-        nearest = hit->distance;
-        aimed   = v.id;
-    }
-    return aimed;
 }
 
 auto displayed_seat(const client_state& client, const character_walker_state& walker) -> std::optional<std::pair<const vessel_state*, const structure_part*>> {

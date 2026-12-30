@@ -2833,7 +2833,7 @@
     "engine_hardcoded_referenced": "Dropped items lie in it, a one-part vessel sized to what it holds (docs/inventory.md#loose-items). It needs a cube shape and one inventory.",
     "name": "Loose items",
     "category": "",
-    "description": "Items lying where they were dropped. Pick them up with P, or open it like storage.",
+    "description": "Items lying where they were dropped. Pick them up or open them from the interaction panel.",
     "density": 1,
     "drag_coefficient": 1,
     "shape": {

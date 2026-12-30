@@ -179,6 +179,11 @@ auto game_state::apply_character_walker_command(player_id player, const game_com
         target = hold->item;
         return;
     }
+    if (const auto* gather = std::get_if<gather_command>(&command)) {
+        walker.extract          = gather->target;
+        walker.extract_progress = 0;
+        return;
+    }
     if (const auto* take = std::get_if<take_seat_command>(&command)) {
         result.vessel = take->vessel;
         if (!take->vessel) {
@@ -217,6 +222,7 @@ auto game_state::apply_character_walker_command(player_id player, const game_com
         walker.seat_vessel = take->vessel;
         walker.seat_part   = take->part;
         walker.seat_index  = take->seat_index;
+        walker.extract.reset();
     } else if (const auto* control = std::get_if<control_character_walker_command>(&command)) {
         if (!allowed_control_modes.piloting) {
             result.status = command_status::piloting_disabled;
@@ -227,9 +233,8 @@ auto game_state::apply_character_walker_command(player_id player, const game_com
         for (auto& axis : walker.seat_inputs.axes)
             axis = std::clamp(axis, -1.0f, 1.0f);
         walker.control_until = m_tick_game_head + engine.tick_game_per_second / 4;
-        if (walker.extract != control->extract)
-            walker.extract_progress = 0;
-        walker.extract = control->extract;
+        if (glm::length(walker.move) > 0.1f)
+            walker.extract.reset();
         if (control->reference_epoch == walker.reference_epoch)
             walker.look = glm::normalize(control->look);
     } else {
@@ -302,7 +307,7 @@ auto game_state::control_character_walkers(group_sim_physics& physics, uint64_t 
                 walker.ground   = hit->body;
             }
         }
-        step_character_action_states(walker.action_states, character_walker_capabilities_of().action_state_root.index, {.wz_grounded = walker.grounded, .wz_seated = walker.seat_vessel != 0, .wz_extraction_requested = tick < walker.control_until && walker.extract}, tick);
+        step_character_action_states(walker.action_states, character_walker_capabilities_of().action_state_root.index, {.wz_grounded = walker.grounded, .wz_seated = walker.seat_vessel != 0, .wz_extraction_requested = walker.extract.has_value()}, tick);
         walker.action_behaviours     = character_action_behaviours(walker.action_states);
         const auto wz_active         = [&](character_action_behaviour_set bit) { return (walker.action_behaviours & bit) != 0; };
         const auto wz_operating_seat = wz_active(character_action_behaviour_bit<action_behaviour_operate_seat>());

@@ -26,6 +26,7 @@
 #include "ui/factions_window.hpp"
 #include "ui/gameplay_asset_explorer.hpp"
 #include "ui/gameplay_tooltips.hpp"
+#include "ui/interaction_panel.hpp"
 #include "ui/inventory_window.hpp"
 #include "ui/menu_screen.hpp"
 #include "utils/defer.hpp"
@@ -337,6 +338,7 @@ void application::run() {
     inventory_window                    inventory;
     factions_window                     factions;
     chat_window                         chat;
+    interaction_panel                   interactions;
     build_window                        build_options_window;
     std::vector<const floating_window*> v_game_windows_opened; // Least recently opened first.
     const auto                          opened = [&](const floating_window& window) {
@@ -571,6 +573,7 @@ void application::run() {
             inventory.hide(ui_tree, ui_interaction);
             factions.hide(ui_tree, ui_interaction);
             chat.hide(ui_tree, ui_interaction);
+            interactions.hide(ui_tree);
             build_options_window.hide(ui_tree, ui_interaction);
             close_session();
             slot.reset();
@@ -594,18 +597,22 @@ void application::run() {
                 inventory.open = !inventory.open;
             else if (inventory.window().wz_close_fired(player_input))
                 inventory.open = false;
-            if (player_input.fired(act::walker_interact)) {
-                const auto latest = state->vessels();
-                const auto me     = std::ranges::find(latest.character_walkers, client->focus.character, &character_walker_state::id);
-                if (me != latest.character_walkers.end() && me->seat_vessel)
-                    session->submit(take_seat_command{.character = me->id});
-                else if (const auto seat = aimed_seat(*client))
-                    session->submit(take_seat_command{.character = client->focus.character, .vessel = seat->vessel, .part = seat->part, .seat_index = seat->seat_index});
-                else if (const auto storage = aimed_storage(*client)) {
-                    inventory.open   = true;
-                    inventory.reveal = *storage;
-                } else
-                    client->build_status = "No seat or storage within reach there.";
+            {
+                std::vector<interaction_option> options;
+                if (client->focus.mode == player_game_control_mode::walker && !wz_camera_detached(*client) && !menu.open)
+                    options = interaction_options(*client, *state);
+                const auto selected = select_interaction(*client, options, player_input.axis(act::walker_interaction_pick).delta);
+                if (selected && player_input.fired(act::walker_interaction_confirm)) {
+                    const auto& chosen = options[*selected];
+                    if (const auto* p_command = std::get_if<game_command>(&chosen.action))
+                        session->submit(*p_command);
+                    else if (const auto* p_storage = std::get_if<container_ref>(&chosen.action)) {
+                        inventory.open   = true;
+                        inventory.reveal = *p_storage;
+                    } else
+                        client->build_status = fmt::format("{}: {}", chosen.object, chosen.label);
+                }
+                interactions.prepare(ui_tree, hud_layer, options, selected, {window_extent.width, window_extent.height});
             }
             for (int slot = 0; slot < 9; ++slot)
                 for (const auto hand : {hand_side::main, hand_side::off})
@@ -623,12 +630,6 @@ void application::run() {
                         const auto&     current = hand == hand_side::main ? me->held_main_hand : me->held_off_hand;
                         session->submit(hold_item_command{.character = me->id, .hand = hand, .item = current == chosen ? std::nullopt : std::optional{chosen}});
                     }
-            if (player_input.fired(act::walker_pick_up)) {
-                if (const auto loose = aimed_loose(*client))
-                    session->submit(pick_up_command{.character = client->focus.character, .vessel = *loose});
-                else
-                    client->build_status = "Nothing to pick up within reach there.";
-            }
             if (inventory.open && !inventory.window().instance())
                 opened(inventory.window());
             if (inventory.open)
@@ -710,7 +711,7 @@ void application::run() {
                         roll_hidden = true;
                     if (const auto seat = displayed_seat(*client, *shown)) {
                         const auto* p_kind  = seat_kind_of(*seat->second, shown->seat_index);
-                        status             += fmt::format(" | On the {} of the {}, {} gets off", p_kind ? p_kind->name : "seat", part_definition(seat->second->kind).name, player_input.keys_text(act::walker_interact));
+                        status             += fmt::format(" | On the {} of the {}", p_kind ? p_kind->name : "seat", part_definition(seat->second->kind).name);
                         hidden.insert(hidden.end(), {act::walker_move_x, act::walker_move_y, act::walker_move_z});
                         const auto slots = [&](act first, size_t count, const std::vector<std::string>* p_names) {
                             for (size_t i = 0; i < count; ++i) {
@@ -728,49 +729,9 @@ void application::run() {
                             const auto  ship    = unit_motion(*client, *state, vessel.position, vessel.linear_velocity, vessel.carrier, 0, std::nullopt);
                             status             += fmt::format("\nVessel {}: throttle {:.0f}%, buoyancy {:.0f}%{} | {} | {:.1f} deg/s spin", vessel.id, vessel.commands.throttle * 100, vessel.commands.buoyancy * 100, vessel.gas_temperature != 0 ? fmt::format(", gas {:.0f} K", vessel.gas_temperature) : std::string{}, unit_readout(ship.velocity, ship.gravity, ship.air_density), glm::degrees(glm::length(vessel.angular_velocity)));
                         }
-                    } else if (const auto aimed = aimed_extract_target(*client, *state); aimed && std::holds_alternative<tree>(*aimed)) {
-                        const auto&                   value   = std::get<tree>(*aimed);
-                        const auto&                   species = tree_species_of(value.species);
-                        const auto                    count   = tree_snap_count(value);
-                        const auto                    left    = count - std::min(state->tree_snapped(value.id), count);
-                        std::vector<std::string_view> names;
-                        for (const auto& item : species.snap_items)
-                            names.push_back(item_definition_of(item.index).name);
-                        std::string how  = !left                                                                                        ? "nothing left to snap off"
-                                           : shown->inventories && wz_bare_hands(*shown->inventories, shown->id, shown->held_main_hand) ? fmt::format("hold {} to snap off", player_input.keys_text(act::walker_extract))
-                                           : shown->inventories && wz_hands_busy(*shown->inventories)                                   ? "hands busy carrying"
-                                                                                                                                        : "needs an empty main hand";
-                        status          += fmt::format(" | {}, {} of {} {} left, {}", species.name, left, count, fmt::join(names, " and "), how);
-                    } else if (aimed) {
-                        const auto* p_deposit = std::get<const displayed_deposit*>(*aimed);
-                        std::string how;
-                        if (shown->inventories && held_extractor(*shown->inventories, shown->id, shown->held_main_hand, p_deposit->value.resource))
-                            how = fmt::format("hold {} to extract", player_input.keys_text(act::walker_extract));
-                        else if (shown->inventories && wz_hands_busy(*shown->inventories))
-                            how = "hands busy carrying";
-                        else {
-                            std::vector<std::string_view> tools;
-                            for (const auto& definition : game_content().items)
-                                for (const auto& module : definition.modules)
-                                    if (const auto* p_extractor = std::get_if<hand_extractor_module>(&module); p_extractor && std::ranges::contains(p_extractor->resources, p_deposit->value.resource, [](const auto& reference) { return reference.index; }))
-                                        tools.push_back(definition.name);
-                            if (std::ranges::contains(character_walker_capabilities_of().bare_hands.resources, p_deposit->value.resource, [](const auto& reference) { return reference.index; }))
-                                tools.push_back("empty main hand");
-                            how = tools.empty() ? std::string{"no tool extracts it"} : fmt::format("needs a {} in hand", fmt::join(tools, " or "));
-                        }
-                        status += fmt::format(" | {}, {} {} of {} left, {}", deposit_name(p_deposit->value), p_deposit->remaining, item_definition_of(p_deposit->value.content.kind).name, p_deposit->value.content.count, how);
-                    } else if (const auto loose = aimed_loose(*client)) {
-                        const auto  lying = std::ranges::find(client->displayed_vessels, *loose, &vessel_state::id);
-                        const auto& part  = lying->posed->parts.front();
-                        std::string what{part_definition(part.kind).name};
-                        if (part.kind == game_content().loose_items && lying->inventories && !lying->inventories->empty()) {
-                            std::vector<std::string> v_stacks;
-                            for (const auto& stack : lying->inventories->front().inventories.front().content)
-                                v_stacks.push_back(fmt::format("{} × {}", item_definition_of(stack.kind).name, stack.count));
-                            what = fmt::format("{}", fmt::join(v_stacks, ", "));
-                        }
-                        status += fmt::format(" | {}, {} picks up", what, player_input.keys_text(act::walker_pick_up));
                     }
+                    if (shown->extract)
+                        status += " | Gathering";
                 }
             }
             // Hide what the view ignores: zoom only orbits, only an asset can be followed, and full
@@ -782,6 +743,8 @@ void application::run() {
                 hidden.push_back(act::walker_roll);
             if (!follows)
                 hidden.push_back(act::camera_detach);
+            if (!interactions.wz_shown())
+                hidden.insert(hidden.end(), {act::walker_interaction_pick, act::walker_interaction_confirm});
             if (!follows || wz_camera_detached(*client) || client->focus.mode == player_game_control_mode::walker)
                 hidden.push_back(act::camera_zoom);
             if (wz_camera_detached(*client))

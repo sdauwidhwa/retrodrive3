@@ -172,9 +172,8 @@ auto build() -> schema {
     action(act::walker_move_y, "walker.move_y", "mode.walker", axis, "Jump / thrust", pair(held("Space"), held("LCtrl")), 17);
     action(act::walker_move_z, "walker.move_z", "mode.walker", axis, "Walk", pair(ref("general.up"), ref("general.down")), 19);
     action(act::walker_inventory, "walker.inventory", "mode.walker", once, "Inventory", keys({"I"}), 16);
-    action(act::walker_interact, "walker.interact", "mode.walker", once, "Use seat or storage", keys({"T"}), 15);
-    action(act::walker_extract, "walker.extract", "mode.walker", continuous, "Gather", keys({"H"}), 14);
-    action(act::walker_pick_up, "walker.pick_up", "mode.walker", once, "Pick up", keys({"P"}), 14);
+    action(act::walker_interaction_pick, "walker.interaction_pick", "mode.walker", axis, "Pick interaction", wheel(), 15);
+    action(act::walker_interaction_confirm, "walker.interaction_confirm", "walker.tools", once, "Interact", keys({"F"}), 14);
     action(act::walker_roll, "walker.roll", "walker.tools", axis, "Roll", pair(held("E"), held("Q")), 13);
     // Quick items by their numbers in the inventory window, so they have no hint.
     for (int slot = 1; slot <= 9; ++slot)
@@ -185,7 +184,7 @@ auto build() -> schema {
     action(act::seat_axis_1, "seat.axis_1", "mode.seat", axis, "Seat axis 1", pair(ref("general.right"), ref("general.left")), 22);
     action(act::seat_axis_2, "seat.axis_2", "mode.seat", axis, "Seat axis 2", pair(ref("general.up"), ref("general.down")), 22);
     action(act::seat_axis_3, "seat.axis_3", "mode.seat", axis, "Seat axis 3", pair(held("Space"), held("LCtrl")), 22);
-    action(act::seat_axis_4, "seat.axis_4", "mode.seat", axis, "Seat axis 4", pair(held("R"), held("F")), 22);
+    action(act::seat_axis_4, "seat.axis_4", "mode.seat", axis, "Seat axis 4", pair(held("T"), held("G")), 22);
     action(act::seat_button_1, "seat.button_1", "mode.seat", continuous, "Seat button 1", keys({"LMB"}), 21);
     action(act::seat_button_2, "seat.button_2", "mode.seat", continuous, "Seat button 2", keys({"Z"}), 21);
     action(act::seat_button_3, "seat.button_3", "mode.seat", continuous, "Seat button 3", keys({"X"}), 21);

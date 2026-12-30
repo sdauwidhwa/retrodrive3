@@ -120,6 +120,7 @@ auto game_state::extract_deposits() -> void {
                 continue;
             auto& world = *physics.world;
             for (auto& [id, walker] : physics.character_walkers) {
+                // Until its action state lets it work, a gathering character waits.
                 const auto               target = walker.action_behaviours & character_action_behaviour_bit<action_behaviour_extract>() ? walker.extract : std::nullopt;
                 const auto               here   = world.motion(walker.body).center_of_mass;
                 std::optional<item_kind> unit;
@@ -141,14 +142,18 @@ auto game_state::extract_deposits() -> void {
                         }
                 }
                 if (!unit) {
+                    if (target)
+                        walker.extract.reset();
                     walker.extract_progress = 0;
                     continue;
                 }
                 if (++walker.extract_progress < engine.seconds_to_ticks(seconds_per_unit))
                     continue;
                 walker.extract_progress = 0;
-                if (!deliver_extracted(id, *unit))
+                if (!deliver_extracted(id, *unit)) {
+                    walker.extract.reset();
                     continue;
+                }
                 if (const auto* p_deposit = std::get_if<deposit_id>(&*target))
                     take_from_deposit(*p_deposit);
                 else

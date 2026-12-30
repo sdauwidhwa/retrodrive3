@@ -45,6 +45,8 @@ auto valid_command(const game_command& command) -> bool {
             return value.character && valid_address(value.source) && valid_item_kind(value.kind) && value.count && value.count <= k_item_stack_limit;
         } else if constexpr (std::is_same_v<T, pick_up_command>) {
             return value.character && value.vessel;
+        } else if constexpr (std::is_same_v<T, gather_command>) {
+            return value.character != 0;
         } else if constexpr (std::is_same_v<T, hold_item_command>) {
             return value.character && value.hand < hand_side::count && (!value.item || (valid_address(value.item->inventory) && valid_item_kind(value.item->kind)));
         } else if constexpr (std::is_same_v<T, spawn_item_command>) {
@@ -54,7 +56,7 @@ auto valid_command(const game_command& command) -> bool {
         } else if constexpr (std::is_same_v<T, control_character_walker_command>) {
             const float length = glm::dot(value.look, value.look);
             return value.character && std::isfinite(length) && length > 0.5f && length < 2.0f && std::isfinite(value.move.x) && std::isfinite(value.move.y) &&
-                   std::isfinite(value.move.z) && (!value.extract || !std::holds_alternative<deposit_id>(*value.extract) || std::get<deposit_id>(*value.extract).kind == deposit_class::finite) && std::ranges::all_of(value.seat_inputs.axes, [](float axis) { return std::isfinite(axis); });
+                   std::isfinite(value.move.z) && std::ranges::all_of(value.seat_inputs.axes, [](float axis) { return std::isfinite(axis); });
         } else if constexpr (std::is_same_v<T, invite_to_faction_command>) {
             return value.player != 0;
         } else if constexpr (std::is_same_v<T, accept_faction_invitation_command>) {
@@ -177,7 +179,8 @@ auto game_state::apply_tick_commands(thread_pool* p_workers) -> bool {
         std::optional<terrain_system::authoritative_region> region;
         const auto&                                         payload = command.request.payload;
         if (std::holds_alternative<spawn_character_walker_command>(payload) || std::holds_alternative<despawn_character_walker_command>(payload) ||
-            std::holds_alternative<control_character_walker_command>(payload) || std::holds_alternative<take_seat_command>(payload) || std::holds_alternative<hold_item_command>(payload)) {
+            std::holds_alternative<control_character_walker_command>(payload) || std::holds_alternative<take_seat_command>(payload) || std::holds_alternative<hold_item_command>(payload) ||
+            std::holds_alternative<gather_command>(payload)) {
             apply_character_walker_command(command.player, payload, result);
         } else if (std::holds_alternative<move_item_command>(payload) || std::holds_alternative<spawn_item_command>(payload) || std::holds_alternative<craft_recipe_command>(payload)) {
             apply_inventory_command(command.player, payload, result);

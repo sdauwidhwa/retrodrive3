@@ -97,6 +97,14 @@ struct client_state {
     std::optional<structure_mount>               fit_start;
     vessel_id                                    fit_vessel{};
     std::string                                  build_hint;
+    // An interaction picked by scrolling: the row within its object, while the aim stays on the
+    // object aimed at then (key, empty for none).
+    struct interaction_pick {
+        std::string key;
+        size_t      row{};
+        std::string aimed;
+    };
+    std::optional<interaction_pick> interaction_picked;
 };
 
 // Places the camera at a neutral default viewpoint and initializes its navigation basis.
@@ -117,22 +125,23 @@ auto update_client_gameplay(client_state& client, const game_state& state, net::
 auto request_vessel_creation(client_state& client, const game_state& state) -> void;
 auto submit_first_part(client_state& client, net::client_session& session, const vessel_snapshot& latest, glm::dvec3 position, glm::quat rotation, const structure_part& part) -> void;
 auto request_character_walker_creation(client_state& client, net::client_session& session, const vessel_snapshot& latest) -> void;
-// A vessel part with storage under the view ray, within the character's reach.
-auto aimed_storage(const client_state& client) -> std::optional<container_ref>;
-// A loose one-part vessel under the view ray within the character's reach that can be picked up:
-// lying items, or a part that has an item form.
-auto aimed_loose(const client_state& client) -> std::optional<vessel_id>;
-struct aimed_seat_place {
-    vessel_id         vessel{};
-    structure_part_id part{};
-    uint16_t          seat_index{};
-};
-// A seat on the part the focused character looks at, within reach of its handle: the nearest free one, else the nearest.
-auto aimed_seat(const client_state& client) -> std::optional<aimed_seat_place>;
 auto update_client_deposits(client_state& client, const game_state& state) -> void;
-// The nearest finite deposit or tree trunk on the view ray whose surface the focused character can reach.
-using aimed_extract = std::variant<const displayed_deposit*, tree>;
-auto aimed_extract_target(const client_state& client, const game_state& state) -> std::optional<aimed_extract>;
+// Nothing for an interaction that is not available now; a container opens its storage.
+using interaction_action = std::variant<std::monostate, game_command, container_ref>;
+struct interaction_option {
+    std::string           object;     // Shown on the object's first row.
+    std::string           label;
+    std::string           key;        // Names the object from frame to frame.
+    double                distance{}; // From the character; orders the objects.
+    std::optional<double> aim;        // Along the view ray to where it is hit.
+    interaction_action    action;
+};
+// What the focused character can do around it (docs/key_bindings.md#interaction-panel), each object's
+// rows together, nearest object first.
+auto interaction_options(const client_state& client, const game_state& state) -> std::vector<interaction_option>;
+// The selected row: the one picked by scrolling while the aim stays where it was, else the aimed
+// object's first, else the first. Scrolling up (positive) or down picks the row above or below.
+auto select_interaction(client_state& client, const std::vector<interaction_option>& options, float scroll) -> std::optional<size_t>;
 auto describe_nearby_deposits(const client_state& client) -> std::vector<debug_table_row>;
 // The displayed vessel and part of a character's seat, if both are shown.
 auto displayed_seat(const client_state& client, const character_walker_state& walker) -> std::optional<std::pair<const vessel_state*, const structure_part*>>;
