@@ -67,6 +67,12 @@ struct pick_up_command {
     character_walker_id character{};
     vessel_id           vessel{};
 };
+// Takes a quick item in hand, or empties the hand without one (docs/inventory.md#holding).
+struct hold_item_command {
+    character_walker_id      character{};
+    hand_side                hand{};
+    std::optional<held_item> item;
+};
 // A spectator tool. Container items are created one at a time.
 struct spawn_item_command {
     inventory_address destination;
@@ -143,7 +149,7 @@ struct set_faction_stance_command {
     faction_id     faction{};
     faction_stance stance{};
 };
-using game_command = std::variant<terraform_command, extract_terrain_command, spawn_vessel_command, despawn_vessel_command, weld_part_command, remove_part_command, spawn_character_walker_command, despawn_character_walker_command, control_character_walker_command, move_item_command, spawn_item_command, take_seat_command, connect_sockets_command, disconnect_socket_command, invite_to_faction_command, accept_faction_invitation_command, leave_faction_command, set_faction_stance_command, attach_part_command, detach_part_command, craft_recipe_command, drop_item_command, pick_up_command>;
+using game_command = std::variant<terraform_command, extract_terrain_command, spawn_vessel_command, despawn_vessel_command, weld_part_command, remove_part_command, spawn_character_walker_command, despawn_character_walker_command, control_character_walker_command, move_item_command, spawn_item_command, take_seat_command, connect_sockets_command, disconnect_socket_command, invite_to_faction_command, accept_faction_invitation_command, leave_faction_command, set_faction_stance_command, attach_part_command, detach_part_command, craft_recipe_command, drop_item_command, pick_up_command, hold_item_command>;
 inline auto is_faction_command(const game_command& c) -> bool {
     return std::holds_alternative<invite_to_faction_command>(c) || std::holds_alternative<accept_faction_invitation_command>(c) || std::holds_alternative<leave_faction_command>(c) || std::holds_alternative<set_faction_stance_command>(c);
 }
@@ -198,6 +204,9 @@ enum class command_status { queued,
                             built_in_place_only,
                             not_storable,
                             not_buildable,
+                            hands_busy,
+                            wrong_hand,
+                            not_holdable,
                             count };
 struct command_receipt {
     command_status    status;

@@ -176,6 +176,11 @@ auto build() -> schema {
     action(act::walker_extract, "walker.extract", "mode.walker", continuous, "Extract deposit", keys({"H"}), 14);
     action(act::walker_pick_up, "walker.pick_up", "mode.walker", once, "Pick up", keys({"P"}), 14);
     action(act::walker_roll, "walker.roll", "walker.tools", axis, "Roll", pair(held("E"), held("Q")), 13);
+    // Quick items by their numbers in the inventory window, so they have no hint.
+    for (int slot = 1; slot <= 9; ++slot)
+        action(static_cast<act>(std::to_underlying(act::walker_hold_1) + slot - 1), "walker.hold_" + std::to_string(slot), "walker.tools", once, "Hold quick item " + std::to_string(slot) + " in main hand", keys({std::to_string(slot)}));
+    for (int slot = 1; slot <= 9; ++slot)
+        action(static_cast<act>(std::to_underlying(act::walker_hold_off_1) + slot - 1), "walker.hold_off_" + std::to_string(slot), "walker.tools", once, "Hold quick item " + std::to_string(slot) + " in off hand", keys({"Shift+" + std::to_string(slot)}));
 
     action(act::seat_axis_1, "seat.axis_1", "mode.seat", axis, "Seat axis 1", pair(ref("general.right"), ref("general.left")), 22);
     action(act::seat_axis_2, "seat.axis_2", "mode.seat", axis, "Seat axis 2", pair(ref("general.up"), ref("general.down")), 22);

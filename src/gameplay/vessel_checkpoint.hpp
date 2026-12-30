@@ -39,6 +39,7 @@ struct saved_character_walker {
     uint32_t                                  seat_part{};
     uint16_t                                  seat_index{};
     std::vector<character_action_state_entry> action_states;
+    std::optional<held_item>                  held_main_hand, held_off_hand;
 };
 
 struct saved_player {

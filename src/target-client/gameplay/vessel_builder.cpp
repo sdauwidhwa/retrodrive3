@@ -70,6 +70,12 @@ auto vessel_status_text(command_status status) -> std::string_view {
         return "That part has no stored form: it has parameters.";
     case command_status::not_buildable:
         return "Loose items can't be built, built onto or attached; pick them up instead.";
+    case command_status::hands_busy:
+        return "Both hands are busy carrying something bulky; put it down first.";
+    case command_status::wrong_hand:
+        return "That item can't be held in that hand.";
+    case command_status::not_holdable:
+        return "Only held items in quick inventories (pockets, holsters, pouches) can be taken in hand.";
     case command_status::hinge_turned:
         return "Straighten the hinge first: the part would join bodies that have turned apart.";
     case command_status::queue_full:

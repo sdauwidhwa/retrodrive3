@@ -29,13 +29,13 @@ A deposit's ID is its class and grid cell. The client finds deposits near the ca
 
 ## Extraction
 
-- **By hand.** A character within reach of a finite deposit's surface holds `walker.extract` (H) while aiming at it. What it works with is the fastest extractor for the deposit's resource: a `hand_extractor` module on an item held anywhere in its inventories, or its bare hands (`bare_hands` on the character record). Each extractor lists the deposit resources it works on, with its reach and pace. Vanilla:
+- **By hand.** A character within reach of a finite deposit's surface holds `walker.extract` (H) while aiming at it. What it works with is the item in its main hand ([inventory.md](inventory.md#holding)) if that has a `hand_extractor` module for the deposit's resource, or its bare hands (`bare_hands` on the character record) when the main hand is empty; nothing while it carries something bulky. Each extractor lists the deposit resources it works on, with its reach and pace. Vanilla:
   - bare hands: loose stones, fiber plants and fallen sticks, 2 m reach, 0.6 s a unit;
   - stone shovel: white metal gravel, 0.6 s; crude white metal shovel 0.3 s;
   - stone pickaxe: coal, 1 s; crude white metal pickaxe 0.5 s;
   - the hand extractor, which is spawned only: coal and white metal gravel, 0.3 s.
 
-  The status line names the tools a deposit needs when none is held. One unit goes into the character's inventories each time its pace elapses: its own inventories first, then container items inside them, depth first. A full inventory wastes the unit's work but takes nothing from the deposit. An emptied deposit disappears. A deposit shrinks as it empties.
+  The status line names the tools a deposit needs when none is in hand. One unit goes into the character's inventories each time its pace elapses: its own inventories first, then container items inside them, depth first; then storage within its inventory reach, where loose items take it only into the container items lying among them, such as a basket set down beside the character. Nowhere to put it wastes the unit's work but takes nothing from the deposit. An emptied deposit disappears. A deposit shrinks as it empties.
 - **Core drill.** A vessel part with a `core_drill` module, fitted in a hull port. Its module sets the rest speed, reach and pace; the core drill's are 1 m/s, 60 m and one unit a second. While the vessel moves slower than its rest speed and the drill is within its reach of a core's surface, it puts a unit into the first part with storage whose centre is within the drill's storage reach (3 m), in the same simulation group, loose or fixed, by vessel and then part ID. Without one, the unit is lost.
 
 Both run in the authority's tick, between commands and physics, in group and ID order.

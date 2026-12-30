@@ -108,6 +108,9 @@ private:
     // The character, then parts with storage within its inventory reach, by vessel and part
     // (docs/crafting.md#recipes).
     auto        material_sources(character_walker_id character) -> std::vector<material_source>;
+    // An extracted unit: into the character, else storage within its reach, where loose items take it
+    // only into the container items lying among them.
+    auto        deliver_extracted(character_walker_id character, item_kind item) -> bool;
     // Loose items vessels it empties are removed and the rest resized.
     auto        commit_material_source(material_source& source) -> void;
     // Take from the sources in order; false, with the drafts partly changed, if they hold too few.
@@ -211,9 +214,11 @@ private:
         uint32_t                                               inventory_revision{1};
         std::optional<deposit_id>                              extract;
         uint64_t                                               extract_progress{};
+        std::optional<held_item>                               held_main_hand, held_off_hand;
         std::vector<character_action_state_entry>              action_states;
         character_action_behaviour_set                         action_behaviours{}; // Of action_states.
     };
+    static auto settle_held_items(character_walker_id id, simulated_character_walker& walker) -> void;
     // Seats are manned, and carry their characters, only while an action state operates them.
     static auto wz_operating_seat(const simulated_character_walker& walker) -> bool { return (walker.action_behaviours & character_action_behaviour_bit<action_behaviour_operate_seat>()) != 0; }
     struct chunk_order {

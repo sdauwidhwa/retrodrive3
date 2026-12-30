@@ -17,9 +17,17 @@ auto compile_item_definition(const item_definition& definition) -> void {
         throw game_data_field_error("volume_full", "needs a full volume of at least the folded volume");
     if (!(capacity <= definition.volume_full))
         throw game_data_field_error("volume_full", "needs a full volume of at least the capacity of its inventories");
+    for (size_t i = 0; i < definition.inventories.size(); ++i)
+        if (!(definition.inventories[i].length_limit >= 0 && std::isfinite(definition.inventories[i].length_limit)))
+            throw game_data_field_error(fmt::format("inventories/{}/length_limit", i), "needs a length limit of zero or more");
     for (size_t i = 0; i < definition.modules.size(); ++i)
         if (const auto* p_extractor = std::get_if<hand_extractor_module>(&definition.modules[i]))
             compile_hand_extractor_module(*p_extractor, fmt::format("modules/{}/", i));
+    const auto* p_holdable = find_module<holdable_module>(definition);
+    if ((definition.category == item_category::held) != (p_holdable != nullptr))
+        throw game_data_field_error("category", "is held exactly when the item has a holdable module");
+    if (p_holdable && !(p_holdable->length > 0 && std::isfinite(p_holdable->length)))
+        throw game_data_field_error("modules", "has a holdable module without a positive length");
 }
 
 auto compile_hand_extractor_module(const hand_extractor_module& module, std::string_view path) -> void {
@@ -62,7 +70,7 @@ auto valid_content(std::span<const inventory_definition> owners, const std::vect
                 (stack.traits.quality && !std::isfinite(*stack.traits.quality)))
                 return false;
             const auto& definition = item_definition_of(stack.kind);
-            if (!(owner.categories & item_category_bit(definition.category)))
+            if (!(owner.categories & item_category_bit(definition.category)) || !wz_within_length_limit(owner, stack.kind))
                 return false;
             if (wz_container(stack.kind)) {
                 if (stack.count != 1 || !stack.id || stack.id >= next_item)
@@ -151,7 +159,7 @@ auto inventory_item_count(const inventory_instance& inventory) -> uint64_t {
 }
 
 auto inventory_admits(const inventory_definition& definition, const inventory_instance& inventory, const item_stack& stack) -> inventory_verdict {
-    if (!(definition.categories & item_category_bit(item_definition_of(stack.kind).category)))
+    if (!(definition.categories & item_category_bit(item_definition_of(stack.kind).category)) || !wz_within_length_limit(definition, stack.kind))
         return inventory_verdict::refused;
     if (definition.item_limit && inventory_item_count(inventory) + stack.count > definition.item_limit)
         return inventory_verdict::full;
@@ -221,6 +229,32 @@ auto deliver(std::span<const inventory_definition> definitions, std::vector<inve
 
 auto inventory_deliver(std::span<const inventory_definition> owners, std::vector<inventory_instance>& inventories, const item_stack& stack) -> bool {
     return (!wz_container(stack.kind) || stack.id) && deliver(owners, inventories, stack);
+}
+
+auto wz_within_length_limit(const inventory_definition& definition, item_kind kind) -> bool {
+    const auto* p_holdable = find_module<holdable_module>(item_definition_of(kind));
+    return !definition.length_limit || !p_holdable || p_holdable->length <= definition.length_limit;
+}
+
+auto quick_items(std::span<const inventory_definition> owners, const std::vector<inventory_instance>& inventories, container_ref owner) -> std::vector<quick_item> {
+    std::vector<quick_item> items;
+    const auto              visit = [&](this const auto& self, std::span<const inventory_definition> definitions, const std::vector<inventory_instance>& instances, container_ref container) -> void {
+        for (size_t i = 0; i < definitions.size() && i < instances.size(); ++i) {
+            if (!definitions[i].wz_quick)
+                continue;
+            for (const auto& stack : instances[i].content) {
+                if (item_definition_of(stack.kind).category == item_category::held)
+                    items.push_back({
+                        {container, static_cast<uint8_t>(i)},
+                        &stack
+                    });
+                if (stack.id)
+                    self(item_definition_of(stack.kind).inventories, stack.inventories, {container_kind::item, stack.id});
+            }
+        }
+    };
+    visit(owners, inventories, owner);
+    return items;
 }
 
 auto inventory_loose_count(const std::vector<inventory_instance>& inventories, item_kind kind) -> uint64_t {

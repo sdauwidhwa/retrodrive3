@@ -48,14 +48,25 @@
     "category": "back",
     "mass": 1.2,
     "volume_folded": 0.004,
-    "volume_full": 0.04,
+    "volume_full": 0.048,
     "inventories": [
       {
         "name": "Main",
         "capacity_volume": 0.035,
         "item_limit": 0,
-        "categories": 7,
-        "wz_worn": false
+        "categories": 95,
+        "wz_worn": false,
+        "length_limit": 0,
+        "wz_quick": false
+      },
+      {
+        "name": "Holster",
+        "capacity_volume": 0.008,
+        "item_limit": 1,
+        "categories": 64,
+        "wz_worn": false,
+        "length_limit": 2,
+        "wz_quick": true
       }
     ],
     "modules": []
@@ -68,35 +79,43 @@
     "category": "torso",
     "mass": 1.5,
     "volume_folded": 0.004,
-    "volume_full": 0.008,
+    "volume_full": 0.016,
     "inventories": [
       {
-        "name": "Pocket 1",
-        "capacity_volume": 0.001,
-        "item_limit": 0,
-        "categories": 1,
-        "wz_worn": false
+        "name": "Mount 1",
+        "capacity_volume": 0.004,
+        "item_limit": 1,
+        "categories": 16,
+        "wz_worn": false,
+        "length_limit": 0,
+        "wz_quick": true
       },
       {
-        "name": "Pocket 2",
-        "capacity_volume": 0.001,
-        "item_limit": 0,
-        "categories": 1,
-        "wz_worn": false
+        "name": "Mount 2",
+        "capacity_volume": 0.004,
+        "item_limit": 1,
+        "categories": 16,
+        "wz_worn": false,
+        "length_limit": 0,
+        "wz_quick": true
       },
       {
-        "name": "Pocket 3",
-        "capacity_volume": 0.001,
-        "item_limit": 0,
-        "categories": 1,
-        "wz_worn": false
+        "name": "Mount 3",
+        "capacity_volume": 0.004,
+        "item_limit": 1,
+        "categories": 16,
+        "wz_worn": false,
+        "length_limit": 0,
+        "wz_quick": true
       },
       {
-        "name": "Pocket 4",
-        "capacity_volume": 0.001,
-        "item_limit": 0,
-        "categories": 1,
-        "wz_worn": false
+        "name": "Mount 4",
+        "capacity_volume": 0.004,
+        "item_limit": 1,
+        "categories": 16,
+        "wz_worn": false,
+        "length_limit": 0,
+        "wz_quick": true
       }
     ],
     "modules": []
@@ -130,7 +149,7 @@
     "editor_name": "hand_extractor",
     "engine_hardcoded_referenced": "",
     "name": "Hand extractor",
-    "category": "general",
+    "category": "held",
     "mass": 2,
     "volume_folded": 0.0015,
     "volume_full": 0.0015,
@@ -141,6 +160,11 @@
         "reach": 2.5,
         "seconds_per_unit": 0.3,
         "resources": [38, 39]
+      },
+      {
+        "type": "holdable",
+        "grip": "one_hand",
+        "length": 0.3
       }
     ]
   },
@@ -197,7 +221,7 @@
     "editor_name": "stone_shovel",
     "engine_hardcoded_referenced": "",
     "name": "Stone shovel",
-    "category": "general",
+    "category": "held",
     "mass": 1.5,
     "volume_folded": 0.004,
     "volume_full": 0.004,
@@ -208,6 +232,11 @@
         "reach": 2.5,
         "seconds_per_unit": 0.6,
         "resources": [39]
+      },
+      {
+        "type": "holdable",
+        "grip": "two_hands",
+        "length": 1.2
       }
     ]
   },
@@ -216,7 +245,7 @@
     "editor_name": "stone_pickaxe",
     "engine_hardcoded_referenced": "",
     "name": "Stone pickaxe",
-    "category": "general",
+    "category": "held",
     "mass": 2,
     "volume_folded": 0.004,
     "volume_full": 0.004,
@@ -227,6 +256,11 @@
         "reach": 2.5,
         "seconds_per_unit": 1,
         "resources": [38]
+      },
+      {
+        "type": "holdable",
+        "grip": "one_hand",
+        "length": 0.6
       }
     ]
   },
@@ -235,31 +269,43 @@
     "editor_name": "stone_spear",
     "engine_hardcoded_referenced": "",
     "name": "Stone spear",
-    "category": "general",
+    "category": "held",
     "mass": 1.2,
     "volume_folded": 0.003,
     "volume_full": 0.003,
     "inventories": [],
-    "modules": []
+    "modules": [
+      {
+        "type": "holdable",
+        "grip": "two_hands",
+        "length": 2
+      }
+    ]
   },
   {
     "id": 84,
     "editor_name": "crude_white_metal_spear",
     "engine_hardcoded_referenced": "",
     "name": "Crude white metal spear",
-    "category": "general",
+    "category": "held",
     "mass": 1.6,
     "volume_folded": 0.003,
     "volume_full": 0.003,
     "inventories": [],
-    "modules": []
+    "modules": [
+      {
+        "type": "holdable",
+        "grip": "two_hands",
+        "length": 2
+      }
+    ]
   },
   {
     "id": 85,
     "editor_name": "crude_white_metal_shovel",
     "engine_hardcoded_referenced": "",
     "name": "Crude white metal shovel",
-    "category": "general",
+    "category": "held",
     "mass": 2,
     "volume_folded": 0.004,
     "volume_full": 0.004,
@@ -270,6 +316,11 @@
         "reach": 2.5,
         "seconds_per_unit": 0.3,
         "resources": [39]
+      },
+      {
+        "type": "holdable",
+        "grip": "two_hands",
+        "length": 1.2
       }
     ]
   },
@@ -278,7 +329,7 @@
     "editor_name": "crude_white_metal_pickaxe",
     "engine_hardcoded_referenced": "",
     "name": "Crude white metal pickaxe",
-    "category": "general",
+    "category": "held",
     "mass": 2.5,
     "volume_folded": 0.004,
     "volume_full": 0.004,
@@ -289,6 +340,202 @@
         "reach": 2.5,
         "seconds_per_unit": 0.5,
         "resources": [38]
+      },
+      {
+        "type": "holdable",
+        "grip": "one_hand",
+        "length": 0.6
+      }
+    ]
+  },
+  {
+    "id": 127,
+    "editor_name": "belt",
+    "engine_hardcoded_referenced": "",
+    "name": "Belt",
+    "category": "waist",
+    "mass": 0.5,
+    "volume_folded": 0.001,
+    "volume_full": 0.012,
+    "inventories": [
+      {
+        "name": "Mount 1",
+        "capacity_volume": 0.004,
+        "item_limit": 1,
+        "categories": 16,
+        "wz_worn": false,
+        "length_limit": 0,
+        "wz_quick": true
+      },
+      {
+        "name": "Mount 2",
+        "capacity_volume": 0.004,
+        "item_limit": 1,
+        "categories": 16,
+        "wz_worn": false,
+        "length_limit": 0,
+        "wz_quick": true
+      },
+      {
+        "name": "Mount 3",
+        "capacity_volume": 0.004,
+        "item_limit": 1,
+        "categories": 16,
+        "wz_worn": false,
+        "length_limit": 0,
+        "wz_quick": true
+      }
+    ],
+    "modules": []
+  },
+  {
+    "id": 128,
+    "editor_name": "belt_holster",
+    "engine_hardcoded_referenced": "",
+    "name": "Belt holster",
+    "category": "attachment",
+    "mass": 0.3,
+    "volume_folded": 0.004,
+    "volume_full": 0.004,
+    "inventories": [
+      {
+        "name": "Holster",
+        "capacity_volume": 0.004,
+        "item_limit": 1,
+        "categories": 64,
+        "wz_worn": false,
+        "length_limit": 1,
+        "wz_quick": true
+      }
+    ],
+    "modules": []
+  },
+  {
+    "id": 129,
+    "editor_name": "pouch",
+    "engine_hardcoded_referenced": "",
+    "name": "Pouch",
+    "category": "attachment",
+    "mass": 0.1,
+    "volume_folded": 0.0012,
+    "volume_full": 0.0012,
+    "inventories": [
+      {
+        "name": "Pouch",
+        "capacity_volume": 0.001,
+        "item_limit": 0,
+        "categories": 1,
+        "wz_worn": false,
+        "length_limit": 0,
+        "wz_quick": true
+      }
+    ],
+    "modules": []
+  },
+  {
+    "id": 130,
+    "editor_name": "body_harness",
+    "engine_hardcoded_referenced": "",
+    "name": "Body harness",
+    "category": "torso",
+    "mass": 1.2,
+    "volume_folded": 0.003,
+    "volume_full": 0.024,
+    "inventories": [
+      {
+        "name": "Holster 1",
+        "capacity_volume": 0.008,
+        "item_limit": 1,
+        "categories": 64,
+        "wz_worn": false,
+        "length_limit": 2,
+        "wz_quick": true
+      },
+      {
+        "name": "Holster 2",
+        "capacity_volume": 0.008,
+        "item_limit": 1,
+        "categories": 64,
+        "wz_worn": false,
+        "length_limit": 2,
+        "wz_quick": true
+      },
+      {
+        "name": "Mount 1",
+        "capacity_volume": 0.004,
+        "item_limit": 1,
+        "categories": 16,
+        "wz_worn": false,
+        "length_limit": 0,
+        "wz_quick": true
+      },
+      {
+        "name": "Mount 2",
+        "capacity_volume": 0.004,
+        "item_limit": 1,
+        "categories": 16,
+        "wz_worn": false,
+        "length_limit": 0,
+        "wz_quick": true
+      }
+    ],
+    "modules": []
+  },
+  {
+    "id": 131,
+    "editor_name": "basket",
+    "engine_hardcoded_referenced": "",
+    "name": "Basket",
+    "category": "bulky",
+    "mass": 0.6,
+    "volume_folded": 0.018,
+    "volume_full": 0.018,
+    "inventories": [
+      {
+        "name": "Basket",
+        "capacity_volume": 0.015,
+        "item_limit": 0,
+        "categories": 65,
+        "wz_worn": false,
+        "length_limit": 0.8,
+        "wz_quick": false
+      }
+    ],
+    "modules": []
+  },
+  {
+    "id": 132,
+    "editor_name": "stone_axe",
+    "engine_hardcoded_referenced": "",
+    "name": "Stone axe",
+    "category": "held",
+    "mass": 1.5,
+    "volume_folded": 0.003,
+    "volume_full": 0.003,
+    "inventories": [],
+    "modules": [
+      {
+        "type": "holdable",
+        "grip": "one_hand",
+        "length": 0.6
+      }
+    ]
+  },
+  {
+    "id": 133,
+    "editor_name": "crude_white_metal_axe",
+    "engine_hardcoded_referenced": "",
+    "name": "Crude white metal axe",
+    "category": "held",
+    "mass": 2,
+    "volume_folded": 0.003,
+    "volume_full": 0.003,
+    "inventories": [],
+    "modules": [
+      {
+        "type": "holdable",
+        "grip": "one_hand",
+        "length": 0.6
       }
     ]
   }

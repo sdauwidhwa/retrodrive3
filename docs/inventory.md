@@ -18,14 +18,14 @@ Inventory holds countable items: parts, tools, wearables, boxed goods. Fluids, g
 | Name | Meaning |
 |---|---|
 | item | A storable thing. Data while stored; dropped, it lies in a loose items vessel ([Loose items](#loose-items)). |
-| `item_kind` | Which item it is: an index into the item catalog, `data/vanilla_000/items.json` (see [game_data.md](game_data.md)). Ration pack, tool kit, flour sack, backpack, tactical vest, coal, white metal ore and shards, stone, plant fiber, wood stick, the stone and crude white metal tools, hand extractor, and each part without parameters, fully assembled ([construction.md](construction.md#assembled-parts)). |
-| `item_definition` | Per-kind data: record ID, editor name, name, category, mass, folded and full volume, the inventories it has, its modules (`hand_extractor`, `crafting_environment`) |
-| `item_category` | What an item counts as for admission: general, back, torso |
+| `item_kind` | Which item it is: an index into the item catalog, `data/vanilla_000/items.json` (see [game_data.md](game_data.md)). Ration pack, tool kit, flour sack, backpack, tactical vest, body harness, belt, belt holster, pouch, basket, coal, white metal ore and shards, stone, plant fiber, wood stick, the stone and crude white metal tools and axes, hand extractor, and each part without parameters, fully assembled ([construction.md](construction.md#assembled-parts)). |
+| `item_definition` | Per-kind data: record ID, editor name, name, category, mass, folded and full volume, the inventories it has, its modules (`hand_extractor`, `crafting_environment`, `holdable`) |
+| `item_category` | What an item counts as for admission: general, back, torso, waist, attachment (a holster or pouch on a mount), bulky (carried in both hands) or held (taken in hand; exactly the items with a `holdable` module) |
 | `item_traits` | Per-stack data such as expiry tick and quality. Stacks merge only when their traits are equal. Not simulated yet. |
 | `item_stack` | Identical items of one kind with a count. A container item is always a stack of one with an `item_id`. |
 | inventory | The property of holding items. A container may have several (a vest's pockets). |
 | container | Anything with at least one inventory: a character, a part with storage such as a crate, a backpack, later a machine part |
-| `inventory_definition` | An inventory's props: name, volume capacity, item limit, allowed categories, worn. A character's come from `data/vanilla_000/actors.json`, along with its mass, movement and reach; a part's from its `gameplay_container` module. |
+| `inventory_definition` | An inventory's props: name, volume capacity, item limit, allowed categories, worn, the longest held item it admits (`length_limit`, zero for any) and quick ([Holding](#holding)). A character's come from `data/vanilla_000/actors.json`, along with its mass, movement and reach; a part's from its `gameplay_container` module. |
 | `inventory_instance` | The data block of one inventory on one container. What other things reference: a machine's input and output, a crafting table's tool drawer and staging area. |
 | `inventory_content` | The stacks inside an `inventory_instance` (its `content` member) |
 | `container_ref` | A character or a container item by ID, or a vessel part by vessel and part ID |
@@ -52,12 +52,17 @@ Future item data goes into `item_traits` (or, for container items, beside their 
 
 | Container | Inventories |
 |---|---|
-| `character_walker` | Back (worn, 1 back item), Torso (worn, 1 torso item), Pockets (3 L, general) |
-| Backpack | Main, 35 L of its 40 L |
-| Tactical vest | Four 1 L pockets, general only |
+| `character_walker` | Back (worn, 1 back item), Torso (worn, 1 torso item), Waist (worn, 1 belt), Pockets (3 L, general and held items up to 0.35 m), Carried (worn, 1 bulky item); all quick but Carried |
+| Backpack | Main, 35 L of anything but bulky items; Holster, quick, 1 held item up to 2 m; 48 L in all |
+| Tactical vest | Four mounts, quick, 1 attachment each |
+| Body harness (torso, spawned only) | Two holsters, quick, 1 held item up to 2 m each; two mounts |
+| Belt (waist) | Three mounts |
+| Belt holster (attachment) | Holster, quick, 1 held item up to 1 m |
+| Pouch (attachment) | 1 L, quick, general items |
+| Basket (bulky) | 15 L of general and held items up to 0.8 m |
 | Part with a `gameplay_container` module | Its module's inventories, such as the cargo crate's 450 L Hold inside its 512 L; later cargo bays, machine input and output, a crafting table's drawer and staging area |
 
-Vessels have no shared pool. Storage belongs to parts and is kept beside the vessel's layout, so moving an item never changes the layout. What a part stores counts toward the mass of the body holding it, and removing a part is refused while it holds anything (`storage_not_empty`). Storage belongs to parts, and moving items between parts is logistics (phase 5 in [simulation.md](simulation.md)). A worn vest sits in the character's Torso inventory; its pockets are reached through it and its mass counts toward the character.
+Vessels have no shared pool. Storage belongs to parts and is kept beside the vessel's layout, so moving an item never changes the layout. What a part stores counts toward the mass of the body holding it, and removing a part is refused while it holds anything (`storage_not_empty`). Storage belongs to parts, and moving items between parts is logistics (phase 5 in [simulation.md](simulation.md)). A worn vest sits in the character's Torso inventory; its mounts are reached through it and its mass counts toward the character. Parts with storage admit every category.
 
 ## Moving items
 
@@ -73,6 +78,20 @@ The change is made on copies of the actors' inventories and committed whole: rev
 
 `spawn_item_command` is a spectator tool: it creates items in any inventory, under the same admission rules. Despawning a character or a vessel destroys its contents.
 
+## Holding
+
+A character has a main hand and an off hand. Neither is an inventory: a hand names a held item in a **quick** inventory (`held_main_hand`, `held_off_hand` on the character: the inventory's address and the item kind), and the item stays there. An inventory is quick when every inventory from the character down to it is quick, so the pockets, a holster on the backpack and a pouch on a belt are, while a pouch packed in the backpack's Main is not.
+
+- **Quick items** are the held items in quick inventories, depth first. Their numbers show in the inventory window; `walker.hold_1` to `9` (1 to 9) take one in the main hand and Shift with the number in the off hand, and the same key again lets go. The window and the status line show what each hand holds.
+- **Grips** (`holdable` module, beside a length in metres): one hand, either hand; two hands, held in the main hand, leaving the off hand empty; main hand only (firearms, so reloading and ejected casings stay away from the camera); off hand only (shields). Taking something in one hand lets go of a two-handed item; a hand can hold the other hand's stack only if it has two items.
+- **Holsters** are inventories that hold exactly one held item up to a length: a belt holster 1 m, which takes a sword, a pickaxe or an axe but not a spear or a long gun; the backpack's and the body harness's 2 m.
+- **Mounts** take one attachment each, a belt holster or a pouch, so every holster on a belt or vest is a pouch given up: weapons and tools share the holsters, consumables and ammunition the pouches.
+- **Bulky items** such as the basket go only in Carried. While the character carries one, both hands are busy: nothing can be held (`hands_busy`) and bare hands do not work.
+- Every tick the hands let go of what is no longer a quick item, no longer fits its grip, or of everything while something bulky is carried. `hold_item_command` refuses `not_holdable`, `wrong_hand` and `hands_busy`. Held items are saved with the character, sent in snapshots and hashed.
+- Using the held item: extraction works with the item in the main hand, or bare hands when the main hand is empty ([natural_resources.md](natural_resources.md#extraction)).
+
+Planned for weapons: what an item does comes from its modules (melee, firearm, artifact such as a staff, book or orb, shield, tool, felling), so tools are poor melee weapons and an axe is both. Mixed pairs follow from the grips: shield and sword, shield and staff, sword and staff, two swords, sword and firearm. Two firearms are not allowed, since no reload works for them. A left-handed setting would mirror the hands.
+
 ## Saves and the wire
 
 - Saved characters carry their inventories; the checkpoint holds `next_item`. Restore validates shapes, identities, categories, limits and capacities, and rejects duplicate item IDs. Older saves without inventories load as empty.
@@ -86,7 +105,7 @@ The change is made on copies of the actors' inventories and committed whole: rev
 - The right side shows the selected inventory: its path, a capacity bar in litres (or the worn limit), and rows with quantity, volume and mass. Clicking a container row opens it.
 - Drag a stack onto any inventory row, onto a container row with one inventory, or onto the right side. Holding `inventory.split` (Shift) moves half, rounded up. Released outside every window, it is dropped ([Loose items](#loose-items)). The footer shows the character's mass and the last refusal.
 - The Crafting row, below the containers, shows the recipes instead of an inventory ([crafting.md](crafting.md#built)).
-- Ores from deposits arrive in the character's inventories, or a part with storage within storage reach of a core drill; see [natural_resources.md](natural_resources.md).
+- What a character extracts arrives in its inventories, then in storage within its inventory reach, such as a basket set down beside it; a core drill's ore arrives in a part with storage within its storage reach; see [natural_resources.md](natural_resources.md#extraction).
 
 ## Loose items
 
@@ -111,7 +130,7 @@ Under one per item, 700 stones dropped at once on the ground fall into a heap th
 ## Requirements not built yet
 
 - **Lifting and assembly.** Moving an item from one inventory to another needs one or more lifters: a human, a mecha, a mechanical arm or a crane. Installing a part needs lifting and assembly; lifting is skipped when the part already sits close to its position. Both become gameplay colony jobs with preview, reservation and late fulfillment; see [gameplay_colony_jobs.md](gameplay_colony_jobs.md). Today every character lifts anything within reach, instantly.
-- **Carrying with both hands.** A character can carry an item too big for its backpack, such as a sack of flour, in both hands. While carrying, the hands are busy and the item is not in any inventory volume; it counts toward mass. Dropping it makes it a loose body.
+- **Carrying with both hands.** Built for bulky items such as the basket ([Holding](#holding)); a sack of flour could become bulky too.
 - **Character action state machine.** Carrying, picking up, dropping and using items become states of the character, with timings ([character_action_state_machine.md](character_action_state_machine.md), step 2).
 - **An editor UI** for that state machine and for item definitions.
 - **A player-facing wiki UI** that explains items, containers and actions.

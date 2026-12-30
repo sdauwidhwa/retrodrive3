@@ -18,9 +18,14 @@ auto catalog_size<actor_definition>() noexcept -> size_t;
 struct deposit_resource_definition;
 template <>
 auto catalog_size<deposit_resource_definition>() noexcept -> size_t;
+// Bulky items are carried in both hands (docs/inventory.md#holding); held items can be taken in hand.
 enum class item_category : uint8_t { general,
                                      back,
                                      torso,
+                                     waist,
+                                     attachment,
+                                     bulky,
+                                     held,
                                      count };
 using item_category_set = uint8_t;
 constexpr auto                     item_category_bit(item_category category) -> item_category_set { return static_cast<item_category_set>(1u << std::to_underlying(category)); }
@@ -36,13 +41,17 @@ struct inventory_definition {
     uint32_t          item_limit{};
     item_category_set categories{k_item_categories_all};
     bool              wz_worn{};
+    double            length_limit{};
+    bool              wz_quick{};
 };
 constexpr auto game_data_notes(const inventory_definition*) {
     return std::array{
-        game_data_note{"capacity_volume", "m³", ""                                                                   },
-        game_data_note{"item_limit",      "",   "Zero means unlimited."                                              },
-        game_data_note{"categories",      "",   "The item categories it admits, as bits: 1 general, 2 back, 4 torso."},
-        game_data_note{"wz_worn",         "",   "Hangs outside its container: no volume limit."                      },
+        game_data_note{"capacity_volume", "m³", ""                                                                                                                              },
+        game_data_note{"item_limit",      "",   "Zero means unlimited."                                                                                                         },
+        game_data_note{"categories",      "",   "The item categories it admits, as bits: 1 general, 2 back, 4 torso, 8 waist, 16 attachment, 32 bulky, 64 held."                },
+        game_data_note{"wz_worn",         "",   "Hangs outside its container: no volume limit."                                                                                 },
+        game_data_note{"length_limit",    "m",  "The longest held item it admits; zero means any."                                                                              },
+        game_data_note{"wz_quick",        "",   "Reached without opening anything: held items in it can be taken in hand, as can those in quick inventories of the items in it."},
     };
 }
 struct hand_extractor_module {
@@ -67,7 +76,24 @@ struct crafting_environment_module {
     catalog_reference<crafting_environment_definition> environment;
 };
 constexpr auto serial_tag(const crafting_environment_module*) -> std::string_view { return "crafting_environment"; }
-using item_module = std::variant<hand_extractor_module, crafting_environment_module>;
+enum class item_grip : uint8_t { one_hand,
+                                 two_hands,
+                                 main_hand,
+                                 off_hand,
+                                 count };
+// Required by, and only on, items of the held category.
+struct holdable_module {
+    item_grip grip{};
+    double    length{};
+};
+constexpr auto game_data_notes(const holdable_module*) {
+    return std::array{
+        game_data_note{"grip",   "",  "One hand (either), two hands, main hand only (firearms) or off hand only (shields)."},
+        game_data_note{"length", "m", "Holsters and pockets admit it up to their length limit."                            }
+    };
+}
+constexpr auto serial_tag(const holdable_module*) -> std::string_view { return "holdable"; }
+using item_module = std::variant<hand_extractor_module, crafting_environment_module, holdable_module>;
 
 // A flexible container (volume_folded < volume_full) is folded while empty and full otherwise.
 struct item_definition {
@@ -208,6 +234,14 @@ auto inventory_take(std::vector<inventory_instance>& inventories, item_kind kind
 auto inventory_holds_kind(const std::vector<inventory_instance>& inventories, item_kind kind) -> bool;
 // Takes out the first container item of the kind, depth first, with what it holds.
 auto inventory_take_container(std::vector<inventory_instance>& inventories, item_kind kind) -> std::optional<item_stack>;
+// Admission by the inventory's length limit alone.
+auto wz_within_length_limit(const inventory_definition& definition, item_kind kind) -> bool;
+struct quick_item {
+    inventory_address inventory;
+    const item_stack* p_stack{};
+};
+// Held items reached through quick inventories alone, depth first (docs/inventory.md#holding).
+auto quick_items(std::span<const inventory_definition> owners, const std::vector<inventory_instance>& inventories, container_ref owner) -> std::vector<quick_item>;
 // How many inventory_take could take.
 auto inventory_loose_count(const std::vector<inventory_instance>& inventories, item_kind kind) -> uint64_t;
 // The first module of the given type on any item in the inventories, depth first.

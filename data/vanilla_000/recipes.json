@@ -854,5 +854,156 @@
         "count": 1
       }
     ]
+  },
+  {
+    "id": 134,
+    "editor_name": "belt",
+    "engine_hardcoded_referenced": "",
+    "name": "Belt",
+    "environment": 72,
+    "inputs": [
+      {
+        "item": 78,
+        "part": null,
+        "count": 6
+      }
+    ],
+    "outputs": [
+      {
+        "item": 127,
+        "part": null,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 135,
+    "editor_name": "belt_holster",
+    "engine_hardcoded_referenced": "",
+    "name": "Belt holster",
+    "environment": 72,
+    "inputs": [
+      {
+        "item": 78,
+        "part": null,
+        "count": 3
+      },
+      {
+        "item": 79,
+        "part": null,
+        "count": 1
+      }
+    ],
+    "outputs": [
+      {
+        "item": 128,
+        "part": null,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 136,
+    "editor_name": "pouch",
+    "engine_hardcoded_referenced": "",
+    "name": "Pouch",
+    "environment": 72,
+    "inputs": [
+      {
+        "item": 78,
+        "part": null,
+        "count": 3
+      }
+    ],
+    "outputs": [
+      {
+        "item": 129,
+        "part": null,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 137,
+    "editor_name": "basket",
+    "engine_hardcoded_referenced": "",
+    "name": "Basket",
+    "environment": 72,
+    "inputs": [
+      {
+        "item": 78,
+        "part": null,
+        "count": 12
+      }
+    ],
+    "outputs": [
+      {
+        "item": 131,
+        "part": null,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 138,
+    "editor_name": "stone_axe",
+    "engine_hardcoded_referenced": "",
+    "name": "Stone axe",
+    "environment": 72,
+    "inputs": [
+      {
+        "item": 77,
+        "part": null,
+        "count": 1
+      },
+      {
+        "item": 78,
+        "part": null,
+        "count": 2
+      },
+      {
+        "item": 79,
+        "part": null,
+        "count": 1
+      }
+    ],
+    "outputs": [
+      {
+        "item": 132,
+        "part": null,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 139,
+    "editor_name": "crude_white_metal_axe",
+    "engine_hardcoded_referenced": "",
+    "name": "Crude white metal axe",
+    "environment": 72,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 2
+      },
+      {
+        "item": 78,
+        "part": null,
+        "count": 1
+      },
+      {
+        "item": 79,
+        "part": null,
+        "count": 1
+      }
+    ],
+    "outputs": [
+      {
+        "item": 133,
+        "part": null,
+        "count": 1
+      }
+    ]
   }
 ]

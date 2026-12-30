@@ -10,6 +10,23 @@ inline constexpr float k_character_walker_radius        = 0.35f;
 inline constexpr float k_character_walker_cylinder_half = 0.55f; // Total height 1.8 m.
 inline constexpr float k_character_walker_eye_height    = 0.65f; // Above the capsule centre.
 
+enum class hand_side : uint8_t { main,
+                                 off,
+                                 count };
+// An item in hand stays in its quick inventory (docs/inventory.md#holding); this names it there. A
+// two-handed item is held in the main hand.
+struct held_item {
+    inventory_address inventory;
+    item_kind         kind{};
+    auto              operator==(const held_item&) const -> bool = default;
+};
+// The stack a hand holds: null for an empty hand, or one whose item is no longer a quick item.
+auto held_stack(const std::vector<inventory_instance>& inventories, character_walker_id id, const std::optional<held_item>& held) -> const item_stack*;
+// Two-handed items count as held in the main hand.
+auto wz_grip_allows(item_grip grip, hand_side hand) -> bool;
+// Something bulky in the character's own inventories takes both hands.
+auto wz_hands_busy(const std::vector<inventory_instance>& inventories) -> bool;
+
 // Wire view. A carried walker's pose is relative to its carrier body's frame, so clients compose it
 // with the body's interpolated pose instead of interpolating two fast objects.
 struct character_walker_state {
@@ -33,6 +50,7 @@ struct character_walker_state {
     uint64_t                                               seat_vessel{}; // The seat the character is on, if any.
     uint32_t                                               seat_part{};
     uint16_t                                               seat_index{};
+    std::optional<held_item>                               held_main_hand, held_off_hand;
     std::vector<character_action_state_entry>              action_states;
     // Resolved from the reliable inventory message before presentation.
     std::shared_ptr<const std::vector<inventory_instance>> inventories;

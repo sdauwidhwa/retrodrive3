@@ -607,6 +607,22 @@ void application::run() {
                 } else
                     client->build_status = "No seat or storage within reach there.";
             }
+            for (int slot = 0; slot < 9; ++slot)
+                for (const auto hand : {hand_side::main, hand_side::off})
+                    if (player_input.fired(static_cast<act>(std::to_underlying(hand == hand_side::main ? act::walker_hold_1 : act::walker_hold_off_1) + slot))) {
+                        const auto latest = state->vessels();
+                        const auto me     = std::ranges::find(latest.character_walkers, client->focus.character, &character_walker_state::id);
+                        if (me == latest.character_walkers.end() || !me->inventories)
+                            continue;
+                        const auto quick = quick_items(inventory_definitions_of(container_kind::character_walker), *me->inventories, {container_kind::character_walker, me->id});
+                        if (static_cast<size_t>(slot) >= quick.size()) {
+                            client->build_status = fmt::format("No quick item {}.", slot + 1);
+                            continue;
+                        }
+                        const held_item chosen{quick[slot].inventory, quick[slot].p_stack->kind};
+                        const auto&     current = hand == hand_side::main ? me->held_main_hand : me->held_off_hand;
+                        session->submit(hold_item_command{.character = me->id, .hand = hand, .item = current == chosen ? std::nullopt : std::optional{chosen}});
+                    }
             if (player_input.fired(act::walker_pick_up)) {
                 if (const auto loose = aimed_loose(*client))
                     session->submit(pick_up_command{.character = client->focus.character, .vessel = *loose});
@@ -680,6 +696,16 @@ void application::run() {
                 if (shown != client->displayed_character_walkers.end()) {
                     const auto motion = unit_motion(*client, *state, shown->position, shown->linear_velocity, shown->carrier, shown->carrier_body, shown->reference * shown->gravity);
                     status            = fmt::format("{} | {}\n{}", shown->carrier ? fmt::format("Carried by vessel {}", shown->carrier) : "Free", shown->grounded ? "Grounded" : "EVA", unit_readout(motion.velocity, motion.gravity, motion.air_density));
+                    if (shown->inventories) {
+                        const auto name_of = [&](const std::optional<held_item>& held) -> std::string_view {
+                            const auto* p_stack = held_stack(*shown->inventories, shown->id, held);
+                            return p_stack ? std::string_view{item_definition_of(p_stack->kind).name} : std::string_view{"nothing"};
+                        };
+                        if (wz_hands_busy(*shown->inventories))
+                            status += " | Hands busy carrying";
+                        else if (shown->held_main_hand || shown->held_off_hand)
+                            status += fmt::format(" | Main hand {}, off hand {}", name_of(shown->held_main_hand), name_of(shown->held_off_hand));
+                    }
                     if (gravity_alignment(motion.gravity) >= 1)
                         roll_hidden = true;
                     if (const auto seat = displayed_seat(*client, *shown)) {
@@ -704,15 +730,19 @@ void application::run() {
                         }
                     } else if (const auto* p_deposit = aimed_deposit(*client)) {
                         std::string how;
-                        if (shown->inventories && held_extractor(*shown->inventories, p_deposit->value.resource))
+                        if (shown->inventories && held_extractor(*shown->inventories, shown->id, shown->held_main_hand, p_deposit->value.resource))
                             how = fmt::format("hold {} to extract", player_input.keys_text(act::walker_extract));
+                        else if (shown->inventories && wz_hands_busy(*shown->inventories))
+                            how = "hands busy carrying";
                         else {
                             std::vector<std::string_view> tools;
                             for (const auto& definition : game_content().items)
                                 for (const auto& module : definition.modules)
                                     if (const auto* p_extractor = std::get_if<hand_extractor_module>(&module); p_extractor && std::ranges::contains(p_extractor->resources, p_deposit->value.resource, [](const auto& reference) { return reference.index; }))
                                         tools.push_back(definition.name);
-                            how = tools.empty() ? std::string{"no tool extracts it"} : fmt::format("needs a {}", fmt::join(tools, " or "));
+                            if (std::ranges::contains(character_walker_capabilities_of().bare_hands.resources, p_deposit->value.resource, [](const auto& reference) { return reference.index; }))
+                                tools.push_back("empty main hand");
+                            how = tools.empty() ? std::string{"no tool extracts it"} : fmt::format("needs a {} in hand", fmt::join(tools, " or "));
                         }
                         status += fmt::format(" | {}, {} {} of {} left, {}", deposit_name(p_deposit->value), p_deposit->remaining, item_definition_of(p_deposit->value.content.kind).name, p_deposit->value.content.count, how);
                     } else if (const auto loose = aimed_loose(*client)) {

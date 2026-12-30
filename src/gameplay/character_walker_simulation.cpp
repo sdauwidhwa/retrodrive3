@@ -144,6 +144,41 @@ auto game_state::apply_character_walker_command(player_id player, const game_com
         result.status = command_status::not_owner;
         return;
     }
+    if (const auto* hold = std::get_if<hold_item_command>(&command)) {
+        auto& target = hold->hand == hand_side::main ? walker.held_main_hand : walker.held_off_hand;
+        if (!hold->item) {
+            target.reset();
+            return;
+        }
+        const auto& inventories = *walker.inventories;
+        if (wz_hands_busy(inventories)) {
+            result.status = command_status::hands_busy;
+            return;
+        }
+        const auto* p_stack = held_stack(inventories, id, hold->item);
+        if (!p_stack) {
+            result.status = command_status::not_holdable;
+            return;
+        }
+        const auto grip = find_module<holdable_module>(item_definition_of(p_stack->kind))->grip;
+        if (!wz_grip_allows(grip, hold->hand)) {
+            result.status = command_status::wrong_hand;
+            return;
+        }
+        if (grip == item_grip::two_hands) {
+            walker.held_main_hand = hold->item;
+            walker.held_off_hand.reset();
+            return;
+        }
+        auto& other = hold->hand == hand_side::main ? walker.held_off_hand : walker.held_main_hand;
+        if (other == hold->item && p_stack->count < 2)
+            other.reset();
+        if (hold->hand == hand_side::off && walker.held_main_hand)
+            if (const auto* p_main = held_stack(inventories, id, walker.held_main_hand); p_main && find_module<holdable_module>(item_definition_of(p_main->kind))->grip == item_grip::two_hands)
+                walker.held_main_hand.reset();
+        target = hold->item;
+        return;
+    }
     if (const auto* take = std::get_if<take_seat_command>(&command)) {
         result.vessel = take->vessel;
         if (!take->vessel) {
@@ -203,6 +238,29 @@ auto game_state::apply_character_walker_command(player_id player, const game_com
     }
 }
 
+// Hands let go of what is no longer a quick item, or no longer fits the grip rules, and of everything
+// while something bulky is carried.
+auto game_state::settle_held_items(character_walker_id id, simulated_character_walker& walker) -> void {
+    const auto& inventories = *walker.inventories;
+    if (wz_hands_busy(inventories)) {
+        walker.held_main_hand.reset();
+        walker.held_off_hand.reset();
+        return;
+    }
+    const auto grip_of = [&](std::optional<held_item>& held, hand_side hand) -> std::optional<item_grip> {
+        const auto* p_stack = held_stack(inventories, id, held);
+        if (p_stack)
+            if (const auto grip = find_module<holdable_module>(item_definition_of(p_stack->kind))->grip; wz_grip_allows(grip, hand))
+                return grip;
+        held.reset();
+        return std::nullopt;
+    };
+    const auto main = grip_of(walker.held_main_hand, hand_side::main);
+    const auto off  = grip_of(walker.held_off_hand, hand_side::off);
+    if (main && off && (*main == item_grip::two_hands || (walker.held_main_hand == walker.held_off_hand && held_stack(inventories, id, walker.held_main_hand)->count < 2)))
+        walker.held_off_hand.reset();
+}
+
 // Walkers stand only where gravity holds them. Grounded walkers steer their velocity relative to
 // whatever they stand on; others use the EVA backpack along their look. Runs before carry, so both sides of a contact share the carrier's acceleration.
 auto game_state::control_character_walkers(group_sim_physics& physics, uint64_t tick) -> void {
@@ -225,6 +283,7 @@ auto game_state::control_character_walkers(group_sim_physics& physics, uint64_t 
                 walker.seat_index  = 0;
             }
         }
+        settle_held_items(id, walker);
         const auto gravity = character_walker_gravity(physics, walker);
         const auto look    = character_walker_reference(physics, walker) * walker.look;
         walker.stance      = stance_from_look(look, gravity);

@@ -10,21 +10,45 @@
         "capacity_volume": 0,
         "item_limit": 1,
         "categories": 2,
-        "wz_worn": true
+        "wz_worn": true,
+        "length_limit": 0,
+        "wz_quick": true
       },
       {
         "name": "Torso",
         "capacity_volume": 0,
         "item_limit": 1,
         "categories": 4,
-        "wz_worn": true
+        "wz_worn": true,
+        "length_limit": 0,
+        "wz_quick": true
+      },
+      {
+        "name": "Waist",
+        "capacity_volume": 0,
+        "item_limit": 1,
+        "categories": 8,
+        "wz_worn": true,
+        "length_limit": 0,
+        "wz_quick": true
       },
       {
         "name": "Pockets",
         "capacity_volume": 0.003,
         "item_limit": 0,
-        "categories": 1,
-        "wz_worn": false
+        "categories": 65,
+        "wz_worn": false,
+        "length_limit": 0.35,
+        "wz_quick": true
+      },
+      {
+        "name": "Carried",
+        "capacity_volume": 0,
+        "item_limit": 1,
+        "categories": 32,
+        "wz_worn": true,
+        "length_limit": 0,
+        "wz_quick": false
       }
     ],
     "walker": {

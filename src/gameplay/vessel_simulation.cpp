@@ -642,6 +642,8 @@ auto game_state::publish_vessels() -> void {
                     .seat_vessel        = walker.seat_vessel,
                     .seat_part          = walker.seat_part,
                     .seat_index         = walker.seat_index,
+                    .held_main_hand     = walker.held_main_hand,
+                    .held_off_hand      = walker.held_off_hand,
                     .action_states      = walker.action_states,
                     .inventories        = walker.inventories,
                 });
@@ -753,6 +755,13 @@ auto game_state::hash_state() const -> uint64_t {
                     mix(walker.extract.value_or(deposit_id{}));
                     mix(walker.extract_progress);
                 }
+                for (const auto& held : {walker.held_main_hand, walker.held_off_hand})
+                    if (held) {
+                        mix(held->inventory.container.kind);
+                        mix(held->inventory.container.id);
+                        mix(held->inventory.index);
+                        mix(held->kind.value);
+                    }
                 for (const auto& entry : walker.action_states) {
                     mix(entry.state.value);
                     mix(entry.tick_entered);
@@ -792,7 +801,7 @@ auto game_state::save_vessels() const -> vessel_checkpoint {
     for (const auto& v : m_vessel_snapshot.vessels)
         out.vessels.push_back({v.id, v.group_sim_tick, v.faction, v.position, v.rotation, v.linear_velocity, v.angular_velocity, *v.layout, v.bodies, v.hinges, v.inventories ? *v.inventories : vessel_contents_list{}, v.commands, v.gas_temperature});
     for (const auto& w : m_vessel_snapshot.character_walkers)
-        out.character_walkers.push_back({w.id, w.group_sim_tick, w.faction, w.player, w.position, w.linear_velocity, glm::normalize(w.reference * w.look), *w.inventories, w.seat_vessel, w.seat_part, w.seat_index, w.action_states});
+        out.character_walkers.push_back({w.id, w.group_sim_tick, w.faction, w.player, w.position, w.linear_velocity, glm::normalize(w.reference * w.look), *w.inventories, w.seat_vessel, w.seat_part, w.seat_index, w.action_states, w.held_main_hand, w.held_off_hand});
     for (const auto& [id, state] : m_deposits)
         out.deposits.push_back({id, state.taken, state.revision});
     return out;
@@ -915,7 +924,7 @@ auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const t
         const auto body   = target.world->create_rigid_body_world(character_walker_shape(), mass, w.position, {1, 0, 0, 0}, w.linear_velocity, true, 0.0f);
         if (!body)
             throw std::runtime_error("could not restore character body");
-        target.character_walkers.emplace(w.id, simulated_character_walker{.faction = w.faction, .player = w.player, .body = body, .look = glm::normalize(w.look), .inventories = w.inventories.empty() ? empty_inventories(container_kind::character_walker) : std::make_shared<const std::vector<inventory_instance>>(w.inventories), .action_states = w.action_states, .action_behaviours = character_action_behaviours(w.action_states)});
+        target.character_walkers.emplace(w.id, simulated_character_walker{.faction = w.faction, .player = w.player, .body = body, .look = glm::normalize(w.look), .inventories = w.inventories.empty() ? empty_inventories(container_kind::character_walker) : std::make_shared<const std::vector<inventory_instance>>(w.inventories), .held_main_hand = w.held_main_hand, .held_off_hand = w.held_off_hand, .action_states = w.action_states, .action_behaviours = character_action_behaviours(w.action_states)});
     }
     // Seats are restored once every vessel exists; one that no longer resolves is dropped.
     for (const auto& w : saved.character_walkers) {

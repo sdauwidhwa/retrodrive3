@@ -30,7 +30,12 @@ auto category_color(item_category category) -> glm::vec4 {
     case item_category::back:
         return ui_theme::k_accent;
     case item_category::torso:
+    case item_category::waist:
+    case item_category::attachment:
         return ui_theme::k_selected;
+    case item_category::held:
+    case item_category::bulky:
+        return ui_theme::k_accent;
     default:
         return ui_theme::k_info;
     }
@@ -93,7 +98,10 @@ auto inventory_window::prepare(dom_tree& tree, handle_dom_node parent, const ves
     }
     if (!tree.get(m_window.frame()))
         m_window.raise();
-    if (signature != m_signature || !tree.get(m_window.frame()))
+    std::array<std::optional<held_item>, 2> held{};
+    if (walker != snapshot.character_walkers.end())
+        held = {walker->held_main_hand, walker->held_off_hand};
+    if (signature != m_signature || held != m_held_signature || !tree.get(m_window.frame()))
         m_wz_dirty = true;
     if (m_window.bounds.size == glm::vec2{}) {
         m_window.bounds = {
@@ -107,9 +115,10 @@ auto inventory_window::prepare(dom_tree& tree, handle_dom_node parent, const ves
         m_drag.reset();
     }
     if (m_wz_dirty && !m_drag) {
-        m_signature  = std::move(signature);
-        m_walker     = walker != snapshot.character_walkers.end() ? walker->id : 0;
-        m_p_snapshot = std::make_shared<const vessel_snapshot>(snapshot);
+        m_signature      = std::move(signature);
+        m_held_signature = held;
+        m_walker         = walker != snapshot.character_walkers.end() ? walker->id : 0;
+        m_p_snapshot     = std::make_shared<const vessel_snapshot>(snapshot);
         rebuild(parent, extent, interaction);
         m_wz_dirty = false;
     }
@@ -203,6 +212,7 @@ auto inventory_window::rebuild(handle_dom_node parent, glm::vec2 extent, dom_int
     m_v_targets.push_back({pane, *m_selected});
     const auto& shown = *std::ranges::find(m_v_listed, *m_selected, &listed_inventory::address);
     fill_content(pane, shown);
+    const auto quick = quick_items(inventory_definitions_of(container_kind::character_walker), *walker->inventories, {container_kind::character_walker, walker->id});
     m_content_view.create(tree, pane, {.flex_grow = 1});
     tree.get(m_content_view.content())->style.gap = 2;
     for (uint32_t i = 0; i < shown.p_inventory->content.size(); ++i) {
@@ -213,7 +223,16 @@ auto inventory_window::rebuild(handle_dom_node parent, glm::vec2 extent, dom_int
         tree.get(row)->tooltip = item_stack_tooltip(std::shared_ptr<const item_stack>(snapshot, &stack));
         const auto icon_box    = tree.create_box({.width_mode = dom_size_mode::fixed, .width = k_icon_size, .padding_top = (ui_theme::k_glyph_height - k_icon_size) / 2, .flex_shrink = 0}, row);
         tree.create_box({.width_mode = dom_size_mode::fixed, .width = k_icon_size, .height_mode = dom_size_mode::fixed, .height = k_icon_size, .background_color = category_color(definition.category)}, icon_box);
-        const auto label = item_label(stack, m_tick, m_engine);
+        auto label = item_label(stack, m_tick, m_engine);
+        if (const auto found = std::ranges::find(quick, &stack, &quick_item::p_stack); found != quick.end()) {
+            const held_item here{shown.address, stack.kind};
+            const auto      number = found - quick.begin() + 1;
+            label                  = (number <= 9 ? fmt::format("{} · ", number) : std::string{}) + label;
+            if (walker->held_main_hand == here)
+                label += held_stack(*walker->inventories, walker->id, here) && find_module<holdable_module>(definition)->grip == item_grip::two_hands ? " · in both hands" : " · in main hand";
+            if (walker->held_off_hand == here)
+                label += " · in off hand";
+        }
         text(tree, tree.create_box({.width_mode = dom_size_mode::fixed, .flex_grow = 1}, row), wz_container(stack.kind) ? label + " ›" : label);
         cell(tree, row, k_count_width, fmt::format("{}", stack.count));
         cell(tree, row, k_volume_width, litres(item_volume(stack)));

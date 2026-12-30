@@ -17,8 +17,28 @@ auto category_name(item_category category) -> std::string_view {
         return "Back";
     case item_category::torso:
         return "Torso";
+    case item_category::waist:
+        return "Waist";
+    case item_category::attachment:
+        return "Attachment";
+    case item_category::bulky:
+        return "Bulky, carried in both hands";
+    case item_category::held:
+        return "Held";
     default:
         return "General";
+    }
+}
+auto grip_name(item_grip grip) -> std::string_view {
+    switch (grip) {
+    case item_grip::two_hands:
+        return "two hands";
+    case item_grip::main_hand:
+        return "main hand only";
+    case item_grip::off_hand:
+        return "off hand only";
+    default:
+        return "one hand";
     }
 }
 
@@ -28,7 +48,11 @@ auto add_inventories(dom_tree& tree, handle_dom_node box, std::span<const invent
     for (size_t i = 0; i < definitions.size() && i < p_inventories->size(); ++i) {
         const auto& definition = definitions[i];
         const auto& content    = (*p_inventories)[i].content;
-        const auto  name       = definition.name.empty() ? std::string{"Holds"} : definition.name;
+        auto        name       = definition.name.empty() ? std::string{"Holds"} : definition.name;
+        if (definition.wz_quick)
+            name += " · quick";
+        if (definition.length_limit > 0)
+            name += fmt::format(" · up to {:.1f} m", definition.length_limit);
         if (definition.wz_worn)
             line(tree, box, fmt::format("{} · worn, {} of {}", name, content.size(), definition.item_limit), ui_theme::k_info);
         else
@@ -98,6 +122,8 @@ auto item_stack_tooltip(std::shared_ptr<const item_stack> p_stack) -> dom_toolti
             line(tree, box, fmt::format("{} in the stack · {} · {} in all", stack.count, kilograms(item_mass(stack)), litres(item_volume(stack))));
         if (stack.traits.quality)
             line(tree, box, fmt::format("Quality {:.0f}%", *stack.traits.quality * 100));
+        if (const auto* p_holdable = find_module<holdable_module>(definition))
+            line(tree, box, fmt::format("Held in {} · {:.1f} m long", grip_name(p_holdable->grip), p_holdable->length));
         if (const auto* p_extractor = find_module<hand_extractor_module>(definition)) {
             std::vector<std::string_view> deposits;
             for (const auto& resource : p_extractor->resources)

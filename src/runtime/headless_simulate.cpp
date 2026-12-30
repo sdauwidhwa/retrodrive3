@@ -1366,7 +1366,7 @@ auto run_crafting_check(uint64_t seed) -> void {
         .kind        = item_named("backpack")
     });
     run(spawn_item_command{
-        .destination = {{container_kind::character_walker, 1}, 2},
+        .destination = {{container_kind::character_walker, 1}, 3},
         .kind        = metal,
         .count       = 20
     });
@@ -1404,7 +1404,8 @@ auto run_crafting_check(uint64_t seed) -> void {
         run(spawn_item_command{.destination = backpack, .kind = item_named(name), .count = static_cast<uint32_t>(number)});
     std::vector<int> v_chain{craft("stone_shovel"), craft("stone_pickaxe"), craft("white_metal_shards"), craft("white_metal_shards"), craft("white_metal_shards"), craft("crude_white_metal_spear")};
     const auto       extractor_name = [&](std::string_view resource) {
-        const auto* p_extractor = held_extractor(*state.vessels().character_walkers.front().inventories, vanilla_named<deposit_resource_definition>(resource));
+        const auto  walker      = state.vessels().character_walkers.front();
+        const auto* p_extractor = held_extractor(*walker.inventories, walker.id, walker.held_main_hand, vanilla_named<deposit_resource_definition>(resource));
         if (!p_extractor)
             return std::string{"none"};
         if (p_extractor == &character_walker_capabilities_of().bare_hands)
@@ -1414,10 +1415,13 @@ auto run_crafting_check(uint64_t seed) -> void {
                 return definition.name;
         return std::string{"?"};
     };
-    std::string extractors = fmt::format("white metal gravel {}, coal {}, loose stones {}", extractor_name("white_metal_ore"), extractor_name("coal"), extractor_name("loose_stone"));
-    run(spawn_item_command{.destination = backpack, .kind = item_named("crude_white_metal_shovel")});
-    extractors          += fmt::format("; with a crude shovel too, white metal gravel {}", extractor_name("white_metal_ore"));
-    const auto& chained  = *state.vessels().character_walkers.front().inventories;
+    std::string extractors  = fmt::format("empty hands: white metal gravel {}, coal {}, loose stones {}", extractor_name("white_metal_ore"), extractor_name("coal"), extractor_name("loose_stone"));
+    extractors             += fmt::format("; holding the stone shovel from the backpack {}", static_cast<int>(run(hold_item_command{
+                                                                                                 .character = 1,
+                                                                                                 .hand      = hand_side::main,
+                                                                                                 .item      = held_item{backpack, item_named("stone_shovel")}
+    })));
+    const auto& chained     = *state.vessels().character_walkers.front().inventories;
     game_state  restored(seed);
     restored.restore_world(serial::from_tagged_binary<vessel_checkpoint>(serial::to_tagged_binary(state.save_vessels())), {});
     const auto& crated = item_definition_of(small_crate);
@@ -1448,6 +1452,118 @@ auto run_crafting_check(uint64_t seed) -> void {
 // one stored in the backpack with the 2 coal it holds, then built from 6 shards; a 3 m corridor takes its recipe's count for
 // 1 m grown by mass, and one shard fewer is refused; a crate welded onto the first takes 6 shards,
 // and a second weld with none is refused. Crafting the corridor's recipe is refused.
+// Holding (docs/inventory.md#holding): a belt with two holsters and a pouch, a backpack with its
+// holster and the pockets; the grip rules, what extraction works with, letting go of what leaves its
+// quick inventory, a save round trip and carrying a basket.
+auto run_holding_check(uint64_t seed) -> void {
+    const glm::dvec3  where{0, 100000, 0};
+    game_state        state(seed);
+    vessel_checkpoint scenario{.next_vessel = 1, .next_player = 2, .next_character_walker = 2, .next_item = 1};
+    scenario.character_walkers.push_back({.id = 1, .faction = test_faction(1), .player = 1, .position = where});
+    in_one_group_sim(scenario, where);
+    add_test_players(scenario, 1);
+    state.restore_world(scenario, {});
+    const auto player = state.register_player(test_identity(1));
+    uint64_t   sequence{};
+    const auto run = [&](game_command command) {
+        state.submit_command(player, {++sequence, std::move(command)});
+        gameplay_tick(state);
+        const auto results = state.take_command_results(player);
+        return static_cast<int>(results.empty() ? command_status::count : results.back().status);
+    };
+    const auto walker = [&] { return state.vessels().character_walkers.front(); };
+    const auto own    = [](uint8_t index) { return inventory_address{
+                                                {container_kind::character_walker, 1},
+                                                index
+ }; };
+    const auto inside = [](item_id id, uint8_t index) { return inventory_address{
+                                                            {container_kind::item, id},
+                                                            index
+ }; };
+    const auto spawn  = [&](inventory_address destination, std::string_view name) { return run(spawn_item_command{.destination = destination, .kind = item_named(name)}); };
+    // Container items take IDs in spawn order.
+    spawn(own(2), "belt");
+    spawn(inside(1, 0), "belt_holster");
+    spawn(inside(1, 1), "belt_holster");
+    spawn(inside(1, 2), "pouch");
+    spawn(own(0), "backpack");
+    const auto spear_in_belt_holster = spawn(inside(2, 0), "stone_spear");
+    const auto pickaxe_in_pockets    = spawn(own(3), "stone_pickaxe");
+    spawn(inside(2, 0), "stone_pickaxe");
+    spawn(inside(3, 0), "stone_axe");
+    spawn(inside(4, 0), "ration_pack");
+    spawn(own(3), "hand_extractor");
+    spawn(inside(5, 1), "stone_shovel");
+    spawn(inside(5, 0), "stone_spear");
+    std::vector<std::string_view> quick_names;
+    {
+        const auto shown = walker();
+        for (const auto& quick : quick_items(inventory_definitions_of(container_kind::character_walker), *shown.inventories, {container_kind::character_walker, 1}))
+            quick_names.push_back(item_definition_of(quick.p_stack->kind).name);
+    }
+    const auto item  = [&](inventory_address address, std::string_view name) { return held_item{address, item_named(name)}; };
+    const auto hold  = [&](hand_side hand, std::optional<held_item> held) { return run(hold_item_command{.character = 1, .hand = hand, .item = held}); };
+    const auto hands = [&] {
+        const auto shown   = walker();
+        const auto name_of = [&](const std::optional<held_item>& held) -> std::string_view {
+            const auto* p_stack = held_stack(*shown.inventories, shown.id, held);
+            return p_stack ? std::string_view{item_definition_of(p_stack->kind).name} : std::string_view{"-"};
+        };
+        return fmt::format("{}/{}", name_of(shown.held_main_hand), name_of(shown.held_off_hand));
+    };
+    const auto extractor_for = [&](std::string_view resource) -> std::string {
+        const auto  shown       = walker();
+        const auto* p_extractor = held_extractor(*shown.inventories, shown.id, shown.held_main_hand, vanilla_named<deposit_resource_definition>(resource));
+        if (!p_extractor)
+            return "none";
+        if (p_extractor == &character_walker_capabilities_of().bare_hands)
+            return "bare hands";
+        for (const auto& definition : game_content().items)
+            if (find_module<hand_extractor_module>(definition) == p_extractor)
+                return definition.name;
+        return "?";
+    };
+    std::vector<int>         v_statuses;
+    std::vector<std::string> v_hands;
+    const auto               step = [&](hand_side hand, std::optional<held_item> held) {
+        v_statuses.push_back(hold(hand, held));
+        v_hands.push_back(hands());
+    };
+    step(hand_side::main, item(inside(2, 0), "stone_pickaxe"));
+    step(hand_side::off, item(inside(3, 0), "stone_axe"));
+    step(hand_side::main, item(inside(5, 1), "stone_shovel"));
+    step(hand_side::off, item(inside(3, 0), "stone_axe"));
+    step(hand_side::main, item(inside(5, 0), "stone_spear"));
+    step(hand_side::off, item(inside(5, 1), "stone_shovel"));
+    step(hand_side::main, item(own(3), "hand_extractor"));
+    std::string extraction = fmt::format("hand extractor: coal {}, loose stones {}", extractor_for("coal"), extractor_for("loose_stone"));
+    hold(hand_side::main, std::nullopt);
+    extraction += fmt::format("; empty main hand: coal {}, loose stones {}", extractor_for("coal"), extractor_for("loose_stone"));
+    hold(hand_side::main, item(inside(2, 0), "stone_pickaxe"));
+    extraction += fmt::format("; stone pickaxe: coal {}", extractor_for("coal"));
+    run(move_item_command{.character = 1, .source = inside(2, 0), .stack = 0, .kind = item_named("stone_pickaxe"), .count = 1, .destination = inside(5, 0)});
+    const auto after_stowing = hands();
+    game_state restored(seed);
+    restored.restore_world(serial::from_tagged_binary<vessel_checkpoint>(serial::to_tagged_binary(state.save_vessels())), {});
+    const auto restored_off = restored.vessels().character_walkers.front().held_off_hand == walker().held_off_hand;
+    spawn(own(4), "basket");
+    const auto carrying      = hands();
+    const auto hold_carrying = hold(hand_side::main, item(inside(3, 0), "stone_axe"));
+    const auto bare_carrying = extractor_for("loose_stone");
+    run(drop_item_command{.character = 1, .source = own(4), .stack = 0, .kind = item_named("basket"), .count = 1});
+    const auto hold_dropped = hold(hand_side::main, item(inside(3, 0), "stone_axe"));
+    fmt::print("Holding: refused a spear in a belt holster {} and a stone pickaxe in the pockets {}; quick items {}; holds {} giving main/off {}\n", spear_in_belt_holster, pickaxe_in_pockets, quick_names, v_statuses, v_hands);
+    fmt::print("Holding: {}; stowed in the backpack {}; off hand after a save {}; carrying a basket {}, holding then {}, bare hands then {}; after dropping it holding {} gives {}\n",
+               extraction,
+               after_stowing,
+               restored_off ? "equal" : "differs",
+               carrying,
+               hold_carrying,
+               bare_carrying,
+               hold_dropped,
+               hands());
+}
+
 auto run_construction_check(uint64_t seed) -> void {
     const glm::dvec3  where{0, 100000, 0};
     game_state        state(seed);
@@ -1577,7 +1693,7 @@ auto run_storage_check(uint64_t seed) -> void {
     };
     const inventory_address pockets{
         {container_kind::character_walker, 1},
-        2
+        3
     };
     const auto coal = item_named("coal");
     const auto held = [&](const game_state& from) {
@@ -2324,9 +2440,18 @@ auto run_deposit_check(uint64_t seed) -> void {
     add_test_players(scenario, 1);
     state.restore_world(scenario, {});
     const auto player = state.register_player(test_identity(1));
+    // A basket dropped beside the character takes what its pockets cannot.
+    uint64_t   sequence{};
+    for (const game_command& command : std::array<game_command, 2>{
+             spawn_item_command{.destination = {{container_kind::character_walker, 1}, 4}, .kind = item_named("basket")},
+             drop_item_command{.character = 1, .source = {{container_kind::character_walker, 1}, 4}, .stack = 0, .kind = item_named("basket"), .count = 1}
+    }) {
+        state.submit_command(player, {++sequence, command});
+        gameplay_tick(state);
+    }
     for (int tick = 0; tick < 400; ++tick) {
         state.submit_command(player, {
-                                         static_cast<uint64_t>(tick + 1),
+                                         ++sequence,
                                          control_character_walker_command{.character = 1, .reference_epoch = state.vessels().character_walkers.front().reference_epoch, .extract = nearest.id}
         });
         gameplay_tick(state);
@@ -2337,21 +2462,17 @@ auto run_deposit_check(uint64_t seed) -> void {
     const auto saved    = state.save_vessels();
     game_state restored(seed);
     restored.restore_world(saved, {});
-    fmt::print("Deposits: by hand, {} of {} {} taken, {} carried; core drill put {} {} in the crate; after a save round trip {} taken, deposits, characters and vessels saved again {}\n",
-               state.deposit_taken(nearest.id),
-               nearest.content.count,
-               item_definition_of(ore).name,
-               count_kind(*after.character_walkers.front().inventories, ore),
-               after.vessels.back().inventories ? count_kind(after.vessels.back().inventories->front().inventories, core_ore) : 0,
-               item_definition_of(core_ore).name,
-               restored.deposit_taken(nearest.id),
-               [&] {
+    uint64_t in_basket{};
+    for (const auto& vessel : after.vessels)
+        if (vessel.inventories)
+            for (const auto& entry : *vessel.inventories)
+                for (const auto& stack : entry.inventories.front().content)
+                    if (stack.kind == item_named("basket"))
+                        in_basket += count_kind(stack.inventories, ore);
+    fmt::print("Deposits: by hand, {} of {} {} taken, {} carried, {} in the dropped basket; core drill put {} {} in the crate; after a save round trip {} taken, deposits, characters and vessels saved again {}\n", state.deposit_taken(nearest.id), nearest.content.count, item_definition_of(ore).name, count_kind(*after.character_walkers.front().inventories, ore), in_basket, [&] { const auto crate_vessel = std::ranges::find(after.vessels, vessel_id{2}, &vessel_state::id); return crate_vessel->inventories ? count_kind(crate_vessel->inventories->front().inventories, core_ore) : 0; }(), item_definition_of(core_ore).name, restored.deposit_taken(nearest.id), [&] {
                    const auto again = restored.save_vessels();
                    return serial::to_binary(again.deposits) == serial::to_binary(saved.deposits) && serial::to_binary(again.character_walkers) == serial::to_binary(saved.character_walkers) &&
-                          serial::to_binary(again.vessels) == serial::to_binary(saved.vessels);
-               }()
-                   ? "equal"
-                   : "differ");
+                          serial::to_binary(again.vessels) == serial::to_binary(saved.vessels); }() ? "equal" : "differ");
 }
 
 // A character, a crate and a small vessel dropped 3 m above a link surface come to rest on its
@@ -3032,6 +3153,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     run_control_surface_check(0xC0FFEE1234ULL);
     run_storage_check(0xC0FFEE1234ULL);
     run_crafting_check(0xC0FFEE1234ULL);
+    run_holding_check(0xC0FFEE1234ULL);
     run_construction_check(0xC0FFEE1234ULL);
     run_corridor_check();
     run_hinge_check();

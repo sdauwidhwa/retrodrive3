@@ -1,5 +1,6 @@
 #include "gameplay/deposit.hpp"
 #include "gameplay/biome.hpp"
+#include "gameplay/character_walker.hpp"
 #include "gameplay/game_content.hpp"
 #include "gameplay/terrain.hpp"
 #include "utils/deterministic_math.hpp"
@@ -125,24 +126,15 @@ auto deposit_cells_near(glm::dvec3 position, double radius, deposit_class kind) 
 
 auto deposit_resource_of(deposit_resource resource) -> const deposit_resource_definition& { return game_content().deposit_resources.at(resource.value); }
 
-auto held_extractor(const std::vector<inventory_instance>& inventories, deposit_resource resource) -> const hand_extractor_module* {
-    const hand_extractor_module* p_best  = nullptr;
-    const auto                   compare = [&](const hand_extractor_module& extractor) {
-        if (std::ranges::contains(extractor.resources, resource, [](const auto& reference) { return reference.index; }) && (!p_best || extractor.seconds_per_unit < p_best->seconds_per_unit))
-            p_best = &extractor;
+auto held_extractor(const std::vector<inventory_instance>& inventories, uint64_t character, const std::optional<held_item>& main_hand, deposit_resource resource) -> const hand_extractor_module* {
+    const auto works = [&](const hand_extractor_module* p_extractor) {
+        return p_extractor && std::ranges::contains(p_extractor->resources, resource, [](const auto& reference) { return reference.index; }) ? p_extractor : nullptr;
     };
-    const auto visit = [&](this const auto& self, const std::vector<inventory_instance>& held) -> void {
-        for (const auto& inventory : held)
-            for (const auto& stack : inventory.content) {
-                for (const auto& module : item_definition_of(stack.kind).modules)
-                    if (const auto* p_extractor = std::get_if<hand_extractor_module>(&module))
-                        compare(*p_extractor);
-                self(stack.inventories);
-            }
-    };
-    visit(inventories);
-    compare(character_walker_capabilities_of().bare_hands);
-    return p_best;
+    if (wz_hands_busy(inventories))
+        return nullptr;
+    if (const auto* p_stack = held_stack(inventories, character, main_hand))
+        return works(find_module<hand_extractor_module>(item_definition_of(p_stack->kind)));
+    return works(&character_walker_capabilities_of().bare_hands);
 }
 
 auto deposit_name(const deposit& value) -> std::string_view {

@@ -62,6 +62,7 @@ private:
     std::shared_ptr<const vessel_snapshot>          m_p_snapshot;
     character_walker_id                             m_walker{};
     std::vector<std::pair<container_ref, uint32_t>> m_signature;
+    std::array<std::optional<held_item>, 2>         m_held_signature;
     std::vector<listed_inventory>                   m_v_listed;
     std::deque<std::vector<inventory_instance>>     m_v_empty_parts; // Listed for storage parts that hold nothing.
     std::vector<drop_target>                        m_v_targets;

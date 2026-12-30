@@ -62,7 +62,7 @@ auto aimed_deposit(const client_state& client) -> const displayed_deposit* {
     for (const auto& shown : client.displayed_deposits) {
         if (shown.value.id.kind != deposit_class::finite)
             continue;
-        const auto* p_held = walker->inventories ? held_extractor(*walker->inventories, shown.value.resource) : nullptr;
+        const auto* p_held = walker->inventories ? held_extractor(*walker->inventories, walker->id, walker->held_main_hand, shown.value.resource) : nullptr;
         if (glm::distance(walker->position, shown.value.center) - shown.value.radius > (p_held ? p_held->reach : reach_any))
             continue;
         const double radius = deposit_display_radius(shown);

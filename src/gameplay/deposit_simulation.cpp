@@ -1,3 +1,4 @@
+#include "gameplay/game_content.hpp"
 #include "gameplay/game_state.hpp"
 
 auto game_state::cached_deposit(deposit_id id) -> const std::optional<deposit>& {
@@ -44,18 +45,26 @@ auto game_state::apply_server_deposits(std::span<const deposit_state> changed) -
     }
 }
 
-namespace {
-template <class Holder>
-auto deliver_unit(physics_world& world, Holder& holder, item_kind item) -> bool {
-    auto draft = *holder.inventories;
-    if (!inventory_deliver(inventory_definitions_of(container_kind::character_walker), draft, new_item_stack(item, 1)))
-        return false;
-    const auto mass    = actor_definition_of(container_kind::character_walker).mass + static_cast<float>(inventories_mass(draft));
-    holder.inventories = std::make_shared<const std::vector<inventory_instance>>(std::move(draft));
-    ++holder.inventory_revision;
-    world.set_mass(holder.body, mass);
-    return true;
-}
+auto game_state::deliver_extracted(character_walker_id character, item_kind item) -> bool {
+    auto       sources = material_sources(character);
+    const auto unit    = new_item_stack(item, 1);
+    for (auto& source : sources) {
+        bool wz_delivered = false;
+        if (source.ref.kind == container_kind::vessel_part && find_vessel(source.ref.id).p_vessel->posed->parts.front().kind == game_content().loose_items) {
+            auto& lying = source.draft.front();
+            for (auto& stack : lying.content)
+                if (stack.id && inventory_deliver(item_definition_of(stack.kind).inventories, stack.inventories, unit)) {
+                    wz_delivered = inventory_volume(lying) <= source.owners.front().capacity_volume;
+                    break;
+                }
+        } else
+            wz_delivered = inventory_deliver(source.owners, source.draft, unit);
+        if (wz_delivered) {
+            commit_material_source(source);
+            return true;
+        }
+    }
+    return false;
 }
 
 // Serial and in group then ID order, so the outcome does not depend on runtime jobs.
@@ -74,7 +83,7 @@ auto game_state::extract_deposits() -> void {
                 }
                 const auto& found       = cached_deposit(*target);
                 const auto  here        = world.motion(walker.body).center_of_mass;
-                const auto* p_extractor = found ? held_extractor(*walker.inventories, found->resource) : nullptr;
+                const auto* p_extractor = found ? held_extractor(*walker.inventories, id, walker.held_main_hand, found->resource) : nullptr;
                 if (!found || !p_extractor || deposit_taken(*target) >= found->content.count || glm::distance(here, found->center) - found->radius > p_extractor->reach) {
                     walker.extract_progress = 0;
                     continue;
@@ -82,7 +91,7 @@ auto game_state::extract_deposits() -> void {
                 if (++walker.extract_progress < engine.seconds_to_ticks(p_extractor->seconds_per_unit))
                     continue;
                 walker.extract_progress = 0;
-                if (deliver_unit(world, walker, found->content.kind))
+                if (deliver_extracted(id, found->content.kind))
                     take_from_deposit(*target);
             }
             for (auto& [id, vessel] : physics.vessels) {

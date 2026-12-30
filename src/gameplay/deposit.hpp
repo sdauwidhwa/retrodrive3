@@ -61,9 +61,10 @@ struct deposit {
 [[nodiscard]] auto deposit_cells_near(glm::dvec3 position, double radius, deposit_class kind) -> std::vector<deposit_id>;
 [[nodiscard]] auto deposit_resource_of(deposit_resource resource) -> const deposit_resource_definition&;
 [[nodiscard]] auto deposit_name(const deposit& value) -> std::string_view;
-// The fastest extractor for the resource among the items held anywhere in the inventories and the
-// character's bare hands; null if none works on it.
-[[nodiscard]] auto held_extractor(const std::vector<inventory_instance>& inventories, deposit_resource resource) -> const hand_extractor_module*;
+struct held_item;
+// What a character works the resource with: the item in its main hand, or its bare hands while both
+// hands are free; null if that does not work on it (docs/natural_resources.md#extraction).
+[[nodiscard]] auto held_extractor(const std::vector<inventory_instance>& inventories, uint64_t character, const std::optional<held_item>& main_hand, deposit_resource resource) -> const hand_extractor_module*;
 inline auto        serial_valid(const deposit_id& id) noexcept -> bool {
     return std::to_underlying(id.kind) < std::to_underlying(deposit_class::count);
 }
