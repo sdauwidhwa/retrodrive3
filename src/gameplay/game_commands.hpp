@@ -4,6 +4,7 @@
 #include "gameplay/deposit.hpp"
 #include "gameplay/faction.hpp"
 #include "gameplay/terrain.hpp"
+#include "gameplay/tree.hpp"
 #include "gameplay/vessel.hpp"
 #include <variant>
 
@@ -81,14 +82,15 @@ struct spawn_item_command {
 };
 // move is in the walker's heading frame: x right, y up (jump or thrust), z forward, each -1..1.
 // look is absolute in the frame named by reference_epoch; a stale epoch keeps the old look.
-// extract names the deposit worked with a hand extractor while the control lasts.
+// extract names the finite deposit worked or the tree snapped while the control lasts.
+using extract_target = std::variant<deposit_id, tree_id>;
 struct control_character_walker_command {
-    character_walker_id       character{};
-    glm::vec3                 move{};
-    glm::quat                 look{1, 0, 0, 0};
-    uint32_t                  reference_epoch{};
-    std::optional<deposit_id> extract;
-    seat_input_values         seat_inputs;
+    character_walker_id           character{};
+    glm::vec3                     move{};
+    glm::quat                     look{1, 0, 0, 0};
+    uint32_t                      reference_epoch{};
+    std::optional<extract_target> extract;
+    seat_input_values             seat_inputs;
 };
 struct weld_part_command {
     vessel_id      vessel{};

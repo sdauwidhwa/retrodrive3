@@ -130,11 +130,10 @@ auto held_extractor(const std::vector<inventory_instance>& inventories, uint64_t
     const auto works = [&](const hand_extractor_module* p_extractor) {
         return p_extractor && std::ranges::contains(p_extractor->resources, resource, [](const auto& reference) { return reference.index; }) ? p_extractor : nullptr;
     };
-    if (wz_hands_busy(inventories))
-        return nullptr;
-    if (const auto* p_stack = held_stack(inventories, character, main_hand))
-        return works(find_module<hand_extractor_module>(item_definition_of(p_stack->kind)));
-    return works(&character_walker_capabilities_of().bare_hands);
+    if (wz_bare_hands(inventories, character, main_hand))
+        return works(&character_walker_capabilities_of().bare_hands);
+    const auto* p_stack = wz_hands_busy(inventories) ? nullptr : held_stack(inventories, character, main_hand);
+    return p_stack ? works(find_module<hand_extractor_module>(item_definition_of(p_stack->kind))) : nullptr;
 }
 
 auto deposit_name(const deposit& value) -> std::string_view {

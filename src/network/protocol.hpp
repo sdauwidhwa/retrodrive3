@@ -84,6 +84,10 @@ struct vessel_contents {
 struct deposit_states {
     std::vector<deposit_state> changed;
 };
+// Trees snapped since the last message, in revision order.
+struct tree_states {
+    std::vector<tree_state> changed;
+};
 // Chat (docs/main.md#chat). A player says a line; the server sends it to every player as a
 // chat_line. Sender 0 is the server itself: join and leave notices and scripts.
 struct chat_say {
@@ -105,7 +109,7 @@ inline auto serial_valid(const game_data_offer& value) noexcept -> bool {
 }
 inline auto serial_valid(const vessel_layout& value) noexcept -> bool { return value.vessel != 0; }
 inline auto serial_valid(const vessel_contents& value) noexcept -> bool { return value.vessel != 0 && value.revision != 0; }
-using message = std::variant<hello, host_status_request, host_status, rejected, welcome, ready, terrain_system::authoritative_region, chunk_request, terrain_system::authoritative_chunk, command_request, receipt, command_result, vessel_snapshot, vessel_layout, container_contents, deposit_states, game_data_offer, game_data_request, data_patch, identity_challenge, identity_proof, faction_roster, vessel_contents, chat_say, chat_line>;
+using message = std::variant<hello, host_status_request, host_status, rejected, welcome, ready, terrain_system::authoritative_region, chunk_request, terrain_system::authoritative_chunk, command_request, receipt, command_result, vessel_snapshot, vessel_layout, container_contents, deposit_states, game_data_offer, game_data_request, data_patch, identity_challenge, identity_proof, faction_roster, vessel_contents, chat_say, chat_line, tree_states>;
 static_assert(std::is_same_v<std::variant_alternative_t<0, message>, hello> && std::is_same_v<std::variant_alternative_t<1, message>, host_status_request> && std::is_same_v<std::variant_alternative_t<2, message>, host_status> && std::is_same_v<std::variant_alternative_t<3, message>, rejected>);
 auto encode(const message& value) -> packet;
 auto decode(std::span<const uint8_t> bytes) -> message;

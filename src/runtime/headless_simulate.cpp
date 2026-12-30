@@ -2385,7 +2385,8 @@ auto run_deposit_check(uint64_t seed) -> void {
                repeated,
                buried,
                wrapped);
-    if (finite.empty() || cores.empty())
+    const auto by_hand = std::ranges::find_if(finite, [](const deposit& d) { return std::ranges::contains(character_walker_capabilities_of().bare_hands.resources, d.resource, [](const auto& reference) { return reference.index; }); });
+    if (by_hand == finite.end() || cores.empty())
         return;
 
     const auto count_kind = [](const std::vector<inventory_instance>& inventories, item_kind kind) {
@@ -2395,7 +2396,7 @@ auto run_deposit_check(uint64_t seed) -> void {
                 total += stack.kind == kind ? stack.count : 0;
         return total;
     };
-    const auto& nearest = finite.front();
+    const auto& nearest = *by_hand;
     const auto  up      = glm::dvec3{
         nearest.rotation * glm::vec3{0, 1, 0}
     };
@@ -2496,6 +2497,95 @@ auto find_link_surface(uint64_t seed) -> std::optional<link_surface> {
         radius += 1;
     const auto surface = axis + out * radius;
     return link_surface{surface, -glm::normalize(terrain_system::environment_at(seed, surface).gravity), along};
+}
+
+// A character beside the trunk nearest a link surface snaps it off by hand, with a basket dropped beside it.
+auto run_tree_snapping_check(uint64_t seed) -> void {
+    const auto site = find_link_surface(seed);
+    if (!site)
+        return;
+    std::optional<tree> nearest;
+    const auto          center = tree_cell_of(site->surface);
+    for (int64_t z = -4; z <= 4; ++z)
+        for (int64_t y = -4; y <= 4; ++y)
+            for (int64_t x = -4; x <= 4; ++x)
+                for (const auto& value : trees_in_cell(seed, {center.x + x, center.y + y, center.z + z}))
+                    if (tree_snap_count(value) && (!nearest || glm::distance(value.base, site->surface) < glm::distance(nearest->base, site->surface)))
+                        nearest = value;
+    if (!nearest) {
+        fmt::print("Tree snapping: no tree near a link surface\n");
+        return;
+    }
+    const glm::dvec3 up{nearest->up};
+    const auto       side   = glm::normalize(glm::cross(up, std::abs(up.x) < 0.9 ? glm::dvec3{1, 0, 0} : glm::dvec3{0, 0, 1}));
+    const auto       ground = terrain_system::project_to_generated_surface(seed, nearest->base + up * 2.0 + side * (nearest->trunk_radius + 0.7), 0.1, 8);
+    if (!ground)
+        return;
+
+    game_state        state(seed);
+    vessel_checkpoint scenario{.next_vessel = 1, .next_player = 2, .next_character_walker = 2, .next_item = 1};
+    scenario.character_walkers.push_back({.id = 1, .faction = test_faction(1), .player = 1, .position = *ground + up * 1.0});
+    in_one_group_sim(scenario, *ground);
+    add_test_players(scenario, 1);
+    state.restore_world(scenario, {});
+    const auto player = state.register_player(test_identity(1));
+    uint64_t   sequence{};
+    const auto run = [&](game_command command) {
+        state.submit_command(player, {++sequence, std::move(command)});
+        gameplay_tick(state);
+    };
+    const auto own      = [](uint8_t index) { return inventory_address{
+                                                  {container_kind::character_walker, 1},
+                                                  index
+ }; };
+    const auto snap_for = [&](int ticks) {
+        for (int tick = 0; tick < ticks; ++tick)
+            run(control_character_walker_command{.character = 1, .reference_epoch = state.vessels().character_walkers.front().reference_epoch, .extract = nearest->id});
+        return state.tree_snapped(nearest->id);
+    };
+    run(spawn_item_command{.destination = own(4), .kind = item_named("basket")});
+    run(drop_item_command{.character = 1, .source = own(4), .stack = 0, .kind = item_named("basket"), .count = 1});
+    run(spawn_item_command{.destination = own(3), .kind = item_named("hand_extractor")});
+    run(hold_item_command{
+        .character = 1,
+        .hand      = hand_side::main,
+        .item      = held_item{own(3), item_named("hand_extractor")}
+    });
+    const auto holding = snap_for(120);
+    run(hold_item_command{.character = 1, .hand = hand_side::main});
+    const auto snapped = snap_for(2400);
+
+    const auto count_kind = [](const std::vector<inventory_instance>& inventories, std::string_view name) {
+        uint64_t total = 0;
+        for (const auto& inventory : inventories)
+            for (const auto& stack : inventory.content)
+                total += stack.kind == item_named(name) ? stack.count : 0;
+        return total;
+    };
+    const auto                      after = state.vessels();
+    std::vector<inventory_instance> basket;
+    for (const auto& vessel : after.vessels)
+        if (vessel.inventories)
+            for (const auto& entry : *vessel.inventories)
+                for (const auto& stack : entry.inventories.front().content)
+                    if (stack.kind == item_named("basket"))
+                        basket = stack.inventories;
+    const auto& carried = *after.character_walkers.front().inventories;
+    const auto  saved   = state.save_vessels();
+    game_state  restored(seed);
+    restored.restore_world(saved, {});
+    fmt::print("Tree snapping: {} {:.1f} m high, {} to snap off; holding the hand extractor {}; by hand {} snapped, {} sticks and {} fiber carried, {} and {} in the dropped basket; after a save round trip {} snapped, trees saved again {}\n",
+               tree_species_of(nearest->species).name,
+               nearest->height,
+               tree_snap_count(*nearest),
+               holding,
+               snapped,
+               count_kind(carried, "wood_stick"),
+               count_kind(carried, "plant_fiber"),
+               count_kind(basket, "wood_stick"),
+               count_kind(basket, "plant_fiber"),
+               restored.tree_snapped(nearest->id),
+               serial::to_binary(restored.save_vessels().trees) == serial::to_binary(saved.trees) ? "equal" : "differ");
 }
 
 auto run_terrain_gravity_check(uint64_t seed, thread_pool& workers) -> void {
@@ -3169,6 +3259,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     run_biome_check(0xC0FFEE1234ULL);
     run_tree_check(0xC0FFEE1234ULL);
     run_deposit_check(0xC0FFEE1234ULL);
+    run_tree_snapping_check(0xC0FFEE1234ULL);
     run_game_data_rewrite_check(paths.data);
     run_carry_check(carry_model::deferred_reaction, "deferred reaction");
     run_carry_check(carry_model::resting_reaction, "resting reaction");

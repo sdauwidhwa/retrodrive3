@@ -34,29 +34,5 @@
     "finite_count_span": 1600,
     "finite_model": "loose_stone_deposit.gltf",
     "core_model": ""
-  },
-  {
-    "id": 88,
-    "editor_name": "plant_fiber",
-    "engine_hardcoded_referenced": "",
-    "finite_name": "Fiber plants",
-    "core_name": "",
-    "item": 78,
-    "finite_count_minimum": 1000,
-    "finite_count_span": 2000,
-    "finite_model": "fiber_plant_deposit.gltf",
-    "core_model": ""
-  },
-  {
-    "id": 89,
-    "editor_name": "wood_stick",
-    "engine_hardcoded_referenced": "",
-    "finite_name": "Fallen sticks",
-    "core_name": "",
-    "item": 79,
-    "finite_count_minimum": 600,
-    "finite_count_span": 1200,
-    "finite_model": "fallen_stick_deposit.gltf",
-    "core_model": ""
   }
 ]

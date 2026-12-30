@@ -39,6 +39,10 @@ auto compile_tree_species_definition(const tree_species_definition& definition) 
     })
         if (glm::any(glm::lessThan(color, glm::vec3{0})) || glm::any(glm::greaterThan(color, glm::vec3{1})))
             throw game_data_field_error(name, "needs red, green and blue from 0 to 1");
+    if (!(definition.snap_per_metre >= 0 && definition.snap_per_metre <= 1000))
+        throw game_data_field_error("snap_per_metre", "needs a count from 0 to 1000");
+    if (definition.snap_per_metre > 0 && definition.snap_items.empty())
+        throw game_data_field_error("snap_items", "needs an item to snap off");
 }
 
 auto tree_species_of(tree_species species) -> const tree_species_definition& { return game_content().tree_species.at(species.value); }
@@ -54,6 +58,21 @@ auto tree_cell_origin(tree_cell_id cell) -> glm::dvec3 {
 
 auto tree_canopy_radius(const tree& value) -> float {
     return static_cast<float>(tree_species_of(value.species).canopy_radius) * value.height;
+}
+
+auto tree_trunk_distance(const tree& value, glm::dvec3 point) -> double {
+    const glm::dvec3 up{value.up};
+    const double     along = std::clamp(glm::dot(point - value.base, up), 0.0, static_cast<double>(value.height));
+    return glm::distance(point, value.base + up * along) - value.trunk_radius;
+}
+
+auto tree_snap_count(const tree& value) -> uint32_t {
+    return static_cast<uint32_t>(tree_species_of(value.species).snap_per_metre * value.height);
+}
+
+auto tree_snapped_item(const tree& value, uint32_t snapped) -> item_kind {
+    const auto& items = tree_species_of(value.species).snap_items;
+    return items[snapped % items.size()].index;
 }
 
 // Candidates draw all their random numbers before any test, so refusing one never moves another.

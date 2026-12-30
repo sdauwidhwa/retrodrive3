@@ -46,19 +46,19 @@ auto update_client_deposits(client_state& client, const game_state& state) -> vo
     }
 }
 
-auto aimed_deposit(const client_state& client) -> const displayed_deposit* {
+auto aimed_extract_target(const client_state& client, const game_state& state) -> std::optional<aimed_extract> {
     const auto walker = std::ranges::find(client.displayed_character_walkers, client.focus.character, &character_walker_state::id);
     const auto ahead  = client.camera.target - client.camera.position;
     if (client.focus.mode != player_game_control_mode::walker || walker == client.displayed_character_walkers.end() || glm::length(ahead) <= 0)
-        return nullptr;
+        return std::nullopt;
     // Without a tool for a deposit, the longest reach of any, so the readout can name the tools.
     double reach_any = character_walker_capabilities_of().bare_hands.reach;
     for (const auto& definition : game_content().items)
         if (const auto* p_extractor = find_module<hand_extractor_module>(definition))
             reach_any = std::max(reach_any, p_extractor->reach);
-    const auto               direction = glm::normalize(ahead);
-    const displayed_deposit* p_aimed   = nullptr;
-    double                   nearest   = std::numeric_limits<double>::infinity();
+    const auto                   direction = glm::normalize(ahead);
+    std::optional<aimed_extract> aimed;
+    double                       nearest = std::numeric_limits<double>::infinity();
     for (const auto& shown : client.displayed_deposits) {
         if (shown.value.id.kind != deposit_class::finite)
             continue;
@@ -74,10 +74,36 @@ auto aimed_deposit(const client_state& client) -> const displayed_deposit* {
         const auto entry = along - std::sqrt(radius * radius - miss2);
         if (along + radius > 0 && entry < nearest) {
             nearest = entry;
-            p_aimed = &shown;
+            aimed   = &shown;
         }
     }
-    return p_aimed;
+    // Trunks standing in the character's tree cell and the 26 around it.
+    const auto reach  = character_walker_capabilities_of().bare_hands.reach;
+    const auto center = tree_cell_of(walker->position);
+    for (int64_t z = -1; z <= 1; ++z)
+        for (int64_t y = -1; y <= 1; ++y)
+            for (int64_t x = -1; x <= 1; ++x)
+                for (const auto& value : *state.trees_in_cell({center.x + x, center.y + y, center.z + z})) {
+                    if (tree_trunk_distance(value, walker->position) > reach)
+                        continue;
+                    const glm::dvec3 up{value.up};
+                    const auto       offset = client.camera.position - value.base;
+                    const auto       across = direction - up * glm::dot(direction, up);
+                    const auto       from   = offset - up * glm::dot(offset, up);
+                    const double     a      = glm::dot(across, across);
+                    const double     b      = glm::dot(from, across);
+                    const double     radius = value.trunk_radius;
+                    const double     disc   = b * b - a * (glm::dot(from, from) - radius * radius);
+                    if (a <= 0 || disc < 0)
+                        continue;
+                    const double entry = (-b - std::sqrt(disc)) / a;
+                    const double along = glm::dot(offset + direction * entry, up);
+                    if (entry > 0 && along >= 0 && along <= value.height && entry < nearest) {
+                        nearest = entry;
+                        aimed   = value;
+                    }
+                }
+    return aimed;
 }
 
 auto describe_nearby_deposits(const client_state& client) -> std::vector<debug_table_row> {

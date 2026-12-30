@@ -26,6 +26,8 @@ auto held_stack(const std::vector<inventory_instance>& inventories, character_wa
 auto wz_grip_allows(item_grip grip, hand_side hand) -> bool;
 // Something bulky in the character's own inventories takes both hands.
 auto wz_hands_busy(const std::vector<inventory_instance>& inventories) -> bool;
+// Neither carrying something bulky nor holding anything in the main hand.
+auto wz_bare_hands(const std::vector<inventory_instance>& inventories, character_walker_id id, const std::optional<held_item>& main_hand) -> bool;
 
 // Wire view. A carried walker's pose is relative to its carrier body's frame, so clients compose it
 // with the body's interpolated pose instead of interpolating two fast objects.

@@ -173,7 +173,7 @@ auto build() -> schema {
     action(act::walker_move_z, "walker.move_z", "mode.walker", axis, "Walk", pair(ref("general.up"), ref("general.down")), 19);
     action(act::walker_inventory, "walker.inventory", "mode.walker", once, "Inventory", keys({"I"}), 16);
     action(act::walker_interact, "walker.interact", "mode.walker", once, "Use seat or storage", keys({"T"}), 15);
-    action(act::walker_extract, "walker.extract", "mode.walker", continuous, "Extract deposit", keys({"H"}), 14);
+    action(act::walker_extract, "walker.extract", "mode.walker", continuous, "Gather", keys({"H"}), 14);
     action(act::walker_pick_up, "walker.pick_up", "mode.walker", once, "Pick up", keys({"P"}), 14);
     action(act::walker_roll, "walker.roll", "walker.tools", axis, "Roll", pair(held("E"), held("Q")), 13);
     // Quick items by their numbers in the inventory window, so they have no hint.

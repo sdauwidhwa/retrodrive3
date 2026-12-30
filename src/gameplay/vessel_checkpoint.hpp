@@ -3,6 +3,7 @@
 #include "gameplay/deposit.hpp"
 #include "gameplay/faction.hpp"
 #include "gameplay/player_identity.hpp"
+#include "gameplay/tree.hpp"
 #include "gameplay/vessel.hpp"
 
 // A group_sim_tick with its group_sim_physics frame, so a reload continues exactly.
@@ -65,4 +66,5 @@ struct vessel_checkpoint {
     std::vector<saved_vessel>           vessels;
     std::vector<saved_character_walker> character_walkers;
     std::vector<deposit_state>          deposits; // Finite deposits something was taken from.
+    std::vector<tree_state>             trees;    // Trees something was snapped off.
 };

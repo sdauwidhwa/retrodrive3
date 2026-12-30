@@ -130,8 +130,9 @@ struct aimed_seat_place {
 // A seat on the part the focused character looks at, within reach of its handle: the nearest free one, else the nearest.
 auto aimed_seat(const client_state& client) -> std::optional<aimed_seat_place>;
 auto update_client_deposits(client_state& client, const game_state& state) -> void;
-// The finite deposit on the view ray whose surface the focused character can reach.
-auto aimed_deposit(const client_state& client) -> const displayed_deposit*;
+// The nearest finite deposit or tree trunk on the view ray whose surface the focused character can reach.
+using aimed_extract = std::variant<const displayed_deposit*, tree>;
+auto aimed_extract_target(const client_state& client, const game_state& state) -> std::optional<aimed_extract>;
 auto describe_nearby_deposits(const client_state& client) -> std::vector<debug_table_row>;
 // The displayed vessel and part of a character's seat, if both are shown.
 auto displayed_seat(const client_state& client, const character_walker_state& walker) -> std::optional<std::pair<const vessel_state*, const structure_part*>>;

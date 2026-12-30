@@ -109,7 +109,7 @@ Pipes, cables and shafts are chosen in the Build window like parts, after them. 
 | Q / E | Roll left / right where gravity is weak; hidden where it holds the view level |
 | I | Open or close the inventory |
 | T | Get off the seat you are on; otherwise get on the nearest free seat of the part you aim at, or open the inventory on the part with storage you aim at, such as a crate, within 3 m |
-| Hold H | Extract the deposit you aim at, within the reach of the tool in your main hand or of bare hands ([natural_resources.md](natural_resources.md#extraction)) |
+| Hold H | Gather: extract the deposit you aim at, within the reach of the tool in your main hand or of bare hands, or snap sticks and fiber off the tree trunk you aim at with bare hands ([natural_resources.md](natural_resources.md#extraction)) |
 | 1 to 9 | Take that quick item in the main hand, or let go of it ([inventory.md](inventory.md#holding)); the inventory window shows the numbers |
 | Shift+1 to Shift+9 | The same in the off hand |
 | P | Pick up the loose object you aim at within 3 m: as much of loose items as fits, or a loose part with an item form, such as a small crate, as that item ([inventory.md](inventory.md#loose-items)) |

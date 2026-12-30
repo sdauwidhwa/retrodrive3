@@ -54,7 +54,7 @@ auto valid_command(const game_command& command) -> bool {
         } else if constexpr (std::is_same_v<T, control_character_walker_command>) {
             const float length = glm::dot(value.look, value.look);
             return value.character && std::isfinite(length) && length > 0.5f && length < 2.0f && std::isfinite(value.move.x) && std::isfinite(value.move.y) &&
-                   std::isfinite(value.move.z) && (!value.extract || value.extract->kind == deposit_class::finite) && std::ranges::all_of(value.seat_inputs.axes, [](float axis) { return std::isfinite(axis); });
+                   std::isfinite(value.move.z) && (!value.extract || !std::holds_alternative<deposit_id>(*value.extract) || std::get<deposit_id>(*value.extract).kind == deposit_class::finite) && std::ranges::all_of(value.seat_inputs.axes, [](float axis) { return std::isfinite(axis); });
         } else if constexpr (std::is_same_v<T, invite_to_faction_command>) {
             return value.player != 0;
         } else if constexpr (std::is_same_v<T, accept_faction_invitation_command>) {

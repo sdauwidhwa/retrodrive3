@@ -665,6 +665,18 @@ auto game_state::hash_state() const -> uint64_t {
         for (size_t i = 0; i < sizeof value; ++i)
             hash = (hash ^ bytes[i]) * 0x100000001b3ULL;
     };
+    const auto mix_deposit = [&](const deposit_id& id) {
+        mix(id.kind);
+        mix(id.x);
+        mix(id.y);
+        mix(id.z);
+    };
+    const auto mix_tree = [&](const tree_id& id) {
+        mix(id.cell.x);
+        mix(id.cell.y);
+        mix(id.cell.z);
+        mix(id.index);
+    };
     const auto mix_inventories = [&](const std::vector<inventory_instance>& inventories) {
         for (const auto byte : serial::to_binary(inventories))
             mix(byte);
@@ -752,7 +764,10 @@ auto game_state::hash_state() const -> uint64_t {
                     mix(walker.seat_inputs.buttons);
                 }
                 if (walker.extract || walker.extract_progress) {
-                    mix(walker.extract.value_or(deposit_id{}));
+                    if (const auto* p_deposit = walker.extract ? std::get_if<deposit_id>(&*walker.extract) : nullptr)
+                        mix_deposit(*p_deposit);
+                    else if (walker.extract)
+                        mix_tree(std::get<tree_id>(*walker.extract));
                     mix(walker.extract_progress);
                 }
                 for (const auto& held : {walker.held_main_hand, walker.held_off_hand})
@@ -776,6 +791,11 @@ auto game_state::hash_state() const -> uint64_t {
     for (const auto& [id, state] : m_deposits) {
         mix(id);
         mix(state.taken);
+        mix(state.revision);
+    }
+    for (const auto& [id, state] : m_trees) {
+        mix_tree(id);
+        mix(state.snapped);
         mix(state.revision);
     }
     return hash;
@@ -804,6 +824,8 @@ auto game_state::save_vessels() const -> vessel_checkpoint {
         out.character_walkers.push_back({w.id, w.group_sim_tick, w.faction, w.player, w.position, w.linear_velocity, glm::normalize(w.reference * w.look), *w.inventories, w.seat_vessel, w.seat_part, w.seat_index, w.action_states, w.held_main_hand, w.held_off_hand});
     for (const auto& [id, state] : m_deposits)
         out.deposits.push_back({id, state.taken, state.revision});
+    for (const auto& [id, state] : m_trees)
+        out.trees.push_back({id, state.snapped, state.revision});
     return out;
 }
 
@@ -894,6 +916,14 @@ auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const t
             throw std::runtime_error("invalid saved deposit");
         deposit_revision = std::max(deposit_revision, d.revision);
     }
+    std::map<tree_id, snapped_tree> trees;
+    uint64_t                        tree_revision = 0;
+    for (const auto& t : saved.trees) {
+        const auto found = find_tree(t.id);
+        if (!found || t.snapped > tree_snap_count(*found) || !trees.emplace(t.id, snapped_tree{t.snapped, t.revision}).second)
+            throw std::runtime_error("invalid saved tree");
+        tree_revision = std::max(tree_revision, t.revision);
+    }
 
     m_tick_game_head = saved.tick;
     m_next_group_sim = saved.next_group_sim;
@@ -950,6 +980,8 @@ auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const t
     }
     m_deposits         = std::move(deposits);
     m_deposit_revision = deposit_revision;
+    m_trees            = std::move(trees);
+    m_tree_revision    = tree_revision;
     if (!next_edit_id)
         next_edit_id = edits.empty() ? 1 : edits.back().id + 1;
     m_regions = m_terrain_world.restore(edits, std::move(volumes), next_edit_id);

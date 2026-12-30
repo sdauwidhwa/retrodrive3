@@ -63,7 +63,7 @@
       "bare_hands": {
         "reach": 2,
         "seconds_per_unit": 0.6,
-        "resources": [87, 88, 89]
+        "resources": [87]
       }
     }
   }

@@ -64,6 +64,11 @@ struct game_state {
     auto deposits_since(uint64_t revision) const -> std::vector<deposit_state>;
     auto apply_server_deposits(std::span<const deposit_state> changed) -> void;
     auto deposit_taken(deposit_id id) const -> uint32_t;
+    // Trees something was snapped off, changed after the given revision.
+    auto trees_since(uint64_t revision) const -> std::vector<tree_state>;
+    auto apply_server_trees(std::span<const tree_state> changed) -> void;
+    auto tree_snapped(tree_id id) const -> uint32_t;
+    auto find_tree(tree_id id) const -> std::optional<tree>;
     // The authority's current roster, or the replica's last received one.
     auto factions() const -> faction_roster;
     auto apply_server_factions(faction_roster value) -> void;
@@ -132,11 +137,12 @@ private:
     auto        found_player_faction(player_id player) -> faction_id;
     auto        remove_abandoned_factions() -> void;
     auto        publish_factions() -> void;
-    // Hand extraction and core drills, once per tick between commands and stepping.
+    // Hand extraction, snapping off trees and core drills, once per tick between commands and stepping.
     auto        extract_deposits() -> void;
     auto        bake_terrain(uint64_t tick, thread_pool* p_workers) -> void;
     auto        cached_deposit(deposit_id id) -> const std::optional<deposit>&;
     auto        take_from_deposit(deposit_id id) -> void;
+    auto        snap_from_tree(tree_id id) -> void;
     auto        publish_vessels() -> void;
     // What carries an actor: a compartment of a vessel's part, or the seat the actor mans
     // outside any compartment (docs/simulation.md#carry). No vessel means free.
@@ -212,7 +218,7 @@ private:
         // Replaced whole on change, so snapshots share it.
         std::shared_ptr<const std::vector<inventory_instance>> inventories;
         uint32_t                                               inventory_revision{1};
-        std::optional<deposit_id>                              extract;
+        std::optional<extract_target>                          extract;
         uint64_t                                               extract_progress{};
         std::optional<held_item>                               held_main_hand, held_off_hand;
         std::vector<character_action_state_entry>              action_states;
@@ -369,9 +375,15 @@ private:
         uint32_t taken{};
         uint64_t revision{};
     };
-    std::map<deposit_id, taken_deposit>                                                           m_deposits; // Guarded by m_command_mutex.
-    uint64_t                                                                                      m_deposit_revision{};
-    std::map<deposit_id, std::optional<deposit>>                                                  m_deposit_cache;
+    std::map<deposit_id, taken_deposit>          m_deposits; // Guarded by m_command_mutex.
+    uint64_t                                     m_deposit_revision{};
+    std::map<deposit_id, std::optional<deposit>> m_deposit_cache;
+    struct snapped_tree {
+        uint32_t snapped{};
+        uint64_t revision{};
+    };
+    std::map<tree_id, snapped_tree>                                                               m_trees; // Guarded by m_command_mutex.
+    uint64_t                                                                                      m_tree_revision{};
     std::mutex                                                                                    m_terrain_shape_mutex;
     std::unordered_map<terrain_system::chunk_id, terrain_shape, terrain_system::chunk_id::hasher> m_terrain_shapes;
     mutable deterministic_generation_cache<tree_cell_id, std::vector<tree>, tree_cell_id::hasher> m_tree_cells;

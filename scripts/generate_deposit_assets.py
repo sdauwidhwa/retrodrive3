@@ -76,17 +76,6 @@ def hexagonal_crystal(length):
     return vertices, faces
 
 
-def hexagonal_prism(length):
-    """A hexagonal prism of unit radius along +Y from 0 to length."""
-    ring = [(math.cos(i * math.pi / 3), math.sin(i * math.pi / 3)) for i in range(6)]
-    vertices = [(x, 0, z) for x, z in ring] + [(x, length, z) for x, z in ring] + [(0, length, 0), (0, 0, 0)]
-    faces = []
-    for i in range(6):
-        j = (i + 1) % 6
-        faces += [(i, i + 6, j + 6), (i, j + 6, j), (i + 6, 12, j + 6), (i, j, 13)]
-    return vertices, faces
-
-
 class Mesh:
     def __init__(self):
         self.positions = []
@@ -175,32 +164,6 @@ def loose_stone_finite(rng):
     return stones
 
 
-def fiber_plant_finite(rng):
-    blades = Mesh()
-    for _ in range(7):
-        angle = rng.uniform(0, 2 * math.pi)
-        distance = 0.7 * math.sqrt(rng.uniform(0, 1))
-        base = (distance * math.cos(angle), 0.28, distance * math.sin(angle))
-        for _ in range(12):
-            lean = normalize((rng.uniform(-0.6, 0.6), 1, rng.uniform(-0.6, 0.6)))
-            r = rng.uniform(0.012, 0.02)
-            blades.add(hexagonal_crystal(rng.uniform(20, 36)), (r, r, r * 0.3), rotation_to(lean, rng.uniform(0, math.pi)), base)
-    return blades
-
-
-def fallen_stick_finite(rng):
-    sticks = Mesh()
-    for i in range(8):
-        angle = rng.uniform(0, math.pi)
-        length = rng.uniform(0.9, 1.5)
-        direction = (math.cos(angle), rng.uniform(-0.05, 0.05), math.sin(angle))
-        r = rng.uniform(0.025, 0.04)
-        centre = (rng.uniform(-0.3, 0.3), 0.3 + r + 0.03 * i, rng.uniform(-0.3, 0.3))
-        start = tuple(c - d * length * 0.5 for c, d in zip(centre, normalize(direction)))
-        sticks.add(hexagonal_prism(length / r), (r, r, r), rotation_to(direction, rng.uniform(0, math.pi)), start)
-    return sticks
-
-
 def core_rock(rng):
     rock = Mesh()
     ico = subdivided_icosahedron()
@@ -273,8 +236,6 @@ def main():
     mound, gravel = white_metal_finite(random.Random("white_metal_deposit"))
     write_gltf(root / "white_metal_deposit.gltf", [("Gravel bed", mound, [0.42, 0.41, 0.4, 1.0], 0.0, 0.95), ("White metal ore", gravel, [0.7, 0.72, 0.76, 1.0], 0.5, 0.5)])
     write_gltf(root / "loose_stone_deposit.gltf", [("Stone", loose_stone_finite(random.Random("loose_stone_deposit")), [0.5, 0.48, 0.45, 1.0], 0.0, 0.9)])
-    write_gltf(root / "fiber_plant_deposit.gltf", [("Fiber plant", fiber_plant_finite(random.Random("fiber_plant_deposit")), [0.42, 0.55, 0.2, 1.0], 0.0, 0.8)])
-    write_gltf(root / "fallen_stick_deposit.gltf", [("Wood", fallen_stick_finite(random.Random("fallen_stick_deposit")), [0.4, 0.27, 0.15, 1.0], 0.0, 0.85)])
     return 0
 
 

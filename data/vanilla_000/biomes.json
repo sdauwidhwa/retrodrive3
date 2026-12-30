@@ -62,14 +62,6 @@
       {
         "resource": 87,
         "weight": 0.5
-      },
-      {
-        "resource": 88,
-        "weight": 0.8
-      },
-      {
-        "resource": 89,
-        "weight": 0.8
       }
     ],
     "tree_density": 220,
@@ -114,14 +106,6 @@
       {
         "resource": 87,
         "weight": 0.5
-      },
-      {
-        "resource": 88,
-        "weight": 0.6
-      },
-      {
-        "resource": 89,
-        "weight": 0.6
       }
     ],
     "tree_density": 120,
@@ -162,14 +146,6 @@
       {
         "resource": 87,
         "weight": 0.6
-      },
-      {
-        "resource": 88,
-        "weight": 0.4
-      },
-      {
-        "resource": 89,
-        "weight": 0.4
       }
     ],
     "tree_density": 60,
@@ -275,10 +251,6 @@
       {
         "resource": 87,
         "weight": 0.5
-      },
-      {
-        "resource": 89,
-        "weight": 0.3
       }
     ],
     "tree_density": 30,
@@ -346,14 +318,6 @@
       {
         "resource": 87,
         "weight": 0.8
-      },
-      {
-        "resource": 88,
-        "weight": 0.2
-      },
-      {
-        "resource": 89,
-        "weight": 0.3
       }
     ],
     "tree_density": 20,

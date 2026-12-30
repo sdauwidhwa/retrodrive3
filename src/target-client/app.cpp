@@ -728,7 +728,21 @@ void application::run() {
                             const auto  ship    = unit_motion(*client, *state, vessel.position, vessel.linear_velocity, vessel.carrier, 0, std::nullopt);
                             status             += fmt::format("\nVessel {}: throttle {:.0f}%, buoyancy {:.0f}%{} | {} | {:.1f} deg/s spin", vessel.id, vessel.commands.throttle * 100, vessel.commands.buoyancy * 100, vessel.gas_temperature != 0 ? fmt::format(", gas {:.0f} K", vessel.gas_temperature) : std::string{}, unit_readout(ship.velocity, ship.gravity, ship.air_density), glm::degrees(glm::length(vessel.angular_velocity)));
                         }
-                    } else if (const auto* p_deposit = aimed_deposit(*client)) {
+                    } else if (const auto aimed = aimed_extract_target(*client, *state); aimed && std::holds_alternative<tree>(*aimed)) {
+                        const auto&                   value   = std::get<tree>(*aimed);
+                        const auto&                   species = tree_species_of(value.species);
+                        const auto                    count   = tree_snap_count(value);
+                        const auto                    left    = count - std::min(state->tree_snapped(value.id), count);
+                        std::vector<std::string_view> names;
+                        for (const auto& item : species.snap_items)
+                            names.push_back(item_definition_of(item.index).name);
+                        std::string how  = !left                                                                                        ? "nothing left to snap off"
+                                           : shown->inventories && wz_bare_hands(*shown->inventories, shown->id, shown->held_main_hand) ? fmt::format("hold {} to snap off", player_input.keys_text(act::walker_extract))
+                                           : shown->inventories && wz_hands_busy(*shown->inventories)                                   ? "hands busy carrying"
+                                                                                                                                        : "needs an empty main hand";
+                        status          += fmt::format(" | {}, {} of {} {} left, {}", species.name, left, count, fmt::join(names, " and "), how);
+                    } else if (aimed) {
+                        const auto* p_deposit = std::get<const displayed_deposit*>(*aimed);
                         std::string how;
                         if (shown->inventories && held_extractor(*shown->inventories, shown->id, shown->held_main_hand, p_deposit->value.resource))
                             how = fmt::format("hold {} to extract", player_input.keys_text(act::walker_extract));

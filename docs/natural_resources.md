@@ -14,7 +14,7 @@ To avoid clashing with real-world chemistry, the game names its basic resources 
 
 Burning is named by role the same way. The **acid agent** is what burns other substances, in the narrative and in code alike; air carries some. The **combustible** is what it burns: fuels such as coal. Neither word claims a real chemical model.
 
-The first resources are **coal** and **white metal ore**, with **loose stones**, **fiber plants** and **fallen sticks** picked up by hand for the first tools ([crafting.md](crafting.md#first-material-chain)). The full gameplay design is still to be written.
+The first resources are **coal** and **white metal ore**, with **loose stones** picked up and **wood sticks** and **plant fiber** snapped off trees by hand for the first tools ([crafting.md](crafting.md#first-material-chain)). The full gameplay design is still to be written.
 
 ## Deposits
 
@@ -22,7 +22,7 @@ The first resources are **coal** and **white metal ore**, with **loose stones**,
 
 Which resource a deposit holds comes from the [biome](#biomes) at its centre: the biome's `deposits` list, by weight. A biome with an empty list has no deposits.
 
-- **Finite deposits** sit half buried at the surface: one cell in 40 m holds at most one, and about one cell in five does. The body's centre is 0.3 radii below the surface. Placement is refused unless a ring of points under its base is all rock, so deposits never float in the air. Its count is drawn from the resource's `finite_count_minimum` and `finite_count_span`, growing with the deposit's size: 3000 to 9000 coal, 2000 to 6000 white metal ore, 800 to 2400 stones, 1000 to 3000 plant fiber or 600 to 1800 wood sticks, so one deposit lasts a long while.
+- **Finite deposits** sit half buried at the surface: one cell in 40 m holds at most one, and about one cell in five does. The body's centre is 0.3 radii below the surface. Placement is refused unless a ring of points under its base is all rock, so deposits never float in the air. Its count is drawn from the resource's `finite_count_minimum` and `finite_count_span`, growing with the deposit's size: 3000 to 9000 coal, 2000 to 6000 white metal ore or 800 to 2400 stones, so one deposit lasts a long while.
 - **Cores** are large bodies, 25 to 45 m in radius, buried 15 to 40 m under the surface: one cell in 3 km holds at most one. Placement is refused unless rock surrounds the whole body. A core never runs out; its count is zero.
 
 A deposit's ID is its class and grid cell. The client finds deposits near the camera a few cells per frame; the debug overlay (F3) lists the nearest ones.
@@ -30,24 +30,26 @@ A deposit's ID is its class and grid cell. The client finds deposits near the ca
 ## Extraction
 
 - **By hand.** A character within reach of a finite deposit's surface holds `walker.extract` (H) while aiming at it. What it works with is the item in its main hand ([inventory.md](inventory.md#holding)) if that has a `hand_extractor` module for the deposit's resource, or its bare hands (`bare_hands` on the character record) when the main hand is empty; nothing while it carries something bulky. Each extractor lists the deposit resources it works on, with its reach and pace. Vanilla:
-  - bare hands: loose stones, fiber plants and fallen sticks, 2 m reach, 0.6 s a unit;
+  - bare hands: loose stones, 2 m reach, 0.6 s a unit;
   - stone shovel: white metal gravel, 0.6 s; crude white metal shovel 0.3 s;
   - stone pickaxe: coal, 1 s; crude white metal pickaxe 0.5 s;
   - the hand extractor, which is spawned only: coal and white metal gravel, 0.3 s.
 
   The status line names the tools a deposit needs when none is in hand. One unit goes into the character's inventories each time its pace elapses: its own inventories first, then container items inside them, depth first; then storage within its inventory reach, where loose items take it only into the container items lying among them, such as a basket set down beside the character. Nowhere to put it wastes the unit's work but takes nothing from the deposit. An emptied deposit disappears. A deposit shrinks as it empties.
+- **Snapping off trees.** The same key on a tree trunk within bare hands' reach of its surface snaps it off with bare hands, at their pace; nothing while the main hand holds something or the character carries something bulky. A tree gives its species' `snap_items` in turn, `snap_per_metre` units per metre of its height. One goes where an extracted unit goes, and a full inventory wastes the work but snaps nothing off. A stripped tree still stands and looks the same. The status line names the species and what is left.
 - **Core drill.** A vessel part with a `core_drill` module, fitted in a hull port. Its module sets the rest speed, reach and pace; the core drill's are 1 m/s, 60 m and one unit a second. While the vessel moves slower than its rest speed and the drill is within its reach of a core's surface, it puts a unit into the first part with storage whose centre is within the drill's storage reach (3 m), in the same simulation group, loose or fixed, by vessel and then part ID. Without one, the unit is lost.
 
-Both run in the authority's tick, between commands and physics, in group and ID order.
+All three run in the authority's tick, between commands and physics, in group and ID order.
 
 ## Sources of the first chain
 
 These feed the first material chain in [crafting.md](crafting.md#first-material-chain).
 
-- **Ground pickups (built).** Loose stones, fiber plants and fallen sticks are finite deposits taken with bare hands. Stone lies in every surface biome, fiber and sticks in those that grow trees.
+- **Ground pickups (built).** Loose stones are finite deposits taken with bare hands, in every surface biome.
+- **Snapping off trees (built).** Bare hands snap wood sticks and plant fiber off standing trees in turn; see [Extraction](#extraction). In vanilla every species gives sticks then fiber, 3 to 5 units per metre: about 50 off a 17 m slate fir. Biomes without trees have neither.
 - **Ores as gravel (built).** White metal ore lies as gravel, dug with a shovel, not as hard chunks: a stone pickaxe that could break stone would make no sense. Pickaxes take coal only, for now. Cores give the same ore to core drills.
 - **Tools match deposits (built).** See [Extraction](#extraction).
-- **Felling trees.** Standing trees are built; felling them is planned under [Trees](#planned).
+- **Felling trees.** Planned under [Trees](#planned), with an axe in the main hand.
 
 ## Biomes
 
@@ -95,9 +97,9 @@ Since every biome on the way down is a full record, a parent needs its own palet
 
 ## Trees
 
-A tree species is a game data record (`tree_species.json`, `gameplay/tree.hpp`): a name, a cone or round crown, ranges of height and trunk radius, the crown's radius and base as fractions of the height, and trunk and crown colours. A biome lists the species growing in it by weight (`trees`) and a `tree_density` in trees per hectare.
+A tree species is a game data record (`tree_species.json`, `gameplay/tree.hpp`): a name, a cone or round crown, ranges of height and trunk radius, the crown's radius and base as fractions of the height, trunk and crown colours, and what bare hands [snap off](#extraction) it. A biome lists the species growing in it by weight (`trees`) and a `tree_density` in trees per hectare.
 
-- **Placement.** `trees_in_cell` places the trees of a 32 m tree cell from the seed, the biome and the unedited surface, so digging never moves a tree and only felling will be state. The cell's biome is the one where its centre meets the surface, and gravity at its centre gives up; a cell in gravity under 2 m/s² grows none. Each of 48 candidates draws its random numbers first, so refusing one never moves another. A candidate is kept with the density over 468 per hectare (what 48 candidates give on flat ground), projected onto the surface, and refused outside the cell, on slopes steeper than 40°, within 1.5 m of another trunk, or where the ground half-way up or at the top of the tree is rock, so caves and overhangs stay bare. Trunks stand along gravity's up, sunk so that slopes never show under them. A tree's ID is its cell and candidate index.
+- **Placement.** `trees_in_cell` places the trees of a 32 m tree cell from the seed, the biome and the unedited surface, so digging never moves a tree; only what was snapped off is state, and felling will be. The cell's biome is the one where its centre meets the surface, and gravity at its centre gives up; a cell in gravity under 2 m/s² grows none. Each of 48 candidates draws its random numbers first, so refusing one never moves another. A candidate is kept with the density over 468 per hectare (what 48 candidates give on flat ground), projected onto the surface, and refused outside the cell, on slopes steeper than 40°, within 1.5 m of another trunk, or where the ground half-way up or at the top of the tree is rock, so caves and overhangs stay bare. Trunks stand along gravity's up, sunk so that slopes never show under them. A tree's ID is its cell and candidate index.
 - **Cost.** Placing a cell takes about 0.1 ms, at most about 1 ms, once the 32 km environment chunk around it exists; the first reading in an environment chunk takes about 70 ms, and an actor in it has already paid that.
 - **Simulation.** Trees wake under hard interest ([main.md](main.md#gameplay-world-and-terrain)), from the same reach as terrain colliders. Each tree whose trunk comes within an actor's reach gets its own static cylinder, of the trunk's radius and the tree's full height, installed and removed in tree ID order and kept a second after it was last needed. A trunk rises at most 60 m along gravity's up, so the cells searched run that far down from each actor. A cell not yet placed is placed within the tick; the game state keeps placed cells (`game_state::trees_in_cell`).
 - **Drawing.** Clients place and mesh blocks of 4×4×4 tree cells (128 m) in runtime jobs, nearest first, within 512 m by cubic distance, one merged mesh per block: trunks and crowns of six-sided rings with smooth normals, in the species' colours. Terrain meshes of LOD5 and coarser (beyond 256 m) blend each biome's mean crown colour over the rock by the share of flat ground its crowns would cover if scattered at random, 1 − e^(−density × mean crown area). Drawn trees and tinted ground overlap from 256 to 512 m, so no gap shows. The tint ignores slopes, so distant cliffs in forested biomes look green. The debug overlay lists the nearest trees.
@@ -135,8 +137,8 @@ Rust barrens and Red dunes are bare.
 
 ## State, saves and the wire
 
-The authority keeps the taken count of each finite deposit something was taken from, with a revision. Saves store that list in the simulation checkpoint. A server sends changed counts as `deposit_states` before each vessel snapshot, in revision order. The state hash includes the counts and extraction progress.
+The authority keeps the taken count of each finite deposit something was taken from, and the snapped count of each tree something was snapped off, each with a revision. Saves store both lists in the simulation checkpoint. A server sends changed counts as `deposit_states` and `tree_states` before each vessel snapshot, in revision order. The state hash includes the counts, a character's target and its progress.
 
 ## Models
 
-`assets/deposits/{coal,white_metal}_{deposit,core}.gltf`, `loose_stone_deposit.gltf`, `fiber_plant_deposit.gltf` and `fallen_stick_deposit.gltf` are written by `scripts/generate_deposit_assets.py`: flat-shaded repetitions of icosahedra, octahedra, hexagonal crystals and prisms, the ores on a rock or gravel base, within a unit radius with +Y along the surface normal. The game scales them to each deposit's radius. Run the script again after changing it; the output only changes when the script does.
+`assets/deposits/{coal,white_metal}_{deposit,core}.gltf`, and `loose_stone_deposit.gltf` are written by `scripts/generate_deposit_assets.py`: flat-shaded repetitions of icosahedra, octahedra and hexagonal crystals, the ores on a rock or gravel base, within a unit radius with +Y along the surface normal. The game scales them to each deposit's radius. Run the script again after changing it; the output only changes when the script does.

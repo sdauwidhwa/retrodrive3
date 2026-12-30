@@ -44,7 +44,8 @@ Built. The raw materials come from [natural_resources.md](natural_resources.md#s
 
 | Step | Where | Gives |
 |---|---|---|
-| Pick up from the ground with bare hands | Loose stones, fiber plants, fallen sticks | Stone, plant fiber, wood stick |
+| Pick up from the ground with bare hands | Loose stones | Stone |
+| Snap off with bare hands | Standing trees | Wood stick and plant fiber in turn |
 | 1 stone, 2 plant fiber, 1 wood stick | By hand | Stone shovel or stone pickaxe |
 | 1 stone, 1 plant fiber, 1 wood stick | By hand | Stone spear |
 | Dig with a stone shovel | White metal gravel | White metal ore |

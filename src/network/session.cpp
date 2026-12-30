@@ -105,7 +105,7 @@ struct server_session::impl {
         std::optional<hello>                    greeting;  // Accepted, awaiting identity_proof or game_data_request.
         std::optional<identity_challenge_nonce> challenge; // Sent, awaiting identity_proof.
         size_t                                  region_cursor{};
-        uint64_t                                deposit_revision{}, faction_revision{};
+        uint64_t                                deposit_revision{}, tree_revision{}, faction_revision{};
         std::optional<uint64_t>                 vessel_tick;
         std::unordered_map<vessel_id, uint32_t> layout_revisions;
         std::map<container_ref, uint32_t>       inventory_revisions;
@@ -118,6 +118,13 @@ struct server_session::impl {
                 return;
             deposit_revision = changed.back().revision;
             connection->queue(deposit_states{std::move(changed)});
+        }
+        void send_trees(const game_state& game) {
+            auto changed = game.trees_since(tree_revision);
+            if (changed.empty())
+                return;
+            tree_revision = changed.back().revision;
+            connection->queue(tree_states{std::move(changed)});
         }
         void send_factions(const game_state& game) {
             auto roster = game.factions();
@@ -434,6 +441,7 @@ auto server_session::pump(thread_pool& workers) -> void {
                     const auto vessels = self.game.vessels();
                     peer.send_factions(self.game);
                     peer.send_deposits(self.game);
+                    peer.send_trees(self.game);
                     peer.send_vessels(vessels);
                     // Regions precede ready. The client cannot generate edited terrain during join.
                     for (const auto& region : self.game.regions_since(0)) {
@@ -497,6 +505,7 @@ auto server_session::pump(thread_pool& workers) -> void {
             if ((!peer.vessel_tick || vessels.tick >= *peer.vessel_tick + 3) && peer.connection->pending_bytes() < 256u * 1024u) {
                 peer.send_factions(self.game);
                 peer.send_deposits(self.game);
+                peer.send_trees(self.game);
                 peer.send_vessels(vessels);
             }
             for (const auto& done : completed)
@@ -718,6 +727,10 @@ auto client_session::pump(thread_pool& workers) -> void {
             if (deposits->changed.size() > 65536)
                 throw std::runtime_error("excessive deposit states");
             self.replica->apply_server_deposits(deposits->changed);
+        } else if (const auto* trees = std::get_if<tree_states>(&value)) {
+            if (trees->changed.size() > 65536)
+                throw std::runtime_error("excessive tree states");
+            self.replica->apply_server_trees(trees->changed);
         } else if (auto* vessels = std::get_if<vessel_snapshot>(&value)) {
             const auto resolve = [&](container_ref ref, uint32_t revision) {
                 const auto found = self.inventories.find(ref);

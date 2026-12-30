@@ -185,6 +185,8 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
     });
     compile_catalog(content.tree_species, patches, "tree species", [&](auto& record) {
         compile_tree_species_definition(record);
+        for (size_t i = 0; i < record.snap_items.size(); ++i)
+            resolve(content, record.snap_items[i], fmt::format("snap_items/{}", i));
     });
     compile_catalog(content.biomes, patches, "biome", [&](auto& record) {
         compile_biome_definition(record);

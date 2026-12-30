@@ -1,6 +1,7 @@
 #pragma once
 #include "gameplay/catalog_index.hpp"
 #include "gameplay/game_data_note.hpp"
+#include "gameplay/inventory.hpp"
 #include "pch.hpp"
 #include "utils/seeded_random.hpp"
 #include <compare>
@@ -18,17 +19,20 @@ enum class tree_canopy_shape : uint8_t { cone,
                                          round,
                                          count };
 
-// A tree's size is uniform between the minimums and maximums, height and trunk together.
+// A tree's size is uniform between the minimums and maximums, height and trunk together. Bare hands
+// snap snap_per_metre units off a tree per metre of its height, taking snap_items in turn.
 struct tree_species_definition {
-    std::string       id;                          // "<data patch>:<number>", permanent (docs/game_data.md#record-ids).
-    std::string       editor_name;                 // Renamable; never referenced.
-    std::string       engine_hardcoded_referenced; // Empty unless engine code names the record by ID; then says where and why (docs/game_data.md#engine-references).
-    std::string       name;
-    tree_canopy_shape canopy{tree_canopy_shape::round};
-    double            height_minimum{}, height_maximum{};
-    double            trunk_radius_minimum{}, trunk_radius_maximum{};
-    double            canopy_radius{}, canopy_base{};
-    glm::vec3         trunk_color{}, canopy_color{};
+    std::string                                     id;                          // "<data patch>:<number>", permanent (docs/game_data.md#record-ids).
+    std::string                                     editor_name;                 // Renamable; never referenced.
+    std::string                                     engine_hardcoded_referenced; // Empty unless engine code names the record by ID; then says where and why (docs/game_data.md#engine-references).
+    std::string                                     name;
+    tree_canopy_shape                               canopy{tree_canopy_shape::round};
+    double                                          height_minimum{}, height_maximum{};
+    double                                          trunk_radius_minimum{}, trunk_radius_maximum{};
+    double                                          canopy_radius{}, canopy_base{};
+    glm::vec3                                       trunk_color{}, canopy_color{};
+    std::vector<catalog_reference<item_definition>> snap_items;
+    double                                          snap_per_metre{};
 };
 constexpr auto game_data_notes(const tree_species_definition*) {
     return std::array{
@@ -41,6 +45,8 @@ constexpr auto game_data_notes(const tree_species_definition*) {
         game_data_note{"canopy_base",          "",  "Height where the crown starts, as a fraction of the height."           },
         game_data_note{"trunk_color",          "",  "Red, green and blue 0 to 1."                                           },
         game_data_note{"canopy_color",         "",  "Red, green and blue 0 to 1. Distant terrain takes it where trees grow."},
+        game_data_note{"snap_items",           "",  "Item IDs snapped off by hand, in turn."                                },
+        game_data_note{"snap_per_metre",       "",  "Units snapped off by hand per metre of height."                        },
     };
 }
 
@@ -85,3 +91,15 @@ auto               compile_tree_species_definition(const tree_species_definition
 // Sorted by index; each stands on the surface within the cell.
 [[nodiscard]] auto trees_in_cell(uint64_t seed, tree_cell_id cell) -> std::vector<tree>;
 [[nodiscard]] auto tree_canopy_radius(const tree& value) -> float;
+// From the trunk's surface; negative inside it.
+[[nodiscard]] auto tree_trunk_distance(const tree& value, glm::dvec3 point) -> double;
+[[nodiscard]] auto tree_snap_count(const tree& value) -> uint32_t;
+[[nodiscard]] auto tree_snapped_item(const tree& value, uint32_t snapped) -> item_kind;
+
+// Units snapped off a tree, by the authority. revision orders changes for replicas.
+struct tree_state {
+    tree_id  id;
+    uint32_t snapped{};
+    uint64_t revision{};
+};
+inline auto serial_valid(const tree_state& state) noexcept -> bool { return state.snapped && state.revision; }

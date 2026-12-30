@@ -1,3 +1,4 @@
+#include "gameplay/character_walker.hpp"
 #include "gameplay/game_content.hpp"
 #include "gameplay/game_state.hpp"
 
@@ -45,6 +46,49 @@ auto game_state::apply_server_deposits(std::span<const deposit_state> changed) -
     }
 }
 
+auto game_state::find_tree(tree_id id) const -> std::optional<tree> {
+    const auto cell  = trees_in_cell(id.cell);
+    const auto found = std::ranges::lower_bound(*cell, id.index, {}, [](const tree& value) { return value.id.index; });
+    if (found == cell->end() || found->id.index != id.index)
+        return std::nullopt;
+    return *found;
+}
+
+auto game_state::snap_from_tree(tree_id id) -> void {
+    std::scoped_lock lock(m_command_mutex);
+    auto&            state = m_trees[id];
+    ++state.snapped;
+    state.revision = ++m_tree_revision;
+}
+
+auto game_state::tree_snapped(tree_id id) const -> uint32_t {
+    std::scoped_lock lock(m_command_mutex);
+    const auto       found = m_trees.find(id);
+    return found == m_trees.end() ? 0 : found->second.snapped;
+}
+
+auto game_state::trees_since(uint64_t revision) const -> std::vector<tree_state> {
+    std::scoped_lock        lock(m_command_mutex);
+    std::vector<tree_state> result;
+    for (const auto& [id, state] : m_trees)
+        if (state.revision > revision)
+            result.push_back({id, state.snapped, state.revision});
+    std::ranges::sort(result, {}, &tree_state::revision);
+    return result;
+}
+
+auto game_state::apply_server_trees(std::span<const tree_state> changed) -> void {
+    if (!m_replica)
+        throw std::logic_error("authority cannot import tree state");
+    std::scoped_lock lock(m_command_mutex);
+    for (const auto& value : changed) {
+        auto& state = m_trees[value.id];
+        if (value.revision > state.revision)
+            state = {value.snapped, value.revision};
+        m_tree_revision = std::max(m_tree_revision, value.revision);
+    }
+}
+
 auto game_state::deliver_extracted(character_walker_id character, item_kind item) -> bool {
     auto       sources = material_sources(character);
     const auto unit    = new_item_stack(item, 1);
@@ -76,23 +120,39 @@ auto game_state::extract_deposits() -> void {
                 continue;
             auto& world = *physics.world;
             for (auto& [id, walker] : physics.character_walkers) {
-                const auto target = walker.action_behaviours & character_action_behaviour_bit<action_behaviour_extract>() ? walker.extract : std::nullopt;
-                if (!target || target->kind != deposit_class::finite) {
+                const auto               target = walker.action_behaviours & character_action_behaviour_bit<action_behaviour_extract>() ? walker.extract : std::nullopt;
+                const auto               here   = world.motion(walker.body).center_of_mass;
+                std::optional<item_kind> unit;
+                double                   seconds_per_unit{};
+                if (const auto* p_deposit = target ? std::get_if<deposit_id>(&*target) : nullptr; p_deposit && p_deposit->kind == deposit_class::finite) {
+                    const auto& found       = cached_deposit(*p_deposit);
+                    const auto* p_extractor = found ? held_extractor(*walker.inventories, id, walker.held_main_hand, found->resource) : nullptr;
+                    if (p_extractor && deposit_taken(*p_deposit) < found->content.count && glm::distance(here, found->center) - found->radius <= p_extractor->reach) {
+                        unit             = found->content.kind;
+                        seconds_per_unit = p_extractor->seconds_per_unit;
+                    }
+                } else if (const auto* p_tree = target ? std::get_if<tree_id>(&*target) : nullptr) {
+                    const auto  found = find_tree(*p_tree);
+                    const auto& hands = character_walker_capabilities_of().bare_hands;
+                    if (found && wz_bare_hands(*walker.inventories, id, walker.held_main_hand) && tree_trunk_distance(*found, here) <= hands.reach)
+                        if (const auto snapped = tree_snapped(*p_tree); snapped < tree_snap_count(*found)) {
+                            unit             = tree_snapped_item(*found, snapped);
+                            seconds_per_unit = hands.seconds_per_unit;
+                        }
+                }
+                if (!unit) {
                     walker.extract_progress = 0;
                     continue;
                 }
-                const auto& found       = cached_deposit(*target);
-                const auto  here        = world.motion(walker.body).center_of_mass;
-                const auto* p_extractor = found ? held_extractor(*walker.inventories, id, walker.held_main_hand, found->resource) : nullptr;
-                if (!found || !p_extractor || deposit_taken(*target) >= found->content.count || glm::distance(here, found->center) - found->radius > p_extractor->reach) {
-                    walker.extract_progress = 0;
-                    continue;
-                }
-                if (++walker.extract_progress < engine.seconds_to_ticks(p_extractor->seconds_per_unit))
+                if (++walker.extract_progress < engine.seconds_to_ticks(seconds_per_unit))
                     continue;
                 walker.extract_progress = 0;
-                if (deliver_extracted(id, found->content.kind))
-                    take_from_deposit(*target);
+                if (!deliver_extracted(id, *unit))
+                    continue;
+                if (const auto* p_deposit = std::get_if<deposit_id>(&*target))
+                    take_from_deposit(*p_deposit);
+                else
+                    snap_from_tree(std::get<tree_id>(*target));
             }
             for (auto& [id, vessel] : physics.vessels) {
                 const auto pose  = world.get_world_transform(vessel.body);

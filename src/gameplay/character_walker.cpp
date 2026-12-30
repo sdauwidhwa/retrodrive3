@@ -15,6 +15,10 @@ auto wz_hands_busy(const std::vector<inventory_instance>& inventories) -> bool {
     });
 }
 
+auto wz_bare_hands(const std::vector<inventory_instance>& inventories, character_walker_id id, const std::optional<held_item>& main_hand) -> bool {
+    return !wz_hands_busy(inventories) && !held_stack(inventories, id, main_hand);
+}
+
 auto wz_grip_allows(item_grip grip, hand_side hand) -> bool {
     switch (grip) {
     case item_grip::one_hand:
