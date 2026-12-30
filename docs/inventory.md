@@ -19,7 +19,7 @@ Inventory holds countable items: parts, tools, wearables, boxed goods. Fluids, g
 |---|---|
 | item | A storable thing. Data while stored; dropped, it lies in a loose items vessel ([Loose items](#loose-items)). |
 | `item_kind` | Which item it is: an index into the item catalog, `data/vanilla_000/items.json` (see [game_data.md](game_data.md)). Ration pack, tool kit, flour sack, backpack, tactical vest, body harness, belt, belt holster, pouch, coal, white metal ore and shards, stone, plant fiber, wood stick, the stone and crude white metal tools and axes, hand extractor, and each part without parameters, fully assembled ([construction.md](construction.md#assembled-parts)). |
-| `item_definition` | Per-kind data: record ID, editor name, name, category, mass, folded and full volume, the inventories it has, its modules (`hand_extractor`, `crafting_environment`, `holdable`) |
+| `item_definition` | Per-kind data: record ID, editor name, name, category, mass, folded and full volume, the inventories it has, its modules (`hand_extractor`, `crafting_environment`, `holdable`, `chopping`) |
 | `item_category` | What an item counts as for admission: general, back, torso, waist, attachment (a holster or pouch on a mount), bulky (carried in both hands) or held (taken in hand; exactly the items with a `holdable` module) |
 | `item_traits` | Per-stack data such as expiry tick and quality. Stacks merge only when their traits are equal. Not simulated yet. |
 | `item_stack` | Identical items of one kind with a count. A container item is always a stack of one with an `item_id`. |

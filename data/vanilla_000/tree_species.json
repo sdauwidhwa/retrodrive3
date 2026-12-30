@@ -14,7 +14,10 @@
     "trunk_color": [0.36, 0.25, 0.16],
     "canopy_color": [0.24, 0.42, 0.14],
     "snap_items": [79, 78],
-    "snap_per_metre": 4
+    "snap_per_metre": 4,
+    "root_part": 142,
+    "trunk_part": 143,
+    "crown_part": 147
   },
   {
     "id": 51,
@@ -31,7 +34,10 @@
     "trunk_color": [0.3, 0.22, 0.15],
     "canopy_color": [0.12, 0.28, 0.18],
     "snap_items": [79, 78],
-    "snap_per_metre": 3
+    "snap_per_metre": 3,
+    "root_part": 142,
+    "trunk_part": 144,
+    "crown_part": 148
   },
   {
     "id": 52,
@@ -48,7 +54,10 @@
     "trunk_color": [0.42, 0.34, 0.4],
     "canopy_color": [0.52, 0.3, 0.5],
     "snap_items": [79, 78],
-    "snap_per_metre": 3
+    "snap_per_metre": 3,
+    "root_part": 142,
+    "trunk_part": 145,
+    "crown_part": 149
   },
   {
     "id": 53,
@@ -65,6 +74,9 @@
     "trunk_color": [0.4, 0.26, 0.18],
     "canopy_color": [0.5, 0.4, 0.2],
     "snap_items": [79, 78],
-    "snap_per_metre": 5
+    "snap_per_metre": 5,
+    "root_part": 142,
+    "trunk_part": 146,
+    "crown_part": 150
   }
 ]

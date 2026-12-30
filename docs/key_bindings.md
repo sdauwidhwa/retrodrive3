@@ -124,6 +124,8 @@ Beside the view's centre, without a background, the panel lists what the focused
 | Open | A part with storage within 3 m, such as a crate or loose items: opens the inventory window on it |
 | Pick up | A loose object within 3 m: as much of loose items as fits, or a loose part with an item form, such as a small crate, as that item ([inventory.md](inventory.md#loose-items)) |
 | Gather | A finite deposit within reach of the tool in the main hand or of bare hands, or a tree trunk with bare hands, which snap off sticks and fiber ([natural_resources.md](natural_resources.md#extraction)) |
+| Fell | A standing tree within an axe's reach, with the axe in the main hand; a felled tree's root, with how much is cut ([natural_resources.md](natural_resources.md#felling-and-cutting-up)) |
+| Cut up | A felled tree's trunk or crown within an axe's reach, with how much is cut; a standing tree's trunk says Fell it first |
 | Stop gathering | In place of Gather on what the character gathers from |
 
 Gathering is a state, like a seat: the character keeps at it until stopped by Stop gathering, a walking or thrust key, or taking a seat, or until nothing more comes of it: the source is empty or out of reach, the hand no longer works on it, or there is no room for the next unit. The status line says Gathering while it lasts.

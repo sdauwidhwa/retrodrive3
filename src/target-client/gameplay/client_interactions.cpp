@@ -57,17 +57,31 @@ auto interaction_options(const client_state& client, const game_state& state) ->
     const bool                      wz_ray       = glm::length(ahead) > 0;
     const auto                      direction    = wz_ray ? glm::normalize(ahead) : glm::dvec3{};
     std::vector<interaction_option> out;
+    const bool                      wz_busy = wz_hands_busy(inventories);
+    // Without an axe, the longest reach of any, so rows can name the axes.
+    const auto*                     p_axe   = held_chopper(inventories, walker->id, walker->held_main_hand);
+    double                          axe_reach{};
+    std::vector<std::string_view>   axes;
+    for (const auto& definition : game_content().items)
+        if (const auto* p_chopping = find_module<chopping_module>(definition)) {
+            axe_reach = std::max(axe_reach, p_chopping->reach);
+            axes.push_back(definition.name);
+        }
+    if (p_axe)
+        axe_reach = p_axe->reach;
+    const auto axe_needed = [&](std::string_view verb) { return wz_busy ? std::string{"Hands busy carrying"} : fmt::format("{}: needs a {} in hand", verb, fmt::join(axes, " or ")); };
 
     if (const auto seat = walker->seat_vessel ? displayed_seat(client, *walker) : std::nullopt)
         out.push_back({.object = std::string{part_definition(seat->second->kind).name}, .label = "Get off", .key = fmt::format("v{}p{}", seat->first->id, seat->second->id), .action = game_command{take_seat_command{.character = walker->id}}});
 
-    const double vessel_reach = std::max<double>(capabilities.seat_reach + 0.2f, capabilities.inventory_reach);
+    const double vessel_reach = std::max({static_cast<double>(capabilities.seat_reach + 0.2f), static_cast<double>(capabilities.inventory_reach), axe_reach});
     for (const auto& v : client.displayed_vessels) {
         if (!v.posed || glm::distance(here, v.position) > vessel_reach + structure_radius(*v.posed))
             continue;
-        const auto inverse = glm::conjugate(v.rotation);
-        const auto hit     = wz_ray ? pick_structure(*v.posed, inverse * glm::vec3{client.camera.position - v.position}, inverse * glm::vec3{direction}, k_aim_limit) : std::nullopt;
-        const bool wz_lone = v.posed->parts.size() == 1;
+        const auto inverse   = glm::conjugate(v.rotation);
+        const auto hit       = wz_ray ? pick_structure(*v.posed, inverse * glm::vec3{client.camera.position - v.position}, inverse * glm::vec3{direction}, k_aim_limit) : std::nullopt;
+        const bool wz_lone   = v.posed->parts.size() == 1;
+        const bool wz_rooted = std::ranges::any_of(v.posed->parts, [](const structure_part& part) { return find_module<foundation_module>(part_definition(part.kind)) != nullptr; });
         for (const auto& part : v.posed->parts) {
             const auto         distance = glm::distance(here, v.position + glm::dvec3{v.rotation * part.position});
             const bool         wz_loose = wz_lone && part.kind == game_content().loose_items;
@@ -102,6 +116,20 @@ auto interaction_options(const client_state& client, const game_state& state) ->
                     out.push_back(row);
                 }
             }
+            if (find_module<choppable_module>(part_definition(part.kind)) && part_bounds_distance(part, inverse * glm::vec3{here - v.position}) <= axe_reach) {
+                const auto verb = find_module<foundation_module>(part_definition(part.kind)) ? "Fell" : "Cut up";
+                row.action      = {};
+                if (!wz_choppable(*v.posed, part))
+                    row.label = wz_rooted ? "Fell it first" : "Holds the rest together";
+                else if (p_axe) {
+                    row.label  = fmt::format("{} ({:.0f}%)", verb, part.damage * 100);
+                    row.action = game_command{
+                        gather_command{.character = walker->id, .target = chopped_part{v.id, part.id}}
+                    };
+                } else
+                    row.label = axe_needed(verb);
+                out.push_back(row);
+            }
             if (distance > capabilities.inventory_reach)
                 continue;
             if (!part_inventory_definitions(part.kind).empty()) {
@@ -124,7 +152,6 @@ auto interaction_options(const client_state& client, const game_state& state) ->
     for (const auto& definition : game_content().items)
         if (const auto* p_extractor = find_module<hand_extractor_module>(definition))
             reach_any = std::max(reach_any, p_extractor->reach);
-    const bool wz_busy = wz_hands_busy(inventories);
     for (const auto& shown : client.displayed_deposits) {
         if (shown.value.id.kind != deposit_class::finite)
             continue;
@@ -159,12 +186,13 @@ auto interaction_options(const client_state& client, const game_state& state) ->
 
     // Trunks standing in the character's tree cell and the 26 around it.
     const auto center = tree_cell_of(here);
+    const auto felled = state.felled_trees();
     for (int64_t z = -1; z <= 1; ++z)
         for (int64_t y = -1; y <= 1; ++y)
             for (int64_t x = -1; x <= 1; ++x)
                 for (const auto& value : *state.trees_in_cell({center.x + x, center.y + y, center.z + z})) {
                     const auto distance = tree_trunk_distance(value, here);
-                    if (distance > capabilities.bare_hands.reach)
+                    if (distance > std::max(capabilities.bare_hands.reach, axe_reach) || felled->contains(value.id))
                         continue;
                     const auto&                   species = tree_species_of(value.species);
                     const auto                    count   = tree_snap_count(value);
@@ -178,16 +206,29 @@ auto interaction_options(const client_state& client, const game_state& state) ->
                         .distance = distance,
                         .aim      = wz_ray ? ray_trunk(client.camera.position, direction, value) : std::nullopt,
                     };
-                    if (!left)
-                        row.label = "Nothing left to snap off";
-                    else if (wz_bare_hands(inventories, walker->id, walker->held_main_hand)) {
-                        row.label  = fmt::format("Snap off {} ({} left)", fmt::join(names, " and "), left);
-                        row.action = game_command{
-                            gather_command{.character = walker->id, .target = value.id}
-                        };
-                    } else
-                        row.label = wz_busy ? "Hands busy carrying" : "Snap off: needs an empty main hand";
-                    out.push_back(std::move(row));
+                    if (distance <= capabilities.bare_hands.reach) {
+                        if (!left)
+                            row.label = "Nothing left to snap off";
+                        else if (wz_bare_hands(inventories, walker->id, walker->held_main_hand)) {
+                            row.label  = fmt::format("Snap off {} ({} left)", fmt::join(names, " and "), left);
+                            row.action = game_command{
+                                gather_command{.character = walker->id, .target = value.id}
+                            };
+                        } else
+                            row.label = wz_busy ? "Hands busy carrying" : "Snap off: needs an empty main hand";
+                        out.push_back(row);
+                    }
+                    if (distance <= axe_reach) {
+                        row.action = {};
+                        if (p_axe) {
+                            row.label  = "Fell";
+                            row.action = game_command{
+                                gather_command{.character = walker->id, .target = value.id}
+                            };
+                        } else
+                            row.label = axe_needed("Fell");
+                        out.push_back(std::move(row));
+                    }
                 }
 
     bool wz_stop_shown = false;

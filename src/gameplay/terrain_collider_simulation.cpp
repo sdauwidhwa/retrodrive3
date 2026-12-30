@@ -125,6 +125,7 @@ auto game_state::update_tree_colliders(group_sim_physics& physics, std::span<con
     perf_zone_cpu           zone("update_tree_colliders");
     auto&                   world = *physics.world;
     std::map<tree_id, tree> needed;
+    const auto              felled = felled_trees();
     for (const auto& member : members) {
         const double reach = member.radius + k_terrain_collider_margin + std::min(glm::length(member.velocity) * 2 * engine.tick_seconds(), k_terrain_collider_lookahead);
         if (!m_terrain_world.surface_may_be_near(member.position, reach + k_tree_height_limit))
@@ -140,6 +141,8 @@ auto game_state::update_tree_colliders(group_sim_physics& physics, std::span<con
             for (int64_t y = low.y; y <= high.y; ++y)
                 for (int64_t x = low.x; x <= high.x; ++x)
                     for (const auto& value : *trees_in_cell({x, y, z})) {
+                        if (felled->contains(value.id))
+                            continue;
                         const glm::dvec3 axis   = glm::dvec3{value.up} * static_cast<double>(value.height);
                         const double     along  = std::clamp(glm::dot(member.position - value.base, axis) / glm::dot(axis, axis), 0.0, 1.0);
                         const double     offset = glm::distance(member.position, value.base + axis * along);

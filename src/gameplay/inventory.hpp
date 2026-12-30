@@ -93,7 +93,22 @@ constexpr auto game_data_notes(const holdable_module*) {
     };
 }
 constexpr auto serial_tag(const holdable_module*) -> std::string_view { return "holdable"; }
-using item_module = std::variant<hand_extractor_module, crafting_environment_module, holdable_module>;
+// An axe: each stroke in the main hand does work on a choppable part within reach
+// (docs/natural_resources.md#felling-and-cutting-up).
+struct chopping_module {
+    double reach{};
+    float  seconds_per_stroke{};
+    float  work_per_stroke{};
+};
+constexpr auto game_data_notes(const chopping_module*) {
+    return std::array{
+        game_data_note{"reach",              "m", "From the character's centre to the part."},
+        game_data_note{"seconds_per_stroke", "s", ""                                        },
+        game_data_note{"work_per_stroke",    "",  "Against a part's work_per_cubic_metre."  },
+    };
+}
+constexpr auto serial_tag(const chopping_module*) -> std::string_view { return "chopping"; }
+using item_module = std::variant<hand_extractor_module, crafting_environment_module, holdable_module, chopping_module>;
 
 // A flexible container (volume_folded < volume_full) is folded while empty and full otherwise.
 struct item_definition {

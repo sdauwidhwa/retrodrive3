@@ -712,6 +712,11 @@ auto game_state::hash_state() const -> uint64_t {
                 if (vessel.gas_temperature != 0)
                     mix(vessel.gas_temperature);
                 mix(vessel.layout->revision);
+                for (const auto& part : vessel.layout->parts)
+                    if (part.damage != 0) {
+                        mix(part.id);
+                        mix(part.damage);
+                    }
                 mix(pose.position);
                 mix(pose.rotation);
                 mix(linear);
@@ -767,8 +772,12 @@ auto game_state::hash_state() const -> uint64_t {
                 if (walker.extract || walker.extract_progress) {
                     if (const auto* p_deposit = walker.extract ? std::get_if<deposit_id>(&*walker.extract) : nullptr)
                         mix_deposit(*p_deposit);
-                    else if (walker.extract)
-                        mix_tree(std::get<tree_id>(*walker.extract));
+                    else if (const auto* p_tree = walker.extract ? std::get_if<tree_id>(&*walker.extract) : nullptr)
+                        mix_tree(*p_tree);
+                    else if (walker.extract) {
+                        mix(std::get<chopped_part>(*walker.extract).vessel);
+                        mix(std::get<chopped_part>(*walker.extract).part);
+                    }
                     mix(walker.extract_progress);
                 }
                 for (const auto& held : {walker.held_main_hand, walker.held_off_hand})
@@ -798,6 +807,7 @@ auto game_state::hash_state() const -> uint64_t {
         mix_tree(id);
         mix(state.snapped);
         mix(state.revision);
+        mix(state.wz_felled);
     }
     return hash;
 }
@@ -826,7 +836,7 @@ auto game_state::save_vessels() const -> vessel_checkpoint {
     for (const auto& [id, state] : m_deposits)
         out.deposits.push_back({id, state.taken, state.revision});
     for (const auto& [id, state] : m_trees)
-        out.trees.push_back({id, state.snapped, state.revision});
+        out.trees.push_back({id, state.snapped, state.revision, state.wz_felled});
     return out;
 }
 
@@ -921,7 +931,7 @@ auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const t
     uint64_t                        tree_revision = 0;
     for (const auto& t : saved.trees) {
         const auto found = find_tree(t.id);
-        if (!found || t.snapped > tree_snap_count(*found) || !trees.emplace(t.id, snapped_tree{t.snapped, t.revision}).second)
+        if (!found || t.snapped > tree_snap_count(*found) || !trees.emplace(t.id, snapped_tree{t.snapped, t.revision, t.wz_felled}).second)
             throw std::runtime_error("invalid saved tree");
         tree_revision = std::max(tree_revision, t.revision);
     }
@@ -983,6 +993,7 @@ auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const t
     m_deposit_revision = deposit_revision;
     m_trees            = std::move(trees);
     m_tree_revision    = tree_revision;
+    publish_felled_trees();
     if (!next_edit_id)
         next_edit_id = edits.empty() ? 1 : edits.back().id + 1;
     m_regions = m_terrain_world.restore(edits, std::move(volumes), next_edit_id);

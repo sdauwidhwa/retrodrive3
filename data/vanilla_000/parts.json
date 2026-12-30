@@ -2928,5 +2928,395 @@
         "category": "bulky"
       }
     ]
+  },
+  {
+    "id": 142,
+    "editor_name": "tree_root",
+    "engine_hardcoded_referenced": "",
+    "name": "Tree root",
+    "category": "",
+    "description": "The foot of a standing tree, from where it grows to the ground, holding the rest up. Felling cuts through it.",
+    "density": 600,
+    "drag_coefficient": 1,
+    "shape": {
+      "pieces": [],
+      "kind": {
+        "type": "cylinder",
+        "length_minimum": 0.05,
+        "length_maximum": 3,
+        "radius_minimum": 0.05,
+        "radius_maximum": 1
+      }
+    },
+    "appearance": {
+      "color": [0.28, 0.2, 0.13, 1],
+      "metalness": 0,
+      "roughness": 0.9
+    },
+    "mounts": [],
+    "sockets": [],
+    "modules": [
+      {
+        "type": "foundation"
+      },
+      {
+        "type": "choppable",
+        "work_per_cubic_metre": 120,
+        "yields": [
+          {
+            "item": 141,
+            "per_cubic_metre": 60
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": 143,
+    "editor_name": "moor_broadleaf_trunk",
+    "engine_hardcoded_referenced": "",
+    "name": "Moor broadleaf trunk",
+    "category": "",
+    "description": "The trunk of a moor broadleaf, felled or standing. Cut up with an axe into wood chunks.",
+    "density": 600,
+    "drag_coefficient": 1,
+    "shape": {
+      "pieces": [],
+      "kind": {
+        "type": "cylinder",
+        "length_minimum": 0.1,
+        "length_maximum": 30,
+        "radius_minimum": 0.05,
+        "radius_maximum": 1
+      }
+    },
+    "appearance": {
+      "color": [0.36, 0.25, 0.16, 1],
+      "metalness": 0,
+      "roughness": 0.9
+    },
+    "mounts": [],
+    "sockets": [],
+    "modules": [
+      {
+        "type": "choppable",
+        "work_per_cubic_metre": 15,
+        "yields": [
+          {
+            "item": 141,
+            "per_cubic_metre": 60
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": 144,
+    "editor_name": "slate_fir_trunk",
+    "engine_hardcoded_referenced": "",
+    "name": "Slate fir trunk",
+    "category": "",
+    "description": "The trunk of a slate fir, felled or standing. Cut up with an axe into wood chunks.",
+    "density": 600,
+    "drag_coefficient": 1,
+    "shape": {
+      "pieces": [],
+      "kind": {
+        "type": "cylinder",
+        "length_minimum": 0.1,
+        "length_maximum": 30,
+        "radius_minimum": 0.05,
+        "radius_maximum": 1
+      }
+    },
+    "appearance": {
+      "color": [0.3, 0.22, 0.15, 1],
+      "metalness": 0,
+      "roughness": 0.9
+    },
+    "mounts": [],
+    "sockets": [],
+    "modules": [
+      {
+        "type": "choppable",
+        "work_per_cubic_metre": 15,
+        "yields": [
+          {
+            "item": 141,
+            "per_cubic_metre": 60
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": 145,
+    "editor_name": "mauve_spire_trunk",
+    "engine_hardcoded_referenced": "",
+    "name": "Mauve spire trunk",
+    "category": "",
+    "description": "The trunk of a mauve spire, felled or standing. Cut up with an axe into wood chunks.",
+    "density": 600,
+    "drag_coefficient": 1,
+    "shape": {
+      "pieces": [],
+      "kind": {
+        "type": "cylinder",
+        "length_minimum": 0.1,
+        "length_maximum": 30,
+        "radius_minimum": 0.05,
+        "radius_maximum": 1
+      }
+    },
+    "appearance": {
+      "color": [0.42, 0.34, 0.4, 1],
+      "metalness": 0,
+      "roughness": 0.9
+    },
+    "mounts": [],
+    "sockets": [],
+    "modules": [
+      {
+        "type": "choppable",
+        "work_per_cubic_metre": 15,
+        "yields": [
+          {
+            "item": 141,
+            "per_cubic_metre": 60
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": 146,
+    "editor_name": "rust_thorn_trunk",
+    "engine_hardcoded_referenced": "",
+    "name": "Rust thorn trunk",
+    "category": "",
+    "description": "The trunk of a rust thorn, felled or standing. Cut up with an axe into wood chunks.",
+    "density": 600,
+    "drag_coefficient": 1,
+    "shape": {
+      "pieces": [],
+      "kind": {
+        "type": "cylinder",
+        "length_minimum": 0.1,
+        "length_maximum": 30,
+        "radius_minimum": 0.05,
+        "radius_maximum": 1
+      }
+    },
+    "appearance": {
+      "color": [0.4, 0.26, 0.18, 1],
+      "metalness": 0,
+      "roughness": 0.9
+    },
+    "mounts": [],
+    "sockets": [],
+    "modules": [
+      {
+        "type": "choppable",
+        "work_per_cubic_metre": 15,
+        "yields": [
+          {
+            "item": 141,
+            "per_cubic_metre": 60
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": 147,
+    "editor_name": "moor_broadleaf_crown",
+    "engine_hardcoded_referenced": "",
+    "name": "Moor broadleaf crown",
+    "category": "",
+    "description": "The branches and leaves of a moor broadleaf. Cut up with an axe into sticks, plant fiber and wood chunks.",
+    "density": 8,
+    "drag_coefficient": 1,
+    "shape": {
+      "pieces": [],
+      "kind": {
+        "type": "crown",
+        "canopy": "round",
+        "height_minimum": 0.1,
+        "height_maximum": 30,
+        "radius_minimum": 0.1,
+        "radius_maximum": 15
+      }
+    },
+    "appearance": {
+      "color": [0.24, 0.42, 0.14, 1],
+      "metalness": 0,
+      "roughness": 0.9
+    },
+    "mounts": [],
+    "sockets": [],
+    "modules": [
+      {
+        "type": "choppable",
+        "work_per_cubic_metre": 0.1,
+        "yields": [
+          {
+            "item": 79,
+            "per_cubic_metre": 0.6
+          },
+          {
+            "item": 78,
+            "per_cubic_metre": 0.4
+          },
+          {
+            "item": 141,
+            "per_cubic_metre": 0.2
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": 148,
+    "editor_name": "slate_fir_crown",
+    "engine_hardcoded_referenced": "",
+    "name": "Slate fir crown",
+    "category": "",
+    "description": "The branches and leaves of a slate fir. Cut up with an axe into sticks, plant fiber and wood chunks.",
+    "density": 8,
+    "drag_coefficient": 1,
+    "shape": {
+      "pieces": [],
+      "kind": {
+        "type": "crown",
+        "canopy": "cone",
+        "height_minimum": 0.1,
+        "height_maximum": 30,
+        "radius_minimum": 0.1,
+        "radius_maximum": 15
+      }
+    },
+    "appearance": {
+      "color": [0.12, 0.28, 0.18, 1],
+      "metalness": 0,
+      "roughness": 0.9
+    },
+    "mounts": [],
+    "sockets": [],
+    "modules": [
+      {
+        "type": "choppable",
+        "work_per_cubic_metre": 0.1,
+        "yields": [
+          {
+            "item": 79,
+            "per_cubic_metre": 0.6
+          },
+          {
+            "item": 78,
+            "per_cubic_metre": 0.4
+          },
+          {
+            "item": 141,
+            "per_cubic_metre": 0.2
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": 149,
+    "editor_name": "mauve_spire_crown",
+    "engine_hardcoded_referenced": "",
+    "name": "Mauve spire crown",
+    "category": "",
+    "description": "The branches and leaves of a mauve spire. Cut up with an axe into sticks, plant fiber and wood chunks.",
+    "density": 8,
+    "drag_coefficient": 1,
+    "shape": {
+      "pieces": [],
+      "kind": {
+        "type": "crown",
+        "canopy": "round",
+        "height_minimum": 0.1,
+        "height_maximum": 30,
+        "radius_minimum": 0.1,
+        "radius_maximum": 15
+      }
+    },
+    "appearance": {
+      "color": [0.52, 0.3, 0.5, 1],
+      "metalness": 0,
+      "roughness": 0.9
+    },
+    "mounts": [],
+    "sockets": [],
+    "modules": [
+      {
+        "type": "choppable",
+        "work_per_cubic_metre": 0.1,
+        "yields": [
+          {
+            "item": 79,
+            "per_cubic_metre": 0.6
+          },
+          {
+            "item": 78,
+            "per_cubic_metre": 0.4
+          },
+          {
+            "item": 141,
+            "per_cubic_metre": 0.2
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": 150,
+    "editor_name": "rust_thorn_crown",
+    "engine_hardcoded_referenced": "",
+    "name": "Rust thorn crown",
+    "category": "",
+    "description": "The branches and leaves of a rust thorn. Cut up with an axe into sticks, plant fiber and wood chunks.",
+    "density": 8,
+    "drag_coefficient": 1,
+    "shape": {
+      "pieces": [],
+      "kind": {
+        "type": "crown",
+        "canopy": "round",
+        "height_minimum": 0.1,
+        "height_maximum": 30,
+        "radius_minimum": 0.1,
+        "radius_maximum": 15
+      }
+    },
+    "appearance": {
+      "color": [0.5, 0.4, 0.2, 1],
+      "metalness": 0,
+      "roughness": 0.9
+    },
+    "mounts": [],
+    "sockets": [],
+    "modules": [
+      {
+        "type": "choppable",
+        "work_per_cubic_metre": 0.1,
+        "yields": [
+          {
+            "item": 79,
+            "per_cubic_metre": 0.6
+          },
+          {
+            "item": 78,
+            "per_cubic_metre": 0.4
+          },
+          {
+            "item": 141,
+            "per_cubic_metre": 0.2
+          }
+        ]
+      }
+    ]
   }
 ]

@@ -33,6 +33,7 @@ struct gameplay_world_frame {
     std::vector<character_walker_state>                       character_walkers;
     std::vector<displayed_deposit>                            deposits;
     std::vector<faction_monolith>                             faction_monoliths;
+    std::shared_ptr<const std::set<tree_id>>                  felled_trees;
     gameplay_focus                                            focus;
     bool                                                      wz_camera_detached{};
     std::optional<structure_part>                             preview;

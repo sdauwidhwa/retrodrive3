@@ -496,6 +496,12 @@
         "type": "holdable",
         "grip": "one_hand",
         "length": 0.6
+      },
+      {
+        "type": "chopping",
+        "reach": 2,
+        "seconds_per_stroke": 1,
+        "work_per_stroke": 1
       }
     ]
   },
@@ -514,7 +520,25 @@
         "type": "holdable",
         "grip": "one_hand",
         "length": 0.6
+      },
+      {
+        "type": "chopping",
+        "reach": 2,
+        "seconds_per_stroke": 1,
+        "work_per_stroke": 2
       }
     ]
+  },
+  {
+    "id": 141,
+    "editor_name": "wood_chunk",
+    "engine_hardcoded_referenced": "",
+    "name": "Wood chunk",
+    "category": "general",
+    "mass": 3,
+    "volume_folded": 0.005,
+    "volume_full": 0.005,
+    "inventories": [],
+    "modules": []
   }
 ]

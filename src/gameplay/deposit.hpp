@@ -66,6 +66,8 @@ struct held_item;
 // What a character works the resource with: the item in its main hand, or its bare hands while both
 // hands are free; null if that does not work on it (docs/natural_resources.md#extraction).
 [[nodiscard]] auto held_extractor(const std::vector<inventory_instance>& inventories, uint64_t character, const std::optional<held_item>& main_hand, deposit_resource resource) -> const hand_extractor_module*;
+// The axe in the main hand, unless the hands are busy.
+[[nodiscard]] auto held_chopper(const std::vector<inventory_instance>& inventories, uint64_t character, const std::optional<held_item>& main_hand) -> const chopping_module*;
 inline auto        serial_valid(const deposit_id& id) noexcept -> bool {
     return std::to_underlying(id.kind) < std::to_underlying(deposit_class::count);
 }
@@ -76,8 +78,15 @@ struct deposit_state {
     uint32_t   taken{};
     uint64_t   revision{};
 };
-// What a character gathers from until stopped: a finite deposit it extracts or a tree it snaps off.
-using extract_target = std::variant<deposit_id, tree_id>;
+// A part of a vessel an axe cuts.
+struct chopped_part {
+    uint64_t vessel{};
+    uint32_t part{};
+    auto     operator<=>(const chopped_part&) const = default;
+};
+// What a character gathers from until stopped: a finite deposit it extracts, a tree it snaps off
+// or fells, or a part it cuts.
+using extract_target = std::variant<deposit_id, tree_id, chopped_part>;
 inline auto serial_valid(const extract_target& target) noexcept -> bool {
     return !std::holds_alternative<deposit_id>(target) || std::get<deposit_id>(target).kind == deposit_class::finite;
 }

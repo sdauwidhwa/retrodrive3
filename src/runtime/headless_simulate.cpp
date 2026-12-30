@@ -2596,6 +2596,160 @@ auto run_tree_snapping_check(uint64_t seed) -> void {
                serial::to_binary(restored.save_vessels().trees) == serial::to_binary(saved.trees) ? "equal" : "differ");
 }
 
+// A character with a stone axe beside the same trunk fells it, then cuts up its crown and trunk.
+auto run_tree_felling_check(uint64_t seed) -> void {
+    const auto site = find_link_surface(seed);
+    if (!site)
+        return;
+    std::optional<tree> nearest;
+    const auto          center = tree_cell_of(site->surface);
+    for (int64_t z = -4; z <= 4; ++z)
+        for (int64_t y = -4; y <= 4; ++y)
+            for (int64_t x = -4; x <= 4; ++x)
+                for (const auto& value : trees_in_cell(seed, {center.x + x, center.y + y, center.z + z}))
+                    if (tree_snap_count(value) && (!nearest || glm::distance(value.base, site->surface) < glm::distance(nearest->base, site->surface)))
+                        nearest = value;
+    if (!nearest)
+        return;
+    const glm::dvec3 up{nearest->up};
+    const auto       side   = glm::normalize(glm::cross(up, std::abs(up.x) < 0.9 ? glm::dvec3{1, 0, 0} : glm::dvec3{0, 0, 1}));
+    const auto       ground = terrain_system::project_to_generated_surface(seed, nearest->base + up * 2.0 + side * (nearest->trunk_radius + 0.7), 0.1, 8);
+    if (!ground)
+        return;
+
+    auto              p_state = std::make_unique<game_state>(seed);
+    vessel_checkpoint scenario{.next_vessel = 1, .next_player = 2, .next_character_walker = 2, .next_item = 1};
+    scenario.character_walkers.push_back({.id = 1, .faction = test_faction(1), .player = 1, .position = *ground + up * 1.0});
+    in_one_group_sim(scenario, *ground);
+    add_test_players(scenario, 1);
+    p_state->restore_world(scenario, {});
+    auto       player = p_state->register_player(test_identity(1));
+    uint64_t   sequence{};
+    const auto run = [&](game_command command) {
+        p_state->submit_command(player, {++sequence, std::move(command)});
+        gameplay_tick(*p_state);
+    };
+    // A belt holster on a belt carries the axe.
+    const inventory_address holster{
+        {container_kind::item, 2},
+        0
+    };
+    // Seconds of gathering until the character stops, at most the limit.
+    const auto gather_for = [&](extract_target target, int seconds) {
+        run(gather_command{.character = 1, .target = target});
+        int ticks = 1;
+        while (ticks < seconds * 60 && p_state->vessels().character_walkers.front().extract) {
+            gameplay_tick(*p_state);
+            ++ticks;
+        }
+        return ticks / 60;
+    };
+    const auto tree_vessel = [&]() -> std::optional<vessel_state> {
+        for (const auto& vessel : p_state->vessels().vessels)
+            if (std::ranges::any_of(vessel.layout->parts, [](const structure_part& part) { return find_module<choppable_module>(part_definition(part.kind)) != nullptr; }))
+                return vessel;
+        return std::nullopt;
+    };
+    run(spawn_item_command{
+        .destination = {{container_kind::character_walker, 1}, 2},
+        .kind        = item_named("belt")
+    });
+    run(spawn_item_command{
+        .destination = {{container_kind::item, 1}, 0},
+        .kind        = item_named("belt_holster")
+    });
+    run(spawn_item_command{.destination = holster, .kind = item_named("stone_axe")});
+    run(hold_item_command{
+        .character = 1,
+        .hand      = hand_side::main,
+        .item      = held_item{holster, item_named("stone_axe")}
+    });
+    const auto felling = gather_for(nearest->id, 120);
+    for (int tick = 0; tick < 600; ++tick)
+        gameplay_tick(*p_state);
+    const auto fallen = tree_vessel();
+    if (!fallen) {
+        fmt::print("Tree felling: no tree vessel\n");
+        return;
+    }
+    const auto  tilt       = glm::degrees(std::acos(std::clamp(glm::dot(glm::dvec3{
+                                                                            fallen->rotation * glm::vec3{0, 1, 0}
+    },
+                                                                        up),
+                                                               -1.0,
+                                                               1.0)));
+    // The character is set down beside the middle of the fallen trunk.
+    auto        moved      = p_state->save_vessels();
+    const auto& lying_tree = *std::ranges::find(moved.vessels, fallen->id, &saved_vessel::id);
+    const auto& trunk_part = *std::ranges::find(lying_tree.layout.parts, structure_part_id{2}, &structure_part::id);
+    const auto  middle     = lying_tree.position + glm::dvec3{lying_tree.rotation * (trunk_part.position + glm::vec3{0, trunk_part.parameters.front() / 2, 0})};
+    auto        beside     = glm::cross(glm::dvec3{
+                                            lying_tree.rotation * glm::vec3{0, 1, 0}
+    },
+                                        up);
+    beside                 = glm::length(beside) > 1e-3 ? glm::normalize(beside) : side;
+    const auto stand       = terrain_system::project_to_generated_surface(seed, middle + up * 2.0 + beside * (trunk_part.parameters[1] + 0.7), 0.1, 8);
+    if (!stand)
+        return;
+    moved.character_walkers.front().position = *stand + up * 1.0;
+    p_state                                  = std::make_unique<game_state>(seed);
+    p_state->restore_world(moved, {});
+    player           = p_state->register_player(test_identity(1));
+    sequence         = 0;
+    const auto crown = gather_for(chopped_part{fallen->id, 3}, 300);
+    run(gather_command{
+        .character = 1,
+        .target    = chopped_part{fallen->id, 2}
+    });
+    for (int tick = 0; tick < 300; ++tick)
+        gameplay_tick(*p_state);
+    const auto part_damage = [](const vessel_checkpoint& saved, vessel_id id) {
+        const auto& vessel = *std::ranges::find(saved.vessels, id, &saved_vessel::id);
+        return std::ranges::find(vessel.layout.parts, structure_part_id{2}, &structure_part::id)->damage;
+    };
+    const auto saved = p_state->save_vessels();
+    game_state restored(seed);
+    restored.restore_world(saved, {});
+    const auto resaved = restored.save_vessels();
+    const auto trunk   = 5 + gather_for(chopped_part{fallen->id, 2}, 300);
+
+    const auto count_kind = [](const std::vector<inventory_instance>& inventories, std::string_view name) {
+        uint64_t total = 0;
+        for (const auto& inventory : inventories)
+            for (const auto& stack : inventory.content)
+                total += stack.kind == item_named(name) ? stack.count : 0;
+        return total;
+    };
+    const auto              after = p_state->vessels();
+    std::array<uint64_t, 3> lying{};
+    size_t                  piles{};
+    for (const auto& vessel : after.vessels)
+        if (vessel.inventories && vessel.posed->parts.front().kind == part_named("loose_items")) {
+            ++piles;
+            for (size_t i = 0; const auto* name : {"wood_chunk", "wood_stick", "plant_fiber"})
+                lying[i++] += count_kind(vessel.inventories->front().inventories, name);
+        }
+    const auto& carried = *after.character_walkers.front().inventories;
+    fmt::print("Tree felling: {} felled in {} s with a stone axe, felled {}, tilted {:.0f} degrees after 10 s; crown cut up in {} s, trunk in {} s, {} parts left; carried {} chunks, {} sticks, {} fiber; {} piles of {} chunks, {} sticks, {} fiber; after a save round trip felled {}, trunk damage {:.2f} kept {}\n",
+               tree_species_of(nearest->species).name,
+               felling,
+               p_state->tree_felled(nearest->id) ? "yes" : "no",
+               tilt,
+               crown,
+               trunk,
+               tree_vessel() ? tree_vessel()->layout->parts.size() : 0,
+               count_kind(carried, "wood_chunk"),
+               count_kind(carried, "wood_stick"),
+               count_kind(carried, "plant_fiber"),
+               piles,
+               lying[0],
+               lying[1],
+               lying[2],
+               restored.tree_felled(nearest->id) ? "yes" : "no",
+               part_damage(saved, fallen->id),
+               part_damage(resaved, fallen->id) == part_damage(saved, fallen->id) ? "yes" : "no");
+}
+
 auto run_terrain_gravity_check(uint64_t seed, thread_pool& workers) -> void {
     const auto found = find_link_surface(seed);
     if (!found)
@@ -3268,6 +3422,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     run_tree_check(0xC0FFEE1234ULL);
     run_deposit_check(0xC0FFEE1234ULL);
     run_tree_snapping_check(0xC0FFEE1234ULL);
+    run_tree_felling_check(0xC0FFEE1234ULL);
     run_game_data_rewrite_check(paths.data);
     run_carry_check(carry_model::deferred_reaction, "deferred reaction");
     run_carry_check(carry_model::resting_reaction, "resting reaction");

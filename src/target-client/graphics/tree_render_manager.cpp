@@ -125,7 +125,12 @@ struct tree_mesh {
     }
 };
 
-auto build_block(uint64_t seed, const std::array<int64_t, 3>& block) -> tree_mesh {
+auto block_of(tree_id id) -> std::array<int64_t, 3> {
+    const auto block = glm::floor((tree_cell_origin(id.cell) + k_tree_cell / 2) / k_block);
+    return {static_cast<int64_t>(block.x), static_cast<int64_t>(block.y), static_cast<int64_t>(block.z)};
+}
+
+auto build_block(uint64_t seed, const std::array<int64_t, 3>& block, const std::set<tree_id>& felled) -> tree_mesh {
     perf_zone_cpu    zone("trees:block_mesh");
     const glm::dvec3 origin = block_origin(block);
     tree_mesh        mesh;
@@ -134,15 +139,24 @@ auto build_block(uint64_t seed, const std::array<int64_t, 3>& block) -> tree_mes
         for (int64_t y = 0; y < 4; ++y)
             for (int64_t x = 0; x < 4; ++x)
                 for (const auto& value : trees_in_cell(seed, {first.x + x, first.y + y, first.z + z}))
-                    mesh.add(value, origin);
+                    if (!felled.contains(value.id))
+                        mesh.add(value, origin);
     return mesh;
 }
 }
 
-auto tree_render_manager::update(renderer& engine, render_scene& scene, thread_pool& workers, uint64_t seed, glm::dvec3 camera) -> void {
+auto tree_render_manager::update(renderer& engine, render_scene& scene, thread_pool& workers, uint64_t seed, glm::dvec3 camera, std::shared_ptr<const std::set<tree_id>> felled) -> void {
     perf_zone_cpu zone("trees:update");
     if (!m_material)
         m_material = asset_manager(engine).upload_solid_material({1.0f, 1.0f, 1.0f, 1.0f}, 0.0f, 0.85f);
+    if (felled && felled != m_felled) {
+        std::vector<tree_id> changed;
+        std::ranges::set_symmetric_difference(*felled, *m_felled, std::back_inserter(changed));
+        for (const auto id : changed)
+            if (const auto block = block_of(id); m_blocks.contains(block))
+                m_rebuild.insert(block);
+        m_felled = std::move(felled);
+    }
 
     if (!m_scan_center || glm::distance(*m_scan_center, camera) > k_rescan) {
         m_scan_center = camera;
@@ -182,9 +196,13 @@ auto tree_render_manager::update(renderer& engine, render_scene& scene, thread_p
                 engine.cancel_primary_mesh_upload(result.ticket);
             continue;
         }
+        if (result.felled != m_felled)
+            m_rebuild.insert(result.block);
         if (result.wz_empty) {
+            release(engine, scene, found->second);
             found->second.phase = block_phase::empty;
         } else if (!result.ticket) {
+            release(engine, scene, found->second);
             m_blocks.erase(found);
             m_queue.push_back(result.block);
         } else {
@@ -206,6 +224,7 @@ auto tree_render_manager::update(renderer& engine, render_scene& scene, thread_p
         }
         const auto upload = engine.take_primary_mesh_upload_result(entry.ticket);
         entry.ticket      = {};
+        release(engine, scene, entry);
         if (upload.state != render_asset_state::ready || !upload.mesh) {
             if (upload.mesh)
                 engine.destroy_primary_mesh(upload.mesh);
@@ -226,6 +245,24 @@ auto tree_render_manager::update(renderer& engine, render_scene& scene, thread_p
         ++it;
     }
 
+    for (auto it = m_rebuild.begin(); m_in_flight < k_max_in_flight && it != m_rebuild.end();) {
+        const auto found = m_blocks.find(*it);
+        if (found == m_blocks.end()) {
+            it = m_rebuild.erase(it);
+            continue;
+        }
+        if (found->second.phase != block_phase::shown && found->second.phase != block_phase::empty) {
+            ++it;
+            continue;
+        }
+        const auto phase    = found->second.phase;
+        found->second.phase = block_phase::building;
+        if (!submit(engine, workers, seed, *it, cubic_distance(*it, camera))) {
+            found->second.phase = phase;
+            break;
+        }
+        it = m_rebuild.erase(it);
+    }
     while (m_in_flight < k_max_in_flight && !m_queue.empty()) {
         const auto block = m_queue.back();
         m_queue.pop_back();
@@ -233,20 +270,25 @@ auto tree_render_manager::update(renderer& engine, render_scene& scene, thread_p
         if (m_blocks.contains(block) || distance > k_drawn_distance)
             continue;
         m_blocks[block] = {};
-        ++m_in_flight;
-        const bool wz_submitted = m_jobs.submit(workers, [this, &engine, seed, block, priority = upload_priority(distance)] {
-            auto        mesh = build_block(seed, block);
-            built_block result{.block = block, .wz_empty = mesh.vertices.empty()};
+        if (!submit(engine, workers, seed, block, distance)) {
+            m_blocks.erase(block);
+            break;
+        }
+    }
+}
+
+auto tree_render_manager::submit(renderer& engine, thread_pool& workers, uint64_t seed, block_id block, double distance) -> bool {
+    ++m_in_flight;
+    const bool wz_submitted = m_jobs.submit(workers, [this, &engine, seed, block, felled = m_felled, priority = upload_priority(distance)] {
+            auto        mesh = build_block(seed, block, *felled);
+            built_block result{.block = block, .wz_empty = mesh.vertices.empty(), .felled = felled};
             if (!result.wz_empty)
                 result.ticket = engine.queue_primary_mesh_upload(std::move(mesh.vertices), std::move(mesh.indices), {}, priority);
             std::scoped_lock lock(m_built_mutex);
             m_built.push_back(result); }, 14, "trees:block_task");
-        if (!wz_submitted) {
-            m_blocks.erase(block);
-            --m_in_flight;
-            break;
-        }
-    }
+    if (!wz_submitted)
+        --m_in_flight;
+    return wz_submitted;
 }
 
 auto tree_render_manager::release(renderer& engine, render_scene& scene, block_entry& entry) noexcept -> void {
@@ -271,6 +313,8 @@ auto tree_render_manager::close(renderer& engine, render_scene& scene) noexcept 
         release(engine, scene, entry);
     m_blocks.clear();
     m_queue.clear();
+    m_rebuild.clear();
+    m_felled = std::make_shared<const std::set<tree_id>>();
     m_scan_center.reset();
     m_in_flight = 0;
 }

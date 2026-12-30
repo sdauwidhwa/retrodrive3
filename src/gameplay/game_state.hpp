@@ -69,6 +69,9 @@ struct game_state {
     auto apply_server_trees(std::span<const tree_state> changed) -> void;
     auto tree_snapped(tree_id id) const -> uint32_t;
     auto find_tree(tree_id id) const -> std::optional<tree>;
+    auto tree_felled(tree_id id) const -> bool;
+    // Replaced whole when a tree is felled, so readers keep what they hold.
+    auto felled_trees() const -> std::shared_ptr<const std::set<tree_id>>;
     // The authority's current roster, or the replica's last received one.
     auto factions() const -> faction_roster;
     auto apply_server_factions(faction_roster value) -> void;
@@ -143,6 +146,20 @@ private:
     auto        cached_deposit(deposit_id id) -> const std::optional<deposit>&;
     auto        take_from_deposit(deposit_id id) -> void;
     auto        snap_from_tree(tree_id id) -> void;
+    // Callers hold m_command_mutex.
+    auto        publish_felled_trees() -> void;
+    // Records the tree felled and puts its structure, anchored by its root, in its place; the root
+    // to cut it through, or nothing at the vessel limit.
+    auto        fell_tree(group_sim_physics& physics, faction_id faction, const tree& value) -> std::optional<chopped_part>;
+    // One axe stroke on the part; false once it is destroyed, its items given to the character, then
+    // storage within its reach, then laid in piles where it was.
+    auto        chop_part(group_sim_physics& physics, character_walker_id character, const chopped_part& target, const chopping_module& axe) -> bool;
+    // A part the axe can cut up from the point.
+    auto        part_within(const group_sim_physics& physics, const chopped_part& target, glm::dvec3 point, double reach) const -> bool;
+    auto        remove_vessel_part(group_sim_physics& physics, vessel_id vessel, structure_part_id part) -> void;
+    // In loose items piles at the point, stacked upward clear of what lies there; what the vessel
+    // limit leaves no room for is lost.
+    auto        lay_loose_items(group_sim_physics& physics, faction_id faction, glm::dvec3 at, glm::quat rotation, std::vector<item_stack> stacks) -> void;
     auto        publish_vessels() -> void;
     // What carries an actor: a compartment of a vessel's part, or the seat the actor mans
     // outside any compartment (docs/simulation.md#carry). No vessel means free.
@@ -381,9 +398,11 @@ private:
     struct snapped_tree {
         uint32_t snapped{};
         uint64_t revision{};
+        bool     wz_felled{};
     };
-    std::map<tree_id, snapped_tree>                                                               m_trees; // Guarded by m_command_mutex.
+    std::map<tree_id, snapped_tree>                                                               m_trees;                                                      // Guarded by m_command_mutex.
     uint64_t                                                                                      m_tree_revision{};
+    std::shared_ptr<const std::set<tree_id>>                                                      m_felled_trees = std::make_shared<const std::set<tree_id>>(); // Guarded by m_command_mutex.
     std::mutex                                                                                    m_terrain_shape_mutex;
     std::unordered_map<terrain_system::chunk_id, terrain_shape, terrain_system::chunk_id::hasher> m_terrain_shapes;
     mutable deterministic_generation_cache<tree_cell_id, std::vector<tree>, tree_cell_id::hasher> m_tree_cells;

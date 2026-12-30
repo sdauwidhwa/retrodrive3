@@ -57,9 +57,9 @@ Built. The raw materials come from [natural_resources.md](natural_resources.md#s
 | 6, 3 or 12 plant fiber | By hand | Belt, pouch or basket |
 | 3 plant fiber, 1 wood stick | By hand | Belt holster |
 
-Spears have no use until there is combat, nor axes until felling. Tools work from the main hand, so a stone shovel needs a 2 m holster, on the backpack or a body harness, to be at hand ([inventory.md](inventory.md#holding)). The furnace is too big for any inventory, so it is built in place from 30 stones in build mode ([construction.md](construction.md#building-from-materials)).
+Spears have no use until there is combat. Axes fell trees and cut them up into wood chunks ([natural_resources.md](natural_resources.md#felling-and-cutting-up)), which nothing uses yet. Tools work from the main hand, so a stone shovel needs a 2 m holster, on the backpack or a body harness, to be at hand ([inventory.md](inventory.md#holding)). The furnace is too big for any inventory, so it is built in place from 30 stones in build mode ([construction.md](construction.md#building-from-materials)).
 
-- **Wood (planned).** Trees chopped into logs with an axe. Logs sawn into planks by hand with building tools, or at a sawbench.
+- **Wood (planned).** Felled trunks, or the wood chunks cut from them, sawn into planks by hand with building tools, or at a sawbench.
 
 ## Metal shapes (plan)
 

@@ -11,6 +11,7 @@
 // surface, so digging never moves one.
 
 struct tree_species_definition;
+struct structure_part_definition;
 using tree_species = catalog_index<tree_species_definition>;
 template <>
 auto catalog_size<tree_species_definition>() noexcept -> size_t;
@@ -20,7 +21,9 @@ enum class tree_canopy_shape : uint8_t { cone,
                                          count };
 
 // A tree's size is uniform between the minimums and maximums, height and trunk together. Bare hands
-// snap snap_per_metre units off a tree per metre of its height, taking snap_items in turn.
+// snap snap_per_metre units off a tree per metre of its height, taking snap_items in turn. Felled,
+// it becomes a structure of its root, trunk and crown parts
+// (docs/natural_resources.md#felling-and-cutting-up).
 struct tree_species_definition {
     std::string                                     id;                          // "<data patch>:<number>", permanent (docs/game_data.md#record-ids).
     std::string                                     editor_name;                 // Renamable; never referenced.
@@ -33,20 +36,24 @@ struct tree_species_definition {
     glm::vec3                                       trunk_color{}, canopy_color{};
     std::vector<catalog_reference<item_definition>> snap_items;
     double                                          snap_per_metre{};
+    catalog_reference<structure_part_definition>    root_part, trunk_part, crown_part;
 };
 constexpr auto game_data_notes(const tree_species_definition*) {
     return std::array{
-        game_data_note{"canopy",               "",  "Cone or round crown."                                                  },
-        game_data_note{"height_minimum",       "m", "Height of the smallest tree, at most 60."                              },
-        game_data_note{"height_maximum",       "m", "Height of the largest tree, at most 60."                               },
-        game_data_note{"trunk_radius_minimum", "m", "Trunk radius of the smallest tree; the collision cylinder's radius."   },
-        game_data_note{"trunk_radius_maximum", "m", "Trunk radius of the largest tree, at most 4."                          },
-        game_data_note{"canopy_radius",        "",  "Crown radius as a fraction of the height."                             },
-        game_data_note{"canopy_base",          "",  "Height where the crown starts, as a fraction of the height."           },
-        game_data_note{"trunk_color",          "",  "Red, green and blue 0 to 1."                                           },
-        game_data_note{"canopy_color",         "",  "Red, green and blue 0 to 1. Distant terrain takes it where trees grow."},
-        game_data_note{"snap_items",           "",  "Item IDs snapped off by hand, in turn."                                },
-        game_data_note{"snap_per_metre",       "",  "Units snapped off by hand per metre of height."                        },
+        game_data_note{"canopy",               "",  "Cone or round crown."                                                           },
+        game_data_note{"height_minimum",       "m", "Height of the smallest tree, at most 60."                                       },
+        game_data_note{"height_maximum",       "m", "Height of the largest tree, at most 60."                                        },
+        game_data_note{"trunk_radius_minimum", "m", "Trunk radius of the smallest tree; the collision cylinder's radius."            },
+        game_data_note{"trunk_radius_maximum", "m", "Trunk radius of the largest tree, at most 4."                                   },
+        game_data_note{"canopy_radius",        "",  "Crown radius as a fraction of the height."                                      },
+        game_data_note{"canopy_base",          "",  "Height where the crown starts, as a fraction of the height."                    },
+        game_data_note{"trunk_color",          "",  "Red, green and blue 0 to 1."                                                    },
+        game_data_note{"canopy_color",         "",  "Red, green and blue 0 to 1. Distant terrain takes it where trees grow."         },
+        game_data_note{"snap_items",           "",  "Item IDs snapped off by hand, in turn."                                         },
+        game_data_note{"snap_per_metre",       "",  "Units snapped off by hand per metre of height."                                 },
+        game_data_note{"root_part",            "",  "A part ID: a choppable cylinder with a foundation, from the base to the ground."},
+        game_data_note{"trunk_part",           "",  "A part ID: a choppable cylinder from the ground to the crown."                  },
+        game_data_note{"crown_part",           "",  "A part ID: a choppable crown of the species' canopy shape."                     },
     };
 }
 
@@ -96,10 +103,12 @@ auto               compile_tree_species_definition(const tree_species_definition
 [[nodiscard]] auto tree_snap_count(const tree& value) -> uint32_t;
 [[nodiscard]] auto tree_snapped_item(const tree& value, uint32_t snapped) -> item_kind;
 
-// Units snapped off a tree, by the authority. revision orders changes for replicas.
+// Units snapped off a tree, and whether it was felled, by the authority. A felled tree is a
+// structure and never stands again. revision orders changes for replicas.
 struct tree_state {
     tree_id  id;
     uint32_t snapped{};
     uint64_t revision{};
+    bool     wz_felled{};
 };
-inline auto serial_valid(const tree_state& state) noexcept -> bool { return state.snapped && state.revision; }
+inline auto serial_valid(const tree_state& state) noexcept -> bool { return (state.snapped || state.wz_felled) && state.revision; }

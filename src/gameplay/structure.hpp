@@ -2,6 +2,7 @@
 #include "gameplay/catalog_index.hpp"
 #include "gameplay/game_data_note.hpp"
 #include "gameplay/inventory.hpp"
+#include "gameplay/tree.hpp"
 #include "pch.hpp"
 #include <optional>
 #include <variant>
@@ -99,11 +100,39 @@ constexpr auto game_data_notes(const cube_shape*) {
         game_data_note{"edge_maximum", "m", ""               },
     };
 }
+// A solid twelve-sided cylinder from the part origin up +Y; its parameters are the length and radius.
+struct cylinder_shape {
+    float length_minimum{}, length_maximum{}, radius_minimum{}, radius_maximum{};
+};
+constexpr auto game_data_notes(const cylinder_shape*) {
+    return std::array{
+        game_data_note{"length_minimum", "m", "More than 0.02."},
+        game_data_note{"length_maximum", "m", ""               },
+        game_data_note{"radius_minimum", "m", "More than 0.02."},
+        game_data_note{"radius_maximum", "m", ""               },
+    };
+}
+// A tree crown from the part origin up +Y, drawn as trees are drawn: a cone, or a round body widest
+// a quarter of the way up. Its parameters are the height and radius.
+struct crown_shape {
+    tree_canopy_shape canopy{tree_canopy_shape::round};
+    float             height_minimum{}, height_maximum{}, radius_minimum{}, radius_maximum{};
+};
+constexpr auto game_data_notes(const crown_shape*) {
+    return std::array{
+        game_data_note{"height_minimum", "m", "More than 0.02."},
+        game_data_note{"height_maximum", "m", ""               },
+        game_data_note{"radius_minimum", "m", "More than 0.02."},
+        game_data_note{"radius_maximum", "m", ""               },
+    };
+}
 constexpr auto serial_tag(const straight_corridor_shape*) -> std::string_view { return "straight_corridor"; }
 constexpr auto serial_tag(const bent_corridor_shape*) -> std::string_view { return "bent_corridor"; }
 constexpr auto serial_tag(const hinged_corridor_shape*) -> std::string_view { return "hinged_corridor"; }
 constexpr auto serial_tag(const cube_shape*) -> std::string_view { return "cube"; }
-using part_shape_kind = std::variant<straight_corridor_shape, bent_corridor_shape, hinged_corridor_shape, cube_shape>;
+constexpr auto serial_tag(const cylinder_shape*) -> std::string_view { return "cylinder"; }
+constexpr auto serial_tag(const crown_shape*) -> std::string_view { return "crown"; }
+using part_shape_kind = std::variant<straight_corridor_shape, bent_corridor_shape, hinged_corridor_shape, cube_shape, cylinder_shape, crown_shape>;
 // A part either writes out its pieces or names a shape kind built into the engine, whose pieces and
 // mounts follow the part's parameters (docs/construction.md#parametric-parts). Pieces taken from
 // glTF meshes are planned; every consumer reads the resolved geometry.
@@ -343,6 +372,17 @@ struct foundation_module {};
 struct gameplay_container_module {
     std::vector<inventory_definition> inventories;
 };
+// An axe destroys the part into items once its strokes have done work_per_cubic_metre times the
+// part's volume; each item's count is its per_cubic_metre times the volume, rounded down
+// (docs/natural_resources.md#felling-and-cutting-up).
+struct chopped_yield {
+    catalog_reference<item_definition> item;
+    float                              per_cubic_metre{};
+};
+struct choppable_module {
+    float                      work_per_cubic_metre{};
+    std::vector<chopped_yield> yields;
+};
 // How the part is stored as an item; without it, as a general item (docs/construction.md#assembled-parts).
 struct part_item_module {
     item_category category{item_category::general};
@@ -417,7 +457,8 @@ constexpr auto serial_tag(const compartment_module*) -> std::string_view { retur
 constexpr auto serial_tag(const foundation_module*) -> std::string_view { return "foundation"; }
 constexpr auto serial_tag(const gameplay_container_module*) -> std::string_view { return "gameplay_container"; }
 constexpr auto serial_tag(const part_item_module*) -> std::string_view { return "part_item"; }
-using part_module = std::variant<thruster_module, seat_module, core_drill_module, gearbox_module, compartment_module, foundation_module, gameplay_container_module, lifting_gas_envelope_module, burner_module, control_surface_module, crafting_environment_module, part_item_module>;
+constexpr auto serial_tag(const choppable_module*) -> std::string_view { return "choppable"; }
+using part_module = std::variant<thruster_module, seat_module, core_drill_module, gearbox_module, compartment_module, foundation_module, gameplay_container_module, lifting_gas_envelope_module, burner_module, control_surface_module, crafting_environment_module, part_item_module, choppable_module>;
 
 struct structure_part_definition {
     std::string                          id;                          // "<data patch>:<number>", permanent (docs/game_data.md#record-ids).
@@ -471,6 +512,7 @@ struct structure_part {
     glm::quat          rotation{1, 0, 0, 0};
     std::vector<float> parameters; // Finite, within the kind's ranges, never −0.
     bool               wz_rigid{}; // Hinged parts only: built not to turn.
+    float              damage{};   // The fraction destroyed, from 0 below 1; chopping adds to it.
 };
 
 auto part_geometry_of(part_kind kind, std::span<const float> parameters) -> std::shared_ptr<const part_geometry>;
@@ -542,6 +584,10 @@ inline auto can_weld(const structure_layout& layout, const structure_part& candi
 auto        valid_welds(const structure_layout& layout) -> bool;
 // Whether the other parts would all still reach each other without the part.
 auto        can_remove(const structure_layout& layout, structure_part_id part) -> bool;
+// From a point in the layout's frame to the part's bounds.
+auto        part_bounds_distance(const structure_part& part, glm::vec3 point) -> float;
+// Cutting it up leaves the rest of the structure whole.
+auto        wz_choppable(const structure_layout& layout, const structure_part& part) -> bool;
 // Moves the origin to body 0's centre of mass and returns that point in the old coordinates.
 auto        recenter_structure(structure_layout& layout) -> glm::vec3;
 

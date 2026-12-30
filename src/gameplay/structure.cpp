@@ -237,6 +237,62 @@ auto bent_corridor(const bent_corridor_shape& shape, float degrees) -> part_geom
     }
     return geometry;
 }
+// A convex solid of revolution about +Y with twelve sides, through rings of height and radius in
+// rising order; a ring of radius zero is a single point, and the end rings close with caps.
+auto lathe(std::span<const std::pair<float, float>> rings) -> part_geometry {
+    constexpr int         k_sides = 12;
+    convex_piece          piece;
+    std::vector<unsigned> v_first;
+    for (const auto& [height, radius] : rings) {
+        v_first.push_back(static_cast<unsigned>(piece.vertices.size()));
+        if (radius <= 0)
+            piece.vertices.push_back({0, height, 0});
+        else
+            for (int k = 0; k < k_sides; ++k) {
+                const float angle = glm::two_pi<float>() * static_cast<float>(k) / k_sides;
+                piece.vertices.push_back({radius * deterministic_math::cos(angle), height, radius * deterministic_math::sin(angle)});
+            }
+    }
+    const auto at = [&](size_t ring, int k) { return rings[ring].second <= 0 ? v_first[ring] : v_first[ring] + static_cast<unsigned>(k % k_sides); };
+    for (size_t ring = 0; ring + 1 < rings.size(); ++ring)
+        for (int k = 0; k < k_sides; ++k) {
+            std::vector<unsigned> face{at(ring, k), at(ring + 1, k)};
+            if (rings[ring + 1].second > 0)
+                face.push_back(at(ring + 1, k + 1));
+            if (rings[ring].second > 0)
+                face.push_back(at(ring, k + 1));
+            piece.faces.push_back(std::move(face));
+        }
+    if (rings.front().second > 0) {
+        auto& cap = piece.faces.emplace_back();
+        for (int k = 0; k < k_sides; ++k)
+            cap.push_back(at(0, k));
+    }
+    if (rings.back().second > 0) {
+        auto& cap = piece.faces.emplace_back();
+        for (int k = k_sides - 1; k >= 0; --k)
+            cap.push_back(at(rings.size() - 1, k));
+    }
+    part_geometry geometry;
+    geometry.pieces.push_back(std::move(piece));
+    return geometry;
+}
+auto crown(tree_canopy_shape canopy, float height, float radius) -> part_geometry {
+    if (canopy == tree_canopy_shape::cone) {
+        const std::array rings{
+            std::pair{0.0f,   radius},
+            std::pair{height, 0.0f  }
+        };
+        return lathe(rings);
+    }
+    const std::array rings{
+        std::pair{0.0f,           0.0f          },
+        std::pair{0.25f * height, radius        },
+        std::pair{0.7f * height,  0.85f * radius},
+        std::pair{height,         0.0f          }
+    };
+    return lathe(rings);
+}
 auto cube(float edge) -> part_geometry {
     part_geometry geometry;
     geometry.pieces.push_back(hexahedron([&](int x, int y, int z) { return (glm::vec3{static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)} - 0.5f) * edge; }));
@@ -337,6 +393,20 @@ auto compile_part_definition(structure_part_definition& definition) -> void {
         }
         if (const auto* p_cube = std::get_if<cube_shape>(&*kind); p_cube && !(p_cube->edge_minimum > 0.02f && p_cube->edge_maximum >= p_cube->edge_minimum && std::isfinite(p_cube->edge_maximum)))
             throw game_data_field_error("shape/kind/edge_maximum", "needs a minimum edge of more than 0.02 m no greater than a finite maximum");
+        const auto check_range = [](float minimum, float maximum, std::string_view field) {
+            if (!(minimum > 0.02f && maximum >= minimum && std::isfinite(maximum)))
+                throw game_data_field_error(fmt::format("shape/kind/{}_maximum", field), fmt::format("needs a minimum {} of more than 0.02 m no greater than a finite maximum", field));
+        };
+        if (const auto* p_cylinder = std::get_if<cylinder_shape>(&*kind)) {
+            check_range(p_cylinder->length_minimum, p_cylinder->length_maximum, "length");
+            check_range(p_cylinder->radius_minimum, p_cylinder->radius_maximum, "radius");
+        }
+        if (const auto* p_crown = std::get_if<crown_shape>(&*kind)) {
+            if (std::to_underlying(p_crown->canopy) >= std::to_underlying(tree_canopy_shape::count))
+                throw game_data_field_error("shape/kind/canopy", "needs a cone or round crown");
+            check_range(p_crown->height_minimum, p_crown->height_maximum, "height");
+            check_range(p_crown->radius_minimum, p_crown->radius_maximum, "radius");
+        }
         if (find_module<compartment_module>(definition))
             throw game_data_field_error("modules", "has a compartment module besides a shape kind, which makes its compartments");
         if (std::holds_alternative<hinged_corridor_shape>(*kind) && find_module<foundation_module>(definition))
@@ -388,6 +458,13 @@ auto compile_part_definition(structure_part_definition& definition) -> void {
     if (std::ranges::count_if(definition.modules, [](const auto& module) { return std::holds_alternative<part_item_module>(module); }) > 1)
         throw game_data_field_error("modules", "has more than one part item module");
     for (size_t m = 0; m < definition.modules.size(); ++m) {
+        if (const auto* p_chopped = std::get_if<choppable_module>(&definition.modules[m])) {
+            if (!positive(p_chopped->work_per_cubic_metre))
+                throw game_data_field_error(fmt::format("modules/{}/work_per_cubic_metre", m), "needs a positive work per cubic metre");
+            for (size_t y = 0; y < p_chopped->yields.size(); ++y)
+                if (!(p_chopped->yields[y].per_cubic_metre >= 0 && p_chopped->yields[y].per_cubic_metre <= 10000))
+                    throw game_data_field_error(fmt::format("modules/{}/yields/{}/per_cubic_metre", m, y), "needs a count from 0 to 10000");
+        }
         if (const auto* p_item = std::get_if<part_item_module>(&definition.modules[m])) {
             if (std::to_underlying(p_item->category) >= std::to_underlying(item_category::count) || p_item->category == item_category::held)
                 throw game_data_field_error(fmt::format("modules/{}/category", m), "needs an item category other than held");
@@ -457,6 +534,16 @@ auto part_parameters(part_kind kind) -> std::vector<part_parameter> {
         return {
             {.name = "Edge", .unit = "m", .minimum = p_cube->edge_minimum, .maximum = p_cube->edge_maximum, .increment = 0.01f}
         };
+    if (const auto* p_cylinder = std::get_if<cylinder_shape>(&*shape))
+        return {
+            {.name = "Length", .unit = "m", .minimum = p_cylinder->length_minimum, .maximum = p_cylinder->length_maximum, .increment = 0.01f},
+            {.name = "Radius", .unit = "m", .minimum = p_cylinder->radius_minimum, .maximum = p_cylinder->radius_maximum, .increment = 0.01f}
+        };
+    if (const auto* p_crown = std::get_if<crown_shape>(&*shape))
+        return {
+            {.name = "Height", .unit = "m", .minimum = p_crown->height_minimum, .maximum = p_crown->height_maximum, .increment = 0.01f},
+            {.name = "Radius", .unit = "m", .minimum = p_crown->radius_minimum, .maximum = p_crown->radius_maximum, .increment = 0.01f}
+        };
     const auto [minimum, maximum] = std::visit([](const auto& angled) -> std::pair<float, float> {
         if constexpr (requires { angled.angle_minimum; })
             return {angled.angle_minimum, angled.angle_maximum};
@@ -513,6 +600,14 @@ auto part_geometry_of(part_kind kind, std::span<const float> parameters) -> std:
             return bent_corridor(shape, parameters[0]);
         else if constexpr (std::is_same_v<shape_type, cube_shape>)
             return cube(parameters[0]);
+        else if constexpr (std::is_same_v<shape_type, cylinder_shape>) {
+            const std::array rings{
+                std::pair{0.0f,          parameters[1]},
+                std::pair{parameters[0], parameters[1]}
+            };
+            return lathe(rings);
+        } else if constexpr (std::is_same_v<shape_type, crown_shape>)
+            return crown(shape.canopy, parameters[0], parameters[1]);
         else
             return hinged_corridor(shape, parameters[0]);
     },
@@ -530,7 +625,7 @@ auto part_mass(const structure_part& part) -> float { return part_geometry_of(pa
 
 auto valid_part_pose(const structure_part& p) -> bool {
     return serial_valid(p.kind) && std::abs(glm::dot(p.rotation, p.rotation) - 1.f) < 0.0001f &&
-           glm::dot(p.position, p.position) <= 256.f * 256.f && valid_part_parameters(p.kind, p.parameters) &&
+           glm::dot(p.position, p.position) <= 256.f * 256.f && valid_part_parameters(p.kind, p.parameters) && p.damage >= 0 && p.damage < 1 &&
            (!p.wz_rigid || std::holds_alternative<hinged_corridor_shape>(part_definition(p.kind).shape.kind.value_or(part_shape_kind{})));
 }
 
@@ -674,6 +769,16 @@ auto weld_contacts(const structure_layout& layout, const structure_part& candida
     return welds;
 }
 auto can_remove(const structure_layout& layout, structure_part_id part) -> bool { return wz_connected(layout, part); }
+
+auto part_bounds_distance(const structure_part& part, glm::vec3 point) -> float {
+    const auto geometry = part_geometry_of(part);
+    const auto local    = glm::conjugate(part.rotation) * (point - part.position);
+    return glm::distance(local, glm::clamp(local, geometry->bounds_minimum, geometry->bounds_maximum));
+}
+
+auto wz_choppable(const structure_layout& layout, const structure_part& part) -> bool {
+    return find_module<choppable_module>(part_definition(part.kind)) && (layout.parts.size() == 1 || can_remove(layout, part.id));
+}
 auto recenter_structure(structure_layout& layout) -> glm::vec3 {
     const auto bodies = map_structure_bodies(layout);
     float      mass{};

@@ -305,3 +305,29 @@ auto game_state::apply_loose_item_command(player_id player, const game_command& 
             result.vessel = id;
     }
 }
+
+auto game_state::lay_loose_items(group_sim_physics& physics, faction_id faction, glm::dvec3 at, glm::quat rotation, std::vector<item_stack> stacks) -> void {
+    const auto&                                  owners = find_module<gameplay_container_module>(part_definition(game_content().loose_items))->inventories;
+    std::vector<std::vector<inventory_instance>> v_piles;
+    for (auto& stack : stacks)
+        while (stack.count) {
+            auto taken = v_piles.empty() ? 0 : deliver_what_fits(owners, v_piles.back(), stack);
+            if (!taken) {
+                v_piles.emplace_back(1);
+                if (taken = deliver_what_fits(owners, v_piles.back(), stack); !taken)
+                    break;
+            }
+            stack.count -= taken;
+        }
+    const auto up = rotation * glm::vec3{0, 1, 0};
+    for (auto& contents : v_piles) {
+        if (vessel_count() >= engine.vessels)
+            return;
+        const structure_part part{.id = 1, .kind = game_content().loose_items, .parameters = {loose_items_edge(contents_volume(contents))}};
+        const float          step     = part.parameters.front() + k_loose_spacing;
+        auto                 position = at;
+        for (float lift = 0; lift <= k_drop_lift_limit && placement_blocked(physics, 0, part, position, rotation); lift += step)
+            position = at + glm::dvec3{up * (lift + step)};
+        spawn_loose_vessel(physics, faction, part, position, rotation, glm::vec3{physics.world->origin_velocity()}, std::move(contents));
+    }
+}

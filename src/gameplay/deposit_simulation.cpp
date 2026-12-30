@@ -72,7 +72,7 @@ auto game_state::trees_since(uint64_t revision) const -> std::vector<tree_state>
     std::vector<tree_state> result;
     for (const auto& [id, state] : m_trees)
         if (state.revision > revision)
-            result.push_back({id, state.snapped, state.revision});
+            result.push_back({id, state.snapped, state.revision, state.wz_felled});
     std::ranges::sort(result, {}, &tree_state::revision);
     return result;
 }
@@ -84,9 +84,10 @@ auto game_state::apply_server_trees(std::span<const tree_state> changed) -> void
     for (const auto& value : changed) {
         auto& state = m_trees[value.id];
         if (value.revision > state.revision)
-            state = {value.snapped, value.revision};
+            state = {value.snapped, value.revision, value.wz_felled};
         m_tree_revision = std::max(m_tree_revision, value.revision);
     }
+    publish_felled_trees();
 }
 
 auto game_state::deliver_extracted(character_walker_id character, item_kind item) -> bool {
@@ -124,6 +125,7 @@ auto game_state::extract_deposits() -> void {
                 const auto               target = walker.action_behaviours & character_action_behaviour_bit<action_behaviour_extract>() ? walker.extract : std::nullopt;
                 const auto               here   = world.motion(walker.body).center_of_mass;
                 std::optional<item_kind> unit;
+                const chopping_module*   p_axe{};
                 double                   seconds_per_unit{};
                 if (const auto* p_deposit = target ? std::get_if<deposit_id>(&*target) : nullptr; p_deposit && p_deposit->kind == deposit_class::finite) {
                     const auto& found       = cached_deposit(*p_deposit);
@@ -133,15 +135,27 @@ auto game_state::extract_deposits() -> void {
                         seconds_per_unit = p_extractor->seconds_per_unit;
                     }
                 } else if (const auto* p_tree = target ? std::get_if<tree_id>(&*target) : nullptr) {
-                    const auto  found = find_tree(*p_tree);
-                    const auto& hands = character_walker_capabilities_of().bare_hands;
-                    if (found && wz_bare_hands(*walker.inventories, id, walker.held_main_hand) && tree_trunk_distance(*found, here) <= hands.reach)
+                    const auto  found  = find_tree(*p_tree);
+                    const auto& hands  = character_walker_capabilities_of().bare_hands;
+                    const auto* p_held = held_chopper(*walker.inventories, id, walker.held_main_hand);
+                    if (!found || tree_felled(*p_tree))
+                        ;
+                    else if (p_held && tree_trunk_distance(*found, here) <= p_held->reach) {
+                        p_axe            = p_held;
+                        seconds_per_unit = p_held->seconds_per_stroke;
+                    } else if (wz_bare_hands(*walker.inventories, id, walker.held_main_hand) && tree_trunk_distance(*found, here) <= hands.reach)
                         if (const auto snapped = tree_snapped(*p_tree); snapped < tree_snap_count(*found)) {
                             unit             = tree_snapped_item(*found, snapped);
                             seconds_per_unit = hands.seconds_per_unit;
                         }
+                } else if (const auto* p_part = target ? std::get_if<chopped_part>(&*target) : nullptr) {
+                    const auto* p_held = held_chopper(*walker.inventories, id, walker.held_main_hand);
+                    if (p_held && part_within(physics, *p_part, here, p_held->reach)) {
+                        p_axe            = p_held;
+                        seconds_per_unit = p_held->seconds_per_stroke;
+                    }
                 }
-                if (!unit) {
+                if (!unit && !p_axe) {
                     if (target)
                         walker.extract.reset();
                     walker.extract_progress = 0;
@@ -150,6 +164,15 @@ auto game_state::extract_deposits() -> void {
                 if (++walker.extract_progress < engine.seconds_to_ticks(seconds_per_unit))
                     continue;
                 walker.extract_progress = 0;
+                if (p_axe) {
+                    // The first stroke on a standing tree fells it and lands on its root.
+                    auto part = std::get_if<chopped_part>(&*target) ? std::optional{std::get<chopped_part>(*target)} : fell_tree(physics, walker.faction, *find_tree(std::get<tree_id>(*target)));
+                    if (!part || !chop_part(physics, id, *part, *p_axe))
+                        walker.extract.reset();
+                    else
+                        walker.extract = *part;
+                    continue;
+                }
                 if (!deliver_extracted(id, *unit)) {
                     walker.extract.reset();
                     continue;

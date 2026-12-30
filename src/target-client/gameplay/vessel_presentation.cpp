@@ -450,7 +450,7 @@ auto render_gameplay_world(gameplay_world_rendering& rendering, const gameplay_w
     if (frame.p_terrain_world && frame.terrain_cover)
         terrain.update(engine, scene, workers, *frame.p_terrain_world, *frame.terrain_cover, frame.terrain_interest_key, frame.terrain_interest_revision, frame.terrain_selection_revision);
     if (frame.p_terrain_world)
-        rendering.tree_renderer.update(engine, scene, workers, frame.p_terrain_world->seed(), frame.render_origin_world + glm::dvec3{frame.camera_render_position});
+        rendering.tree_renderer.update(engine, scene, workers, frame.p_terrain_world->seed(), frame.render_origin_world + glm::dvec3{frame.camera_render_position}, frame.felled_trees);
 }
 
 auto close_gameplay_world_rendering(gameplay_world_rendering& rendering, graphics::renderer& engine, graphics::render_scene& scene) -> void {

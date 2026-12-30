@@ -129,6 +129,16 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
                 for (size_t r = 0; r < p_extractor->resources.size(); ++r)
                     resolve(content, p_extractor->resources[r], fmt::format("modules/{}/resources/{}", m, r));
     });
+    // Parts compile before items, so the items they yield resolve now.
+    for (auto& part : content.parts)
+        for (size_t m = 0; m < part.modules.size(); ++m)
+            if (auto* p_chopped = std::get_if<choppable_module>(&part.modules[m]))
+                for (size_t y = 0; y < p_chopped->yields.size(); ++y)
+                    try {
+                        resolve(content, p_chopped->yields[y].item, fmt::format("modules/{}/yields/{}/item", m, y));
+                    } catch (const game_data_field_error& error) {
+                        throw game_data_error(part.id, "modules", error.what(), fmt::format("{} {}", part.id, error.what()));
+                    }
     content.part_items.assign(content.parts.size(), std::nullopt);
     content.item_parts.assign(content.items.size(), std::nullopt);
     for (size_t p = 0; p < content.parts.size(); ++p) {
@@ -188,6 +198,19 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
         compile_tree_species_definition(record);
         for (size_t i = 0; i < record.snap_items.size(); ++i)
             resolve(content, record.snap_items[i], fmt::format("snap_items/{}", i));
+        resolve(content, record.root_part, "root_part");
+        resolve(content, record.trunk_part, "trunk_part");
+        resolve(content, record.crown_part, "crown_part");
+        const auto check_part = [&](const catalog_reference<structure_part_definition>& reference, std::string_view field, bool wz_crown, bool wz_root) {
+            const auto& part = content.parts[reference.index.value];
+            if (!part.shape.kind || std::holds_alternative<crown_shape>(*part.shape.kind) != wz_crown || (!wz_crown && !std::holds_alternative<cylinder_shape>(*part.shape.kind)) ||
+                (wz_crown && std::get<crown_shape>(*part.shape.kind).canopy != record.canopy) || !find_module<choppable_module>(part) || (find_module<foundation_module>(part) != nullptr) != wz_root)
+                throw game_data_field_error(std::string{field}, wz_crown ? "needs a choppable part with a crown of the species' canopy shape" : wz_root ? "needs a choppable cylinder part with a foundation"
+                                                                                                                                                        : "needs a choppable cylinder part without a foundation");
+        };
+        check_part(record.root_part, "root_part", false, true);
+        check_part(record.trunk_part, "trunk_part", false, false);
+        check_part(record.crown_part, "crown_part", true, false);
     });
     compile_catalog(content.biomes, patches, "biome", [&](auto& record) {
         compile_biome_definition(record);
