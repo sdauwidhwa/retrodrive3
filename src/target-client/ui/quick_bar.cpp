@@ -1,5 +1,6 @@
 #include "ui/quick_bar.hpp"
 #include "gameplay/inventory.hpp"
+#include "ui/dom_layout.hpp"
 #include "ui/gameplay_tooltips.hpp"
 #include "ui/ui_theme.hpp"
 #include "utils/utf8.hpp"
@@ -46,15 +47,19 @@ auto quick_bar::prepare(dom_tree& tree, handle_dom_node parent, const character_
                 tree.create_text(to_u32string(hand), {.color = ui_theme::k_accent}, {.width_mode = dom_size_mode::fit, .flex_shrink = 0}, top);
             tree.create_text(to_u32string(stack.count > 1 ? fmt::format("{} × {}", definition.name, stack.count) : std::string{definition.name}), {}, {}, slot);
         }
-        m_shown = std::move(shown);
+        // Placed by its bottom centre once laid out, so a rebuilt bar, still without a size, is
+        // never drawn a frame out of place.
+        tree.get(m_root)->on_layout = [&tree, root = m_root] { dom_layout_detail::shift_subtree(tree, root, -tree.get(root)->computed_size * glm::vec2{0.5f, 1}); };
+        m_shown                     = std::move(shown);
     }
-    auto& box          = *tree.get(m_root);
-    box.style.position = glm::vec2{extent.x * 0.5f - box.computed_size.x * 0.5f, extent.y - k_margin - box.computed_size.y};
+    tree.get(m_root)->style.position = glm::vec2{extent.x * 0.5f, extent.y - k_margin};
 }
 
 auto quick_bar::top_left(const dom_tree& tree) const -> std::optional<glm::vec2> {
     const auto* p_box = tree.get(m_root);
-    return p_box && p_box->style.position ? p_box->style.position : std::nullopt;
+    if (!p_box || !p_box->style.position)
+        return std::nullopt;
+    return *p_box->style.position - p_box->computed_size * glm::vec2{0.5f, 1};
 }
 
 auto quick_bar::hide(dom_tree& tree) -> void {

@@ -10,7 +10,7 @@ public:
     // Hidden without quick items.
     auto prepare(dom_tree& tree, handle_dom_node parent, const character_walker_state* p_walker, glm::vec2 extent) -> void;
     auto hide(dom_tree& tree) -> void;
-    // Left and top edges while shown.
+    // Left and top edges while shown, from the last layout.
     auto top_left(const dom_tree& tree) const -> std::optional<glm::vec2>;
 
 private:

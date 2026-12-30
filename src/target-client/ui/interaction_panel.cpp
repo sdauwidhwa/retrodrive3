@@ -1,4 +1,5 @@
 #include "ui/interaction_panel.hpp"
+#include "ui/dom_layout.hpp"
 #include "ui/ui_theme.hpp"
 #include "utils/utf8.hpp"
 #include <fmt/format.h>
@@ -29,10 +30,12 @@ auto interaction_panel::prepare(dom_tree& tree, handle_dom_node parent, const st
                 tree.create_text(to_u32string(options[i].label), {.color = color_of(i)}, {}, labels);
             first = end;
         }
-        m_shown = std::move(shown);
+        // Centred on its own height once laid out, so a rebuilt panel, still without a size, is
+        // never drawn a frame out of place.
+        tree.get(m_root)->on_layout = [&tree, root = m_root] { dom_layout_detail::shift_subtree(tree, root, {0, -tree.get(root)->computed_size.y * 0.5f}); };
+        m_shown                     = std::move(shown);
     }
-    auto& box          = *tree.get(m_root);
-    box.style.position = glm::vec2{extent.x * 0.5f + k_offset, extent.y * 0.5f - box.computed_size.y * 0.5f};
+    tree.get(m_root)->style.position = glm::vec2{extent.x * 0.5f + k_offset, extent.y * 0.5f};
 }
 
 auto interaction_panel::hide(dom_tree& tree) -> void {
