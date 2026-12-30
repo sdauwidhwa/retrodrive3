@@ -2867,5 +2867,66 @@
         ]
       }
     ]
+  },
+  {
+    "id": 140,
+    "editor_name": "basket",
+    "engine_hardcoded_referenced": "",
+    "name": "Basket",
+    "category": "",
+    "description": "A woven basket with a 15 L hold for small items and tools up to 0.8 m, made from plant fiber. Carried in both hands; set down, it stands on its own and takes what its owner gathers nearby.",
+    "density": 35,
+    "drag_coefficient": 1,
+    "shape": {
+      "pieces": [
+        {
+          "vertices": [
+            [-0.15, -0.1, -0.15],
+            [0.15, -0.1, -0.15],
+            [0.15, 0.1, -0.15],
+            [-0.15, 0.1, -0.15],
+            [-0.15, -0.1, 0.15],
+            [0.15, -0.1, 0.15],
+            [0.15, 0.1, 0.15],
+            [-0.15, 0.1, 0.15]
+          ],
+          "faces": [
+            [3, 2, 1, 0],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7]
+          ]
+        }
+      ]
+    },
+    "appearance": {
+      "color": [0.72, 0.6, 0.36, 1],
+      "metalness": 0,
+      "roughness": 0.9
+    },
+    "mounts": [],
+    "sockets": [],
+    "modules": [
+      {
+        "type": "gameplay_container",
+        "inventories": [
+          {
+            "name": "Basket",
+            "capacity_volume": 0.015,
+            "item_limit": 0,
+            "categories": 65,
+            "wz_worn": false,
+            "length_limit": 0.8,
+            "wz_quick": false
+          }
+        ]
+      },
+      {
+        "type": "part_item",
+        "category": "bulky"
+      }
+    ]
   }
 ]

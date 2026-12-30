@@ -482,28 +482,6 @@
     "modules": []
   },
   {
-    "id": 131,
-    "editor_name": "basket",
-    "engine_hardcoded_referenced": "",
-    "name": "Basket",
-    "category": "bulky",
-    "mass": 0.6,
-    "volume_folded": 0.018,
-    "volume_full": 0.018,
-    "inventories": [
-      {
-        "name": "Basket",
-        "capacity_volume": 0.015,
-        "item_limit": 0,
-        "categories": 65,
-        "wz_worn": false,
-        "length_limit": 0.8,
-        "wz_quick": false
-      }
-    ],
-    "modules": []
-  },
-  {
     "id": 132,
     "editor_name": "stone_axe",
     "engine_hardcoded_referenced": "",

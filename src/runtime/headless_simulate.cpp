@@ -2465,11 +2465,8 @@ auto run_deposit_check(uint64_t seed) -> void {
     restored.restore_world(saved, {});
     uint64_t in_basket{};
     for (const auto& vessel : after.vessels)
-        if (vessel.inventories)
-            for (const auto& entry : *vessel.inventories)
-                for (const auto& stack : entry.inventories.front().content)
-                    if (stack.kind == item_named("basket"))
-                        in_basket += count_kind(stack.inventories, ore);
+        if (vessel.inventories && vessel.posed->parts.front().kind == part_named("basket"))
+            in_basket += count_kind(vessel.inventories->front().inventories, ore);
     fmt::print("Deposits: by hand, {} of {} {} taken, {} carried, {} in the dropped basket; core drill put {} {} in the crate; after a save round trip {} taken, deposits, characters and vessels saved again {}\n", state.deposit_taken(nearest.id), nearest.content.count, item_definition_of(ore).name, count_kind(*after.character_walkers.front().inventories, ore), in_basket, [&] { const auto crate_vessel = std::ranges::find(after.vessels, vessel_id{2}, &vessel_state::id); return crate_vessel->inventories ? count_kind(crate_vessel->inventories->front().inventories, core_ore) : 0; }(), item_definition_of(core_ore).name, restored.deposit_taken(nearest.id), [&] {
                    const auto again = restored.save_vessels();
                    return serial::to_binary(again.deposits) == serial::to_binary(saved.deposits) && serial::to_binary(again.character_walkers) == serial::to_binary(saved.character_walkers) &&
@@ -2565,11 +2562,8 @@ auto run_tree_snapping_check(uint64_t seed) -> void {
     const auto                      after = state.vessels();
     std::vector<inventory_instance> basket;
     for (const auto& vessel : after.vessels)
-        if (vessel.inventories)
-            for (const auto& entry : *vessel.inventories)
-                for (const auto& stack : entry.inventories.front().content)
-                    if (stack.kind == item_named("basket"))
-                        basket = stack.inventories;
+        if (vessel.inventories && vessel.posed->parts.front().kind == part_named("basket"))
+            basket = vessel.inventories->front().inventories;
     const auto& carried = *after.character_walkers.front().inventories;
     const auto  saved   = state.save_vessels();
     game_state  restored(seed);

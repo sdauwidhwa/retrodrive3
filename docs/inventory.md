@@ -18,7 +18,7 @@ Inventory holds countable items: parts, tools, wearables, boxed goods. Fluids, g
 | Name | Meaning |
 |---|---|
 | item | A storable thing. Data while stored; dropped, it lies in a loose items vessel ([Loose items](#loose-items)). |
-| `item_kind` | Which item it is: an index into the item catalog, `data/vanilla_000/items.json` (see [game_data.md](game_data.md)). Ration pack, tool kit, flour sack, backpack, tactical vest, body harness, belt, belt holster, pouch, basket, coal, white metal ore and shards, stone, plant fiber, wood stick, the stone and crude white metal tools and axes, hand extractor, and each part without parameters, fully assembled ([construction.md](construction.md#assembled-parts)). |
+| `item_kind` | Which item it is: an index into the item catalog, `data/vanilla_000/items.json` (see [game_data.md](game_data.md)). Ration pack, tool kit, flour sack, backpack, tactical vest, body harness, belt, belt holster, pouch, coal, white metal ore and shards, stone, plant fiber, wood stick, the stone and crude white metal tools and axes, hand extractor, and each part without parameters, fully assembled ([construction.md](construction.md#assembled-parts)). |
 | `item_definition` | Per-kind data: record ID, editor name, name, category, mass, folded and full volume, the inventories it has, its modules (`hand_extractor`, `crafting_environment`, `holdable`) |
 | `item_category` | What an item counts as for admission: general, back, torso, waist, attachment (a holster or pouch on a mount), bulky (carried in both hands) or held (taken in hand; exactly the items with a `holdable` module) |
 | `item_traits` | Per-stack data such as expiry tick and quality. Stacks merge only when their traits are equal. Not simulated yet. |
@@ -59,7 +59,7 @@ Future item data goes into `item_traits` (or, for container items, beside their 
 | Belt (waist) | Three mounts |
 | Belt holster (attachment) | Holster, quick, 1 held item up to 1 m |
 | Pouch (attachment) | 1 L, quick, general items |
-| Basket (bulky) | 15 L of general and held items up to 0.8 m |
+| Basket (a part, stored as a bulky item) | 15 L of general and held items up to 0.8 m |
 | Part with a `gameplay_container` module | Its module's inventories, such as the cargo crate's 450 L Hold inside its 512 L; later cargo bays, machine input and output, a crafting table's drawer and staging area |
 
 Vessels have no shared pool. Storage belongs to parts and is kept beside the vessel's layout, so moving an item never changes the layout. What a part stores counts toward the mass of the body holding it, and removing a part is refused while it holds anything (`storage_not_empty`). Storage belongs to parts, and moving items between parts is logistics (phase 5 in [simulation.md](simulation.md)). A worn vest sits in the character's Torso inventory; its mounts are reached through it and its mass counts toward the character. Parts with storage admit every category.
@@ -86,7 +86,7 @@ A character has a main hand and an off hand. Neither is an inventory: a hand nam
 - **Grips** (`holdable` module, beside a length in metres): one hand, either hand; two hands, held in the main hand, leaving the off hand empty; main hand only (firearms, so reloading and ejected casings stay away from the camera); off hand only (shields). Taking something in one hand lets go of a two-handed item; a hand can hold the other hand's stack only if it has two items.
 - **Holsters** are inventories that hold exactly one held item up to a length: a belt holster 1 m, which takes a sword, a pickaxe or an axe but not a spear or a long gun; the backpack's and the body harness's 2 m.
 - **Mounts** take one attachment each, a belt holster or a pouch, so every holster on a belt or vest is a pouch given up: weapons and tools share the holsters, consumables and ammunition the pouches.
-- **Bulky items** such as the basket go only in Carried. While the character carries one, both hands are busy: nothing can be held (`hands_busy`) and bare hands do not work.
+- **Bulky items** such as the basket go only in Carried. The basket is a part whose item is bulky, so dropped it stands on its own as a loose part, holding what it held, and picking it up puts it back in Carried. While the character carries one, both hands are busy: nothing can be held (`hands_busy`) and bare hands do not work.
 - Every tick the hands let go of what is no longer a quick item, no longer fits its grip, or of everything while something bulky is carried. `hold_item_command` refuses `not_holdable`, `wrong_hand` and `hands_busy`. Held items are saved with the character, sent in snapshots and hashed.
 - Using the held item: extraction works with the item in the main hand, or bare hands when the main hand is empty ([natural_resources.md](natural_resources.md#extraction)).
 

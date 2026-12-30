@@ -142,7 +142,8 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
         content.part_items[p] = item_kind{static_cast<uint16_t>(content.items.size())};
         content.item_parts.push_back(part_kind{static_cast<uint16_t>(p)});
         const auto* p_storage = find_module<gameplay_container_module>(part);
-        content.items.push_back({.id = part.id, .editor_name = part.editor_name, .name = part.name, .category = item_category::general, .mass = part.geometry->volume * part.density, .volume_folded = volume, .volume_full = volume, .inventories = p_storage ? p_storage->inventories : std::vector<inventory_definition>{}});
+        const auto* p_item    = find_module<part_item_module>(part);
+        content.items.push_back({.id = part.id, .editor_name = part.editor_name, .name = part.name, .category = p_item ? p_item->category : item_category::general, .mass = part.geometry->volume * part.density, .volume_folded = volume, .volume_full = volume, .inventories = p_storage ? p_storage->inventories : std::vector<inventory_definition>{}});
         try {
             compile_item_definition(content.items.back());
         } catch (const game_data_field_error& error) {

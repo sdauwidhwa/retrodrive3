@@ -385,7 +385,15 @@ auto compile_part_definition(structure_part_definition& definition) -> void {
     }
     if (std::ranges::count_if(definition.modules, [](const auto& module) { return std::holds_alternative<gameplay_container_module>(module); }) > 1)
         throw game_data_field_error("modules", "has more than one gameplay container module");
+    if (std::ranges::count_if(definition.modules, [](const auto& module) { return std::holds_alternative<part_item_module>(module); }) > 1)
+        throw game_data_field_error("modules", "has more than one part item module");
     for (size_t m = 0; m < definition.modules.size(); ++m) {
+        if (const auto* p_item = std::get_if<part_item_module>(&definition.modules[m])) {
+            if (std::to_underlying(p_item->category) >= std::to_underlying(item_category::count) || p_item->category == item_category::held)
+                throw game_data_field_error(fmt::format("modules/{}/category", m), "needs an item category other than held");
+            if (definition.shape.kind)
+                throw game_data_field_error(fmt::format("modules/{}", m), "has a part item module on a part with parameters, which is no item");
+        }
         if (const auto* p_storage = std::get_if<gameplay_container_module>(&definition.modules[m])) {
             if (p_storage->inventories.empty() || p_storage->inventories.size() > UINT8_MAX)
                 throw game_data_field_error(fmt::format("modules/{}/inventories", m), "has a gameplay container without inventories, or more than 255");
