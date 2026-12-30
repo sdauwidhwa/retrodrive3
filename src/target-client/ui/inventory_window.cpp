@@ -187,9 +187,8 @@ auto inventory_window::rebuild(handle_dom_node parent, glm::vec2 extent, dom_int
     const auto pane = tree.create_box({.width_mode = dom_size_mode::fixed, .gap = ui_theme::k_gap, .flex_grow = 1}, body);
     if (m_wz_recipes_shown) {
         fill_recipes(pane, *walker);
-        const auto footer = dom_row(tree, content);
-        m_status_text     = text(tree, tree.create_box({.width_mode = dom_size_mode::fixed, .flex_grow = 1}, footer), "", ui_theme::k_info);
-        m_split_text      = {};
+        m_status_text = text(tree, content, "", ui_theme::k_info);
+        m_split_text  = {};
         m_window.layout(tree, extent);
         return;
     }
@@ -243,9 +242,10 @@ auto inventory_window::rebuild(handle_dom_node parent, glm::vec2 extent, dom_int
 
     const auto carried = inventories_mass(*walker->inventories);
     const auto footer  = dom_row(tree, content);
-    fitted(tree, footer, fmt::format("Character {} · carrying {}", kilograms(actor_definition_of(container_kind::character_walker).mass + carried), kilograms(carried)), ui_theme::k_text_muted);
-    m_status_text = text(tree, tree.create_box({.width_mode = dom_size_mode::fixed, .flex_grow = 1}, footer), "", ui_theme::k_info);
+    text(tree, tree.create_box({.width_mode = dom_size_mode::fixed, .flex_grow = 1}, footer), fmt::format("Character {} · carrying {}", kilograms(actor_definition_of(container_kind::character_walker).mass + carried), kilograms(carried)), ui_theme::k_text_muted);
     m_split_text  = fitted(tree, footer, "Hold Shift to drag half · out of the window drops", ui_theme::k_text_muted);
+    // On its own line: squeezed into the footer, a refusal wrapped a few letters to a line.
+    m_status_text = text(tree, content, "", ui_theme::k_info);
     m_window.layout(tree, extent);
 }
 
@@ -361,8 +361,7 @@ auto inventory_window::fill_recipes(handle_dom_node pane, const character_walker
             if (const auto* p_held = find_part_inventories(*vessel->inventories, ref.part))
                 v_sources.push_back(&p_held->inventories);
     }
-    text(tree, pane, "Recipes");
-    text(tree, pane, "Materials come from the character, then storage within reach; what is made goes to the first place with room.", ui_theme::k_text_muted);
+    text(tree, pane, "Materials: what the character and storage within reach have / what it takes. What is made goes to the first place with room.", ui_theme::k_text_muted);
     m_content_view.create(tree, pane, {.flex_grow = 1});
     tree.get(m_content_view.content())->style.gap = 4;
     const auto& recipes                           = game_content().recipes;
@@ -377,27 +376,33 @@ auto inventory_window::fill_recipes(handle_dom_node pane, const character_walker
                         for (const auto& module : part_definition(part.kind).modules)
                             if (const auto* p_environment = std::get_if<crafting_environment_module>(&module); p_environment && p_environment->environment.index == environment)
                                 wz_present = true;
-        std::string missing;
+        std::string materials;
+        bool        wz_lacking = false;
         for (const auto& input : recipe.inputs) {
             const auto kind = recipe_stack_item(input);
             uint64_t   have{};
             for (const auto* p_source : v_sources)
                 have += inventory_loose_count(*p_source, kind);
-            if (have < input.count)
-                missing += fmt::format("{}{} more {}", missing.empty() ? "" : ", ", input.count - have, item_definition_of(kind).name);
+            wz_lacking |= have < input.count;
+            materials  += fmt::format("{}{} {}/{}", materials.empty() ? "" : " · ", item_definition_of(kind).name, have, input.count);
         }
-        const auto problem = wz_recipe_built_in_place(recipe) ? std::string{"Built in place in build mode, with counts for its smallest size."}
-                             : !wz_present                    ? fmt::format("Needs {}.", game_content().crafting_environments[environment.value].name)
-                             : missing.empty()                ? std::string{}
-                                                              : fmt::format("Needs {}.", missing);
+        const auto& place    = game_content().crafting_environments[environment.value];
+        const bool  wz_built = wz_recipe_built_in_place(recipe);
+        if (!wz_present)
+            materials += fmt::format("{}needs {}", materials.empty() ? "" : " · ", place.name);
+        const bool  wz_ready = !wz_built && wz_present && !wz_lacking;
+        // The name says what is made unless it makes something else, or more than one.
+        const auto& outputs  = recipe.outputs;
+        const bool  wz_named = outputs.size() == 1 && outputs.front().count == 1 && recipe_stack_name(outputs.front()) == recipe.name;
+        auto        title    = wz_named ? recipe.name : fmt::format("{} → {}", recipe.name, stacks_text(outputs));
+        if (!place.wz_always_available)
+            title += fmt::format(" · {}", place.name);
         const auto row     = dom_row(tree, m_content_view.content(), {.padding_left = 4, .padding_right = 4, .padding_top = 2, .padding_bottom = 2});
         tree.get(row)->key = dom_key(fmt::format("inventory/recipe/{}", recipe.id));
         const auto details = tree.create_box({.width_mode = dom_size_mode::fixed, .flex_grow = 1}, row);
-        text(tree, details, fmt::format("{} · {}", recipe.name, game_content().crafting_environments[environment.value].name));
-        text(tree, details, fmt::format("{} → {}", stacks_text(recipe.inputs), stacks_text(recipe.outputs)), ui_theme::k_text_muted);
-        if (!problem.empty())
-            text(tree, details, problem, ui_theme::k_accent);
-        dom_button(tree, row, {.label = U"Craft", .on_click = [this, kind = recipe_kind{r}] { requests.push_back(craft_recipe_command{.character = m_walker, .recipe = kind}); }, .wz_enabled = problem.empty()}, dom_fit());
+        text(tree, details, title);
+        text(tree, details, wz_built ? std::string{"Built in place in build mode, with counts for its smallest size"} : materials, wz_ready ? ui_theme::k_text_muted : ui_theme::k_accent);
+        dom_button(tree, row, {.label = U"Craft", .on_click = [this, kind = recipe_kind{r}] { requests.push_back(craft_recipe_command{.character = m_walker, .recipe = kind}); }, .wz_enabled = wz_ready}, dom_fit());
     }
     if (recipes.empty())
         text(tree, m_content_view.content(), "This game has no recipes.", ui_theme::k_text_muted);
