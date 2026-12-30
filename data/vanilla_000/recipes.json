@@ -1005,5 +1005,31 @@
         "count": 1
       }
     ]
+  },
+  {
+    "id": 152,
+    "editor_name": "back_sling",
+    "engine_hardcoded_referenced": "",
+    "name": "Back sling",
+    "environment": 72,
+    "inputs": [
+      {
+        "item": 78,
+        "part": null,
+        "count": 4
+      },
+      {
+        "item": 79,
+        "part": null,
+        "count": 1
+      }
+    ],
+    "outputs": [
+      {
+        "item": 151,
+        "part": null,
+        "count": 1
+      }
+    ]
   }
 ]

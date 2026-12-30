@@ -54,6 +54,7 @@ Future item data goes into `item_traits` (or, for container items, beside their 
 |---|---|
 | `character_walker` | Back (worn, 1 back item), Torso (worn, 1 torso item), Waist (worn, 1 belt), Pockets (3 L, general and held items up to 0.35 m), Carried (worn, 1 bulky item); all quick but Carried |
 | Backpack | Main, 35 L of anything but bulky items; Holster, quick, 1 held item up to 2 m; 48 L in all |
+| Back sling (back) | Holster, quick, 1 held item up to 2 m |
 | Tactical vest | Four mounts, quick, 1 attachment each |
 | Body harness (torso, spawned only) | Two holsters, quick, 1 held item up to 2 m each; two mounts |
 | Belt (waist) | Three mounts |
@@ -85,7 +86,7 @@ A character has a main hand and an off hand. Neither is an inventory: a hand nam
 - **Quick items** are the held items in quick inventories, depth first. Their numbers show in the inventory window and in the quick bar; `walker.hold_1` to `9` (1 to 9) take one in the main hand and Shift with the number in the off hand, and the same key again lets go. The window and the status line show what each hand holds.
 - **Quick bar.** At the bottom of the screen, while the camera is on the focused character, a slot per quick item, up to nine: its number, its category's colour, its name and count, and the hand holding it, on a lighter background while held. The key hints move above it when they would overlap.
 - **Grips** (`holdable` module, beside a length in metres): one hand, either hand; two hands, held in the main hand, leaving the off hand empty; main hand only (firearms, so reloading and ejected casings stay away from the camera); off hand only (shields). Taking something in one hand lets go of a two-handed item; a hand can hold the other hand's stack only if it has two items.
-- **Holsters** are inventories that hold exactly one held item up to a length: a belt holster 1 m, which takes a sword, a pickaxe or an axe but not a spear or a long gun; the backpack's and the body harness's 2 m.
+- **Holsters** are inventories that hold exactly one held item up to a length: a belt holster 1 m, which takes a sword, a pickaxe or an axe but not a spear or a long gun; the back sling's, the backpack's and the body harness's 2 m, which take shovels and spears.
 - **Mounts** take one attachment each, a belt holster or a pouch, so every holster on a belt or vest is a pouch given up: weapons and tools share the holsters, consumables and ammunition the pouches.
 - **Bulky items** such as the basket go only in Carried. The basket is a part whose item is bulky, so dropped it stands on its own as a loose part, holding what it held, and picking it up puts it back in Carried. While the character carries one, both hands are busy: nothing can be held (`hands_busy`) and bare hands do not work.
 - Every tick the hands let go of what is no longer a quick item, no longer fits its grip, or of everything while something bulky is carried. `hold_item_command` refuses `not_holdable`, `wrong_hand` and `hands_busy`. Held items are saved with the character, sent in snapshots and hashed.

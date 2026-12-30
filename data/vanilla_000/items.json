@@ -187,8 +187,8 @@
     "name": "Plant fiber",
     "category": "general",
     "mass": 0.1,
-    "volume_folded": 0.0004,
-    "volume_full": 0.0004,
+    "volume_folded": 0.0001,
+    "volume_full": 0.0001,
     "inventories": [],
     "modules": []
   },
@@ -539,6 +539,28 @@
     "volume_folded": 0.005,
     "volume_full": 0.005,
     "inventories": [],
+    "modules": []
+  },
+  {
+    "id": 151,
+    "editor_name": "back_sling",
+    "engine_hardcoded_referenced": "",
+    "name": "Back sling",
+    "category": "back",
+    "mass": 0.2,
+    "volume_folded": 0.001,
+    "volume_full": 0.005,
+    "inventories": [
+      {
+        "name": "Holster",
+        "capacity_volume": 0.004,
+        "item_limit": 1,
+        "categories": 64,
+        "wz_worn": false,
+        "length_limit": 2,
+        "wz_quick": true
+      }
+    ],
     "modules": []
   }
 ]
