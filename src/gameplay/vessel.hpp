@@ -31,7 +31,7 @@ struct vessel_commands {
 // velocities are body 0's.
 struct vessel_state {
     vessel_id                                   id{};
-    uint64_t                                    faction{};
+    uint64_t                                    faction{}; // Zero for none, as for a felled tree.
     glm::dvec3                                  position{};
     glm::quat                                   rotation{1, 0, 0, 0};
     glm::vec3                                   linear_velocity{}, angular_velocity{};

@@ -166,7 +166,7 @@ auto game_state::extract_deposits() -> void {
                 walker.extract_progress = 0;
                 if (p_axe) {
                     // The first stroke on a standing tree fells it and lands on its root.
-                    auto part = std::get_if<chopped_part>(&*target) ? std::optional{std::get<chopped_part>(*target)} : fell_tree(physics, walker.faction, *find_tree(std::get<tree_id>(*target)));
+                    auto part = std::get_if<chopped_part>(&*target) ? std::optional{std::get<chopped_part>(*target)} : fell_tree(physics, *find_tree(std::get<tree_id>(*target)));
                     if (!part || !chop_part(physics, id, *part, *p_axe))
                         walker.extract.reset();
                     else

@@ -368,10 +368,25 @@ struct compartment_module {
 };
 // Holds its body still in the world, making its vessel a building; docs/construction.md.
 struct foundation_module {};
+// Pieces drawn in place of the part's own while it holds anything and at least fill of its
+// capacity; the last step reached is drawn. Drawing only: collision and mass keep the part's pieces,
+// and what is stored is never drawn (docs/furniture.md#fill-steps).
+struct container_fill_step {
+    float                     fill{};
+    std::vector<convex_piece> pieces;
+};
+constexpr auto game_data_notes(const container_fill_step*) {
+    return std::array{
+        game_data_note{"fill", "", "Fraction of the capacity, from 0 for anything stored; steps rise."},
+    };
+}
 // Storage: the part's inventories, held beside the vessel's layout (docs/furniture.md#storage).
 struct gameplay_container_module {
     std::vector<inventory_definition> inventories;
+    std::vector<container_fill_step>  fill_steps;
 };
+// The fill step to draw for what the part holds, if any.
+auto container_fill_step_of(const gameplay_container_module& storage, std::span<const inventory_instance> held) -> std::optional<size_t>;
 // An axe destroys the part into items once its strokes have done work_per_cubic_metre times the
 // part's volume; each item's count is its per_cubic_metre times the volume, rounded down
 // (docs/natural_resources.md#felling-and-cutting-up).

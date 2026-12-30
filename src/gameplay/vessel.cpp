@@ -28,7 +28,7 @@ auto valid_vessel_snapshot(const vessel_snapshot& value) noexcept -> bool {
     for (const auto& vessel : value.vessels) {
         if (!in_groups(vessel.group_sim_tick, vessel.group_sim_physics) || !valid_carrier(vessel.carrier, vessel.id))
             return false;
-        if (!vessel.id || vessel.id <= last || !vessel.faction || !vessel.layout_revision || !std::isfinite(glm::dot(vessel.rotation, vessel.rotation)) ||
+        if (!vessel.id || vessel.id <= last || !vessel.layout_revision || !std::isfinite(glm::dot(vessel.rotation, vessel.rotation)) ||
             std::abs(glm::dot(vessel.rotation, vessel.rotation) - 1) > 0.001f)
             return false;
         for (int i = 0; i < 3; ++i)

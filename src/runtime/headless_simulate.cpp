@@ -2578,7 +2578,7 @@ auto run_tree_snapping_check(uint64_t seed) -> void {
     const auto  saved   = state.save_vessels();
     game_state  restored(seed);
     restored.restore_world(saved, {});
-    fmt::print("Tree snapping: {} {:.1f} m high, {} to snap off; holding the hand extractor {} snapped, stopped {}; by hand {} snapped, then moving stopped {}; gathering again {} snapped in all, stopped {}, {} sticks and {} fiber carried, {} and {} in the dropped basket; after a save round trip {} snapped, trees saved again {}\n",
+    fmt::print("Tree snapping: {} {:.1f} m high, {} to snap off; holding the hand extractor {} snapped, stopped {}; by hand {} snapped, then moving stopped {}; gathering again {} snapped in all, stopped {}, {} sticks and {} fiber carried, {} and {} in the dropped basket, drawn with its cap {}; after a save round trip {} snapped, trees saved again {}\n",
                tree_species_of(nearest->species).name,
                nearest->height,
                tree_snap_count(*nearest),
@@ -2592,6 +2592,7 @@ auto run_tree_snapping_check(uint64_t seed) -> void {
                count_kind(carried, "plant_fiber"),
                count_kind(basket, "wood_stick"),
                count_kind(basket, "plant_fiber"),
+               container_fill_step_of(*find_module<gameplay_container_module>(part_definition(part_named("basket"))), basket) == 0 ? "yes" : "no",
                restored.tree_snapped(nearest->id),
                serial::to_binary(restored.save_vessels().trees) == serial::to_binary(saved.trees) ? "equal" : "differ");
 }
@@ -2730,10 +2731,11 @@ auto run_tree_felling_check(uint64_t seed) -> void {
                 lying[i++] += count_kind(vessel.inventories->front().inventories, name);
         }
     const auto& carried = *after.character_walkers.front().inventories;
-    fmt::print("Tree felling: {} felled in {} s with a stone axe, felled {}, tilted {:.0f} degrees after 10 s; crown cut up in {} s, trunk in {} s, {} parts left; carried {} chunks, {} sticks, {} fiber; {} piles of {} chunks, {} sticks, {} fiber; after a save round trip felled {}, trunk damage {:.2f} kept {}\n",
+    fmt::print("Tree felling: {} felled in {} s with a stone axe, felled {}, owned by no faction {}, tilted {:.0f} degrees after 10 s; crown cut up in {} s, trunk in {} s, {} parts left; carried {} chunks, {} sticks, {} fiber; {} piles of {} chunks, {} sticks, {} fiber; after a save round trip felled {}, trunk damage {:.2f} kept {}\n",
                tree_species_of(nearest->species).name,
                felling,
                p_state->tree_felled(nearest->id) ? "yes" : "no",
+               fallen->faction == 0 ? "yes" : "no",
                tilt,
                crown,
                trunk,

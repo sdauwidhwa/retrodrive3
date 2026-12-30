@@ -35,6 +35,12 @@ A piece of furniture keeps one identity, its contents and its condition through 
 - **Folding** follows the existing container item rules: a folded container can't hold anything, so only empty furniture folds. Unfolded, it can be stored with its contents in an inventory big enough.
 - **Mass.** Contents count toward the mass of whatever holds the furniture: the vessel or building when fixed, the loose body, or the character carrying it.
 
+### Fill steps
+
+What a container holds is never drawn: drawing the contents' own models would risk showing something other than what is really there, and clipping through the container. Instead a gameplay container module may list `fill_steps` (built), each a `fill` fraction of its capacity and pieces drawn in place of the part's own while it holds anything and at least that fraction; the last step reached is drawn. A step only changes drawing: collision and mass keep the part's pieces. Parts with parameters have none, as fixed pieces would not follow them.
+
+The basket is an open box of woven walls, and its one step, at 0, adds a cap, so a basket holding anything shows closed. Any container can do the same, and finer steps (such as 50 % and 80 %) need no code.
+
 ## Damage (planned with the damage system)
 
 - **Containers leak before they fail.** Damage first opens breaches: a damaged container spills contents through them, as loose items near it, at a rate growing with the damage. Tanks leak fluid the same way ([simulation.md](simulation.md#fluids-plan)).

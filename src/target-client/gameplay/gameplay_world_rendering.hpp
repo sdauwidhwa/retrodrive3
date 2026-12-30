@@ -65,6 +65,9 @@ struct gameplay_world_rendering {
         handle_rendered_object_primary render;
         glm::mat4                      part_to_body{1.0f};
         uint32_t                       body{};
+        structure_part_id              part{};
+        part_kind                      kind{};
+        std::optional<size_t>          fill_step; // Drawn in place of the part's pieces.
     };
     struct vessel_visual {
         std::vector<vessel_part_visual>             parts;
@@ -79,6 +82,7 @@ struct gameplay_world_rendering {
     handle_primary_pbr_material                                          character_walker_material;
     std::unordered_map<vessel_id, vessel_visual>                         vessel_visuals;
     std::vector<handle_mesh_asset>                                       part_meshes;          // By part kind; empty for kinds with parameters.
+    std::vector<std::vector<handle_mesh_asset>>                          part_fill_meshes;     // By part kind and gameplay container fill step.
     std::vector<handle_primary_pbr_material>                             part_materials;       // By part kind.
     handle_primary_pbr_material                                          valid_preview_material, invalid_preview_material;
     std::vector<handle_primary_pbr_material>                             connection_materials; // By connection kind.

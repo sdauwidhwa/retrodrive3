@@ -265,15 +265,27 @@ auto inventory_window::rebuild(handle_dom_node parent, glm::vec2 extent, dom_int
     m_window.layout(tree, extent);
 }
 
-auto inventory_window::list_container(std::string label, container_ref ref, std::span<const inventory_definition> definitions, const std::vector<inventory_instance>& inventories, const item_stack* p_owner, bool wz_counted, size_t depth, const std::string& path, const std::optional<dragged_stack>& dragged) -> void {
+auto inventory_window::list_container(std::string label, container_ref ref, std::span<const inventory_definition> definitions, const std::vector<inventory_instance>& inventories, const item_stack* p_owner, bool wz_counted, size_t depth, const std::string& path, const std::optional<dragged_stack>& dragged, const std::string& slot) -> void {
     const bool wz_packed = p_owner && wz_counted && wz_flexible(p_owner->kind) && wz_empty(*p_owner);
     const auto here      = path.empty() ? label : path + " › " + label;
     const auto list_one  = [&](size_t index, std::string_view name, size_t row_depth) {
         const inventory_address address{ref, static_cast<uint8_t>(index)};
         m_v_listed.push_back({address, &inventories[index], &definitions[index], name.empty() ? here : here + " › " + std::string{name}, wz_packed});
-        add_tree_row(to_u32string(name.empty() ? label : name), row_depth, address, name.empty() ? dragged : std::nullopt);
         const auto  inner   = m_v_listed.back().path;
         const auto& content = inventories[index].content;
+        auto        title   = (name.empty() ? slot + label : std::string{name});
+        // A slot for one item shares its row with what it holds: a container's rows take the
+        // slot's name in front, anything else follows it.
+        if (definitions[index].item_limit == 1 && content.size() == 1) {
+            const auto& stack      = content.front();
+            const auto& definition = item_definition_of(stack.kind);
+            if (stack.id && !definition.inventories.empty()) {
+                list_container(std::string{definition.name}, {container_kind::item, stack.id}, definition.inventories, stack.inventories, &stack, !definitions[index].wz_worn, row_depth, inner, dragged_stack{.source = address, .stack = 0, .kind = stack.kind, .count = stack.count, .id = stack.id, .label = to_u32string(definition.name)}, title + " · ");
+                return;
+            }
+            title += fmt::format(" · {}", definition.name);
+        }
+        add_tree_row(to_u32string(title), row_depth, address, name.empty() ? dragged : std::nullopt);
         for (uint32_t i = 0; i < content.size(); ++i) {
             const auto& stack = content[i];
             if (!stack.id)
@@ -286,7 +298,7 @@ auto inventory_window::list_container(std::string label, container_ref ref, std:
         list_one(0, {}, depth);
         return;
     }
-    add_tree_row(to_u32string(label), depth, std::nullopt, dragged);
+    add_tree_row(to_u32string(slot + label), depth, std::nullopt, dragged);
     for (size_t i = 0; i < definitions.size() && i < inventories.size(); ++i)
         list_one(i, definitions[i].name, depth + 1);
 }

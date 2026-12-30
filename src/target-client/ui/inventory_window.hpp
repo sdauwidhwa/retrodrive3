@@ -47,7 +47,7 @@ private:
     };
 
     auto rebuild(handle_dom_node parent, glm::vec2 extent, dom_interaction_state& interaction) -> void;
-    auto list_container(std::string label, container_ref ref, std::span<const inventory_definition> definitions, const std::vector<inventory_instance>& inventories, const item_stack* p_owner, bool wz_counted, size_t depth, const std::string& path, const std::optional<dragged_stack>& dragged) -> void;
+    auto list_container(std::string label, container_ref ref, std::span<const inventory_definition> definitions, const std::vector<inventory_instance>& inventories, const item_stack* p_owner, bool wz_counted, size_t depth, const std::string& path, const std::optional<dragged_stack>& dragged, const std::string& slot = {}) -> void;
     auto add_tree_row(std::u32string label, size_t depth, std::optional<inventory_address> address, const std::optional<dragged_stack>& dragged) -> void;
     auto make_draggable(handle_dom_node node, dragged_stack dragged) -> void;
     auto fill_content(handle_dom_node pane, const listed_inventory& shown) -> void;

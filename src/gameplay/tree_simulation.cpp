@@ -37,7 +37,7 @@ auto game_state::publish_felled_trees() -> void {
 
 // The root runs from the sunk base up to the ground along the axis, the trunk from there to the
 // crown's base and the crown to the top; parts welded in one body must not overlap.
-auto game_state::fell_tree(group_sim_physics& physics, faction_id faction, const tree& value) -> std::optional<chopped_part> {
+auto game_state::fell_tree(group_sim_physics& physics, const tree& value) -> std::optional<chopped_part> {
     if (vessel_count() >= engine.vessels)
         return std::nullopt;
     if (!m_next_vessel)
@@ -65,7 +65,7 @@ auto game_state::fell_tree(group_sim_physics& physics, faction_id faction, const
     const auto                           turn     = glm::cross(glm::vec3{0, 1, 0}, up);
     const auto                           rotation = up.y < -0.9999f ? deterministic_math::angle_axis(glm::pi<float>(), glm::vec3{1, 0, 0}) : glm::normalize(glm::quat{1 + up.y, turn.x, turn.y, turn.z});
     const auto                           position = value.base + glm::dvec3{rotation * recenter_structure(layout)};
-    simulated_vessel                     vessel{.faction = faction, .layout = std::make_shared<structure_layout>(std::move(layout)), .carrier = carrier_at(physics, position)};
+    simulated_vessel                     vessel{.layout = std::make_shared<structure_layout>(std::move(layout)), .carrier = carrier_at(physics, position)};
     const vessel_body_state              state{.position = position, .rotation = rotation};
     const std::vector<vessel_body_state> others(map_structure_bodies(*vessel.layout).count - 1, state);
     build_vessel_bodies(*physics.world, vessel, state, others);

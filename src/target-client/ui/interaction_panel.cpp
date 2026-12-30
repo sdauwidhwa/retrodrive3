@@ -13,17 +13,21 @@ auto interaction_panel::prepare(dom_tree& tree, handle_dom_node parent, const st
         shown += fmt::format("\n{}\t{}\t{}\t{}", option.key, option.object, option.label, option.action.index());
     if (!tree.get(m_root) || shown != m_shown) {
         hide(tree);
-        m_root = tree.create_box({.position = glm::vec2{}, .width_mode = dom_size_mode::fixed, .width = k_object_width + k_column_gap + k_label_width, .gap = 2, .wz_pointer_transparent = true}, parent);
-        for (size_t i = 0; i < options.size(); ++i) {
-            const auto& option = options[i];
-            const auto  color  = i == selected ? ui_theme::k_accent : std::holds_alternative<std::monostate>(option.action) ? ui_theme::k_text_muted
-                                                                                                                            : ui_theme::k_text;
-            const auto  row    = tree.create_box({.stack_direction = dom_stack_direction::row, .gap = k_column_gap}, m_root);
-            const auto  object = tree.create_box({.width_mode = dom_size_mode::fixed, .width = k_object_width}, row);
-            const auto  label  = tree.create_box({.width_mode = dom_size_mode::fixed, .width = k_label_width}, row);
-            if (i == 0 || options[i - 1].key != option.key)
-                tree.create_text(to_u32string(option.object), {.color = color}, {}, object);
-            tree.create_text(to_u32string(fmt::format("{}{}", i == selected ? "» " : "", option.label)), {.color = color}, {}, label);
+        m_root              = tree.create_box({.position = glm::vec2{}, .width_mode = dom_size_mode::fixed, .width = k_object_width + k_column_gap + k_label_width, .gap = 2, .wz_pointer_transparent = true}, parent);
+        const auto color_of = [&](size_t i) { return i == selected ? k_picked : std::holds_alternative<std::monostate>(options[i].action) ? ui_theme::k_text_muted
+                                                                                                                                          : ui_theme::k_text; };
+        // One row per object, so a name wrapping onto a second line leaves its interactions together.
+        for (size_t first = 0; first < options.size();) {
+            size_t end = first + 1;
+            while (end < options.size() && options[end].key == options[first].key)
+                ++end;
+            const auto row    = tree.create_box({.stack_direction = dom_stack_direction::row, .gap = k_column_gap}, m_root);
+            const auto object = tree.create_box({.width_mode = dom_size_mode::fixed, .width = k_object_width}, row);
+            const auto labels = tree.create_box({.width_mode = dom_size_mode::fixed, .width = k_label_width, .gap = 2}, row);
+            tree.create_text(to_u32string(options[first].object), {.color = selected >= first && selected < end ? k_picked : color_of(first)}, {}, object);
+            for (size_t i = first; i < end; ++i)
+                tree.create_text(to_u32string(options[i].label), {.color = color_of(i)}, {}, labels);
+            first = end;
         }
         m_shown = std::move(shown);
     }

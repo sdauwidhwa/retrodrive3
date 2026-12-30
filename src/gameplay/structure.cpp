@@ -414,21 +414,24 @@ auto compile_part_definition(structure_part_definition& definition) -> void {
         definition.geometry.reset();
     } else if (definition.shape.pieces.empty())
         throw game_data_field_error("shape/pieces", "has no pieces");
-    for (size_t p = 0; p < definition.shape.pieces.size(); ++p) {
-        const auto& piece = definition.shape.pieces[p];
-        if (piece.vertices.size() < 4)
-            throw game_data_field_error(fmt::format("shape/pieces/{}/vertices", p), "has a piece with fewer than 4 vertices");
-        if (piece.faces.size() < 4)
-            throw game_data_field_error(fmt::format("shape/pieces/{}/faces", p), "has a piece with fewer than 4 faces");
-        for (size_t f = 0; f < piece.faces.size(); ++f)
-            if (piece.faces[f].size() < 3 || std::ranges::any_of(piece.faces[f], [&](unsigned i) { return i >= piece.vertices.size(); }))
-                throw game_data_field_error(fmt::format("shape/pieces/{}/faces/{}", p, f), "has a face with fewer than 3 vertices or a vertex out of range");
-        for (size_t v = 0; v < piece.vertices.size(); ++v) {
-            const auto vertex = piece.vertices[v];
-            if (!std::isfinite(vertex.x) || !std::isfinite(vertex.y) || !std::isfinite(vertex.z))
-                throw game_data_field_error(fmt::format("shape/pieces/{}/vertices/{}", p, v), "has a vertex that is not finite");
+    const auto check_pieces = [](std::span<const convex_piece> pieces, std::string_view field) {
+        for (size_t p = 0; p < pieces.size(); ++p) {
+            const auto& piece = pieces[p];
+            if (piece.vertices.size() < 4)
+                throw game_data_field_error(fmt::format("{}/{}/vertices", field, p), "has a piece with fewer than 4 vertices");
+            if (piece.faces.size() < 4)
+                throw game_data_field_error(fmt::format("{}/{}/faces", field, p), "has a piece with fewer than 4 faces");
+            for (size_t f = 0; f < piece.faces.size(); ++f)
+                if (piece.faces[f].size() < 3 || std::ranges::any_of(piece.faces[f], [&](unsigned i) { return i >= piece.vertices.size(); }))
+                    throw game_data_field_error(fmt::format("{}/{}/faces/{}", field, p, f), "has a face with fewer than 3 vertices or a vertex out of range");
+            for (size_t v = 0; v < piece.vertices.size(); ++v) {
+                const auto vertex = piece.vertices[v];
+                if (!std::isfinite(vertex.x) || !std::isfinite(vertex.y) || !std::isfinite(vertex.z))
+                    throw game_data_field_error(fmt::format("{}/{}/vertices/{}", field, p, v), "has a vertex that is not finite");
+            }
         }
-    }
+    };
+    check_pieces(definition.shape.pieces, "shape/pieces");
     if (!definition.shape.kind) {
         part_geometry geometry{.pieces = definition.shape.pieces, .mounts = definition.mounts};
         for (size_t m = 0; m < definition.modules.size(); ++m)
@@ -477,6 +480,16 @@ auto compile_part_definition(structure_part_definition& definition) -> void {
             for (size_t i = 0; i < p_storage->inventories.size(); ++i)
                 if (p_storage->inventories[i].wz_worn || !(p_storage->inventories[i].capacity_volume > 0) || !std::isfinite(p_storage->inventories[i].capacity_volume))
                     throw game_data_field_error(fmt::format("modules/{}/inventories/{}", m, i), "needs a positive capacity and nothing worn");
+            if (!p_storage->fill_steps.empty() && definition.shape.kind)
+                throw game_data_field_error(fmt::format("modules/{}/fill_steps", m), "has fill steps on a part with parameters, whose pieces they would not follow");
+            for (size_t step = 0; step < p_storage->fill_steps.size(); ++step) {
+                const auto& value = p_storage->fill_steps[step];
+                if (!(value.fill >= 0 && value.fill <= 1) || (step && !(value.fill > p_storage->fill_steps[step - 1].fill)))
+                    throw game_data_field_error(fmt::format("modules/{}/fill_steps/{}/fill", m, step), "needs a fill from 0 to 1, above the step before");
+                if (value.pieces.empty())
+                    throw game_data_field_error(fmt::format("modules/{}/fill_steps/{}/pieces", m, step), "has no pieces");
+                check_pieces(value.pieces, fmt::format("modules/{}/fill_steps/{}/pieces", m, step));
+            }
         }
         if (const auto* p_drill = std::get_if<core_drill_module>(&definition.modules[m])) {
             if (!(p_drill->seconds_per_unit > 0 && std::isfinite(p_drill->seconds_per_unit)))
@@ -621,6 +634,21 @@ auto part_geometry_of(part_kind kind, std::span<const float> parameters) -> std:
     return made;
 }
 auto part_geometry_of(const structure_part& part) -> std::shared_ptr<const part_geometry> { return part_geometry_of(part.kind, part.parameters); }
+auto container_fill_step_of(const gameplay_container_module& storage, std::span<const inventory_instance> held) -> std::optional<size_t> {
+    if (storage.fill_steps.empty() || std::ranges::all_of(held, [](const inventory_instance& inventory) { return inventory.content.empty(); }))
+        return std::nullopt;
+    double used{}, capacity{};
+    for (size_t i = 0; i < held.size() && i < storage.inventories.size(); ++i) {
+        used     += inventory_volume(held[i]);
+        capacity += storage.inventories[i].capacity_volume;
+    }
+    std::optional<size_t> step;
+    for (size_t i = 0; i < storage.fill_steps.size(); ++i)
+        if (used >= storage.fill_steps[i].fill * capacity)
+            step = i;
+    return step;
+}
+
 auto part_mass(const structure_part& part) -> float { return part_geometry_of(part)->volume * part_definition(part.kind).density; }
 
 auto valid_part_pose(const structure_part& p) -> bool {

@@ -325,6 +325,10 @@ auto sync_vessel_visuals(gameplay_world_rendering& rendering, const gameplay_wor
         graphics::asset_manager assets(engine);
         for (const auto& definition : game_content().parts) {
             rendering.part_meshes.push_back(definition.geometry ? assets.upload_mesh(pieces_mesh(definition.geometry->pieces)) : handle_mesh_asset{});
+            auto& fill_meshes = rendering.part_fill_meshes.emplace_back();
+            if (const auto* p_storage = find_module<gameplay_container_module>(definition))
+                for (const auto& step : p_storage->fill_steps)
+                    fill_meshes.push_back(assets.upload_mesh(pieces_mesh(step.pieces)));
             rendering.part_materials.push_back(assets.upload_solid_material(definition.appearance.color, definition.appearance.metalness, definition.appearance.roughness));
         }
         for (const auto& definition : game_content().connection_kinds)
@@ -394,6 +398,8 @@ auto sync_vessel_visuals(gameplay_world_rendering& rendering, const gameplay_wor
                         .render       = create_rendered(scene, mesh, rendering.part_materials[kind]),
                         .part_to_body = pose_matrix(part.position, part.rotation),
                         .body         = bodies.body_of({part.id, segment}),
+                        .part         = part.id,
+                        .kind         = part.kind,
                     });
                 }
             }
@@ -404,8 +410,17 @@ auto sync_vessel_visuals(gameplay_world_rendering& rendering, const gameplay_wor
         for (const auto& body : vessel.bodies)
             v_body_to_anchor.push_back(vessel_to_anchor * pose_matrix(glm::conjugate(vessel.rotation) * glm::vec3{body.position - vessel.position}, glm::normalize(glm::conjugate(vessel.rotation) * body.rotation)));
         const auto body_to_anchor = [&](uint32_t body) { return body < v_body_to_anchor.size() ? v_body_to_anchor[body] : vessel_to_anchor; };
-        for (const auto& part : visual.parts)
+        for (auto& part : visual.parts) {
+            if (const auto& fill_meshes = rendering.part_fill_meshes[part.kind.value]; !fill_meshes.empty()) {
+                const auto* p_held = vessel.inventories ? find_part_inventories(*vessel.inventories, part.part) : nullptr;
+                const auto  step   = container_fill_step_of(*find_module<gameplay_container_module>(part_definition(part.kind)), p_held ? std::span{p_held->inventories} : std::span<const inventory_instance>{});
+                if (auto* p_object = scene.get(part.render); p_object && step != part.fill_step) {
+                    p_object->simple_mesh.mesh = step ? fill_meshes[*step] : rendering.part_meshes[part.kind.value];
+                    part.fill_step             = step;
+                }
+            }
             place_rendered(scene, part.render, vessel.position, body_to_anchor(part.body) * part.part_to_body);
+        }
         for (size_t i = 0; i < visual.connections.size(); ++i)
             place_rendered(scene, visual.connections[i], vessel.position, body_to_anchor(visual.connection_bodies[i]));
         if (frame.focus.vessel == vessel.id && frame.preview_connection) {
@@ -497,6 +512,10 @@ auto close_gameplay_world_rendering(gameplay_world_rendering& rendering, graphic
         if (mesh)
             engine.destroy_primary_mesh(mesh);
     rendering.part_meshes.clear();
+    for (const auto& meshes : rendering.part_fill_meshes)
+        for (const auto mesh : meshes)
+            engine.destroy_primary_mesh(mesh);
+    rendering.part_fill_meshes.clear();
     rendering.part_materials.clear();
 }
 

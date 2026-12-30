@@ -148,9 +148,9 @@ private:
     auto        snap_from_tree(tree_id id) -> void;
     // Callers hold m_command_mutex.
     auto        publish_felled_trees() -> void;
-    // Records the tree felled and puts its structure, anchored by its root, in its place; the root
-    // to cut it through, or nothing at the vessel limit.
-    auto        fell_tree(group_sim_physics& physics, faction_id faction, const tree& value) -> std::optional<chopped_part>;
+    // Records the tree felled and puts its structure, anchored by its root and owned by no faction,
+    // in its place; the root to cut it through, or nothing at the vessel limit.
+    auto        fell_tree(group_sim_physics& physics, const tree& value) -> std::optional<chopped_part>;
     // One axe stroke on the part; false once it is destroyed, its items given to the character, then
     // storage within its reach, then laid in piles where it was.
     auto        chop_part(group_sim_physics& physics, character_walker_id character, const chopped_part& target, const chopping_module& axe) -> bool;
@@ -171,7 +171,7 @@ private:
         auto                      operator<=>(const actor_carrier&) const = default;
     };
     struct simulated_vessel {
-        faction_id                                  faction{};
+        faction_id                                  faction{};      // Zero for none: nobody builds on it.
         handle_rigid_body                           body;           // Body 0, the heaviest.
         std::vector<handle_rigid_body>              v_other_bodies; // Bodies 1 onward.
         std::vector<handle_hinge>                   v_hinges;       // One per turning hinge, in turning_hinges order.

@@ -875,7 +875,7 @@ auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const t
         if (!factions.contains(invitation.faction) || !players.contains(invitation.player))
             throw std::runtime_error("invalid saved faction invitation");
     for (const auto& v : saved.vessels) {
-        if (v.id >= saved.next_vessel || !wz_faction(v.faction) || !valid_structure(v.layout))
+        if (v.id >= saved.next_vessel || (v.faction && !wz_faction(v.faction)) || !valid_structure(v.layout))
             throw std::runtime_error("invalid saved vessel identity or welds");
         if (!valid_welds(v.layout))
             throw std::runtime_error("saved part has an invalid weld");
