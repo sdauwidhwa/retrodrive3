@@ -129,12 +129,13 @@ auto update_client_deposits(client_state& client, const game_state& state) -> vo
 // Nothing for an interaction that is not available now; a container opens its storage.
 using interaction_action = std::variant<std::monostate, game_command, container_ref>;
 struct interaction_option {
-    std::string           object;     // Shown on the object's first row.
-    std::string           label;
-    std::string           key;        // Names the object from frame to frame.
-    double                distance{}; // From the character; orders the objects.
-    std::optional<double> aim;        // Along the view ray to where it is hit.
-    interaction_action    action;
+    std::string                 object;     // Shown on the object's first row.
+    std::string                 label;
+    std::string                 key;        // Names the object from frame to frame.
+    double                      distance{}; // From the character; orders the objects.
+    std::optional<double>       aim;        // Along the view ray to where it is hit.
+    interaction_action          action;
+    std::optional<game_command> first;      // Sent before the action, such as taking the tool it needs in hand.
 };
 // What the focused character can do around it (docs/key_bindings.md#interaction-panel), each object's
 // rows together, nearest object first.
@@ -142,6 +143,8 @@ auto interaction_options(const client_state& client, const game_state& state) ->
 // The selected row: the one picked by scrolling while the aim stays where it was, else the aimed
 // object's first, else the first. Scrolling up (positive) or down picks the row above or below.
 auto select_interaction(client_state& client, const std::vector<interaction_option>& options, float scroll) -> std::optional<size_t>;
+// Dropping what the character carries in both hands, thrown at the speed; none while it carries nothing.
+auto drop_carried(const character_walker_state& walker, float speed) -> std::optional<drop_item_command>;
 auto describe_nearby_deposits(const client_state& client) -> std::vector<debug_table_row>;
 // The displayed vessel and part of a character's seat, if both are shown.
 auto displayed_seat(const client_state& client, const character_walker_state& walker) -> std::optional<std::pair<const vessel_state*, const structure_part*>>;

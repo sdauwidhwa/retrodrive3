@@ -23,6 +23,7 @@ enum class scope_id : int {
     mode_spectator,
     mode_build,
     walker_tools,
+    walker_hands,
     mode_seat,
     count,
 };
@@ -126,6 +127,7 @@ enum class act : int {
     walker_inventory,
     walker_interaction_pick,
     walker_interaction_confirm,
+    walker_throw,
     walker_roll,
     walker_hold_1,
     walker_hold_2,

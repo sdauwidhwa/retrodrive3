@@ -70,10 +70,12 @@ auto build() -> schema {
     scope(scope_id::mode_spectator, "mode.spectator", "game.view", "tools", {.label = "Spectator"});
     scope(scope_id::mode_build, "mode.build", "game.view", "tools", {.label = "Build"});
     scope(scope_id::walker_tools, "walker.tools", "game.view", "tools", {.label = "Character tools"});
+    // What the hands carry, off while seated.
+    scope(scope_id::walker_hands, "walker.hands", "walker.tools", {}, {.label = "Hands"});
     // Seated, the walking keys feed the seat; the HUD labels them with the seat kind's names.
     scope(scope_id::mode_seat, "mode.seat", "mode.walker", {
     },
-          {.blocks = {"mode.build", "mode.spectator"}, .label = "Seat"});
+          {.blocks = {"mode.build", "mode.spectator", "walker.hands"}, .label = "Seat"});
 
     const auto action = [&](act id, std::string name, std::string scope_name, action_kind kind, std::string label, binding defaults, int hint = 0, std::string activates = {}) {
         if (out.actions.size() != static_cast<size_t>(id))
@@ -174,6 +176,7 @@ auto build() -> schema {
     action(act::walker_inventory, "walker.inventory", "mode.walker", once, "Inventory", keys({"I"}), 16);
     action(act::walker_interaction_pick, "walker.interaction_pick", "mode.walker", axis, "Pick interaction", wheel(), 15);
     action(act::walker_interaction_confirm, "walker.interaction_confirm", "walker.tools", once, "Interact", keys({"F"}), 14);
+    action(act::walker_throw, "walker.throw", "walker.hands", continuous, "Set down, hold to throw", keys({"G"}), 14);
     action(act::walker_roll, "walker.roll", "walker.tools", axis, "Roll", pair(held("E"), held("Q")), 13);
     // Quick items by their numbers in the inventory window, so they have no hint.
     for (int slot = 1; slot <= 9; ++slot)

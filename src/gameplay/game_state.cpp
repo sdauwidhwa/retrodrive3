@@ -42,7 +42,7 @@ auto valid_command(const game_command& command) -> bool {
         } else if constexpr (std::is_same_v<T, craft_recipe_command>) {
             return value.character && serial_valid(value.recipe);
         } else if constexpr (std::is_same_v<T, drop_item_command>) {
-            return value.character && valid_address(value.source) && valid_item_kind(value.kind) && value.count && value.count <= k_item_stack_limit;
+            return value.character && valid_address(value.source) && valid_item_kind(value.kind) && value.count && value.count <= k_item_stack_limit && value.speed >= 0 && value.speed <= k_throw_speed_limit;
         } else if constexpr (std::is_same_v<T, pick_up_command>) {
             return value.character && value.vessel;
         } else if constexpr (std::is_same_v<T, gather_command>) {

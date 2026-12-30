@@ -210,6 +210,9 @@ auto destroy_character_walker_visual(graphics::render_scene& scene, gameplay_wor
     destroy_rendered(scene, visual.body);
     for (auto& arm : visual.arms)
         destroy_rendered(scene, arm);
+    destroy_rendered(scene, visual.carried);
+    for (auto& rod : visual.held)
+        destroy_rendered(scene, rod);
 }
 
 auto deposit_model_file(deposit_resource resource, deposit_class kind) -> std::string {
@@ -272,31 +275,122 @@ auto sync_monolith_visuals(gameplay_world_rendering& rendering, const gameplay_w
     }
 }
 
+// Part meshes and materials by kind, made once something needs them.
+auto ensure_part_meshes(gameplay_world_rendering& rendering, graphics::renderer& engine) -> void {
+    if (!rendering.part_meshes.empty())
+        return;
+    graphics::asset_manager assets(engine);
+    for (const auto& definition : game_content().parts) {
+        rendering.part_meshes.push_back(definition.geometry ? assets.upload_mesh(pieces_mesh(definition.geometry->pieces)) : handle_mesh_asset{});
+        auto& fill_meshes = rendering.part_fill_meshes.emplace_back();
+        if (const auto* p_storage = find_module<gameplay_container_module>(definition))
+            for (const auto& step : p_storage->fill_steps)
+                fill_meshes.push_back(assets.upload_mesh(pieces_mesh(step.pieces)));
+        rendering.part_materials.push_back(assets.upload_solid_material(definition.appearance.color, definition.appearance.metalness, definition.appearance.roughness));
+    }
+}
+
+// The part mesh for a part kind holding these inventories, with its fill step.
+auto filled_part_mesh(const gameplay_world_rendering& rendering, part_kind kind, std::span<const inventory_instance> held) -> handle_mesh_asset {
+    if (const auto* p_storage = find_module<gameplay_container_module>(part_definition(kind)))
+        if (const auto step = container_fill_step_of(*p_storage, held))
+            return rendering.part_fill_meshes[kind.value][*step];
+    return rendering.part_meshes[kind.value];
+}
+
+// The bulky item carried in both hands, if it is a part, with what it holds.
+auto carried_part(const character_walker_state& walker) -> std::optional<std::pair<part_kind, const item_stack*>> {
+    if (!walker.inventories)
+        return std::nullopt;
+    for (const auto& inventory : *walker.inventories)
+        for (const auto& stack : inventory.content)
+            if (item_definition_of(stack.kind).category == item_category::bulky)
+                if (const auto part = game_content().item_parts[stack.kind.value])
+                    return std::pair{*part, &stack};
+    return std::nullopt;
+}
+
+// Sets a render object to the mesh, creating it if needed, or removes it without one.
+auto show_rendered(graphics::render_scene& scene, handle_rendered_object_primary& render, handle_mesh_asset mesh, handle_primary_pbr_material material) -> void {
+    if (!mesh) {
+        destroy_rendered(scene, render);
+        return;
+    }
+    if (!render)
+        render = create_rendered(scene, mesh, material);
+    if (auto* p_object = scene.get(render)) {
+        p_object->simple_mesh.mesh           = mesh;
+        p_object->simple_pbr.material.handle = material;
+    }
+}
+
+// Placeholder rods stand for held items until items have models: as long as the item, held near
+// one end, pointing along +Z.
+auto held_rod_mesh(gameplay_world_rendering& rendering, graphics::renderer& engine, item_kind kind) -> handle_mesh_asset {
+    auto& mesh = rendering.held_rod_meshes[kind];
+    if (!mesh) {
+        const auto* p_holdable = find_module<holdable_module>(item_definition_of(kind));
+        const float length     = std::max(p_holdable ? static_cast<float>(p_holdable->length) : 0.3f, 0.1f);
+        mesh                   = graphics::asset_manager(engine).upload_mesh(pieces_mesh(std::array{box_piece({0, 0, length / 2 - 0.1f}, {0.02f, 0.02f, length / 2})}));
+    }
+    return mesh;
+}
+
+// The body and arms of each walker but the one seen from inside; for every walker, what it carries
+// in both hands and placeholder rods for what its hands hold. Seen from inside, those sit low in
+// the view, the carried part ahead and the rods to the sides.
 auto sync_character_walker_visuals(gameplay_world_rendering& rendering, const gameplay_world_frame& frame, graphics::renderer& engine, graphics::render_scene& scene) -> void {
     if (!frame.character_walkers.empty() && !rendering.character_walker_mesh) {
         graphics::asset_manager assets(engine);
         rendering.character_walker_mesh     = assets.upload_mesh(character_walker_mesh());
         rendering.character_walker_arm_mesh = assets.upload_mesh(character_walker_arm_mesh());
         rendering.character_walker_material = assets.upload_solid_material({.92f, .82f, .25f, 1}, 0, .6f);
+        rendering.held_rod_material         = assets.upload_solid_material({1, .77f, .33f, 1}, 0, .7f);
     }
-    const auto hidden = [&](character_walker_id id) { return frame.focus.mode == player_game_control_mode::walker && frame.focus.character == id && !frame.wz_camera_detached; };
+    const auto inside = [&](character_walker_id id) { return frame.focus.mode == player_game_control_mode::walker && frame.focus.character == id && !frame.wz_camera_detached; };
     std::erase_if(rendering.character_walker_visuals, [&](auto& item) {
-        if (!hidden(item.first) && std::ranges::find(frame.character_walkers, item.first, &character_walker_state::id) != frame.character_walkers.end())
+        if (std::ranges::find(frame.character_walkers, item.first, &character_walker_state::id) != frame.character_walkers.end())
             return false;
         destroy_character_walker_visual(scene, item.second);
         return true;
     });
+    const glm::dvec3 camera = frame.render_origin_world + glm::dvec3{frame.camera_render_position};
     for (const auto& walker : frame.character_walkers) {
-        if (hidden(walker.id))
+        auto&      visual    = rendering.character_walker_visuals[walker.id];
+        const bool wz_inside = inside(walker.id);
+        const auto carried   = carried_part(walker);
+        if (carried)
+            ensure_part_meshes(rendering, engine);
+        show_rendered(scene, visual.carried, carried ? filled_part_mesh(rendering, carried->first, carried->second->inventories) : handle_mesh_asset{}, carried ? rendering.part_materials[carried->first.value] : handle_primary_pbr_material{});
+        std::array<std::optional<item_kind>, 2> held;
+        if (walker.inventories) {
+            if (const auto* p_main = held_stack(*walker.inventories, walker.id, walker.held_main_hand))
+                held[0] = p_main->kind;
+            if (const auto* p_off = held_stack(*walker.inventories, walker.id, walker.held_off_hand); p_off && p_off != held_stack(*walker.inventories, walker.id, walker.held_main_hand))
+                held[1] = p_off->kind;
+        }
+        const bool wz_two_hands = held[0] && find_module<holdable_module>(item_definition_of(*held[0]))->grip == item_grip::two_hands;
+        for (size_t hand = 0; hand < 2; ++hand)
+            show_rendered(scene, visual.held[hand], held[hand] ? held_rod_mesh(rendering, engine, *held[hand]) : handle_mesh_asset{}, rendering.held_rod_material);
+
+        if (wz_inside) {
+            destroy_rendered(scene, visual.body);
+            for (auto& arm : visual.arms)
+                destroy_rendered(scene, arm);
+            const glm::mat4 view = glm::mat4_cast(frame.camera_rotation);
+            place_rendered(scene, visual.carried, camera, view * pose_matrix({0, -0.4f, 0.55f}, glm::quat{1, 0, 0, 0}));
+            const auto upward = glm::angleAxis(-1.0f, glm::vec3{1, 0, 0});
+            place_rendered(scene, visual.held[0], camera, view * pose_matrix({wz_two_hands ? -0.12f : -0.24f, -0.3f, 0.45f}, upward));
+            place_rendered(scene, visual.held[1], camera, view * pose_matrix({0.24f, -0.3f, 0.45f}, upward));
             continue;
-        auto& visual = rendering.character_walker_visuals[walker.id];
+        }
         if (!visual.body) {
             visual.body = create_rendered(scene, rendering.character_walker_mesh, rendering.character_walker_material);
             for (auto& arm : visual.arms)
                 arm = create_rendered(scene, rendering.character_walker_arm_mesh, rendering.character_walker_material);
         }
-        // On a seat the body turns to the handle and both arms reach for it; this stands in for
-        // animation until the renderer has skinning.
+        // On a seat the body turns to the handle and both arms reach for it, and a carried part is
+        // held ahead at the chest; this stands in for animation until the renderer has skinning.
         auto                     rotation = walker.reference * walker.stance;
         std::optional<glm::vec3> handle;
         if (const auto seat = displayed_seat(frame.vessels, walker))
@@ -306,31 +400,32 @@ auto sync_character_walker_visuals(gameplay_world_rendering& rendering, const ga
             const auto flat = glm::conjugate(walker.reference) * *handle;
             rotation        = walker.reference * glm::angleAxis(std::atan2(flat.x, flat.z), glm::vec3{0, 1, 0});
         }
-        const glm::mat4 body_to_anchor = glm::mat4_cast(rotation);
+        const glm::mat4     body_to_anchor = glm::mat4_cast(rotation);
+        constexpr glm::vec3 k_carried_at{0, 0.2f, 0.42f};
         place_rendered(scene, visual.body, walker.position, body_to_anchor);
+        place_rendered(scene, visual.carried, walker.position, body_to_anchor * pose_matrix(k_carried_at, glm::quat{1, 0, 0, 0}));
         for (size_t side = 0; side < visual.arms.size(); ++side) {
-            auto arm = glm::angleAxis(side ? -0.08f : 0.08f, glm::vec3{0, 0, 1});
-            if (handle) {
-                const auto reach = glm::conjugate(rotation) * *handle - k_shoulders[side];
-                if (glm::length(reach) > 1e-3f)
-                    arm = shortest_arc(glm::vec3{0, -1, 0}, glm::normalize(reach));
-            }
-            place_rendered(scene, visual.arms[side], walker.position, body_to_anchor * pose_matrix(k_shoulders[side], arm));
+            auto                     arm = glm::angleAxis(side ? -0.08f : 0.08f, glm::vec3{0, 0, 1});
+            std::optional<glm::vec3> reach;
+            if (handle)
+                reach = glm::conjugate(rotation) * *handle - k_shoulders[side];
+            else if (carried)
+                reach = k_carried_at + glm::vec3{side ? -0.12f : 0.12f, 0, 0} - k_shoulders[side];
+            if (reach && glm::length(*reach) > 1e-3f)
+                arm = shortest_arc(glm::vec3{0, -1, 0}, glm::normalize(*reach));
+            const auto arm_to_anchor = body_to_anchor * pose_matrix(k_shoulders[side], arm);
+            place_rendered(scene, visual.arms[side], walker.position, arm_to_anchor);
+            // Shoulder 1 is the right one, which the main hand is.
+            if (const size_t hand = side ? 0 : 1; visual.held[hand])
+                place_rendered(scene, visual.held[hand], walker.position, arm_to_anchor * pose_matrix({0, -0.64f, 0}, glm::quat{1, 0, 0, 0}));
         }
     }
 }
 
 auto sync_vessel_visuals(gameplay_world_rendering& rendering, const gameplay_world_frame& frame, graphics::renderer& engine, graphics::render_scene& scene) -> void {
-    if ((!frame.vessels.empty() || frame.preview) && rendering.part_meshes.empty()) {
+    if ((!frame.vessels.empty() || frame.preview) && !rendering.socket_marker_mesh) {
+        ensure_part_meshes(rendering, engine);
         graphics::asset_manager assets(engine);
-        for (const auto& definition : game_content().parts) {
-            rendering.part_meshes.push_back(definition.geometry ? assets.upload_mesh(pieces_mesh(definition.geometry->pieces)) : handle_mesh_asset{});
-            auto& fill_meshes = rendering.part_fill_meshes.emplace_back();
-            if (const auto* p_storage = find_module<gameplay_container_module>(definition))
-                for (const auto& step : p_storage->fill_steps)
-                    fill_meshes.push_back(assets.upload_mesh(pieces_mesh(step.pieces)));
-            rendering.part_materials.push_back(assets.upload_solid_material(definition.appearance.color, definition.appearance.metalness, definition.appearance.roughness));
-        }
         for (const auto& definition : game_content().connection_kinds)
             rendering.connection_materials.push_back(assets.upload_solid_material(definition.appearance.color, definition.appearance.metalness, definition.appearance.roughness));
         rendering.socket_marker_mesh       = assets.upload_mesh(pieces_mesh(std::array{box_piece({}, glm::vec3{1})}));
@@ -413,11 +508,8 @@ auto sync_vessel_visuals(gameplay_world_rendering& rendering, const gameplay_wor
         for (auto& part : visual.parts) {
             if (const auto& fill_meshes = rendering.part_fill_meshes[part.kind.value]; !fill_meshes.empty()) {
                 const auto* p_held = vessel.inventories ? find_part_inventories(*vessel.inventories, part.part) : nullptr;
-                const auto  step   = container_fill_step_of(*find_module<gameplay_container_module>(part_definition(part.kind)), p_held ? std::span{p_held->inventories} : std::span<const inventory_instance>{});
-                if (auto* p_object = scene.get(part.render); p_object && step != part.fill_step) {
-                    p_object->simple_mesh.mesh = step ? fill_meshes[*step] : rendering.part_meshes[part.kind.value];
-                    part.fill_step             = step;
-                }
+                if (auto* p_object = scene.get(part.render))
+                    p_object->simple_mesh.mesh = filled_part_mesh(rendering, part.kind, p_held ? std::span{p_held->inventories} : std::span<const inventory_instance>{});
             }
             place_rendered(scene, part.render, vessel.position, body_to_anchor(part.body) * part.part_to_body);
         }
@@ -517,6 +609,9 @@ auto close_gameplay_world_rendering(gameplay_world_rendering& rendering, graphic
             engine.destroy_primary_mesh(mesh);
     rendering.part_fill_meshes.clear();
     rendering.part_materials.clear();
+    for (const auto& [kind, mesh] : rendering.held_rod_meshes)
+        engine.destroy_primary_mesh(mesh);
+    rendering.held_rod_meshes.clear();
 }
 
 auto displayed_seat(std::span<const vessel_state> vessels, const character_walker_state& walker) -> std::optional<std::pair<const vessel_state*, const structure_part*>> {

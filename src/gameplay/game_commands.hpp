@@ -55,13 +55,16 @@ struct craft_recipe_command {
 };
 // Drops count items of the source stack in front of the character, lying as the world's rules
 // group them; an assembled part's item lies as that part, loose (docs/inventory.md#loose-items).
+// A speed throws them along the character's look, on top of its own velocity.
 struct drop_item_command {
     character_walker_id character{};
     inventory_address   source;
     uint32_t            stack{};
     item_kind           kind{};
     uint32_t            count{};
+    float               speed{};
 };
+inline constexpr float k_throw_speed_limit = 6; // Metres per second.
 // Into the character's inventories: a loose part as its item, or as much of a loose items vessel's
 // contents as fits.
 struct pick_up_command {

@@ -82,13 +82,20 @@ The change is made on copies of the actors' inventories and committed whole: rev
 
 A character has a main hand and an off hand. Neither is an inventory: a hand names a held item in a **quick** inventory (`held_main_hand`, `held_off_hand` on the character: the inventory's address and the item kind), and the item stays there. An inventory is quick when every inventory from the character down to it is quick, so the pockets, a holster on the backpack and a pouch on a belt are, while a pouch packed in the backpack's Main is not.
 
-- **Quick items** are the held items in quick inventories, depth first. Their numbers show in the inventory window; `walker.hold_1` to `9` (1 to 9) take one in the main hand and Shift with the number in the off hand, and the same key again lets go. The window and the status line show what each hand holds.
+- **Quick items** are the held items in quick inventories, depth first. Their numbers show in the inventory window and in the quick bar; `walker.hold_1` to `9` (1 to 9) take one in the main hand and Shift with the number in the off hand, and the same key again lets go. The window and the status line show what each hand holds.
+- **Quick bar.** At the bottom of the screen, while the camera is on the focused character, a slot per quick item, up to nine: its number, its category's colour, its name and count, and the hand holding it, on a lighter background while held. The key hints move above it when they would overlap.
 - **Grips** (`holdable` module, beside a length in metres): one hand, either hand; two hands, held in the main hand, leaving the off hand empty; main hand only (firearms, so reloading and ejected casings stay away from the camera); off hand only (shields). Taking something in one hand lets go of a two-handed item; a hand can hold the other hand's stack only if it has two items.
 - **Holsters** are inventories that hold exactly one held item up to a length: a belt holster 1 m, which takes a sword, a pickaxe or an axe but not a spear or a long gun; the backpack's and the body harness's 2 m.
 - **Mounts** take one attachment each, a belt holster or a pouch, so every holster on a belt or vest is a pouch given up: weapons and tools share the holsters, consumables and ammunition the pouches.
 - **Bulky items** such as the basket go only in Carried. The basket is a part whose item is bulky, so dropped it stands on its own as a loose part, holding what it held, and picking it up puts it back in Carried. While the character carries one, both hands are busy: nothing can be held (`hands_busy`) and bare hands do not work.
 - Every tick the hands let go of what is no longer a quick item, no longer fits its grip, or of everything while something bulky is carried. `hold_item_command` refuses `not_holdable`, `wrong_hand` and `hands_busy`. Held items are saved with the character, sent in snapshots and hashed.
 - Using the held item: extraction works with the item in the main hand, or bare hands when the main hand is empty ([natural_resources.md](natural_resources.md#extraction)).
+
+**Seeing it.** What is carried and held shows in first and third person. A carried part item, such as the basket, is drawn with its part's shape, with its fill step ([furniture.md](furniture.md#fill-steps)), in front of the chest, the arms reaching for it; in first person, low in front of the view. Held items are placeholder rods of their holdable length, in one colour, in the hand holding them: the right is the main hand, and a two-handed item lies between the hands. First person shows no body or arms.
+
+### Throwing
+
+G (`walker.throw`, in the `walker.hands` scope, which the seat blocks) sets down what is carried, as dropping it does. Held longer than 0.2 s, it throws instead, faster the longer, from 0 to full at 1.2 s; the key hint shows the share while charging. `drop_item_command` carries a `speed` along the look, from 0 up to `k_throw_speed_limit`, 6 m/s, added to the character's velocity; a faster one is refused (`invalid_payload`).
 
 Planned for weapons: what an item does comes from its modules (melee, firearm, artifact such as a staff, book or orb, shield, tool, felling), so tools are poor melee weapons and an axe is both. Mixed pairs follow from the grips: shield and sword, shield and staff, sword and staff, two swords, sword and firearm. Two firearms are not allowed, since no reload works for them. A left-handed setting would mirror the hands.
 
@@ -101,7 +108,7 @@ Planned for weapons: what an item does comes from its modules (melee, firearm, a
 ## Interaction and window
 
 - The inventory window opens from the character (keys in [key_bindings.md](key_bindings.md#character)), either on the character or on the part with storage under the view ray within reach, loose or fixed.
-- The left side lists the character and the parts with storage in reach, loose items among them. A container with one inventory is one row; with several, a header and a row per inventory. Container items appear under the inventory holding them.
+- The left side lists the character and the parts with storage in reach, loose items among them. A container with one inventory is one row; with several, a header and a row per inventory. Container items appear under the inventory holding them. A slot for one item that holds one shares its row with it (Waist · Belt, Holster · Stone axe), and a container item's own rows take the slot's name in front.
 - The right side shows the selected inventory: its path, a capacity bar in litres (or the worn limit), and rows with quantity, volume and mass. Clicking a container row opens it.
 - Drag a stack onto any inventory row, onto a container row with one inventory, or onto the right side. Holding `inventory.split` (Shift) moves half, rounded up. Released outside every window, it is dropped ([Loose items](#loose-items)). The footer shows the character's mass and the last refusal.
 - The Crafting row, below the containers, shows the recipes instead of an inventory ([crafting.md](crafting.md#built)).

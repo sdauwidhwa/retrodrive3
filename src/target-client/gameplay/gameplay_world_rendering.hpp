@@ -34,6 +34,7 @@ struct gameplay_world_frame {
     std::vector<displayed_deposit>                            deposits;
     std::vector<faction_monolith>                             faction_monoliths;
     std::shared_ptr<const std::set<tree_id>>                  felled_trees;
+    glm::quat                                                 camera_rotation{1, 0, 0, 0}; // +Z ahead, +X left.
     gameplay_focus                                            focus;
     bool                                                      wz_camera_detached{};
     std::optional<structure_part>                             preview;
@@ -55,10 +56,13 @@ struct gameplay_world_frame {
 
 // Render objects of one session's world, owned by the render thread and posed every frame.
 struct gameplay_world_rendering {
-    // A humanoid of rigid pieces: the body, and arms that turn at the shoulders.
+    // A humanoid of rigid pieces: the body, and arms that turn at the shoulders; what it carries
+    // in both hands, and what its main and off hand hold.
     struct character_walker_visual {
         handle_rendered_object_primary                body;
         std::array<handle_rendered_object_primary, 2> arms;
+        handle_rendered_object_primary                carried;
+        std::array<handle_rendered_object_primary, 2> held;
     };
     // One per part segment, placed as built in its body.
     struct vessel_part_visual {
@@ -67,7 +71,6 @@ struct gameplay_world_rendering {
         uint32_t                       body{};
         structure_part_id              part{};
         part_kind                      kind{};
-        std::optional<size_t>          fill_step; // Drawn in place of the part's pieces.
     };
     struct vessel_visual {
         std::vector<vessel_part_visual>             parts;
@@ -80,6 +83,8 @@ struct gameplay_world_rendering {
     std::unordered_map<character_walker_id, character_walker_visual>     character_walker_visuals;
     handle_mesh_asset                                                    character_walker_mesh, character_walker_arm_mesh;
     handle_primary_pbr_material                                          character_walker_material;
+    std::map<item_kind, handle_mesh_asset>                               held_rod_meshes; // Placeholders by item kind.
+    handle_primary_pbr_material                                          held_rod_material;
     std::unordered_map<vessel_id, vessel_visual>                         vessel_visuals;
     std::vector<handle_mesh_asset>                                       part_meshes;          // By part kind; empty for kinds with parameters.
     std::vector<std::vector<handle_mesh_asset>>                          part_fill_meshes;     // By part kind and gameplay container fill step.

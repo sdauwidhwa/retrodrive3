@@ -159,9 +159,12 @@ auto game_state::extract_deposits() -> void {
                     if (target)
                         walker.extract.reset();
                     walker.extract_progress = 0;
+                    walker.extract_fraction = 0;
                     continue;
                 }
-                if (++walker.extract_progress < engine.seconds_to_ticks(seconds_per_unit))
+                const auto ticks        = engine.seconds_to_ticks(seconds_per_unit);
+                walker.extract_fraction = static_cast<float>(std::min(walker.extract_progress + 1, ticks)) / static_cast<float>(std::max<uint64_t>(ticks, 1));
+                if (++walker.extract_progress < ticks)
                     continue;
                 walker.extract_progress = 0;
                 if (p_axe) {

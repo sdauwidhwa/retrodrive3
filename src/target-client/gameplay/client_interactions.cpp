@@ -69,7 +69,35 @@ auto interaction_options(const client_state& client, const game_state& state) ->
         }
     if (p_axe)
         axe_reach = p_axe->reach;
-    const auto axe_needed = [&](std::string_view verb) { return wz_busy ? std::string{"Hands busy carrying"} : fmt::format("{}: needs a {} in hand", verb, fmt::join(axes, " or ")); };
+    const auto  axe_needed  = [&](std::string_view verb) { return wz_busy ? std::string{"Hands busy carrying"} : fmt::format("{}: needs a {} in hand", verb, fmt::join(axes, " or ")); };
+    // A row needing another tool in the main hand takes the first quick item that works first, or
+    // lets go of what the hand holds for one needing bare hands.
+    const auto* p_main_held = held_stack(inventories, walker->id, walker->held_main_hand);
+    const auto* p_off_held  = held_stack(inventories, walker->id, walker->held_off_hand);
+    const auto  quick       = quick_items(inventory_definitions_of(container_kind::character_walker), inventories, {container_kind::character_walker, walker->id});
+    const auto  quick_tool  = [&](auto wz_works) -> std::optional<std::pair<game_command, std::string>> {
+        if (wz_busy)
+            return std::nullopt;
+        for (const auto& item : quick) {
+            const auto& definition = item_definition_of(item.p_stack->kind);
+            const auto* p_holdable = find_module<holdable_module>(definition);
+            if (p_holdable && p_holdable->grip != item_grip::off_hand && item.p_stack != p_off_held && wz_works(definition))
+                return std::pair{game_command{hold_item_command{.character = walker->id, .hand = hand_side::main, .item = held_item{item.inventory, item.p_stack->kind}}}, fmt::format("taking the {}", definition.name)};
+        }
+        return std::nullopt;
+    };
+    const auto let_go = [&]() -> std::optional<std::pair<game_command, std::string>> {
+        if (wz_busy || !p_main_held)
+            return std::nullopt;
+        return std::pair{game_command{hold_item_command{.character = walker->id, .hand = hand_side::main}}, fmt::format("letting go of the {}", item_definition_of(p_main_held->kind).name)};
+    };
+    const auto quick_axe = [&] { return quick_tool([](const item_definition& definition) { return find_module<chopping_module>(definition) != nullptr; }); };
+    // A row that first takes a tool or lets go: actionable, and says so.
+    const auto prepared  = [](interaction_option& row, const std::pair<game_command, std::string>& first, std::string label, game_command action) {
+        row.label  = fmt::format("{}, {}", label, first.second);
+        row.first  = first.first;
+        row.action = std::move(action);
+    };
 
     if (const auto seat = walker->seat_vessel ? displayed_seat(client, *walker) : std::nullopt)
         out.push_back({.object = std::string{part_definition(seat->second->kind).name}, .label = "Get off", .key = fmt::format("v{}p{}", seat->first->id, seat->second->id), .action = game_command{take_seat_command{.character = walker->id}}});
@@ -117,18 +145,23 @@ auto interaction_options(const client_state& client, const game_state& state) ->
                 }
             }
             if (find_module<choppable_module>(part_definition(part.kind)) && part_bounds_distance(part, inverse * glm::vec3{here - v.position}) <= axe_reach) {
-                const auto verb = find_module<foundation_module>(part_definition(part.kind)) ? "Fell" : "Cut up";
-                row.action      = {};
+                const auto verb  = find_module<foundation_module>(part_definition(part.kind)) ? "Fell" : "Cut up";
+                const auto label = fmt::format("{} ({:.0f}%)", verb, part.damage * 100);
+                const auto chop  = game_command{
+                    gather_command{.character = walker->id, .target = chopped_part{v.id, part.id}}
+                };
+                row.action = {};
                 if (!wz_choppable(*v.posed, part))
                     row.label = wz_rooted ? "Fell it first" : "Holds the rest together";
                 else if (p_axe) {
-                    row.label  = fmt::format("{} ({:.0f}%)", verb, part.damage * 100);
-                    row.action = game_command{
-                        gather_command{.character = walker->id, .target = chopped_part{v.id, part.id}}
-                    };
-                } else
+                    row.label  = label;
+                    row.action = chop;
+                } else if (const auto axe = quick_axe())
+                    prepared(row, *axe, label, chop);
+                else
                     row.label = axe_needed(verb);
                 out.push_back(row);
+                row.first.reset();
             }
             if (distance > capabilities.inventory_reach)
                 continue;
@@ -165,12 +198,23 @@ auto interaction_options(const client_state& client, const game_state& state) ->
             .distance = distance,
             .aim      = wz_ray ? ray_sphere(client.camera.position, direction, shown.value.center, deposit_display_radius(shown)) : std::nullopt,
         };
+        const auto label  = fmt::format("Gather {} ({} left)", item_definition_of(shown.value.content.kind).name, shown.remaining);
+        const auto gather = game_command{
+            gather_command{.character = walker->id, .target = shown.value.id}
+        };
+        const auto wz_bare = std::ranges::contains(capabilities.bare_hands.resources, shown.value.resource, [](const auto& reference) { return reference.index; });
+        const auto tool    = quick_tool([&](const item_definition& definition) {
+            const auto* p_tool = find_module<hand_extractor_module>(definition);
+            return p_tool && std::ranges::contains(p_tool->resources, shown.value.resource, [](const auto& reference) { return reference.index; });
+        });
         if (p_extractor) {
-            row.label  = fmt::format("Gather {} ({} left)", item_definition_of(shown.value.content.kind).name, shown.remaining);
-            row.action = game_command{
-                gather_command{.character = walker->id, .target = shown.value.id}
-            };
-        } else if (wz_busy)
+            row.label  = label;
+            row.action = gather;
+        } else if (tool)
+            prepared(row, *tool, label, gather);
+        else if (const auto empty = wz_bare ? let_go() : std::nullopt)
+            prepared(row, *empty, label, gather);
+        else if (wz_busy)
             row.label = "Hands busy carrying";
         else {
             std::vector<std::string_view> tools;
@@ -206,41 +250,57 @@ auto interaction_options(const client_state& client, const game_state& state) ->
                         .distance = distance,
                         .aim      = wz_ray ? ray_trunk(client.camera.position, direction, value) : std::nullopt,
                     };
+                    const auto gather = game_command{
+                        gather_command{.character = walker->id, .target = value.id}
+                    };
+                    // The row for what is in hand comes first.
+                    std::array<std::optional<interaction_option>, 2> rows;
                     if (distance <= capabilities.bare_hands.reach) {
+                        auto&      snap  = rows[0].emplace(row);
+                        const auto label = fmt::format("Snap off {} ({} left)", fmt::join(names, " and "), left);
                         if (!left)
-                            row.label = "Nothing left to snap off";
+                            snap.label = "Nothing left to snap off";
                         else if (wz_bare_hands(inventories, walker->id, walker->held_main_hand)) {
-                            row.label  = fmt::format("Snap off {} ({} left)", fmt::join(names, " and "), left);
-                            row.action = game_command{
-                                gather_command{.character = walker->id, .target = value.id}
-                            };
-                        } else
-                            row.label = wz_busy ? "Hands busy carrying" : "Snap off: needs an empty main hand";
-                        out.push_back(row);
+                            snap.label  = label;
+                            snap.action = gather;
+                        } else if (const auto empty = let_go())
+                            prepared(snap, *empty, label, gather);
+                        else
+                            snap.label = "Hands busy carrying";
                     }
                     if (distance <= axe_reach) {
-                        row.action = {};
+                        auto& fell = rows[1].emplace(row);
                         if (p_axe) {
-                            row.label  = "Fell";
-                            row.action = game_command{
-                                gather_command{.character = walker->id, .target = value.id}
-                            };
-                        } else
-                            row.label = axe_needed("Fell");
-                        out.push_back(std::move(row));
+                            fell.label  = "Fell";
+                            fell.action = gather;
+                        } else if (const auto axe = quick_axe())
+                            prepared(fell, *axe, "Fell", gather);
+                        else
+                            fell.label = axe_needed("Fell");
                     }
+                    if (p_axe)
+                        std::swap(rows[0], rows[1]);
+                    for (auto& value : rows)
+                        if (value)
+                            out.push_back(std::move(*value));
                 }
 
+    // Stopping shows how far the unit or stroke under way is, and for a part how much is cut.
+    std::string stop = fmt::format("Stop gathering, {:.0f}%", walker->extract_fraction * 100);
+    if (const auto* p_part = walker->extract ? std::get_if<chopped_part>(&*walker->extract) : nullptr)
+        if (const auto v = std::ranges::find(client.displayed_vessels, p_part->vessel, &vessel_state::id); v != client.displayed_vessels.end() && v->posed)
+            if (const auto part = std::ranges::find(v->posed->parts, p_part->part, &structure_part::id); part != v->posed->parts.end())
+                stop = fmt::format("Stop cutting, {:.0f}% cut", part->damage * 100);
     bool wz_stop_shown = false;
     for (auto& row : out)
         if (const auto* p_command = std::get_if<game_command>(&row.action))
-            if (const auto* p_gather = std::get_if<gather_command>(p_command); p_gather && walker->extract && p_gather->target == walker->extract) {
-                row.label     = "Stop gathering";
+            if (const auto* p_gather = std::get_if<gather_command>(p_command); p_gather && walker->extract && p_gather->target == walker->extract && !row.first) {
+                row.label     = stop;
                 row.action    = game_command{gather_command{.character = walker->id}};
                 wz_stop_shown = true;
             }
     if (walker->extract && !wz_stop_shown)
-        out.push_back({.object = "Gathering", .label = "Stop gathering", .key = "gathering", .distance = -1, .action = game_command{gather_command{.character = walker->id}}});
+        out.push_back({.object = "Gathering", .label = stop, .key = "gathering", .distance = -1, .action = game_command{gather_command{.character = walker->id}}});
     std::ranges::stable_sort(out, [](const interaction_option& a, const interaction_option& b) { return std::tie(a.distance, a.key) < std::tie(b.distance, b.key); });
     return out;
 }
@@ -283,4 +343,22 @@ auto select_interaction(client_state& client, const std::vector<interaction_opti
         client.interaction_picked = client_state::interaction_pick{options[*selected].key, row, aimed};
     }
     return selected;
+}
+
+auto drop_carried(const character_walker_state& walker, float speed) -> std::optional<drop_item_command> {
+    if (!walker.inventories)
+        return std::nullopt;
+    const auto& inventories = *walker.inventories;
+    for (size_t i = 0; i < inventories.size(); ++i)
+        for (uint32_t s = 0; s < inventories[i].content.size(); ++s)
+            if (const auto& stack = inventories[i].content[s]; item_definition_of(stack.kind).category == item_category::bulky)
+                return drop_item_command{
+                    .character = walker.id,
+                    .source    = {{container_kind::character_walker, walker.id}, static_cast<uint8_t>(i)},
+                    .stack     = s,
+                    .kind      = stack.kind,
+                    .count     = stack.count,
+                    .speed     = speed,
+                };
+    return std::nullopt;
 }

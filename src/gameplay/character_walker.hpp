@@ -54,7 +54,8 @@ struct character_walker_state {
     uint32_t                                               seat_part{};
     uint16_t                                               seat_index{};
     std::optional<held_item>                               held_main_hand, held_off_hand;
-    std::optional<extract_target>                          extract; // What it gathers from until stopped.
+    std::optional<extract_target>                          extract;            // What it gathers from until stopped.
+    float                                                  extract_fraction{}; // Of the unit or stroke under way.
     std::vector<character_action_state_entry>              action_states;
     // Resolved from the reliable inventory message before presentation.
     std::shared_ptr<const std::vector<inventory_instance>> inventories;

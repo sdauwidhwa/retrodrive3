@@ -237,6 +237,7 @@ private:
         uint32_t                                               inventory_revision{1};
         std::optional<extract_target>                          extract;
         uint64_t                                               extract_progress{};
+        float                                                  extract_fraction{}; // Published; follows extract_progress.
         std::optional<held_item>                               held_main_hand, held_off_hand;
         std::vector<character_action_state_entry>              action_states;
         character_action_behaviour_set                         action_behaviours{}; // Of action_states.

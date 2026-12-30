@@ -25,22 +25,6 @@ auto fitted(dom_tree& tree, handle_dom_node row, std::string_view value, glm::ve
 auto litres(double volume) -> std::string { return fmt::format("{:.1f} L", volume * 1000); }
 auto kilograms(double mass) -> std::string { return fmt::format("{:.1f} kg", mass); }
 
-auto category_color(item_category category) -> glm::vec4 {
-    switch (category) {
-    case item_category::back:
-        return ui_theme::k_accent;
-    case item_category::torso:
-    case item_category::waist:
-    case item_category::attachment:
-        return ui_theme::k_selected;
-    case item_category::held:
-    case item_category::bulky:
-        return ui_theme::k_accent;
-    default:
-        return ui_theme::k_info;
-    }
-}
-
 // Each storage part of a vessel whose centre is within the character's reach.
 auto for_each_storage_in_reach(const vessel_snapshot& snapshot, glm::dvec3 position, auto visit) -> void {
     for (const auto& vessel : snapshot.vessels)

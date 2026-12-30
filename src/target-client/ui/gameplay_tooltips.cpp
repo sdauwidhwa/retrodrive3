@@ -2,6 +2,22 @@
 #include "utils/utf8.hpp"
 #include <fmt/ranges.h>
 
+auto category_color(item_category category) -> glm::vec4 {
+    switch (category) {
+    case item_category::back:
+        return ui_theme::k_accent;
+    case item_category::torso:
+    case item_category::waist:
+    case item_category::attachment:
+        return ui_theme::k_selected;
+    case item_category::held:
+    case item_category::bulky:
+        return ui_theme::k_accent;
+    default:
+        return ui_theme::k_info;
+    }
+}
+
 namespace {
 constexpr size_t k_listed_stacks = 12;
 

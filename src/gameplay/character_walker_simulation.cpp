@@ -182,6 +182,7 @@ auto game_state::apply_character_walker_command(player_id player, const game_com
     if (const auto* gather = std::get_if<gather_command>(&command)) {
         walker.extract          = gather->target;
         walker.extract_progress = 0;
+        walker.extract_fraction = 0;
         return;
     }
     if (const auto* take = std::get_if<take_seat_command>(&command)) {

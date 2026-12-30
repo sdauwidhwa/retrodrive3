@@ -298,7 +298,7 @@ auto game_state::apply_loose_item_command(player_id player, const game_command& 
             break;
     }
     commit_material_source(*source);
-    const auto velocity = glm::vec3{world.motion(walker.p_walker->body).linear_velocity};
+    const auto velocity = glm::vec3{world.motion(walker.p_walker->body).linear_velocity} + character_walker_reference(physics, *walker.p_walker) * walker.p_walker->look * glm::vec3{0, 0, drop.speed};
     for (size_t i = 0; i < v_pieces.size(); ++i) {
         const auto id = spawn_loose_vessel(physics, walker.p_walker->faction, v_pieces[i].part, v_positions[i], stance, velocity, std::move(v_pieces[i].contents));
         if (!i)

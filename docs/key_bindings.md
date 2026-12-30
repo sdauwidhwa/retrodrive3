@@ -110,12 +110,21 @@ Pipes, cables and shafts are chosen in the Build window like parts, after them. 
 | I | Open or close the inventory |
 | Wheel | Pick a row of the [interaction panel](#interaction-panel) |
 | F | Do the picked interaction |
+| G | Set down what is carried, such as a basket; held longer, throw it, faster the longer ([inventory.md](inventory.md#throwing)). Off while seated |
 | 1 to 9 | Take that quick item in the main hand, or let go of it ([inventory.md](inventory.md#holding)); the inventory window shows the numbers |
 | Shift+1 to Shift+9 | The same in the off hand |
 
 ### Interaction panel
 
-Beside the view's centre, without a background, the panel lists what the focused character can do around it, in two columns: objects on the left and their interactions on the right. An object with several interactions shows its name on the first one's row only. Objects run nearest first; rows that cannot be done now, with the reason, are dimmed. Nothing needs aiming: the object aimed at is picked first, its first row, else the nearest object's; the wheel then picks the row above or below, highlighted, until the aim moves to another object. F does the picked row. The panel hides when nothing is in reach, and its keys with it.
+Beside the view's centre, without a background, the panel lists what the focused character can do around it, one row per object: its name on the left and its interactions stacked on the right, so a name wrapping onto two lines does not spread them apart. Objects run nearest first; rows that cannot be done now, with the reason, are dimmed. Nothing needs aiming: the object aimed at is picked first, its first row, else the nearest object's; the wheel then picks the row above or below, until the aim moves to another object. The picked row and its object are drawn in a stronger orange. F does the picked row. The panel hides when nothing is in reach, and its keys with it.
+
+The panel saves steps around tools:
+
+- **Taking the tool.** A row that needs another tool in the main hand takes the first quick item that works first, and says so (Fell, taking the Stone axe). One that needs bare hands lets go of what the main hand holds (Snap off sticks and fiber, letting go of the Stone axe). Only rows with no such quick item stay dimmed.
+- **What is in hand first.** On a standing tree, Fell comes before Snap off while an axe is in the main hand, after it otherwise.
+- **Progress.** Stop gathering shows how far the unit or stroke under way is (Stop gathering, 40%); on a felled tree's part, Stop cutting shows how much of it is cut.
+
+An idea not built: a key on each row, such as F, R and V for the first three, so a row needs no wheel.
 
 | Interaction | Where |
 |---|---|
@@ -126,7 +135,7 @@ Beside the view's centre, without a background, the panel lists what the focused
 | Gather | A finite deposit within reach of the tool in the main hand or of bare hands, or a tree trunk with bare hands, which snap off sticks and fiber ([natural_resources.md](natural_resources.md#extraction)) |
 | Fell | A standing tree within an axe's reach, with the axe in the main hand; a felled tree's root, with how much is cut ([natural_resources.md](natural_resources.md#felling-and-cutting-up)) |
 | Cut up | A felled tree's trunk or crown within an axe's reach, with how much is cut; a standing tree's trunk says Fell it first |
-| Stop gathering | In place of Gather on what the character gathers from |
+| Stop gathering | In place of Gather on what the character gathers from, with the progress |
 
 Gathering is a state, like a seat: the character keeps at it until stopped by Stop gathering, a walking or thrust key, or taking a seat, or until nothing more comes of it: the source is empty or out of reach, the hand no longer works on it, or there is no room for the next unit. The status line says Gathering while it lasts.
 

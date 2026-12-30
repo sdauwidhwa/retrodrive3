@@ -1562,6 +1562,28 @@ auto run_holding_check(uint64_t seed) -> void {
                bare_carrying,
                hold_dropped,
                hands());
+
+    // Set down, then thrown as hard as allowed: after a second the thrown basket is farther off.
+    const auto basket_distances = [&] {
+        std::vector<double> distances;
+        const auto          now = state.vessels();
+        for (const auto& vessel : now.vessels)
+            if (vessel.posed->parts.front().kind == part_named("basket"))
+                distances.push_back(glm::distance(vessel.position, now.character_walkers.front().position));
+        return distances;
+    };
+    spawn(own(4), "basket");
+    run(drop_item_command{.character = 1, .source = own(4), .stack = 0, .kind = item_named("basket"), .count = 1, .speed = k_throw_speed_limit});
+    for (int tick = 0; tick < 60; ++tick)
+        gameplay_tick(state);
+    const auto distances = basket_distances();
+    spawn(own(4), "basket");
+    const auto too_fast = state.submit_command(player, {
+                                                           sequence + 1,
+                                                           drop_item_command{.character = 1, .source = own(4), .stack = 0, .kind = item_named("basket"), .count = 1, .speed = k_throw_speed_limit * 1.5f}
+    })
+                              .status;
+    fmt::print("Throwing: faster than {} m/s refused {}; after a second the basket set down is {:.1f} m away and the thrown one {:.1f} m\n", k_throw_speed_limit, too_fast == command_status::invalid_payload ? "yes" : "no", distances.size() == 2 ? distances[0] : -1.0, distances.size() == 2 ? distances[1] : -1.0);
 }
 
 auto run_construction_check(uint64_t seed) -> void {

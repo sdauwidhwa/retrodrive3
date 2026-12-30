@@ -29,6 +29,7 @@
 #include "ui/interaction_panel.hpp"
 #include "ui/inventory_window.hpp"
 #include "ui/menu_screen.hpp"
+#include "ui/quick_bar.hpp"
 #include "utils/defer.hpp"
 #include <fmt/ranges.h>
 #include <ranges>
@@ -222,7 +223,7 @@ auto mode_scopes(const client_state& client) -> std::vector<input::scope_id> {
         const auto walker = std::ranges::find(client.displayed_character_walkers, client.focus.character, &character_walker_state::id);
         if (walker != client.displayed_character_walkers.end() && walker->seat_vessel)
             return {mode_walker, walker_tools, mode_seat};
-        return {mode_walker, walker_tools};
+        return {mode_walker, walker_tools, walker_hands};
     }
     default:
         return {game_view};
@@ -334,11 +335,19 @@ void application::run() {
         ui_renderer.initialize(engine, unifont_path);
     }
 
-    gameplay_asset_explorer             explorer;
-    inventory_window                    inventory;
-    factions_window                     factions;
-    chat_window                         chat;
-    interaction_panel                   interactions;
+    gameplay_asset_explorer                explorer;
+    inventory_window                       inventory;
+    factions_window                        factions;
+    chat_window                            chat;
+    interaction_panel                      interactions;
+    // When G went down while carrying; the longer it is held, the faster the throw.
+    std::optional<frame_clock::time_point> throw_started;
+    constexpr double                       k_throw_tap_seconds = 0.2, k_throw_full_seconds = 1.2;
+    const auto                             throw_speed = [&](frame_clock::time_point now) {
+        const double held = std::chrono::duration<double>(now - *throw_started).count();
+        return held < k_throw_tap_seconds ? 0.0f : static_cast<float>(std::min((held - k_throw_tap_seconds) / (k_throw_full_seconds - k_throw_tap_seconds), 1.0)) * k_throw_speed_limit;
+    };
+    quick_bar                           quick_slots;
     build_window                        build_options_window;
     std::vector<const floating_window*> v_game_windows_opened; // Least recently opened first.
     const auto                          opened = [&](const floating_window& window) {
@@ -574,6 +583,7 @@ void application::run() {
             factions.hide(ui_tree, ui_interaction);
             chat.hide(ui_tree, ui_interaction);
             interactions.hide(ui_tree);
+            quick_slots.hide(ui_tree);
             build_options_window.hide(ui_tree, ui_interaction);
             close_session();
             slot.reset();
@@ -604,6 +614,8 @@ void application::run() {
                 const auto selected = select_interaction(*client, options, player_input.axis(act::walker_interaction_pick).delta);
                 if (selected && player_input.fired(act::walker_interaction_confirm)) {
                     const auto& chosen = options[*selected];
+                    if (chosen.first)
+                        session->submit(*chosen.first);
                     if (const auto* p_command = std::get_if<game_command>(&chosen.action))
                         session->submit(*p_command);
                     else if (const auto* p_storage = std::get_if<container_ref>(&chosen.action)) {
@@ -613,6 +625,20 @@ void application::run() {
                         client->build_status = fmt::format("{}: {}", chosen.object, chosen.label);
                 }
                 interactions.prepare(ui_tree, hud_layer, options, selected, {window_extent.width, window_extent.height});
+                const auto walker = std::ranges::find(client->displayed_character_walkers, client->focus.character, &character_walker_state::id);
+                const bool wz_bar = client->focus.mode == player_game_control_mode::walker && !wz_camera_detached(*client) && !menu.open && walker != client->displayed_character_walkers.end();
+                quick_slots.prepare(ui_tree, hud_layer, wz_bar ? &*walker : nullptr, {window_extent.width, window_extent.height});
+                // G sets down what is carried in both hands; held longer, it throws it, faster the
+                // longer it was held.
+                const bool wz_carrying = walker != client->displayed_character_walkers.end() && client->focus.mode == player_game_control_mode::walker && drop_carried(*walker, 0);
+                if (wz_carrying && player_input.active(act::walker_throw)) {
+                    if (!throw_started)
+                        throw_started = now;
+                } else if (throw_started) {
+                    if (wz_carrying)
+                        session->submit(*drop_carried(*walker, throw_speed(now)));
+                    throw_started.reset();
+                }
             }
             for (int slot = 0; slot < 9; ++slot)
                 for (const auto hand : {hand_side::main, hand_side::off})
@@ -745,6 +771,11 @@ void application::run() {
                 hidden.push_back(act::camera_detach);
             if (!interactions.wz_shown())
                 hidden.insert(hidden.end(), {act::walker_interaction_pick, act::walker_interaction_confirm});
+            const auto focused = std::ranges::find(client->displayed_character_walkers, client->focus.character, &character_walker_state::id);
+            if (client->focus.mode != player_game_control_mode::walker || focused == client->displayed_character_walkers.end() || !drop_carried(*focused, 0))
+                hidden.push_back(act::walker_throw);
+            else if (throw_started && throw_speed(frame_clock::now()) > 0)
+                labels.emplace_back(act::walker_throw, fmt::format("Throw, {:.0f}%", throw_speed(frame_clock::now()) / k_throw_speed_limit * 100));
             if (!follows || wz_camera_detached(*client) || client->focus.mode == player_game_control_mode::walker)
                 hidden.push_back(act::camera_zoom);
             if (wz_camera_detached(*client))
@@ -808,6 +839,8 @@ void application::run() {
                 build_options_window.hide(ui_tree, ui_interaction);
             auto& keys_box          = *ui_tree.get(hud_keys);
             keys_box.style.position = glm::vec2{k_hud_margin, extent.y - k_hud_margin - keys_box.computed_size.y};
+            if (const auto bar = quick_slots.top_left(ui_tree); bar && k_hud_margin + keys_box.computed_size.x > bar->x)
+                keys_box.style.position->y = std::min(keys_box.style.position->y, bar->y - ui_theme::k_gap - keys_box.computed_size.y);
             chat.prepare_recent(ui_tree, hud_layer, {k_hud_margin, keys_box.style.position->y - ui_theme::k_gap}, now);
             for (const auto& item : v_window_buttons) {
                 const bool wz_open = item.action == act::game_explorer ? explorer.open : item.action == act::game_factions ? factions.open

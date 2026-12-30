@@ -645,6 +645,7 @@ auto game_state::publish_vessels() -> void {
                     .held_main_hand     = walker.held_main_hand,
                     .held_off_hand      = walker.held_off_hand,
                     .extract            = walker.extract,
+                    .extract_fraction   = walker.extract_fraction,
                     .action_states      = walker.action_states,
                     .inventories        = walker.inventories,
                 });
