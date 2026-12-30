@@ -72,7 +72,9 @@ def discover(root: Path) -> list[Path]:
 
 def identity_files(root: Path) -> list[Path]:
     # Cover production code for ALL platforms/configurations, not just this executable's files.
-    files = discover(root)
+    # Code the server never builds (the client's UI, rendering and input) is left out: it cannot
+    # change saves or what the server sends, so editing it keeps saves and peers compatible.
+    files = [path for path in discover(root) if path_tags(path.relative_to(root).as_posix()).target <= PROFILES["server"]]
     files.extend(path for path in (root / "cmake").rglob("*") if path.is_file() and path.suffix in {".cmake", ".in"})
     files.extend(root / "scripts" / name for name in ("project.py", "package_release.py"))
     files.append(root / "CMakeLists.txt")
