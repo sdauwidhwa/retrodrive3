@@ -141,6 +141,11 @@ auto held_chopper(const std::vector<inventory_instance>& inventories, uint64_t c
     return p_stack ? find_module<chopping_module>(item_definition_of(p_stack->kind)) : nullptr;
 }
 
+auto held_repairer(const std::vector<inventory_instance>& inventories, uint64_t character, const std::optional<held_item>& main_hand) -> const repairing_module* {
+    const auto* p_stack = wz_hands_busy(inventories) ? nullptr : held_stack(inventories, character, main_hand);
+    return p_stack ? find_module<repairing_module>(item_definition_of(p_stack->kind)) : nullptr;
+}
+
 auto deposit_name(const deposit& value) -> std::string_view {
     const auto& resource = deposit_resource_of(value.resource);
     return value.id.kind == deposit_class::core ? resource.core_name : resource.finite_name;

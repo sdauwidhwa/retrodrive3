@@ -164,3 +164,27 @@ auto game_state::destroy_vessel_part(group_sim_physics& physics, vessel_id id, s
     if (!v_spilled.empty())
         lay_loose_items(physics, faction, center, rotation, std::move(v_spilled));
 }
+
+auto game_state::wz_repairable(const group_sim_physics& physics, const repaired_part& target, glm::dvec3 point, double reach) -> bool {
+    const auto found = physics.vessels.find(target.vessel);
+    if (found == physics.vessels.end())
+        return false;
+    const auto& posed = *found->second.posed;
+    const auto  part  = std::ranges::find(posed.parts, target.part, &structure_part::id);
+    if (part == posed.parts.end() || part->damage <= 0)
+        return false;
+    const auto frame = physics.world->get_world_transform(found->second.body);
+    return part_bounds_distance(*part, glm::conjugate(frame.rotation) * glm::vec3{point - frame.position}) <= reach;
+}
+
+auto game_state::repair_part(group_sim_physics& physics, const repaired_part& target, const repairing_module& hammer) -> bool {
+    auto& vessel = physics.vessels.at(target.vessel);
+    auto  layout = std::make_shared<structure_layout>(*vessel.layout);
+    ++layout->revision;
+    auto& part         = *std::ranges::find(layout->parts, target.part, &structure_part::id);
+    part.damage        = std::max(0.0f, part.damage - hammer.repair_per_stroke);
+    const bool wz_left = part.damage > 0;
+    vessel.layout      = std::move(layout);
+    refresh_posed_layout(*physics.world, vessel);
+    return wz_left;
+}

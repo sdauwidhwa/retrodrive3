@@ -123,7 +123,7 @@ The panel saves steps around tools:
 
 - **Taking the tool.** A row that needs another tool in the main hand takes the first quick item that works first, and says so (Fell, taking the Stone axe). One that needs bare hands lets go of what the main hand holds (Snap off sticks and fiber, letting go of the Stone axe). Only rows with no such quick item stay dimmed.
 - **What is in hand first.** On a standing tree, Fell comes before Snap off while an axe is in the main hand, after it otherwise.
-- **Progress.** Stop gathering shows how far the unit or stroke under way is (Stop gathering, 40%); on a felled tree's part, Stop cutting shows how much of it is cut.
+- **Progress.** Stop gathering shows how far the unit or stroke under way is (Stop gathering, 40%); on a felled tree's part, Stop cutting shows how much of it is cut, and on a part being repaired, Stop repairing how much damage is left.
 
 An idea not built: a key on each row, such as F, R and V for the first three, so a row needs no wheel.
 

@@ -68,6 +68,8 @@ struct held_item;
 [[nodiscard]] auto held_extractor(const std::vector<inventory_instance>& inventories, uint64_t character, const std::optional<held_item>& main_hand, deposit_resource resource) -> const hand_extractor_module*;
 // The axe in the main hand, unless the hands are busy.
 [[nodiscard]] auto held_chopper(const std::vector<inventory_instance>& inventories, uint64_t character, const std::optional<held_item>& main_hand) -> const chopping_module*;
+// The hammer in the main hand, unless the hands are busy.
+[[nodiscard]] auto held_repairer(const std::vector<inventory_instance>& inventories, uint64_t character, const std::optional<held_item>& main_hand) -> const repairing_module*;
 inline auto        serial_valid(const deposit_id& id) noexcept -> bool {
     return std::to_underlying(id.kind) < std::to_underlying(deposit_class::count);
 }
@@ -84,9 +86,15 @@ struct chopped_part {
     uint32_t part{};
     auto     operator<=>(const chopped_part&) const = default;
 };
-// What a character gathers from until stopped: a finite deposit it extracts, a tree it snaps off
-// or fells, or a part it cuts.
-using extract_target = std::variant<deposit_id, tree_id, chopped_part>;
+// A damaged part of a vessel a hammer repairs.
+struct repaired_part {
+    uint64_t vessel{};
+    uint32_t part{};
+    auto     operator<=>(const repaired_part&) const = default;
+};
+// What a character works on until stopped: a finite deposit it extracts, a tree it snaps off or
+// fells, a part it cuts or a part it repairs.
+using extract_target = std::variant<deposit_id, tree_id, chopped_part, repaired_part>;
 inline auto serial_valid(const extract_target& target) noexcept -> bool {
     return !std::holds_alternative<deposit_id>(target) || std::get<deposit_id>(target).kind == deposit_class::finite;
 }

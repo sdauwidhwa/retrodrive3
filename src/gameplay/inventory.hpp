@@ -108,7 +108,22 @@ constexpr auto game_data_notes(const chopping_module*) {
     };
 }
 constexpr auto serial_tag(const chopping_module*) -> std::string_view { return "chopping"; }
-using item_module = std::variant<hand_extractor_module, crafting_environment_module, holdable_module, chopping_module>;
+// A hammer: each stroke in the main hand takes damage off a damaged part within reach
+// (docs/roadmap.md#damage).
+struct repairing_module {
+    double reach{};
+    float  seconds_per_stroke{};
+    float  repair_per_stroke{};
+};
+constexpr auto game_data_notes(const repairing_module*) {
+    return std::array{
+        game_data_note{"reach",              "m", "From the character's centre to the part."        },
+        game_data_note{"seconds_per_stroke", "s", ""                                                },
+        game_data_note{"repair_per_stroke",  "",  "Damage taken off, of the 1 that destroys a part."},
+    };
+}
+constexpr auto serial_tag(const repairing_module*) -> std::string_view { return "repairing"; }
+using item_module = std::variant<hand_extractor_module, crafting_environment_module, holdable_module, chopping_module, repairing_module>;
 
 // A flexible container (volume_folded < volume_full) is folded while empty and full otherwise.
 struct item_definition {

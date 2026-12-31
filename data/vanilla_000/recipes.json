@@ -1031,5 +1031,36 @@
         "count": 1
       }
     ]
+  },
+  {
+    "id": 154,
+    "editor_name": "stone_hammer",
+    "engine_hardcoded_referenced": "",
+    "name": "Stone hammer",
+    "environment": 72,
+    "inputs": [
+      {
+        "item": 77,
+        "part": null,
+        "count": 1
+      },
+      {
+        "item": 78,
+        "part": null,
+        "count": 1
+      },
+      {
+        "item": 79,
+        "part": null,
+        "count": 1
+      }
+    ],
+    "outputs": [
+      {
+        "item": 153,
+        "part": null,
+        "count": 1
+      }
+    ]
   }
 ]

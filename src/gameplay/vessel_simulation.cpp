@@ -781,9 +781,13 @@ auto game_state::hash_state() const -> uint64_t {
                         mix_deposit(*p_deposit);
                     else if (const auto* p_tree = walker.extract ? std::get_if<tree_id>(&*walker.extract) : nullptr)
                         mix_tree(*p_tree);
-                    else if (walker.extract) {
-                        mix(std::get<chopped_part>(*walker.extract).vessel);
-                        mix(std::get<chopped_part>(*walker.extract).part);
+                    else if (const auto* p_chopped = walker.extract ? std::get_if<chopped_part>(&*walker.extract) : nullptr) {
+                        mix(p_chopped->vessel);
+                        mix(p_chopped->part);
+                    } else if (walker.extract) {
+                        mix(walker.extract->index());
+                        mix(std::get<repaired_part>(*walker.extract).vessel);
+                        mix(std::get<repaired_part>(*walker.extract).part);
                     }
                     mix(walker.extract_progress);
                 }

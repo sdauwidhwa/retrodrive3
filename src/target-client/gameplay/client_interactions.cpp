@@ -69,6 +69,16 @@ auto interaction_options(const client_state& client, const game_state& state) ->
         }
     if (p_axe)
         axe_reach = p_axe->reach;
+    const auto*                   p_hammer = held_repairer(inventories, walker->id, walker->held_main_hand);
+    double                        hammer_reach{};
+    std::vector<std::string_view> hammers;
+    for (const auto& definition : game_content().items)
+        if (const auto* p_repairing = find_module<repairing_module>(definition)) {
+            hammer_reach = std::max(hammer_reach, p_repairing->reach);
+            hammers.push_back(definition.name);
+        }
+    if (p_hammer)
+        hammer_reach = p_hammer->reach;
     const auto  axe_needed  = [&](std::string_view verb) { return wz_busy ? std::string{"Hands busy carrying"} : fmt::format("{}: needs a {} in hand", verb, fmt::join(axes, " or ")); };
     // A row needing another tool in the main hand takes the first quick item that works first, or
     // lets go of what the hand holds for one needing bare hands.
@@ -91,9 +101,10 @@ auto interaction_options(const client_state& client, const game_state& state) ->
             return std::nullopt;
         return std::pair{game_command{hold_item_command{.character = walker->id, .hand = hand_side::main}}, fmt::format("letting go of the {}", item_definition_of(p_main_held->kind).name)};
     };
-    const auto quick_axe = [&] { return quick_tool([](const item_definition& definition) { return find_module<chopping_module>(definition) != nullptr; }); };
+    const auto quick_axe    = [&] { return quick_tool([](const item_definition& definition) { return find_module<chopping_module>(definition) != nullptr; }); };
+    const auto quick_hammer = [&] { return quick_tool([](const item_definition& definition) { return find_module<repairing_module>(definition) != nullptr; }); };
     // A row that first takes a tool or lets go: actionable, and says so.
-    const auto prepared  = [](interaction_option& row, const std::pair<game_command, std::string>& first, std::string label, game_command action) {
+    const auto prepared     = [](interaction_option& row, const std::pair<game_command, std::string>& first, std::string label, game_command action) {
         row.label  = fmt::format("{}, {}", label, first.second);
         row.first  = first.first;
         row.action = std::move(action);
@@ -102,7 +113,7 @@ auto interaction_options(const client_state& client, const game_state& state) ->
     if (const auto seat = walker->seat_vessel ? displayed_seat(client, *walker) : std::nullopt)
         out.push_back({.object = std::string{part_definition(seat->second->kind).name}, .label = "Get off", .key = fmt::format("v{}p{}", seat->first->id, seat->second->id), .action = game_command{take_seat_command{.character = walker->id}}});
 
-    const double vessel_reach = std::max({static_cast<double>(capabilities.seat_reach + 0.2f), static_cast<double>(capabilities.inventory_reach), axe_reach});
+    const double vessel_reach = std::max({static_cast<double>(capabilities.seat_reach + 0.2f), static_cast<double>(capabilities.inventory_reach), axe_reach, hammer_reach});
     for (const auto& v : client.displayed_vessels) {
         if (!v.posed || glm::distance(here, v.position) > vessel_reach + structure_radius(*v.posed))
             continue;
@@ -160,6 +171,23 @@ auto interaction_options(const client_state& client, const game_state& state) ->
                     prepared(row, *axe, label, chop);
                 else
                     row.label = axe_needed(verb);
+                out.push_back(row);
+                row.first.reset();
+            }
+            // Cutting up a part damages it too; that is not for repairing.
+            if (!find_module<choppable_module>(part_definition(part.kind)) && part.damage > 0 && part_bounds_distance(part, inverse * glm::vec3{here - v.position}) <= hammer_reach) {
+                const auto label  = fmt::format("Repair ({:.0f}% damaged)", part.damage * 100);
+                const auto repair = game_command{
+                    gather_command{.character = walker->id, .target = repaired_part{v.id, part.id}}
+                };
+                row.action = {};
+                if (p_hammer) {
+                    row.label  = label;
+                    row.action = repair;
+                } else if (const auto hammer = quick_hammer())
+                    prepared(row, *hammer, label, repair);
+                else
+                    row.label = wz_busy ? std::string{"Hands busy carrying"} : fmt::format("Repair: needs a {} in hand", fmt::join(hammers, " or "));
                 out.push_back(row);
                 row.first.reset();
             }
@@ -291,6 +319,10 @@ auto interaction_options(const client_state& client, const game_state& state) ->
         if (const auto v = std::ranges::find(client.displayed_vessels, p_part->vessel, &vessel_state::id); v != client.displayed_vessels.end() && v->posed)
             if (const auto part = std::ranges::find(v->posed->parts, p_part->part, &structure_part::id); part != v->posed->parts.end())
                 stop = fmt::format("Stop cutting, {:.0f}% cut", part->damage * 100);
+    if (const auto* p_part = walker->extract ? std::get_if<repaired_part>(&*walker->extract) : nullptr)
+        if (const auto v = std::ranges::find(client.displayed_vessels, p_part->vessel, &vessel_state::id); v != client.displayed_vessels.end() && v->posed)
+            if (const auto part = std::ranges::find(v->posed->parts, p_part->part, &structure_part::id); part != v->posed->parts.end())
+                stop = fmt::format("Stop repairing, {:.0f}% damaged", part->damage * 100);
     bool wz_stop_shown = false;
     for (auto& row : out)
         if (const auto* p_command = std::get_if<game_command>(&row.action))

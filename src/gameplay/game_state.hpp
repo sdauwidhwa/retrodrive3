@@ -165,6 +165,10 @@ private:
     // Removes the part with its connections and spills what it stored as loose items. Parts held on
     // only through it come loose as vessels of their own, or at the vessel limit are destroyed too.
     auto        destroy_vessel_part(group_sim_physics& physics, vessel_id vessel, structure_part_id part) -> void;
+    // A damaged part a hammer reaches from the point.
+    static auto wz_repairable(const group_sim_physics& physics, const repaired_part& target, glm::dvec3 point, double reach) -> bool;
+    // One hammer stroke; false once no damage is left.
+    static auto repair_part(group_sim_physics& physics, const repaired_part& target, const repairing_module& hammer) -> bool;
     // In loose items piles at the point, stacked upward clear of what lies there; what the vessel
     // limit leaves no room for is lost.
     auto        lay_loose_items(group_sim_physics& physics, faction_id faction, glm::dvec3 at, glm::quat rotation, std::vector<item_stack> stacks) -> void;

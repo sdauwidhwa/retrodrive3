@@ -562,5 +562,29 @@
       }
     ],
     "modules": []
+  },
+  {
+    "id": 153,
+    "editor_name": "stone_hammer",
+    "engine_hardcoded_referenced": "",
+    "name": "Stone hammer",
+    "category": "held",
+    "mass": 1,
+    "volume_folded": 0.001,
+    "volume_full": 0.001,
+    "inventories": [],
+    "modules": [
+      {
+        "type": "holdable",
+        "grip": "one_hand",
+        "length": 0.35
+      },
+      {
+        "type": "repairing",
+        "reach": 2,
+        "seconds_per_stroke": 1,
+        "repair_per_stroke": 0.05
+      }
+    ]
   }
 ]

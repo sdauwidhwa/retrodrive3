@@ -1679,6 +1679,7 @@ auto run_construction_check(uint64_t seed) -> void {
 // Frames flung at others: at 21 m/s against a lone frame, which dents both; at 30 m/s through the
 // hull section between a frame and another hull section, which destroys both, the far hull section
 // coming loose as its own vessel; and at 30 m/s through a small crate holding coal, which spills.
+// Then a character with a stone hammer repairs a frame saved half destroyed.
 auto run_damage_check(uint64_t seed) -> void {
     const glm::dvec3 where{0, 100000, 0};
     layout_welder    chain;
@@ -1686,7 +1687,7 @@ auto run_damage_check(uint64_t seed) -> void {
     chain.snap(part_named("hull_section"), hull, 0, 0);
     const auto        hull_at = glm::dvec3{std::ranges::find(chain.layout.parts, hull, &structure_part::id)->position};
     const auto        coal    = item_named("coal");
-    vessel_checkpoint scenario{.next_vessel = 7, .next_player = 2, .next_character_walker = 1, .next_item = 1};
+    vessel_checkpoint scenario{.next_vessel = 8, .next_player = 2, .next_character_walker = 2, .next_item = 1};
     const auto        add = [&](vessel_id id, glm::dvec3 position, glm::vec3 velocity, structure_layout layout, vessel_contents_list inventories = {}) {
         scenario.vessels.push_back({.id = id, .position = where + position, .linear_velocity = velocity, .layout = std::move(layout), .inventories = std::move(inventories)});
     };
@@ -1703,14 +1704,57 @@ auto run_damage_check(uint64_t seed) -> void {
         {.parts = {{.id = 1, .kind = part_named("small_crate")}}},
         {{.part = 1, .inventories = {{.content = {new_item_stack(coal, 5)}}}}});
     add(6, {-6, 0, 80}, {30, 0, 0}, frame_layout());
+    auto half_destroyed                 = frame_layout();
+    half_destroyed.parts.front().damage = 0.5f;
+    add(7, {0, 0, 120}, {}, half_destroyed);
+    scenario.character_walkers.push_back({
+        .id       = 1,
+        .faction  = test_faction(1),
+        .player   = 1,
+        .position = where + glm::dvec3{0, 2, 120}
+    });
+    add_test_players(scenario, 1);
     in_one_group_sim(scenario, where);
     game_state state(seed);
     state.restore_world(scenario, {});
     for (int i = 0; i < 120; ++i)
         gameplay_tick(state);
-    const auto  vessels = state.vessels().vessels;
-    const auto  find    = [&](vessel_id id) { return std::ranges::find(vessels, id, &vessel_state::id); };
-    const auto  damage  = [&](vessel_id id) { return find(id) == vessels.end() ? -1.0f : find(id)->layout->parts.front().damage; };
+    const auto       player = state.register_player(test_identity(1));
+    uint64_t         sequence{};
+    std::vector<int> v_results;
+    const auto       run = [&](game_command command) {
+        state.submit_command(player, {++sequence, std::move(command)});
+        gameplay_tick(state);
+        const auto results = state.take_command_results(player);
+        v_results.push_back(static_cast<int>(results.empty() ? command_status::count : results.back().status));
+    };
+    const auto              hammer = item_named("stone_hammer");
+    const inventory_address pockets{
+        {container_kind::character_walker, 1},
+        3
+    };
+    run(spawn_item_command{.destination = pockets, .kind = hammer});
+    run(hold_item_command{
+        .character = 1,
+        .hand      = hand_side::main,
+        .item      = held_item{pockets, hammer}
+    });
+    run(gather_command{
+        .character = 1,
+        .target    = repaired_part{7, 1}
+    });
+    const auto repaired_after = [&](int seconds) {
+        for (int i = 0; i < seconds * 60; ++i)
+            gameplay_tick(state);
+        const auto now = state.vessels().vessels;
+        return std::ranges::find(now, vessel_id{7}, &vessel_state::id)->layout->parts.front().damage;
+    };
+    const auto  after_five = repaired_after(5);
+    const auto  after_ten  = repaired_after(6);
+    const auto  still      = state.vessels().character_walkers.front().extract.has_value();
+    const auto  vessels    = state.vessels().vessels;
+    const auto  find       = [&](vessel_id id) { return std::ranges::find(vessels, id, &vessel_state::id); };
+    const auto  damage     = [&](vessel_id id) { return find(id) == vessels.end() ? -1.0f : find(id)->layout->parts.front().damage; };
     std::string loose_hulls;
     uint64_t    spilled{};
     size_t      piles{};
@@ -1722,7 +1766,7 @@ auto run_damage_check(uint64_t seed) -> void {
             spilled += inventory_loose_count(vessel.inventories->front().inventories, coal);
         }
     }
-    fmt::print("Damage: frames meeting at 21 m/s left with damage {:.2f} and {:.2f}; at 30 m/s the struck chain has {} parts{}, the frame {}, loose hull sections: {}; the struck crate {}, {} of 5 coal spilled in {} piles\n",
+    fmt::print("Damage: frames meeting at 21 m/s left with damage {:.2f} and {:.2f}; at 30 m/s the struck chain has {} parts{}, the frame {}, loose hull sections: {}; the struck crate {}, {} of 5 coal spilled in {} piles; repairing with a stone hammer (results {}), the half destroyed frame has damage {:.2f} after 5 s and {:.2f} after 11 s, still repairing {}\n",
                damage(1),
                damage(2),
                find(3) == vessels.end() ? 0 : find(3)->layout->parts.size(),
@@ -1731,7 +1775,11 @@ auto run_damage_check(uint64_t seed) -> void {
                loose_hulls.empty() ? std::string{"none"} : loose_hulls,
                find(5) == vessels.end() ? "destroyed" : fmt::format("left with damage {:.2f}", damage(5)),
                spilled,
-               piles);
+               piles,
+               v_results,
+               after_five,
+               after_ten,
+               still);
 }
 
 auto run_storage_check(uint64_t seed) -> void {

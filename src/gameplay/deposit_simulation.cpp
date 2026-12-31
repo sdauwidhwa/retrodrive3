@@ -126,6 +126,7 @@ auto game_state::extract_deposits() -> void {
                 const auto               here   = world.motion(walker.body).center_of_mass;
                 std::optional<item_kind> unit;
                 const chopping_module*   p_axe{};
+                const repairing_module*  p_hammer{};
                 double                   seconds_per_unit{};
                 if (const auto* p_deposit = target ? std::get_if<deposit_id>(&*target) : nullptr; p_deposit && p_deposit->kind == deposit_class::finite) {
                     const auto& found       = cached_deposit(*p_deposit);
@@ -154,8 +155,14 @@ auto game_state::extract_deposits() -> void {
                         p_axe            = p_held;
                         seconds_per_unit = p_held->seconds_per_stroke;
                     }
+                } else if (const auto* p_repaired = target ? std::get_if<repaired_part>(&*target) : nullptr) {
+                    const auto* p_held = held_repairer(*walker.inventories, id, walker.held_main_hand);
+                    if (p_held && wz_repairable(physics, *p_repaired, here, p_held->reach)) {
+                        p_hammer         = p_held;
+                        seconds_per_unit = p_held->seconds_per_stroke;
+                    }
                 }
-                if (!unit && !p_axe) {
+                if (!unit && !p_axe && !p_hammer) {
                     if (target)
                         walker.extract.reset();
                     walker.extract_progress = 0;
@@ -167,6 +174,11 @@ auto game_state::extract_deposits() -> void {
                 if (++walker.extract_progress < ticks)
                     continue;
                 walker.extract_progress = 0;
+                if (p_hammer) {
+                    if (!repair_part(physics, std::get<repaired_part>(*target), *p_hammer))
+                        walker.extract.reset();
+                    continue;
+                }
                 if (p_axe) {
                     // The first stroke on a standing tree fells it and lands on its root.
                     auto part = std::get_if<chopped_part>(&*target) ? std::optional{std::get<chopped_part>(*target)} : fell_tree(physics, *find_tree(std::get<tree_id>(*target)));
