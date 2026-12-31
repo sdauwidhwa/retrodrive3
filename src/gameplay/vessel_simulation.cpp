@@ -270,6 +270,12 @@ auto game_state::request_world(group_sim_physics& physics) -> physics_world& {
     if (!physics.world) {
         physics.world = std::make_unique<physics_world>();
         physics.world->initialize();
+        float floor = std::numeric_limits<float>::max();
+        for (const auto& definition : game_content().parts)
+            if (definition.impact_rating > 0)
+                floor = std::min(floor, definition.impact_rating);
+        if (floor < std::numeric_limits<float>::max())
+            physics.world->set_impact_floor(floor);
     }
     return *physics.world;
 }

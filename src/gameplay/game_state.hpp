@@ -157,6 +157,14 @@ private:
     // A part the axe can cut up from the point.
     auto        part_within(const group_sim_physics& physics, const chopped_part& target, glm::dvec3 point, double reach) const -> bool;
     auto        remove_vessel_part(group_sim_physics& physics, vessel_id vessel, structure_part_id part) -> void;
+    // The step's hits damage the parts they struck (docs/roadmap.md#damage); once per tick after
+    // stepping, so new vessels take identities in a fixed order.
+    auto        damage_from_impacts() -> void;
+    // Destroys the part once its damage reaches 1.
+    auto        damage_vessel_part(group_sim_physics& physics, vessel_id vessel, structure_part_id part, float added) -> void;
+    // Removes the part with its connections and spills what it stored as loose items. Parts held on
+    // only through it come loose as vessels of their own, or at the vessel limit are destroyed too.
+    auto        destroy_vessel_part(group_sim_physics& physics, vessel_id vessel, structure_part_id part) -> void;
     // In loose items piles at the point, stacked upward clear of what lies there; what the vessel
     // limit leaves no room for is lost.
     auto        lay_loose_items(group_sim_physics& physics, faction_id faction, glm::dvec3 at, glm::quat rotation, std::vector<item_stack> stacks) -> void;

@@ -798,6 +798,39 @@ auto weld_contacts(const structure_layout& layout, const structure_part& candida
 }
 auto can_remove(const structure_layout& layout, structure_part_id part) -> bool { return wz_connected(layout, part); }
 
+auto structure_pieces_without(const structure_layout& layout, structure_part_id removed) -> std::vector<std::vector<structure_part_id>> {
+    disjoint_sets sets(layout.parts.size());
+    for (const auto& weld : layout.welds)
+        if (weld.ends[0].part != removed && weld.ends[1].part != removed)
+            sets.join(*part_index(layout, weld.ends[0].part), *part_index(layout, weld.ends[1].part));
+    std::map<uint32_t, size_t>                  piece_of_root;
+    std::vector<std::vector<structure_part_id>> pieces;
+    for (uint32_t i = 0; i < layout.parts.size(); ++i) {
+        if (layout.parts[i].id == removed)
+            continue;
+        const auto [found, wz_new] = piece_of_root.try_emplace(sets.find(i), pieces.size());
+        if (wz_new)
+            pieces.emplace_back();
+        pieces[found->second].push_back(layout.parts[i].id);
+    }
+    return pieces;
+}
+
+auto structure_subset(const structure_layout& layout, std::span<const structure_part_id> parts) -> structure_layout {
+    const auto       kept = [&](structure_part_id id) { return std::ranges::binary_search(parts, id); };
+    structure_layout out{.revision = layout.revision};
+    for (const auto& part : layout.parts)
+        if (kept(part.id))
+            out.parts.push_back(part);
+    for (const auto& weld : layout.welds)
+        if (kept(weld.ends[0].part) && kept(weld.ends[1].part))
+            out.welds.push_back(weld);
+    for (const auto& connection : layout.connections)
+        if (kept(connection.ends[0].part) && kept(connection.ends[1].part))
+            out.connections.push_back(connection);
+    return out;
+}
+
 auto part_bounds_distance(const structure_part& part, glm::vec3 point) -> float {
     const auto geometry = part_geometry_of(part);
     const auto local    = glm::conjugate(part.rotation) * (point - part.position);

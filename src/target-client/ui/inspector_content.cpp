@@ -192,6 +192,8 @@ auto inspect_object(inspector_rows& out, const client_state& client, const inspe
                 p_stored = {vessel->inventories, &p_entry->inventories};
         if (out.begin("Summary")) {
             out.add_text("Kind", fmt::format("{} · {}", definition.category, kilograms(part_mass(*part))));
+            if (part->damage > 0)
+                out.add_text("Damage", fmt::format("{:.0f}%", part->damage * 100));
             if (!definition.description.empty())
                 out.add_text("About", definition.description);
             const auto parts = vessel->layout->parts.size();

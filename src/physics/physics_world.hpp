@@ -7,6 +7,7 @@
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
+#include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/GroupFilter.h>
 #include <Jolt/Physics/Collision/GroupFilterTable.h>
 #include <Jolt/Physics/Collision/NarrowPhaseQuery.h>
@@ -204,6 +205,13 @@ public:
         glm::quat  rotation{1.0f, 0.0f, 0.0f, 0.0f};
     };
 
+    // A contact that began in a step with its bodies approaching at least at the impact floor.
+    struct contact_impact {
+        handle_rigid_body first, second;                 // Invalid for static colliders.
+        glm::vec3         first_point{}, second_point{}; // In each body's own frame.
+        float             speed{};                       // Along the contact normal.
+    };
+
     physics_world() = default;
     ~physics_world() {
         reset();
@@ -250,8 +258,25 @@ public:
             *m_object_vs_broad_phase_filter,
             *m_object_layer_pair_filter);
         m_physics_system->SetGravity(JPH::Vec3::sZero());
+        m_physics_system->SetContactListener(&m_contact_listener);
         m_body_interface = &m_physics_system->GetBodyInterface();
         return true;
+    }
+
+    // Zero, the default, keeps no impacts.
+    auto set_impact_floor(float speed) -> void { m_contact_listener.floor = speed; }
+    // Since the last call, in the order the steps found them.
+    auto take_impacts() -> std::vector<contact_impact> {
+        std::vector<contact_impact> out;
+        const auto                  handle_of = [&](JPH::BodyID id, JPH::uint64 data) {
+            const handle_rigid_body candidate{.index = static_cast<std::uint32_t>(data >> 32), .generation = static_cast<std::uint32_t>(data)};
+            const auto*             entry = m_bodies.get(candidate);
+            return entry && entry->id == id ? candidate : handle_rigid_body{};
+        };
+        for (const auto& found : m_contact_listener.v_found)
+            out.push_back({handle_of(found.first, found.first_data), handle_of(found.second, found.second_data), found.first_point, found.second_point, found.speed});
+        m_contact_listener.v_found.clear();
+        return out;
     }
 
     auto world_origin() const noexcept -> const glm::dvec3& {
@@ -1178,6 +1203,29 @@ private:
         return resource;
     }
 
+    class contact_listener final : public JPH::ContactListener {
+    public:
+        struct found_impact {
+            JPH::BodyID first, second;
+            JPH::uint64 first_data{}, second_data{};
+            glm::vec3   first_point{}, second_point{};
+            float       speed{};
+        };
+        float                     floor{};
+        std::vector<found_impact> v_found;
+
+        auto OnContactAdded(const JPH::Body& first, const JPH::Body& second, const JPH::ContactManifold& manifold, JPH::ContactSettings&) -> void override {
+            if (floor <= 0)
+                return;
+            const auto  on_first  = manifold.GetWorldSpaceContactPointOn1(0);
+            const auto  on_second = manifold.GetWorldSpaceContactPointOn2(0);
+            const float speed     = (first.GetPointVelocity(on_first) - second.GetPointVelocity(on_first)).Dot(manifold.mWorldSpaceNormal);
+            if (speed >= floor)
+                v_found.push_back({first.GetID(), second.GetID(), first.GetUserData(), second.GetUserData(), to_glm(first.GetWorldTransform().InversedRotationTranslation() * on_first), to_glm(second.GetWorldTransform().InversedRotationTranslation() * on_second), speed});
+        }
+    };
+
+    contact_listener                                            m_contact_listener;
     std::unique_ptr<JPH::TempAllocatorImpl>                     m_temp_allocator;
     std::unique_ptr<JPH::JobSystemSingleThreaded>               m_job_system;
     std::unique_ptr<physics_broad_phase_layer_interface>        m_broad_phase_layer_interface;

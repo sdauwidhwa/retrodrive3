@@ -255,6 +255,7 @@ auto gameplay_tick(game_state& state, thread_pool* p_workers) -> void {
     if (head % state.engine.tick_game_grouping == 0)
         state.split_groups_sim();
     state.step_groups_sim(p_workers);
+    state.damage_from_impacts();
     state.evict_terrain_shapes(head);
     for (auto& tick_group : state.m_v_group_sim_tick)
         tick_group.tick = head;

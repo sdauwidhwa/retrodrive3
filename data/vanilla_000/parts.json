@@ -8,6 +8,7 @@
     "description": "Solid block.",
     "density": 120,
     "drag_coefficient": 1,
+    "impact_rating": 14,
     "shape": {
       "pieces": [
         {
@@ -50,6 +51,7 @@
     "description": "Rocket. Works anywhere and needs no operator.",
     "density": 250,
     "drag_coefficient": 1,
+    "impact_rating": 10,
     "shape": {
       "pieces": [
         {
@@ -158,6 +160,7 @@
     "description": "Hollow, 3 x 2.5 x 3 m, room to walk inside. Open ends join other sections. Ports in both sides and the ceiling take covers, engines, surfaces and burners.",
     "density": 180,
     "drag_coefficient": 1,
+    "impact_rating": 12,
     "shape": {
       "pieces": [
         {
@@ -481,6 +484,7 @@
     "description": "Closes a hull end with a doorway. Another section can join its far face.",
     "density": 180,
     "drag_coefficient": 1,
+    "impact_rating": 12,
     "shape": {
       "pieces": [
         {
@@ -576,6 +580,7 @@
     "description": "Closes a hull port.",
     "density": 180,
     "drag_coefficient": 1,
+    "impact_rating": 9,
     "shape": {
       "pieces": [
         {
@@ -625,6 +630,7 @@
     "description": "Fits a hull port. Pushes along the hull at the helm's throttle while a character mans its lever, with the air's density and less as the airspeed nears 25 m/s. A quarter turn changes the direction.",
     "density": 300,
     "drag_coefficient": 0.6,
+    "impact_rating": 8,
     "shape": {
       "pieces": [
         {
@@ -903,6 +909,7 @@
     "description": "Fits a hull port. A 1.8 m² plate turned up to 25° about its stalk: on the ceiling it is a rudder, on a side an elevator, and turned a quarter it brakes. While manned it answers the helm's pitch, yaw or roll, whichever its placement turns the vessel by; unmanned it stays straight and steadies the vessel. It needs airspeed.",
     "density": 250,
     "drag_coefficient": 0,
+    "impact_rating": 7,
     "shape": {
       "pieces": [
         {
@@ -1071,6 +1078,7 @@
     "description": "Fits a hull port, usually the ceiling. Operated from inside: while manned it heats the gas of every envelope of the vessel, 600 kW at full buoyancy.",
     "density": 400,
     "drag_coefficient": 1,
+    "impact_rating": 9,
     "shape": {
       "pieces": [
         {
@@ -1265,6 +1273,7 @@
     "description": "Holds hot air. Lifts with the difference between the air it displaces and its gas, which burners heat to at most 400 K and which cools toward the air in about two minutes; the lift is 60 times the physical one, in the players' favour.",
     "density": 0.25,
     "drag_coefficient": 0.3,
+    "impact_rating": 5,
     "shape": {
       "pieces": [
         {
@@ -1472,6 +1481,7 @@
     "description": "Fits a hull port. While the vessel rests within 60 m of a buried core, it fills a cargo crate beside it with ore.",
     "density": 600,
     "drag_coefficient": 1,
+    "impact_rating": 10,
     "shape": {
       "pieces": [
         {
@@ -1600,6 +1610,7 @@
     "description": "Joins small pipes on any of its faces, to split a run or turn a corner.",
     "density": 400,
     "drag_coefficient": 1,
+    "impact_rating": 9,
     "shape": {
       "pieces": [
         {
@@ -1679,6 +1690,7 @@
     "description": "Joins large pipes on any of its faces, to split a run or turn a corner.",
     "density": 300,
     "drag_coefficient": 1,
+    "impact_rating": 9,
     "shape": {
       "pieces": [
         {
@@ -1758,6 +1770,7 @@
     "description": "Four sockets for each power cable, on its sides. Cables of one kind are joined inside; different kinds stay apart.",
     "density": 350,
     "drag_coefficient": 1,
+    "impact_rating": 9,
     "shape": {
       "pieces": [
         {
@@ -1873,6 +1886,7 @@
     "description": "Closes a hull port and passes every pipe, cable and shaft through it.",
     "density": 180,
     "drag_coefficient": 1,
+    "impact_rating": 12,
     "shape": {
       "pieces": [
         {
@@ -2007,6 +2021,7 @@
     "description": "Holds gas or liquid, filled and drained through one small pipe. Storage is not simulated yet.",
     "density": 150,
     "drag_coefficient": 1,
+    "impact_rating": 9,
     "shape": {
       "pieces": [
         {
@@ -2056,6 +2071,7 @@
     "description": "Turns a light shaft through a right angle at the same speed.",
     "density": 900,
     "drag_coefficient": 1,
+    "impact_rating": 10,
     "shape": {
       "pieces": [
         {
@@ -2125,6 +2141,7 @@
     "description": "Light shafts in line, the slow side turning at a third of the fast side's speed.",
     "density": 900,
     "drag_coefficient": 1,
+    "impact_rating": 10,
     "shape": {
       "pieces": [
         {
@@ -2194,6 +2211,7 @@
     "description": "Splits one light shaft into two, all at the same speed.",
     "density": 900,
     "drag_coefficient": 1,
+    "impact_rating": 10,
     "shape": {
       "pieces": [
         {
@@ -2273,6 +2291,7 @@
     "description": "Turns a heavy shaft through a right angle at the same speed.",
     "density": 900,
     "drag_coefficient": 1,
+    "impact_rating": 12,
     "shape": {
       "pieces": [
         {
@@ -2342,6 +2361,7 @@
     "description": "Joins a heavy shaft to a light one, which turns four times as fast.",
     "density": 900,
     "drag_coefficient": 1,
+    "impact_rating": 10,
     "shape": {
       "pieces": [
         {
@@ -2411,6 +2431,7 @@
     "description": "Hollow, 3 x 2.5 m like a hull section, 1 to 12 m long. Open ends join hull sections and other corridors.",
     "density": 180,
     "drag_coefficient": 1,
+    "impact_rating": 12,
     "shape": {
       "pieces": [],
       "kind": {
@@ -2442,6 +2463,7 @@
     "description": "Hollow, 3 x 2.5 m like a hull section, turning by 5 to 180 degrees about a 3 m radius. Open ends join hull sections and other corridors.",
     "density": 180,
     "drag_coefficient": 1,
+    "impact_rating": 12,
     "shape": {
       "pieces": [],
       "kind": {
@@ -2474,6 +2496,7 @@
     "description": "Hollow, 3 x 2.5 m like a hull section, two 2 m halves on a vertical hinge. Built turning, a character at its seat steers the far half from -90 to 90 degrees; built rigid, it holds the angle it was built with.",
     "density": 180,
     "drag_coefficient": 1,
+    "impact_rating": 12,
     "shape": {
       "pieces": [],
       "kind": {
@@ -2517,6 +2540,7 @@
     "description": "Concrete slab, 3 x 3 m like a hull section's floor and 0.6 m thick. It must touch the ground when placed and then never moves, making whatever is welded to it a building; dug out from under, it stays where it is.",
     "density": 2400,
     "drag_coefficient": 1,
+    "impact_rating": 20,
     "shape": {
       "pieces": [
         {
@@ -2563,6 +2587,7 @@
     "description": "A 0.8 m box of 60 kg with a 450 L hold. Whatever it holds adds to the mass of the body it is welded into.",
     "density": 117.1875,
     "drag_coefficient": 1,
+    "impact_rating": 9,
     "shape": {
       "pieces": [
         {
@@ -2621,6 +2646,7 @@
     "description": "Stands on a floor. The character at its wheel commands the vessel: yaw, pitch, throttle and buoyancy. Crew on the other parts' seats carry the orders out.",
     "density": 400,
     "drag_coefficient": 1,
+    "impact_rating": 7,
     "shape": {
       "pieces": [
         {
@@ -2713,6 +2739,7 @@
     "description": "A 0.32 m box of 8 kg with a 25 L hold, crafted with building tools; it fits in a backpack. Whatever it holds adds to the mass of the body it is welded into.",
     "density": 244.140625,
     "drag_coefficient": 1,
+    "impact_rating": 10,
     "shape": {
       "pieces": [
         {
@@ -2771,6 +2798,7 @@
     "description": "A stone furnace of about 600 kg, built by hand from 30 stones. A character within inventory reach of it can craft Furnace recipes, such as white metal ore smelted into shards, burning coal.",
     "density": 620,
     "drag_coefficient": 1,
+    "impact_rating": 10,
     "shape": {
       "pieces": [
         {
@@ -2838,6 +2866,7 @@
     "description": "Items lying where they were dropped. Pick them up or open them from the interaction panel.",
     "density": 1,
     "drag_coefficient": 1,
+    "impact_rating": 0,
     "shape": {
       "pieces": [],
       "kind": {
@@ -2880,6 +2909,7 @@
     "description": "A woven basket with a 15 L hold for small items and tools up to 0.8 m, made from plant fiber. Carried in both hands; set down, it stands on its own and takes what its owner gathers nearby.",
     "density": 140,
     "drag_coefficient": 1,
+    "impact_rating": 10,
     "shape": {
       "pieces": [
         {
@@ -3148,6 +3178,7 @@
     "description": "The foot of a standing tree, from where it grows to the ground, holding the rest up. Felling cuts through it.",
     "density": 600,
     "drag_coefficient": 1,
+    "impact_rating": 0,
     "shape": {
       "pieces": [],
       "kind": {
@@ -3190,6 +3221,7 @@
     "description": "The trunk of a moor broadleaf, felled or standing. Cut up with an axe into wood chunks.",
     "density": 600,
     "drag_coefficient": 1,
+    "impact_rating": 0,
     "shape": {
       "pieces": [],
       "kind": {
@@ -3229,6 +3261,7 @@
     "description": "The trunk of a slate fir, felled or standing. Cut up with an axe into wood chunks.",
     "density": 600,
     "drag_coefficient": 1,
+    "impact_rating": 0,
     "shape": {
       "pieces": [],
       "kind": {
@@ -3268,6 +3301,7 @@
     "description": "The trunk of a mauve spire, felled or standing. Cut up with an axe into wood chunks.",
     "density": 600,
     "drag_coefficient": 1,
+    "impact_rating": 0,
     "shape": {
       "pieces": [],
       "kind": {
@@ -3307,6 +3341,7 @@
     "description": "The trunk of a rust thorn, felled or standing. Cut up with an axe into wood chunks.",
     "density": 600,
     "drag_coefficient": 1,
+    "impact_rating": 0,
     "shape": {
       "pieces": [],
       "kind": {
@@ -3346,6 +3381,7 @@
     "description": "The branches and leaves of a moor broadleaf. Cut up with an axe into sticks, plant fiber and wood chunks.",
     "density": 8,
     "drag_coefficient": 1,
+    "impact_rating": 0,
     "shape": {
       "pieces": [],
       "kind": {
@@ -3394,6 +3430,7 @@
     "description": "The branches and leaves of a slate fir. Cut up with an axe into sticks, plant fiber and wood chunks.",
     "density": 8,
     "drag_coefficient": 1,
+    "impact_rating": 0,
     "shape": {
       "pieces": [],
       "kind": {
@@ -3442,6 +3479,7 @@
     "description": "The branches and leaves of a mauve spire. Cut up with an axe into sticks, plant fiber and wood chunks.",
     "density": 8,
     "drag_coefficient": 1,
+    "impact_rating": 0,
     "shape": {
       "pieces": [],
       "kind": {
@@ -3490,6 +3528,7 @@
     "description": "The branches and leaves of a rust thorn. Cut up with an axe into sticks, plant fiber and wood chunks.",
     "density": 8,
     "drag_coefficient": 1,
+    "impact_rating": 0,
     "shape": {
       "pieces": [],
       "kind": {

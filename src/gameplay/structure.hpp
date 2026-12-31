@@ -482,6 +482,7 @@ struct structure_part_definition {
     std::string                          name, category, description;
     float                                density{};
     float                                drag_coefficient{};
+    float                                impact_rating{};
     part_shape                           shape;
     part_appearance                      appearance;
     std::vector<part_mount>              mounts;
@@ -492,9 +493,10 @@ struct structure_part_definition {
 constexpr auto serial_skip(const structure_part_definition*) { return std::array<std::string_view, 1>{"geometry"}; }
 constexpr auto game_data_notes(const structure_part_definition*) {
     return std::array{
-        game_data_note{"category",         "",      "Groups the part in the Build window; empty keeps it out."                                          },
-        game_data_note{"density",          "kg/m³", "Of the part's pieces."                                                                             },
-        game_data_note{"drag_coefficient", "",      "Of the area its bounding box shows the airflow; docs/flight.md#drag. Parts inside a hull drag too."}
+        game_data_note{"category",         "",      "Groups the part in the Build window; empty keeps it out."                                                                  },
+        game_data_note{"density",          "kg/m³", "Of the part's pieces."                                                                                                     },
+        game_data_note{"drag_coefficient", "",      "Of the area its bounding box shows the airflow; docs/flight.md#drag. Parts inside a hull drag too."                        },
+        game_data_note{"impact_rating",    "m/s",   "A hit faster than this along the contact damages the part, and one twice as fast destroys it; 0 takes no damage from hits."}
     };
 }
 template <class Module>
@@ -599,6 +601,11 @@ inline auto can_weld(const structure_layout& layout, const structure_part& candi
 auto        valid_welds(const structure_layout& layout) -> bool;
 // Whether the other parts would all still reach each other without the part.
 auto        can_remove(const structure_layout& layout, structure_part_id part) -> bool;
+// The parts still welded together once the part is gone, each piece's in ID order, the pieces in
+// order of their lowest ID.
+auto        structure_pieces_without(const structure_layout& layout, structure_part_id removed) -> std::vector<std::vector<structure_part_id>>;
+// The parts, in ID order, with the welds and connections between them.
+auto        structure_subset(const structure_layout& layout, std::span<const structure_part_id> parts) -> structure_layout;
 // From a point in the layout's frame to the part's bounds.
 auto        part_bounds_distance(const structure_part& part, glm::vec3 point) -> float;
 // Cutting it up leaves the rest of the structure whole.

@@ -1676,6 +1676,64 @@ auto run_construction_check(uint64_t seed) -> void {
                held(shards));
 }
 
+// Frames flung at others: at 21 m/s against a lone frame, which dents both; at 30 m/s through the
+// hull section between a frame and another hull section, which destroys both, the far hull section
+// coming loose as its own vessel; and at 30 m/s through a small crate holding coal, which spills.
+auto run_damage_check(uint64_t seed) -> void {
+    const glm::dvec3 where{0, 100000, 0};
+    layout_welder    chain;
+    const auto       hull = chain.hull_on_frame();
+    chain.snap(part_named("hull_section"), hull, 0, 0);
+    const auto        hull_at = glm::dvec3{std::ranges::find(chain.layout.parts, hull, &structure_part::id)->position};
+    const auto        coal    = item_named("coal");
+    vessel_checkpoint scenario{.next_vessel = 7, .next_player = 2, .next_character_walker = 1, .next_item = 1};
+    const auto        add = [&](vessel_id id, glm::dvec3 position, glm::vec3 velocity, structure_layout layout, vessel_contents_list inventories = {}) {
+        scenario.vessels.push_back({.id = id, .position = where + position, .linear_velocity = velocity, .layout = std::move(layout), .inventories = std::move(inventories)});
+    };
+    add(1, {}, {}, frame_layout());
+    add(2, {-6, 0, 0}, {21, 0, 0}, frame_layout());
+    add(3, {0, 0, 40}, {}, chain.layout);
+    add(4, glm::dvec3{0, 0, 40} + hull_at + glm::dvec3{9, 0, 0}, {-30, 0, 0}, frame_layout());
+    add(5, {
+               0,
+               0,
+               80
+    },
+        {},
+        {.parts = {{.id = 1, .kind = part_named("small_crate")}}},
+        {{.part = 1, .inventories = {{.content = {new_item_stack(coal, 5)}}}}});
+    add(6, {-6, 0, 80}, {30, 0, 0}, frame_layout());
+    in_one_group_sim(scenario, where);
+    game_state state(seed);
+    state.restore_world(scenario, {});
+    for (int i = 0; i < 120; ++i)
+        gameplay_tick(state);
+    const auto  vessels = state.vessels().vessels;
+    const auto  find    = [&](vessel_id id) { return std::ranges::find(vessels, id, &vessel_state::id); };
+    const auto  damage  = [&](vessel_id id) { return find(id) == vessels.end() ? -1.0f : find(id)->layout->parts.front().damage; };
+    std::string loose_hulls;
+    uint64_t    spilled{};
+    size_t      piles{};
+    for (const auto& vessel : vessels) {
+        if (vessel.id >= 7 && vessel.layout->parts.size() == 1 && vessel.layout->parts.front().kind == part_named("hull_section"))
+            loose_hulls += fmt::format("{}vessel {} at {:.1f} m/s", loose_hulls.empty() ? "" : ", ", vessel.id, glm::length(vessel.linear_velocity));
+        if (vessel.layout->parts.front().kind == game_content().loose_items && vessel.inventories) {
+            ++piles;
+            spilled += inventory_loose_count(vessel.inventories->front().inventories, coal);
+        }
+    }
+    fmt::print("Damage: frames meeting at 21 m/s left with damage {:.2f} and {:.2f}; at 30 m/s the struck chain has {} parts{}, the frame {}, loose hull sections: {}; the struck crate {}, {} of 5 coal spilled in {} piles\n",
+               damage(1),
+               damage(2),
+               find(3) == vessels.end() ? 0 : find(3)->layout->parts.size(),
+               find(3) == vessels.end() ? "" : fmt::format(" (hull section {})", std::ranges::any_of(find(3)->layout->parts, [&](const auto& part) { return part.id == hull; }) ? "kept" : "gone"),
+               find(4) == vessels.end() ? "destroyed" : fmt::format("left with damage {:.2f}", damage(4)),
+               loose_hulls.empty() ? std::string{"none"} : loose_hulls,
+               find(5) == vessels.end() ? "destroyed" : fmt::format("left with damage {:.2f}", damage(5)),
+               spilled,
+               piles);
+}
+
 auto run_storage_check(uint64_t seed) -> void {
     layout_welder     rig;
     const auto        crate    = rig.weld(place_on_surface({
@@ -3428,6 +3486,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     run_drag_check(0xC0FFEE1234ULL);
     run_control_surface_check(0xC0FFEE1234ULL);
     run_storage_check(0xC0FFEE1234ULL);
+    run_damage_check(0xC0FFEE1234ULL);
     run_crafting_check(0xC0FFEE1234ULL);
     run_holding_check(0xC0FFEE1234ULL);
     run_construction_check(0xC0FFEE1234ULL);
