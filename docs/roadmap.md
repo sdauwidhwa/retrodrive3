@@ -39,6 +39,7 @@ Built ahead of R3: parametric corridors and joints, since damage, furniture, doc
 2. **Damage (R6)**, first from overheating, overpressure, over-tension and collision ([Damage](#damage)).
 3. **The inspector (R3), showing full state for now.** Every object's complete state is shown live, without readouts by characters. Later, monitor screen parts show a dashboard of picked parts and picked states ([Object inspector](#object-inspector)).
 4. **The machine stratum core (R7) and shafts (R8).**
+5. **Skills, then views tied to characters** ([Views and control](#views-and-control)).
 
 Vanilla seats keep a small set of built-in behaviours; seat script hooks are deferred ([flight.md](flight.md#seats)).
 
@@ -79,7 +80,7 @@ Built and checked headless, not yet seen in the game (added 2026-12-24):
 - **Full-screen menu.** The main menu and the in-game menu (F10) fill the screen with navigation on the left; Settings swaps the navigation for its sections with Back; the game data editor fills the screen once opened and returns with Menu or Esc; Pause while open stops a local world; Esc closes windows one at a time and never opens the menu; F8 to F11 do nothing.
 - **Standing trees.** Forests in Olive moor, firs in Slate fields and Snow, spires in Mauve wastes, thorn bushes in Rust crags; none on steep slopes, in caves or under overhangs. Blocks appear nearest first without hitches, and distant forested ground turns the crowns' colour with no gap between drawn trees and tinted ground ([natural_resources.md](natural_resources.md#trees)).
 - **Tree collision.** A character walks into a trunk and stops; a vessel flying low through a forest hits trunks, even where it is too high to wake terrain colliders; crowns do not collide.
-- **No terrain holes while digging.** Digging near chunk faces no longer opens holes into the void for a moment (confirmed); watch that streaming still keeps up while flying fast. Brief holes where chunks change LOD near the surface remain a known minor problem ([main.md](main.md#gameplay-world-and-terrain)).
+- **No terrain holes while digging.** Digging near chunk faces no longer opens holes into the void for a moment (confirmed); watch that streaming still keeps up while flying fast. Brief holes where chunks change LOD near the surface remain a known minor problem ([main.md](main.md#in-game)).
 - **Game data editor, Tree species catalog.** Species fields, the biome `trees` list and `tree_density`, and their errors at the field.
 
 ## Object inspector
@@ -127,6 +128,21 @@ Windows get a border, and informational windows can be turned into HUD. Not buil
   - How a borderless window returns to normal without its title bar: the unlock chord again, a control shown while hovering it, or a key.
   - Whether a pinned window can be partly transparent rather than fully, and whether its opacity is a setting.
   - Whether pinned windows hide while menus or editing windows are open.
+
+## Views and control
+
+Decided 2026-12-31. Today any player may take a free spectator camera, follow any vessel, or build their faction's vessels with a detached camera ([main.md](main.md#in-game)). These change:
+
+- **Views belong to characters.** Every view and control mode tied to a vessel goes: observing a vessel and building one with a detached camera. What remains is controlling a character, on foot or in a seat.
+- **Building from the character.** Build mode looks through the character's view; parts are placed within the character's reach and line of sight, as repair and gathering already are.
+- **Awareness skills** are the exceptions, each a skill of the controlled character:
+  - **Vessel awareness:** while the character is at a helm, an orbit view of its vessel.
+  - **Battlefield awareness:** a detached free camera while controlling the character outside vessels and the player's buildings.
+  - **Colony management:** the same inside the player colony, and the only way to build with the camera detached. The colony is the area near the faction's own buildings, the vessels with a static body.
+- **Tethered.** A detached camera stays within a fixed distance of its character, so the world cannot be scouted without going there.
+- **Free spectator as a host debug option,** off by default and never offered in a normal game, for testing and debugging.
+- **Skills first.** A skill system is designed and built before the views change; until then the views stay as they are.
+- **Open questions.** How skills are gained, kept and shown; the tether distance; how near counts as near the faction's buildings; which seats count as a helm.
 
 ## Factions
 
