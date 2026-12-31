@@ -7,7 +7,7 @@ namespace {
 constexpr float k_name_width = 230, k_indent = 14, k_pin_width = 18;
 }
 
-auto inspector_window::prepare(dom_tree& tree, handle_dom_node parent, const client_state& client, inspector_shared_state& shared, glm::vec2 extent, dom_interaction_state& interaction) -> void {
+auto inspector_window::prepare(dom_tree& tree, handle_dom_node parent, const client_state& client, uint64_t terrain_seed, inspector_shared_state& shared, glm::vec2 extent, dom_interaction_state& interaction) -> void {
     if (!target)
         return hide(tree, interaction);
     if (m_window.bounds.size == glm::vec2{}) {
@@ -20,7 +20,7 @@ auto inspector_window::prepare(dom_tree& tree, handle_dom_node parent, const cli
     if (!interaction.wz_dragging())
         m_window.cancel_drag();
     inspector_rows rows(shared.toggled);
-    auto           title = inspect_object(rows, client, *target);
+    auto           title = inspect_object(rows, client, terrain_seed, *target);
     if (!title) {
         rows.rows.clear();
         rows.rows.push_back({.path = "gone", .name = "Gone", .value = "No longer in view or no longer exists."});

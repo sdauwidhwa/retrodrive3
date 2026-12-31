@@ -1,4 +1,5 @@
 #include "ui/inspector_content.hpp"
+#include "gameplay/terrain.hpp"
 #include "gameplay/vessel.hpp"
 #include "utils/serial/json.hpp"
 #include <fmt/ranges.h>
@@ -177,7 +178,7 @@ auto inspect_item_stack(inspector_rows& out, const std::shared_ptr<const item_st
     return definition.name;
 }
 
-auto inspect_object(inspector_rows& out, const client_state& client, const inspected_object& target) -> std::optional<std::string> {
+auto inspect_object(inspector_rows& out, const client_state& client, uint64_t terrain_seed, const inspected_object& target) -> std::optional<std::string> {
     if (const auto* p_part = std::get_if<hovered_vessel_part>(&target)) {
         const auto vessel = std::ranges::find(client.displayed_vessels, p_part->vessel, &vessel_state::id);
         if (vessel == client.displayed_vessels.end() || !vessel->layout)
@@ -196,6 +197,11 @@ auto inspect_object(inspector_rows& out, const client_state& client, const inspe
                 out.add_text("Damage", fmt::format("{:.0f}%", part->damage * 100));
             if (const auto speed = rotor_speed(*vessel->layout, vessel->shafts, part->id))
                 out.add_text("Turning", fmt::format("{:.1f} rad/s · {:.0f} rpm", *speed, *speed * 60 / glm::two_pi<float>()));
+            if (const auto* p_propeller = find_module<shaft_propeller_module>(definition)) {
+                const auto speed   = rotor_speed(*vessel->layout, vessel->shafts, part->id).value_or(0.0f);
+                const auto density = terrain_system::environment_at(terrain_seed, vessel->position).air_density;
+                out.add_text("Thrust", fmt::format("{:.1f} N in {:.3f} kg/m³ air", p_propeller->thrust_coefficient * speed * std::abs(speed) * static_cast<float>(density / terrain_system::k_sea_level_air_density), density));
+            }
             if (find_module<torsion_spring_module>(definition)) {
                 const auto wind = std::ranges::find(vessel->shafts.winds, part->id, &spring_wind::part);
                 out.add_text("Wound", fmt::format("{:.1f} rad", wind != vessel->shafts.winds.end() ? wind->angle : 0.0f));

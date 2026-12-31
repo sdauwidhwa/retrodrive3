@@ -13,7 +13,7 @@ using inspected_object = std::variant<hovered_vessel_part, hovered_character_wal
 // The rows each kind of object shows in its hover tooltip, by inspector path; the player pins and
 // unpins them in the inspector window. Saved with the player's settings as inspector_settings.json.
 struct inspector_settings {
-    std::vector<std::string> part_pins{"Summary/Kind", "Summary/Damage", "Summary/Turning", "Summary/Wound", "Summary/About", "Summary/Vessel", "Summary/Owner", "Summary/Stances", "Summary/Contents"};
+    std::vector<std::string> part_pins{"Summary/Kind", "Summary/Damage", "Summary/Turning", "Summary/Thrust", "Summary/Wound", "Summary/About", "Summary/Vessel", "Summary/Owner", "Summary/Stances", "Summary/Contents"};
     std::vector<std::string> character_pins{"Summary/Player", "Summary/Mass", "Summary/Seat", "Summary/Owner", "Summary/Stances"};
     std::vector<std::string> monolith_pins{"Summary/About", "Summary/Owner", "Summary/Stances"};
     std::vector<std::string> item_pins{"Summary/Kind", "Summary/Stack", "Summary/Quality", "Summary/Held", "Summary/Extracts", "Summary/Contents"};
@@ -35,5 +35,5 @@ struct inspector_shared_state {
 
 // Fills the rows of the object, Summary, State and Properties, and returns its title; none once the
 // object is gone.
-auto inspect_object(inspector_rows& out, const client_state& client, const inspected_object& target) -> std::optional<std::string>;
+auto inspect_object(inspector_rows& out, const client_state& client, uint64_t terrain_seed, const inspected_object& target) -> std::optional<std::string>;
 auto inspect_item_stack(inspector_rows& out, const std::shared_ptr<const item_stack>& p_stack) -> std::string;

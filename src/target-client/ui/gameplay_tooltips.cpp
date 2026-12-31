@@ -72,11 +72,11 @@ auto show_item_stack(dom_tree& tree, handle_dom_node node, std::shared_ptr<const
     p_node->tooltip    = item_stack_tooltip(std::move(p_stack), shared);
 }
 
-auto world_object_tooltip(const client_state& client, const hovered_world_object& object, inspector_shared_state& shared) -> dom_tooltip_source {
-    return {.identity = identity_of(object), .build = [&client, &shared, target = std::visit([](const auto& value) -> inspected_object { return value; }, object)](dom_tree& tree, handle_dom_node box) {
+auto world_object_tooltip(const client_state& client, uint64_t terrain_seed, const hovered_world_object& object, inspector_shared_state& shared) -> dom_tooltip_source {
+    return {.identity = identity_of(object), .build = [&client, terrain_seed, &shared, target = std::visit([](const auto& value) -> inspected_object { return value; }, object)](dom_tree& tree, handle_dom_node box) {
                 const auto     pins = pin_set(shared, target);
                 inspector_rows rows(shared.toggled, &pins);
-                if (const auto title = inspect_object(rows, client, target))
+                if (const auto title = inspect_object(rows, client, terrain_seed, target))
                     show_rows(tree, box, *title, rows.pinned_rows(), shared);
             }};
 }

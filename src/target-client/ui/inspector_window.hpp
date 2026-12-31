@@ -15,7 +15,7 @@ class inspector_window {
 public:
     std::optional<inspected_object> target; // Closed while empty.
 
-    auto prepare(dom_tree& tree, handle_dom_node parent, const client_state& client, inspector_shared_state& shared, glm::vec2 extent, dom_interaction_state& interaction) -> void;
+    auto prepare(dom_tree& tree, handle_dom_node parent, const client_state& client, uint64_t terrain_seed, inspector_shared_state& shared, glm::vec2 extent, dom_interaction_state& interaction) -> void;
     // Removes the window from the tree while closed.
     auto hide(dom_tree& tree, dom_interaction_state& interaction) -> void;
     auto window() const -> const floating_window& { return m_window; }
