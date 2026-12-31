@@ -1,115 +1,13 @@
 #include "ui/inspector_window.hpp"
-#include "gameplay/vessel.hpp"
 #include "ui/dom_widgets.hpp"
+#include "ui/gameplay_tooltips.hpp"
 #include "utils/utf8.hpp"
 
 namespace {
-constexpr float k_name_width = 230, k_indent = 14;
-
-auto find_item(const std::vector<inventory_instance>& inventories, item_id id) -> const item_stack* {
-    for (const auto& inventory : inventories)
-        for (const auto& stack : inventory.content) {
-            if (stack.id == id)
-                return &stack;
-            if (const auto* p_inside = find_item(stack.inventories, id))
-                return p_inside;
-        }
-    return nullptr;
-}
-auto find_item(const client_state& client, item_id id) -> const item_stack* {
-    for (const auto& walker : client.displayed_character_walkers)
-        if (walker.inventories)
-            if (const auto* p_stack = find_item(*walker.inventories, id))
-                return p_stack;
-    for (const auto& vessel : client.displayed_vessels)
-        if (vessel.inventories)
-            for (const auto& part : *vessel.inventories)
-                if (const auto* p_stack = find_item(part.inventories, id))
-                    return p_stack;
-    return nullptr;
+constexpr float k_name_width = 230, k_indent = 14, k_pin_width = 18;
 }
 
-auto inventories(inspector_rows& out, std::string_view name, std::span<const inventory_definition> definitions, const std::vector<inventory_instance>& held) -> void {
-    if (!out.begin(name, fmt::format("{} {}", held.size(), held.size() == 1 ? "inventory" : "inventories")))
-        return;
-    for (size_t i = 0; i < held.size(); ++i)
-        out.add(i < definitions.size() ? std::string_view{definitions[i].name} : std::string_view{"?"}, held[i]);
-    out.end();
-}
-
-// Fills the rows for the object and returns the window's title; none once the object is gone.
-auto fill(inspector_rows& out, const client_state& client, const inspected_object& target) -> std::optional<std::string> {
-    if (const auto* p_part = std::get_if<hovered_vessel_part>(&target)) {
-        const auto vessel = std::ranges::find(client.displayed_vessels, p_part->vessel, &vessel_state::id);
-        if (vessel == client.displayed_vessels.end() || !vessel->layout)
-            return std::nullopt;
-        const auto part = std::ranges::find(vessel->layout->parts, p_part->part, &structure_part::id);
-        if (part == vessel->layout->parts.end())
-            return std::nullopt;
-        const auto& definition = part_definition(part->kind);
-        if (out.begin("State")) {
-            out.add("Part", *part);
-            if (const auto* p_container = find_module<gameplay_container_module>(definition)) {
-                static const std::vector<inventory_instance> k_empty;
-                const auto*                                  p_held = vessel->inventories ? find_part_inventories(*vessel->inventories, part->id) : nullptr;
-                inventories(out, "Stored", p_container->inventories, p_held ? p_held->inventories : k_empty);
-            }
-            out.add("Vessel", *vessel);
-            out.add("Vessel layout", *vessel->layout);
-            out.end();
-        }
-        if (out.begin("Properties")) {
-            out.add("Part", definition);
-            out.end();
-        }
-        return definition.name;
-    }
-    if (const auto* p_character = std::get_if<hovered_character_walker>(&target)) {
-        const auto walker = std::ranges::find(client.displayed_character_walkers, p_character->character, &character_walker_state::id);
-        if (walker == client.displayed_character_walkers.end())
-            return std::nullopt;
-        if (out.begin("State")) {
-            out.add("Character", *walker);
-            if (walker->inventories)
-                inventories(out, "Inventories", inventory_definitions_of(container_kind::character_walker), *walker->inventories);
-            out.end();
-        }
-        if (out.begin("Properties")) {
-            out.add("Character", actor_definition_of(container_kind::character_walker));
-            out.end();
-        }
-        return fmt::format("Character {}", walker->id);
-    }
-    if (const auto* p_monolith = std::get_if<hovered_faction_monolith>(&target)) {
-        const auto monolith = std::ranges::find(client.faction_monoliths, p_monolith->faction, &faction_monolith::faction);
-        if (monolith == client.faction_monoliths.end())
-            return std::nullopt;
-        const auto* p_faction = find_faction(client.factions, monolith->faction);
-        if (out.begin("State")) {
-            out.add("Monolith", *monolith);
-            if (p_faction)
-                out.add("Faction", *p_faction);
-            out.end();
-        }
-        return p_faction ? fmt::format("Monolith of {}", p_faction->name) : std::string{"Monolith"};
-    }
-    const auto* p_stack = find_item(client, std::get<inspected_item>(target).item);
-    if (!p_stack)
-        return std::nullopt;
-    const auto& definition = item_definition_of(p_stack->kind);
-    if (out.begin("State")) {
-        out.add("Item", *p_stack);
-        out.end();
-    }
-    if (out.begin("Properties")) {
-        out.add("Item", definition);
-        out.end();
-    }
-    return definition.name;
-}
-}
-
-auto inspector_window::prepare(dom_tree& tree, handle_dom_node parent, const client_state& client, glm::vec2 extent, dom_interaction_state& interaction) -> void {
+auto inspector_window::prepare(dom_tree& tree, handle_dom_node parent, const client_state& client, inspector_shared_state& shared, glm::vec2 extent, dom_interaction_state& interaction) -> void {
     if (!target)
         return hide(tree, interaction);
     if (m_window.bounds.size == glm::vec2{}) {
@@ -121,8 +19,8 @@ auto inspector_window::prepare(dom_tree& tree, handle_dom_node parent, const cli
     }
     if (!interaction.wz_dragging())
         m_window.cancel_drag();
-    inspector_rows rows(m_toggled);
-    auto           title = fill(rows, client, *target);
+    inspector_rows rows(shared.toggled);
+    auto           title = inspect_object(rows, client, *target);
     if (!title) {
         rows.rows.clear();
         rows.rows.push_back({.path = "gone", .name = "Gone", .value = "No longer in view or no longer exists."});
@@ -144,7 +42,7 @@ auto inspector_window::prepare(dom_tree& tree, handle_dom_node parent, const cli
     const bool wz_same = same_rows();
     m_rows             = std::move(rows.rows);
     if (m_wz_dirty || *title != m_title || !wz_same)
-        rebuild(tree, parent, *title, extent, interaction);
+        rebuild(tree, parent, *title, shared, extent, interaction);
     else
         for (size_t i = 0; i < m_rows.size(); ++i)
             if (auto* p_value = tree.get(m_v_values[i]))
@@ -160,7 +58,7 @@ auto inspector_window::hide(dom_tree& tree, dom_interaction_state& interaction) 
     m_window.cancel_drag();
 }
 
-auto inspector_window::rebuild(dom_tree& tree, handle_dom_node parent, std::string_view title, glm::vec2 extent, dom_interaction_state& interaction) -> void {
+auto inspector_window::rebuild(dom_tree& tree, handle_dom_node parent, std::string_view title, inspector_shared_state& shared, glm::vec2 extent, dom_interaction_state& interaction) -> void {
     interaction.reset(tree);
     tree.destroy(m_window.frame());
     m_window.cancel_drag();
@@ -173,8 +71,24 @@ auto inspector_window::rebuild(dom_tree& tree, handle_dom_node parent, std::stri
     const auto list           = m_view.content();
     tree.get(list)->style.gap = 1;
     m_v_values.clear();
+    auto& pins = pins_of(shared.settings, *target);
     for (const auto& row : m_rows) {
         const auto line      = dom_row(tree, list, {.highlight_color = row.wz_compound ? ui_theme::k_hover : glm::vec4{}});
+        const bool wz_pinned = std::ranges::contains(pins, row.path);
+        const auto pin       = tree.create_box({.width_mode = dom_size_mode::fixed, .width = k_pin_width, .flex_shrink = 0, .highlight_color = ui_theme::k_hover}, line);
+        tree.create_text(wz_pinned ? U"●" : U"○", {.color = wz_pinned ? ui_theme::k_accent : ui_theme::k_text_muted}, {}, pin);
+        tree.get(pin)->on_click = [this, &shared, path = row.path] {
+            auto& pins = pins_of(shared.settings, *target);
+            if (const auto found = std::ranges::find(pins, path); found != pins.end())
+                pins.erase(found);
+            else
+                pins.push_back(path);
+            shared.wz_settings_changed = true;
+            m_wz_dirty                 = true;
+        };
+        tree.get(pin)->tooltip = [wz_pinned](dom_tree& tree, handle_dom_node box) { tree.create_text(wz_pinned ? U"Shown in the hover tooltip; click to remove it" : U"Click to show it in the hover tooltip", {.color = ui_theme::k_text}, {}, box); };
+        if (row.p_stack)
+            show_item_stack(tree, line, row.p_stack, shared);
         const auto name_box  = tree.create_box({.width_mode = dom_size_mode::fixed, .width = k_name_width, .padding_left = k_indent * row.depth, .flex_shrink = 0}, line);
         const auto name      = row.wz_compound ? fmt::format("{} {}", row.wz_expanded ? "▾" : "▸", row.name) : row.name;
         const auto name_tint = row.depth == 0 ? ui_theme::k_accent : row.wz_compound ? ui_theme::k_text
@@ -183,9 +97,9 @@ auto inspector_window::rebuild(dom_tree& tree, handle_dom_node parent, std::stri
         const auto value_box = tree.create_box({.width_mode = dom_size_mode::fixed, .flex_grow = 1}, line);
         m_v_values.push_back(tree.create_text(to_u32string(row.value), {.color = row.wz_compound ? ui_theme::k_text_muted : ui_theme::k_text}, {}, value_box));
         if (row.wz_compound)
-            tree.get(line)->on_click = [this, path = row.path] {
-                if (!m_toggled.erase(path))
-                    m_toggled.insert(path);
+            tree.get(line)->on_click = [this, &shared, path = row.path] {
+                if (!shared.toggled.erase(path))
+                    shared.toggled.insert(path);
                 m_wz_dirty = true;
             };
         if (!row.description.empty())

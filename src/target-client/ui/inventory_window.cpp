@@ -63,13 +63,8 @@ auto item_label(const item_stack& stack, uint64_t tick, const world_engine_setti
 }
 }
 
-auto inventory_window::prepare(dom_tree& tree, handle_dom_node parent, const vessel_snapshot& snapshot, const world_engine_settings& engine, player_id player, std::string_view status, bool wz_split, bool wz_inspect, glm::vec2 extent, glm::vec2 pointer, dom_interaction_state& interaction) -> void {
-    if (wz_inspect && &tree == m_p_tree)
-        for (auto node = interaction.hovered(tree); tree.get(node); node = tree.get(node)->parent)
-            if (const auto row = std::ranges::find(m_v_stack_rows, node, &std::pair<handle_dom_node, item_id>::first); row != m_v_stack_rows.end()) {
-                inspected = row->second;
-                break;
-            }
+auto inventory_window::prepare(dom_tree& tree, handle_dom_node parent, const vessel_snapshot& snapshot, const world_engine_settings& engine, player_id player, std::string_view status, bool wz_split, inspector_shared_state& inspector_shared, glm::vec2 extent, glm::vec2 pointer, dom_interaction_state& interaction) -> void {
+    m_p_inspector_shared                                   = &inspector_shared;
     m_p_tree                                               = &tree;
     m_parent                                               = parent;
     m_tick                                                 = snapshot.tick;
@@ -147,7 +142,6 @@ auto inventory_window::rebuild(handle_dom_node parent, glm::vec2 extent, dom_int
     m_v_listed.clear();
     m_v_empty_parts.clear();
     m_v_targets.clear();
-    m_v_stack_rows.clear();
     m_window.create(tree, parent, U"Inventory", std::nullopt, {.on_close = [this] { open = false; }});
     tree.get(m_window.content())->scope = static_cast<int>(input::scope_id::inventory);
     m_ghost                             = tree.create_box({.position = glm::vec2{}, .padding_left = 6, .padding_right = 6, .padding_top = 2, .padding_bottom = 2, .depth_offset = floating_window::k_above_stack}, parent);
@@ -210,8 +204,8 @@ auto inventory_window::rebuild(handle_dom_node parent, glm::vec2 extent, dom_int
         const auto& definition = item_definition_of(stack.kind);
         const auto  row        = dom_row(tree, m_content_view.content(), {.padding_left = 4, .padding_right = 4, .padding_top = 2, .padding_bottom = 2, .highlight_color = ui_theme::k_hover});
         tree.get(row)->key     = dom_key(fmt::format("inventory/stack/{}/{}/{}/{}/{}", std::to_underlying(shown.address.container.kind), shown.address.container.id, shown.address.container.part, shown.address.index, i));
-        tree.get(row)->tooltip = item_stack_tooltip(std::shared_ptr<const item_stack>(snapshot, &stack));
-        const auto icon_box    = tree.create_box({.width_mode = dom_size_mode::fixed, .width = k_icon_size, .padding_top = (ui_theme::k_glyph_height - k_icon_size) / 2, .flex_shrink = 0}, row);
+        show_item_stack(tree, row, std::shared_ptr<const item_stack>(snapshot, &stack), *m_p_inspector_shared);
+        const auto icon_box = tree.create_box({.width_mode = dom_size_mode::fixed, .width = k_icon_size, .padding_top = (ui_theme::k_glyph_height - k_icon_size) / 2, .flex_shrink = 0}, row);
         tree.create_box({.width_mode = dom_size_mode::fixed, .width = k_icon_size, .height_mode = dom_size_mode::fixed, .height = k_icon_size, .background_color = category_color(definition.category)}, icon_box);
         auto label = item_label(stack, m_tick, m_engine);
         if (const auto found = std::ranges::find(quick, &stack, &quick_item::p_stack); found != quick.end()) {
@@ -227,7 +221,6 @@ auto inventory_window::rebuild(handle_dom_node parent, glm::vec2 extent, dom_int
         cell(tree, row, k_count_width, fmt::format("{}", stack.count));
         cell(tree, row, k_volume_width, litres(item_volume(stack)));
         cell(tree, row, k_mass_width, kilograms(item_mass(stack)));
-        m_v_stack_rows.emplace_back(row, stack.id);
         make_draggable(row, {.source = shown.address, .stack = i, .kind = stack.kind, .count = stack.count, .id = stack.id, .label = to_u32string(definition.name)});
         if (wz_container(stack.kind)) {
             const inventory_address inside{

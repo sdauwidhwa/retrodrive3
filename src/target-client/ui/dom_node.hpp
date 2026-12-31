@@ -167,6 +167,9 @@ struct dom_node {
     // Runs when a press starts on the node or any descendant, on every such ancestor, before the
     // click is resolved: a window brings itself to the front.
     std::function<void()>                                    on_press_within;
+    // The inspect action over the node or a descendant opens the inspector on what it shows; the
+    // nearest such ancestor of the hovered node takes it.
+    std::function<void()>                                    on_inspect;
     // Builds the content of the node's tooltip inside the given box (see dom_tooltip_host.hpp).
     std::function<void(dom_tree& tree, handle_dom_node box)> tooltip;
 };

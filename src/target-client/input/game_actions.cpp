@@ -95,6 +95,7 @@ auto build() -> schema {
     action(act::ui_focus_previous, "ui.focus_previous", "ui", once, "Previous", keys({"Shift+Tab"}));
     action(act::ui_confirm, "ui.confirm", "ui", once, "Confirm", keys({"Enter", "NumEnter"}));
     action(act::ui_pin_tooltip, "ui.pin_tooltip", "ui", once, "Pin tooltip", keys({"RMB"}));
+    action(act::ui_inspect, "ui.inspect", "ui", once, "Inspect", {.entries = {ref("general.inspect")}});
 
     action(act::text_extend, "text.extend", "text", continuous, "Extend selection", keys({"Shift"}));
     action(act::text_left, "text.left", "text", once, "Caret left", repeated({"Left"}));
@@ -128,7 +129,6 @@ auto build() -> schema {
     action(act::diagnostics_pan, "diagnostics.pan", "diagnostics", continuous, "Wheel scrolls", keys({"Shift"}));
 
     action(act::inventory_split, "inventory.split", "inventory", continuous, "Drag half a stack", keys({"Shift"}));
-    action(act::inventory_inspect, "inventory.inspect", "inventory", once, "Inspect the stack", {.entries = {ref("general.inspect")}});
 
     action(act::game_explorer, "game.explorer", "game", once, "Assets", keys({"F2"}));
     action(act::game_factions, "game.factions", "game", once, "Factions", keys({"Ctrl+F2"}));

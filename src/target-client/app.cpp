@@ -291,6 +291,13 @@ void application::run() {
     } catch (const std::exception& error) {
         log_warn("graphics settings: {}", error.what());
     }
+    inspector_shared_state inspector_shared;
+    const auto             inspector_settings_file = paths.config.front() / "inspector_settings.json";
+    try {
+        inspector_shared.settings = inspector_settings_load(inspector_settings_file);
+    } catch (const std::exception& error) {
+        log_warn("inspector settings: {}", error.what());
+    }
     std::vector<input::scope_request> scope_requests;
 
     graphics::renderer    engine;
@@ -663,9 +670,15 @@ void application::run() {
             if (inventory.open && !inventory.window().instance())
                 opened(inventory.window());
             if (inventory.open)
-                inventory.prepare(ui_tree, hud_layer, state->vessels(), state->engine, client->player, client->build_status, player_input.active(act::inventory_split), player_input.fired(act::inventory_inspect), {window_extent.width, window_extent.height}, player_input.mouse_position(), ui_interaction);
-            if (const auto item = std::exchange(inventory.inspected, std::nullopt))
-                inspector.target = inspected_item{*item};
+                inventory.prepare(ui_tree, hud_layer, state->vessels(), state->engine, client->player, client->build_status, player_input.active(act::inventory_split), inspector_shared, {window_extent.width, window_extent.height}, player_input.mouse_position(), ui_interaction);
+            if (player_input.fired(act::ui_inspect))
+                for (auto node = ui_interaction.hovered(ui_tree); const dom_node* p_node = ui_tree.get(node); node = p_node->parent)
+                    if (p_node->on_inspect) {
+                        p_node->on_inspect();
+                        break;
+                    }
+            if (auto requested = std::exchange(inspector_shared.requested, std::nullopt))
+                inspector.target = std::move(*requested);
             // While looking, the pointer is hidden and the crosshair marks the view's centre.
             if (player_input.fired(act::game_inspect)) {
                 const glm::vec2 viewport{window_extent.width, window_extent.height};
@@ -675,7 +688,14 @@ void application::run() {
                 inspector.target.reset();
             if (inspector.target && !inspector.window().instance())
                 opened(inspector.window());
-            inspector.prepare(ui_tree, hud_layer, *client, {window_extent.width, window_extent.height}, ui_interaction);
+            inspector_shared.inspect_keys = player_input.keys_text(act::general_inspect);
+            inspector.prepare(ui_tree, hud_layer, *client, inspector_shared, {window_extent.width, window_extent.height}, ui_interaction);
+            if (std::exchange(inspector_shared.wz_settings_changed, false))
+                try {
+                    inspector_settings_save(inspector_settings_file, inspector_shared.settings);
+                } catch (const std::exception& error) {
+                    log_warn("inspector settings: {}", error.what());
+                }
             if (player_input.fired(act::game_factions))
                 factions.open = !factions.open;
             else if (factions.window().wz_close_fired(player_input))
@@ -897,7 +917,7 @@ void application::run() {
             std::optional<dom_tooltip_source> offered;
             if (mode_state == app_mode::in_game && !timeline_consumed_input && !player_input.active(act::view_look) && !dom_wz_opaque(active_tree, ui_interaction.hovered(active_tree)))
                 if (const auto object = hovered_world_object_at(*client, viewport, player_input.mouse_position()))
-                    if (auto source = world_object_tooltip(*client, *object); source.build)
+                    if (auto source = world_object_tooltip(*client, *object, inspector_shared); source.build)
                         offered = std::move(source);
             if (tooltips.update(active_tree, viewport, frame_time, player_input, ui_interaction, offered ? &*offered : nullptr))
                 layout_tree(active_tree, active_tree.root(), viewport, ui_renderer.atlas());

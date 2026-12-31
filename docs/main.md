@@ -428,7 +428,7 @@ Set `warn_fractional_glyphs` on a DOM text style or canvas label to diagnose tha
 Hit-tests the pointer once per update for hover/click/drag. Like CSS `:hover`, the hit node and its ancestors are hovered. The `ui.*` actions press, scroll, move focus (Tab/Shift+Tab) and confirm on the focused node. A press moves focus to the nearest focusable ancestor of the hit node, or clears it when there is none. Each update ends by calling the focused node's `on_focused_input`. A `wz_pointer_transparent` node and its descendants are skipped by hit testing.
 
 ### Tooltips
-`dom_tooltip_host` (`ui/dom_tooltip_host.hpp`) shows tooltips for the active tree. A node's `tooltip` builds the content inside a box the host places by the pointer, kept inside the game's window. Any DOM content works. The world view offers a `dom_tooltip_source` for the vessel part, cargo crate or character under the pointer (`hovered_world_object_at`); the item and world contents are in `ui/gameplay_tooltips.cpp`.
+`dom_tooltip_host` (`ui/dom_tooltip_host.hpp`) shows tooltips for the active tree. A node's `tooltip` builds the content inside a box the host places by the pointer, kept inside the game's window. Any DOM content works. The world view offers a `dom_tooltip_source` for the vessel part, cargo crate or character under the pointer (`hovered_world_object_at`). Object tooltips are the light inspector: `ui/gameplay_tooltips.cpp` shows the rows the player pinned in the inspector ([roadmap.md](roadmap.md#object-inspector)), and a node's `on_inspect` takes `ui.inspect` to open the inspector on what the node shows.
 
 The behaviour below is temporary: it is still being tried out in play and may change.
 

@@ -41,6 +41,7 @@ enum class act : int {
     ui_focus_previous,
     ui_confirm,
     ui_pin_tooltip,
+    ui_inspect,
 
     text_extend,
     text_left,
@@ -74,7 +75,6 @@ enum class act : int {
     diagnostics_pan,
 
     inventory_split,
-    inventory_inspect,
 
     game_explorer,
     game_factions,

@@ -2,6 +2,7 @@
 
 #include "gameplay/game_content.hpp"
 #include "gameplay/game_data_note.hpp"
+#include "gameplay/inventory.hpp"
 #include "utils/serial/serial.hpp"
 #include <cmath>
 #include <fmt/format.h>
@@ -10,13 +11,14 @@
 // One line of the object inspector (docs/roadmap.md#object-inspector): a field and its value, or a
 // compound field whose members follow one level deeper unless it is collapsed.
 struct inspector_row {
-    std::string      path; // The names from the section down; keys whether it is collapsed.
-    std::string      name;
-    std::string      value;
-    std::string_view description;
-    uint16_t         depth{};
-    bool             wz_compound{};
-    bool             wz_expanded{};
+    std::string                       path; // The names from the section down; keys whether it is collapsed.
+    std::string                       name;
+    std::string                       value;
+    std::string_view                  description;
+    uint16_t                          depth{};
+    bool                              wz_compound{};
+    bool                              wz_expanded{};
+    std::shared_ptr<const item_stack> p_stack; // A stack it stands for, with a tooltip and inspectable.
 };
 
 namespace inspector_detail {
@@ -44,9 +46,11 @@ public:
     std::vector<inspector_row> rows;
 
     // Paths whose collapsed state differs from the default: list items, and lists over
-    // k_expanded_limit items, start collapsed; everything else expanded.
-    explicit inspector_rows(const std::set<std::string>& toggled)
-        : m_toggled(toggled) {}
+    // k_expanded_limit items, start collapsed; everything else expanded. With pins, only the
+    // pinned rows and what belongs to them are wanted, so groups leading to none are not entered.
+    explicit inspector_rows(const std::set<std::string>& toggled, const std::set<std::string>* p_pins = nullptr)
+        : m_toggled(toggled)
+        , m_p_pins(p_pins) {}
 
     // A group of rows, expanded by default; false while collapsed, when what belongs to it is left
     // out. Each group that returns true is closed by end().
@@ -54,6 +58,18 @@ public:
     auto end() -> void { leave(); }
     template <class T>
     auto add(std::string_view name, const T& value, game_data_note note = {}) -> void;
+    auto add_text(std::string_view name, std::string value, std::shared_ptr<const item_stack> p_stack = {}) -> void { push(name, std::move(value), {}).p_stack = std::move(p_stack); }
+
+    // The pinned rows and what belongs to them, each pinned row at depth zero.
+    auto pinned_rows() const -> std::vector<inspector_row> {
+        std::vector<inspector_row> out;
+        for (const auto& row : rows)
+            if (const auto pinned = pinned_ancestor(row.path)) {
+                auto& kept  = out.emplace_back(row);
+                kept.depth -= static_cast<uint16_t>(std::ranges::count(*pinned, '/'));
+            }
+        return out;
+    }
 
 private:
     static constexpr size_t k_expanded_limit = 8;
@@ -63,9 +79,24 @@ private:
         auto& row       = push(name, std::move(value), description);
         row.wz_compound = true;
         row.wz_expanded = wz_default != m_toggled.contains(row.path);
-        if (row.wz_expanded)
+        auto wz_enter   = row.wz_expanded;
+        if (m_p_pins && !pinned_ancestor(row.path)) {
+            const auto next = m_p_pins->lower_bound(row.path + "/");
+            wz_enter        = next != m_p_pins->end() && next->starts_with(row.path + "/");
+        }
+        if (wz_enter)
             m_v_paths.push_back(row.path);
-        return row.wz_expanded;
+        return wz_enter;
+    }
+    // The path itself or its nearest pinned ancestor, if any.
+    auto pinned_ancestor(std::string_view path) const -> std::optional<std::string_view> {
+        if (!m_p_pins)
+            return std::nullopt;
+        std::optional<std::string_view> found;
+        for (auto end = path.size(); end != std::string_view::npos; end = end ? path.rfind('/', end - 1) : std::string_view::npos)
+            if (m_p_pins->contains(std::string{path.substr(0, end)}))
+                found = path.substr(0, end);
+        return found;
     }
     auto leave() -> void { m_v_paths.pop_back(); }
     auto push(std::string_view name, std::string value, std::string_view description) -> inspector_row& {
@@ -187,6 +218,7 @@ private:
     }
 
     const std::set<std::string>& m_toggled;
+    const std::set<std::string>* m_p_pins{};
     std::vector<std::string>     m_v_paths;
     bool                         m_wz_list_item{}; // The next row is an item of a list.
 };
