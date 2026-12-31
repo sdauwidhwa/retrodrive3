@@ -7,7 +7,13 @@
 struct shaft_rotor {
     structure_part_id part{};
     float             factor{}; // The rotor's speed over the transmission's.
+    uint32_t          socket{}; // Its rotor socket, into the transmission's.
 };
+enum class shaft_link : uint8_t { root,
+                                  rotor,      // Port-less sockets of one part.
+                                  gearbox,    // Ports of one gearbox.
+                                  connection, // A shaft.
+                                  count };
 struct shaft_transmission {
     structure_socket              root;        // Its lowest socket, whose speed is the transmission's.
     std::vector<structure_socket> v_sockets;   // In order.
@@ -15,6 +21,13 @@ struct shaft_transmission {
     std::vector<shaft_rotor>      v_rotors;    // In part order.
     float                         inertia{};   // Of every member, referred to the transmission's speed.
     bool                          wz_jammed{}; // Ratios around a loop that do not multiply to one hold it still.
+    // A spanning tree from the root, by socket index, which carries the torques; links closing a
+    // loop carry none.
+    std::vector<uint32_t>         v_parents;
+    std::vector<shaft_link>       v_links;    // What joins each socket to its parent.
+    std::vector<uint32_t>         v_order;    // Parents before children.
+    std::vector<float>            v_inertias; // At each socket, referred to the transmission's speed.
+    uint32_t                      jam{};      // While jammed, a socket where a loop's ratios disagree.
     auto                          factor_of(structure_socket socket) const -> std::optional<float>;
 };
 // Transmissions of the shaft sockets in the layout, by their roots.

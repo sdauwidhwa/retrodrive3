@@ -162,6 +162,9 @@ private:
     auto        damage_from_impacts() -> void;
     // Turns every transmission one tick (docs/simulation.md#shafts-and-wheels-plan).
     auto        step_shafts(group_sim_physics& physics) -> void;
+    // The step's shaft wear, once per tick after stepping; at 1 a shaft is removed, a part destroyed.
+    auto        apply_shaft_wear() -> void;
+    auto        damage_vessel_connection(group_sim_physics& physics, vessel_id vessel, structure_socket socket, float added) -> void;
     // Destroys the part once its damage reaches 1.
     auto        damage_vessel_part(group_sim_physics& physics, vessel_id vessel, structure_part_id part, float added) -> void;
     // Removes the part with its connections and spills what it stored as loose items. Parts held on
@@ -205,6 +208,8 @@ private:
         std::map<structure_part_id, float>          crank_efforts;        // This tick's, -1..1, by hand crank.
         std::shared_ptr<const structure_layout>     transmissions_layout; // The layout transmissions were found in.
         std::vector<shaft_transmission>             v_transmissions;
+        std::map<structure_part_id, float>          part_wear;            // Added by overloaded shaft parts this tick, applied after the step.
+        std::map<structure_socket, float>           connection_wear;      // Likewise by shafts, by either end.
         // Replaced whole on change, so snapshots share it; null while nothing is stored.
         std::shared_ptr<const vessel_contents_list> inventories;
         uint32_t                                    inventory_revision{};

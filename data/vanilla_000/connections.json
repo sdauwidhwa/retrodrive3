@@ -124,7 +124,8 @@
       "metalness": 0.85,
       "roughness": 0.3
     },
-    "joint_angle_maximum": 30
+    "joint_angle_maximum": 30,
+    "torque_rating": 150
   },
   {
     "id": 27,
@@ -143,6 +144,7 @@
       "metalness": 0.85,
       "roughness": 0.35
     },
-    "joint_angle_maximum": 20
+    "joint_angle_maximum": 20,
+    "torque_rating": 2000
   }
 ]

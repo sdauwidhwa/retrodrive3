@@ -2128,7 +2128,8 @@
             "port": "side",
             "speed": 1
           }
-        ]
+        ],
+        "torque_rating": 150
       }
     ]
   },
@@ -2198,7 +2199,8 @@
             "port": "slow",
             "speed": 1
           }
-        ]
+        ],
+        "torque_rating": 150
       }
     ]
   },
@@ -2278,7 +2280,8 @@
             "port": "left",
             "speed": 1
           }
-        ]
+        ],
+        "torque_rating": 150
       }
     ]
   },
@@ -2474,7 +2477,8 @@
       {
         "type": "torsion_spring",
         "inertia": 0.02,
-        "stiffness": 1
+        "stiffness": 1,
+        "torque_rating": 60
       }
     ]
   },
@@ -2635,7 +2639,8 @@
             "port": "side",
             "speed": 1
           }
-        ]
+        ],
+        "torque_rating": 2000
       }
     ]
   },
@@ -2705,7 +2710,8 @@
             "port": "light",
             "speed": 4
           }
-        ]
+        ],
+        "torque_rating": 600
       }
     ]
   },

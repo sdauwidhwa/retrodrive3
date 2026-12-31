@@ -339,6 +339,8 @@ auto compile_connection_kind_definition(const connection_kind_definition& defini
         throw game_data_field_error("joint_angle_maximum", "needs a joint angle limit if and only if it is a shaft");
     if (definition.joint_angle_maximum && !(*definition.joint_angle_maximum > 0 && *definition.joint_angle_maximum < 90))
         throw game_data_field_error("joint_angle_maximum", "needs a joint angle limit between 0 and 90 degrees");
+    if ((definition.form == connection_form::shaft) != definition.torque_rating.has_value() || (definition.torque_rating && !positive(*definition.torque_rating)))
+        throw game_data_field_error("torque_rating", "needs a positive torque rating if and only if it is a shaft");
     if (definition.form == connection_form::shaft && definition.bend_radius_minimum != 0)
         throw game_data_field_error("bend_radius_minimum", "is a shaft, which has no bend radius");
     if (const auto& power = definition.power) {
@@ -537,8 +539,13 @@ auto compile_part_definition(structure_part_definition& definition) -> void {
                     throw game_data_field_error(fmt::format("modules/{}/{}", m, field), "needs a positive value");
         if (const auto* p_flywheel = std::get_if<flywheel_module>(&definition.modules[m]); p_flywheel && !(p_flywheel->drag >= 0 && std::isfinite(p_flywheel->drag)))
             throw game_data_field_error(fmt::format("modules/{}/drag", m), "needs a drag of zero or more");
-        if (const auto* p_spring = std::get_if<torsion_spring_module>(&definition.modules[m]); p_spring && !positive(p_spring->stiffness))
-            throw game_data_field_error(fmt::format("modules/{}/stiffness", m), "needs a positive stiffness");
+        if (const auto* p_spring = std::get_if<torsion_spring_module>(&definition.modules[m]))
+            for (const auto& [field, value] : {
+                     std::pair{"stiffness",     p_spring->stiffness    },
+                     {"torque_rating", p_spring->torque_rating}
+            })
+                if (!positive(value))
+                    throw game_data_field_error(fmt::format("modules/{}/{}", m, field), "needs a positive value");
         if (const auto* p_propeller = std::get_if<shaft_propeller_module>(&definition.modules[m])) {
             for (const auto& [field, value] : {
                      std::pair{"thrust_coefficient", p_propeller->thrust_coefficient},
@@ -550,6 +557,8 @@ auto compile_part_definition(structure_part_definition& definition) -> void {
                 throw game_data_field_error(fmt::format("modules/{}/thrust_direction", m), "needs a unit direction");
         }
         if (const auto* p_gearbox = std::get_if<gearbox_module>(&definition.modules[m])) {
+            if (!positive(p_gearbox->torque_rating))
+                throw game_data_field_error(fmt::format("modules/{}/torque_rating", m), "needs a positive torque rating");
             if (p_gearbox->ports.size() < 2)
                 throw game_data_field_error(fmt::format("modules/{}/ports", m), "has a gearbox with fewer than two ports");
             for (size_t i = 0; i < p_gearbox->ports.size(); ++i) {

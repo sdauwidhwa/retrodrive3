@@ -1,9 +1,11 @@
 #include "gameplay/game_content.hpp"
 #include "gameplay/game_state.hpp"
 #include <map>
+#include <ranges>
 
 namespace {
-constexpr float k_resting_speed = 1e-3f; // rad/s below which a transmission is stored as still.
+constexpr float k_resting_speed            = 1e-3f; // rad/s below which a transmission is stored as still.
+constexpr float k_overload_wear_per_second = 1;     // Damage a second for each multiple of its rating a part is over by.
 
 auto part_definition_of(const structure_layout& layout, structure_part_id part) -> const structure_part_definition* {
     const auto found = std::ranges::find(layout.parts, part, &structure_part::id);
@@ -59,7 +61,9 @@ auto game_state::push_shaft_propellers(const group_sim_physics& physics, simulat
 }
 
 // Each transmission's speed is integrated implicitly against its inertia, so stiff springs and
-// strong drag stay stable: J (W' - W) = dt (F - B W' - sum k K (a + dt k W')).
+// strong drag stay stable: J (W' - W) = dt (F - B W' - sum k K (a + dt k W')). What each rotor
+// takes or gives at the new speed, less what spins it up, passes along the transmission's spanning
+// tree; a jam takes whatever is left over.
 auto game_state::step_shafts(group_sim_physics& physics) -> void {
     const float dt = engine.tick_seconds();
     for (auto& [id, vessel] : physics.vessels) {
@@ -72,18 +76,21 @@ auto game_state::step_shafts(group_sim_physics& physics) -> void {
         }
         if (vessel.v_transmissions.empty())
             continue;
+        const auto    wear = [&](float torque, float rating) { return std::max(0.0f, std::abs(torque) / rating - 1) * k_overload_wear_per_second * dt; };
         vessel_shafts next;
         for (const auto& transmission : vessel.v_transmissions) {
             const auto speed_found = std::ranges::find(vessel.shafts.speeds, transmission.root, &shaft_speed::root);
             const auto speed       = speed_found != vessel.shafts.speeds.end() ? speed_found->speed : 0.0f;
-            float      force{}, damping{}, stiffness{};
-            struct wound {
-                structure_part_id part{};
-                float             factor{};
-                float             angle{};
+            // Referred to the transmission's speed; force includes a spring's push at its wind.
+            struct rotor_load {
+                float                        force{}, damping{}, stiffness{};
+                float                        angle{};
+                const torsion_spring_module* p_spring{};
             };
-            std::vector<wound> v_wound;
-            for (const auto& rotor : transmission.v_rotors) {
+            std::vector<rotor_load> v_loads(transmission.v_rotors.size());
+            for (size_t r = 0; r < transmission.v_rotors.size(); ++r) {
+                const auto& rotor      = transmission.v_rotors[r];
+                auto&       load       = v_loads[r];
                 const auto& definition = *part_definition_of(*vessel.layout, rotor.part);
                 const auto  k          = rotor.factor;
                 if (const auto* p_crank = find_module<hand_crank_module>(definition); p_crank && p_crank->free_speed > 0) {
@@ -93,26 +100,32 @@ auto game_state::step_shafts(group_sim_physics& physics) -> void {
                     // and holds its full torque against being driven backward.
                     const auto ahead        = effort * k * speed;
                     if (effort != 0 && ahead < std::abs(effort) * p_crank->free_speed) {
-                        force += k * effort * p_crank->stall_torque;
+                        load.force += k * effort * p_crank->stall_torque;
                         if (ahead >= 0)
-                            damping += k * k * std::abs(effort) * p_crank->stall_torque / p_crank->free_speed;
+                            load.damping += k * k * std::abs(effort) * p_crank->stall_torque / p_crank->free_speed;
                     }
                 }
                 if (const auto* p_flywheel = find_module<flywheel_module>(definition))
-                    damping += k * k * p_flywheel->drag;
+                    load.damping += k * k * p_flywheel->drag;
                 // Drag torque c w|w| taken as damping at the speed it starts the step with.
                 if (const auto* p_propeller = find_module<shaft_propeller_module>(definition)) {
                     if (!density)
                         density = relative_air_density(physics, vessel);
-                    damping += k * k * p_propeller->torque_coefficient * std::abs(k * speed) * *density;
+                    load.damping += k * k * p_propeller->torque_coefficient * std::abs(k * speed) * *density;
                 }
                 if (const auto* p_spring = find_module<torsion_spring_module>(definition)) {
                     const auto wind_found  = std::ranges::find(vessel.shafts.winds, rotor.part, &spring_wind::part);
-                    const auto angle       = wind_found != vessel.shafts.winds.end() ? wind_found->angle : 0.0f;
-                    force                 -= k * p_spring->stiffness * angle;
-                    stiffness             += k * k * p_spring->stiffness;
-                    v_wound.push_back({rotor.part, k, angle});
+                    load.angle             = wind_found != vessel.shafts.winds.end() ? wind_found->angle : 0.0f;
+                    load.p_spring          = p_spring;
+                    load.force            -= k * p_spring->stiffness * load.angle;
+                    load.stiffness        += k * k * p_spring->stiffness;
                 }
+            }
+            float force{}, damping{}, stiffness{};
+            for (const auto& load : v_loads) {
+                force     += load.force;
+                damping   += load.damping;
+                stiffness += load.stiffness;
             }
             float next_speed{};
             if (!transmission.wz_jammed && transmission.inertia > 0)
@@ -121,12 +134,92 @@ auto game_state::step_shafts(group_sim_physics& physics) -> void {
                 next_speed = 0;
             if (next_speed != 0)
                 next.speeds.push_back({transmission.root, next_speed});
-            for (const auto& item : v_wound)
-                if (const auto angle = item.angle + dt * item.factor * next_speed; angle != 0)
-                    next.winds.push_back({item.part, angle});
+
+            const auto         acceleration = (next_speed - speed) / dt;
+            std::vector<float> v_torques(transmission.v_sockets.size());
+            for (size_t i = 0; i < v_torques.size(); ++i)
+                v_torques[i] = -transmission.v_inertias[i] * acceleration;
+            for (size_t r = 0; r < v_loads.size(); ++r) {
+                const auto& rotor        = transmission.v_rotors[r];
+                const auto& load         = v_loads[r];
+                v_torques[rotor.socket] += load.force - (load.damping + dt * load.stiffness) * next_speed;
+                if (load.p_spring) {
+                    const auto angle = load.angle + dt * rotor.factor * next_speed;
+                    if (angle != 0)
+                        next.winds.push_back({rotor.part, angle});
+                    if (const auto added = wear(load.p_spring->stiffness * angle, load.p_spring->torque_rating); added > 0)
+                        vessel.part_wear[rotor.part] += added;
+                }
+            }
+            if (transmission.wz_jammed) {
+                float left{};
+                for (const auto torque : v_torques)
+                    left += torque;
+                v_torques[transmission.jam] -= left;
+            }
+            for (const auto index : std::views::reverse(transmission.v_order)) {
+                const auto parent = transmission.v_parents[index];
+                const auto socket = transmission.v_sockets[index];
+                const auto torque = v_torques[index];
+                if (transmission.v_links[index] == shaft_link::connection) {
+                    const auto& definition = *part_definition_of(*vessel.layout, socket.part);
+                    const auto& kind       = connection_kind_definition_of(definition.sockets[socket.socket].kind.index);
+                    if (const auto added = wear(torque / transmission.v_factors[index], kind.torque_rating.value_or(std::numeric_limits<float>::infinity())); added > 0)
+                        vessel.connection_wear[socket] += added;
+                } else if (transmission.v_links[index] == shaft_link::gearbox) {
+                    const auto* p_gearbox = find_module<gearbox_module>(*part_definition_of(*vessel.layout, socket.part));
+                    const auto  heaviest  = std::max(std::abs(torque / transmission.v_factors[index]), std::abs(torque / transmission.v_factors[parent]));
+                    if (const auto added = wear(heaviest, p_gearbox->torque_rating); added > 0)
+                        vessel.part_wear[socket.part] += added;
+                }
+                if (transmission.v_links[index] != shaft_link::root)
+                    v_torques[parent] += torque;
+            }
         }
         std::ranges::sort(next.winds, {}, &spring_wind::part);
         vessel.shafts = std::move(next);
         vessel.crank_efforts.clear();
     }
+}
+
+auto game_state::apply_shaft_wear() -> void {
+    for (auto& tick_group : m_v_group_sim_tick)
+        for (auto& physics : tick_group.v_group_sim_physics) {
+            std::vector<std::tuple<vessel_id, structure_part_id, float>> v_parts;
+            std::vector<std::tuple<vessel_id, structure_socket, float>>  v_connections;
+            for (auto& [id, vessel] : physics.vessels) {
+                for (const auto& [part, added] : vessel.part_wear)
+                    v_parts.emplace_back(id, part, added);
+                for (const auto& [socket, added] : vessel.connection_wear)
+                    v_connections.emplace_back(id, socket, added);
+                vessel.part_wear.clear();
+                vessel.connection_wear.clear();
+            }
+            // Shafts first: a part destroyed takes its shafts with it.
+            for (const auto& [id, socket, added] : v_connections)
+                if (physics.vessels.contains(id))
+                    damage_vessel_connection(physics, id, socket, added);
+            for (const auto& [id, part, added] : v_parts)
+                if (physics.vessels.contains(id))
+                    damage_vessel_part(physics, id, part, added);
+        }
+}
+
+auto game_state::damage_vessel_connection(group_sim_physics& physics, vessel_id id, structure_socket socket, float added) -> void {
+    auto&      vessel = physics.vessels.at(id);
+    const auto found  = std::ranges::find_if(vessel.layout->connections, [&](const auto& connection) { return std::ranges::contains(connection.ends, socket); });
+    if (found == vessel.layout->connections.end())
+        return;
+    const auto index  = found - vessel.layout->connections.begin();
+    auto       layout = std::make_shared<structure_layout>(*vessel.layout);
+    ++layout->revision;
+    if (found->damage + added < 1) {
+        layout->connections[index].damage += added;
+        vessel.layout                      = std::move(layout);
+        refresh_posed_layout(*physics.world, vessel);
+        return;
+    }
+    layout->connections.erase(layout->connections.begin() + index);
+    const auto offset = recenter_structure(*layout);
+    relayout_vessel(*physics.world, vessel, std::move(layout), 0, offset);
 }

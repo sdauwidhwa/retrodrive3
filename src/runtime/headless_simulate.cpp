@@ -1159,6 +1159,138 @@ auto upright(glm::vec3 up) -> glm::quat {
     return glm::normalize(glm::quat{1 + glm::dot(y, up), axis.x, axis.y, axis.z});
 }
 
+// Over-torque. A crank winds a clockwork spring through a reduction gearbox's slow side, tripling
+// its push past the spring's rating, until the spring breaks. And a flywheel inside a loop of
+// gearboxes whose ratios do not multiply to one, saved turning, stops within one step, wearing
+// what lies between it and the jam.
+auto run_shaft_wear_check() -> void {
+    const auto on_floor_of = [](layout_welder& layout, structure_part_id hull) {
+        const auto floor = std::ranges::find(layout.layout.parts, hull, &structure_part::id)->position + glm::vec3{0, -1.17f, 0};
+        return [&layout, hull, floor](std::string_view id, float x, float z, float turns) {
+            const auto point = floor + glm::vec3{x, 0, z};
+            return layout.weld(place_on_surface({
+                                                    .part        = hull,
+                                                    .point       = point,
+                                                    .normal      = {0, 1, 0},
+                                                    .face_center = point
+            },
+                                                {.kind = part_named(id), .rotation = deterministic_math::angle_axis(turns * glm::half_pi<float>(), glm::vec3{0, 1, 0})},
+                                                false));
+        };
+    };
+    const auto problems_of = [](const structure_layout& layout) {
+        std::vector<std::string_view> problems;
+        auto                          built = layout;
+        built.connections.clear();
+        for (const auto& connection : layout.connections) {
+            const auto found = check_connection(built, connection, world_engine_settings{}.connections_per_vessel);
+            problems.push_back(found == connection_problem::none ? std::string_view{"allowed"} : connection_problem_text(found));
+            built.connections.push_back(connection);
+        }
+        return problems;
+    };
+
+    layout_welder wound;
+    const auto    wound_hull = wound.hull_on_frame();
+    const auto    wound_on   = on_floor_of(wound, wound_hull);
+    const auto    crank      = wound_on("hand_crank", 0, 1.2f, 0);
+    const auto    gearbox    = wound_on("reduction_gearbox", 0, 0.3f, 2);
+    const auto    spring     = wound_on("clockwork_spring", 0, -0.8f, 2);
+    wound.layout.connections.push_back({{{{crank, 0}, {gearbox, 0}}}});
+    wound.layout.connections.push_back({{{{gearbox, 1}, {spring, 0}}}});
+    const auto        wound_problems = problems_of(wound.layout);
+    const auto        handle         = *seat_position(*std::ranges::find(wound.layout.parts, crank, &structure_part::id), 0);
+    game_state        state(0xC0FFEE1234ULL);
+    vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 2, .next_item = 1};
+    scenario.vessels.push_back({.id = 1, .faction = test_faction(1), .layout = wound.layout});
+    scenario.character_walkers.push_back({.id = 1, .faction = test_faction(1), .player = 1, .position = glm::dvec3{handle + glm::vec3{0, 0.5f, 0.3f}}});
+    in_one_group_sim(scenario);
+    add_test_players(scenario, 1);
+    state.restore_world(scenario, {});
+    const auto player = state.register_player(test_identity(1));
+    uint64_t   sequence{};
+    state.submit_command(player, {
+                                     ++sequence,
+                                     take_seat_command{.character = 1, .vessel = 1, .part = crank}
+    });
+    gameplay_tick(state);
+    state.take_command_results(player);
+    const auto damage_of = [](const vessel_state& vessel, structure_part_id id) {
+        const auto found = std::ranges::find(vessel.layout->parts, id, &structure_part::id);
+        return found != vessel.layout->parts.end() ? found->damage : 1.0f;
+    };
+    float                 wind_at_first_wear{}, gearbox_damage{}, shaft_damage{};
+    std::optional<double> first_wear, broken;
+    for (int tick = 0; tick < 3600 && !broken; ++tick) {
+        state.submit_command(player, {
+                                         ++sequence,
+                                         control_character_walker_command{.character = 1, .seat_inputs = {.axes = {1, 0, 0, 0}}}
+        });
+        const auto before = state.vessels().vessels.front();
+        gameplay_tick(state);
+        const auto after = state.vessels().vessels.front();
+        if (!first_wear && damage_of(after, spring) > 0) {
+            first_wear         = (tick + 1) / 60.0;
+            wind_at_first_wear = before.shafts.winds.empty() ? 0.0f : before.shafts.winds.front().angle;
+        }
+        if (!std::ranges::contains(after.layout->parts, spring, &structure_part::id)) {
+            broken         = (tick + 1) / 60.0;
+            gearbox_damage = damage_of(before, gearbox);
+            for (const auto& connection : before.layout->connections)
+                shaft_damage = std::max(shaft_damage, connection.damage);
+        }
+    }
+    const auto left = state.vessels().vessels.front();
+
+    layout_welder jammed;
+    const auto    jammed_hull = jammed.hull_on_frame();
+    const auto    jammed_on   = on_floor_of(jammed, jammed_hull);
+    const auto    flywheel    = jammed_on("flywheel", 0, 0.4f, 0);
+    const auto    first       = jammed_on("right_angle_gearbox", 0, 1.2f, 0);
+    const auto    second      = jammed_on("right_angle_gearbox", 1.0f, 1.2f, 1);
+    const auto    reduction   = jammed_on("reduction_gearbox", 1.0f, 0, 0);
+    const auto    third       = jammed_on("right_angle_gearbox", 1.0f, -1.2f, 2);
+    const auto    fourth      = jammed_on("right_angle_gearbox", 0, -1.2f, 3);
+    jammed.layout.connections.push_back({{{{flywheel, 1}, {first, 0}}}});
+    jammed.layout.connections.push_back({{{{first, 1}, {second, 0}}}});
+    jammed.layout.connections.push_back({{{{second, 1}, {reduction, 1}}}});
+    jammed.layout.connections.push_back({{{{reduction, 0}, {third, 0}}}});
+    jammed.layout.connections.push_back({{{{third, 1}, {fourth, 0}}}});
+    jammed.layout.connections.push_back({{{{fourth, 1}, {flywheel, 0}}}});
+    const auto  jammed_problems = problems_of(jammed.layout);
+    const auto  transmissions   = shaft_transmissions(jammed.layout);
+    std::string stopped         = "not built";
+    if (std::ranges::all_of(jammed_problems, [](std::string_view problem) { return problem == "allowed"; })) {
+        game_state        jam_state(0xC0FFEE1234ULL);
+        vessel_checkpoint jam_scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 1, .next_item = 1};
+        jam_scenario.vessels.push_back({.id = 1, .faction = test_faction(1), .layout = jammed.layout, .shafts = {.speeds = {{transmissions.front().root, 8}}}});
+        in_one_group_sim(jam_scenario);
+        add_test_players(jam_scenario, 1);
+        jam_state.restore_world(jam_scenario, {});
+        gameplay_tick(jam_state);
+        const auto               after = jam_state.vessels().vessels.front();
+        std::vector<std::string> worn;
+        for (const auto& connection : after.layout->connections)
+            worn.push_back(fmt::format("{:.3f}", connection.damage));
+        for (const auto id : {first, second, reduction, third, fourth})
+            worn.push_back(fmt::format("{:.3f}", damage_of(after, id)));
+        stopped = fmt::format("speeds left {}, shafts and gearboxes worn {}", after.shafts.speeds.size(), fmt::join(worn, ", "));
+    }
+    fmt::print("Shaft wear: shafts {}; the spring first wore after {:.1f} s at {:.1f} rad wound, broke after {:.1f} s, the gearbox worn {:.2f} and shafts {:.2f} then, {} parts and {} shafts left; "
+               "a loop of gearboxes: shafts {}, jammed {}, a flywheel saved at 8 rad/s: {}\n",
+               fmt::join(wound_problems, ", "),
+               first_wear.value_or(-1),
+               wind_at_first_wear,
+               broken.value_or(-1),
+               gearbox_damage,
+               shaft_damage,
+               left.layout->parts.size(),
+               left.layout->connections.size(),
+               fmt::join(jammed_problems, ", "),
+               !transmissions.empty() && transmissions.front().wz_jammed,
+               stopped);
+}
+
 // A hand crank turns a shaft propeller through the fast side of a reduction gearbox, all on a hull
 // floor falling through air: holding Crank for 1 s, the propeller spins three times as fast as the
 // crank and pushes the vessel along its shaft.
@@ -3725,6 +3857,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     run_hinge_seat_check();
     run_shaft_drive_check();
     run_shaft_propeller_check(0xC0FFEE1234ULL);
+    run_shaft_wear_check();
     run_fit_check();
     run_compartment_check();
     run_start_check();

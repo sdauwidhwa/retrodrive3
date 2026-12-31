@@ -222,16 +222,18 @@ struct connection_kind_definition {
     part_appearance               appearance;
     std::optional<power_standard> power;
     std::optional<float>          joint_angle_maximum;
+    std::optional<float>          torque_rating;
 };
 constexpr auto game_data_notes(const connection_kind_definition*) {
     return std::array{
-        game_data_note{"category",            "",     "Groups the kind in the Build window."              },
-        game_data_note{"radius",              "m",    ""                                                  },
-        game_data_note{"bend_radius_minimum", "m",    "Zero for shafts."                                  },
-        game_data_note{"length_maximum",      "m",    ""                                                  },
-        game_data_note{"linear_density",      "kg/m", ""                                                  },
-        game_data_note{"power",               "",     "Cables only."                                      },
-        game_data_note{"joint_angle_maximum", "°",    "Shafts only; they don't bend between their joints."},
+        game_data_note{"category",            "",     "Groups the kind in the Build window."                  },
+        game_data_note{"radius",              "m",    ""                                                      },
+        game_data_note{"bend_radius_minimum", "m",    "Zero for shafts."                                      },
+        game_data_note{"length_maximum",      "m",    ""                                                      },
+        game_data_note{"linear_density",      "kg/m", ""                                                      },
+        game_data_note{"power",               "",     "Cables only."                                          },
+        game_data_note{"joint_angle_maximum", "°",    "Shafts only; they don't bend between their joints."    },
+        game_data_note{"torque_rating",       "N·m",  "Shafts only; above it a shaft wears and at last snaps."},
     };
 }
 auto compile_connection_kind_definition(const connection_kind_definition& definition) -> void;
@@ -362,7 +364,11 @@ constexpr auto game_data_notes(const gearbox_port*) { return std::array{
  }; }
 struct gearbox_module {
     std::vector<gearbox_port> ports;
+    float                     torque_rating{};
 };
+constexpr auto game_data_notes(const gearbox_module*) { return std::array{
+    game_data_note{"torque_rating", "N·m", "At its most loaded port; above it the gearbox wears and at last breaks."}
+ }; }
 // For parts with written-out pieces; shape kinds make their own.
 struct part_compartment {
     glm::vec3 center{}, half_extents{};
@@ -511,11 +517,13 @@ constexpr auto game_data_notes(const flywheel_module*) {
 struct torsion_spring_module {
     float inertia{};
     float stiffness{};
+    float torque_rating{};
 };
 constexpr auto game_data_notes(const torsion_spring_module*) {
     return std::array{
-        game_data_note{"inertia",   "kg·m²",   "Of the rotor."           },
-        game_data_note{"stiffness", "N·m/rad", "Torque per radian wound."},
+        game_data_note{"inertia",       "kg·m²",   "Of the rotor."                                       },
+        game_data_note{"stiffness",     "N·m/rad", "Torque per radian wound."                            },
+        game_data_note{"torque_rating", "N·m",     "Wound past this torque, it wears and at last breaks."},
     };
 }
 // Thrust and drag torque both grow with the square of its rotor's speed and the air's density.
@@ -607,6 +615,7 @@ struct structure_socket {
 };
 struct structure_connection {
     std::array<structure_socket, 2> ends;
+    float                           damage{}; // The fraction worn, from 0 below 1; only shafts wear, by torque.
     auto                            operator==(const structure_connection&) const -> bool = default;
 };
 struct structure_segment {

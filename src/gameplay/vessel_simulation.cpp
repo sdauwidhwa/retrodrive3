@@ -564,7 +564,7 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
                         result.status = command_status::invalid_connection;
                         return;
                     }
-                    layout->connections.push_back(edit.connection);
+                    layout->connections.push_back({.ends = edit.connection.ends});
                 } else {
                     const auto found = std::ranges::find_if(layout->connections, [&](const auto& connection) { return std::ranges::contains(connection.ends, edit.socket); });
                     if (found == layout->connections.end()) {
@@ -733,6 +733,12 @@ auto game_state::hash_state() const -> uint64_t {
                     if (part.damage != 0) {
                         mix(part.id);
                         mix(part.damage);
+                    }
+                for (const auto& connection : vessel.layout->connections)
+                    if (connection.damage != 0) {
+                        mix(connection.ends[0].part);
+                        mix(connection.ends[0].socket);
+                        mix(connection.damage);
                     }
                 mix(pose.position);
                 mix(pose.rotation);
@@ -913,7 +919,7 @@ auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const t
         auto assembled = v.layout;
         assembled.connections.clear();
         for (const auto& connection : v.layout.connections) {
-            if (check_connection(assembled, connection, SIZE_MAX) != connection_problem::none)
+            if (check_connection(assembled, connection, SIZE_MAX) != connection_problem::none || !(connection.damage >= 0 && connection.damage < 1))
                 throw std::runtime_error("saved connection breaks the building rules");
             assembled.connections.push_back(connection);
         }
