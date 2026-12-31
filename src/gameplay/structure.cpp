@@ -521,6 +521,24 @@ auto compile_part_definition(structure_part_definition& definition) -> void {
         }
         if (const auto* p_burner = std::get_if<burner_module>(&definition.modules[m]); p_burner && !positive(p_burner->heat_power))
             throw game_data_field_error(fmt::format("modules/{}/heat_power", m), "needs a positive heat power");
+        std::visit(
+            [&]<class M>(const M& value) {
+                if constexpr (requires { value.inertia; })
+                    if (!(value.inertia >= 0 && std::isfinite(value.inertia)))
+                        throw game_data_field_error(fmt::format("modules/{}/inertia", m), "needs an inertia of zero or more");
+            },
+            definition.modules[m]);
+        if (const auto* p_crank = std::get_if<hand_crank_module>(&definition.modules[m]))
+            for (const auto& [field, value] : {
+                     std::pair{"stall_torque", p_crank->stall_torque},
+                     {"free_speed",   p_crank->free_speed  }
+            })
+                if (!positive(value))
+                    throw game_data_field_error(fmt::format("modules/{}/{}", m, field), "needs a positive value");
+        if (const auto* p_flywheel = std::get_if<flywheel_module>(&definition.modules[m]); p_flywheel && !(p_flywheel->drag >= 0 && std::isfinite(p_flywheel->drag)))
+            throw game_data_field_error(fmt::format("modules/{}/drag", m), "needs a drag of zero or more");
+        if (const auto* p_spring = std::get_if<torsion_spring_module>(&definition.modules[m]); p_spring && !positive(p_spring->stiffness))
+            throw game_data_field_error(fmt::format("modules/{}/stiffness", m), "needs a positive stiffness");
         if (const auto* p_gearbox = std::get_if<gearbox_module>(&definition.modules[m])) {
             if (p_gearbox->ports.size() < 2)
                 throw game_data_field_error(fmt::format("modules/{}/ports", m), "has a gearbox with fewer than two ports");

@@ -25,6 +25,7 @@ struct saved_vessel {
     vessel_contents_list            inventories;
     vessel_commands                 commands;
     float                           gas_temperature{};
+    vessel_shafts                   shafts;
 };
 
 struct saved_character_walker {

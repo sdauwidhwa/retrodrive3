@@ -572,6 +572,93 @@ auto run_hinge_seat_check() -> void {
     fmt::print("Hinge seat: taking the Hinge lever: result {}; holding Turn for 1 s moved the target from 45° to {:.1f}°, {:.1f}° after letting go for 0.5 s\n", static_cast<int>(seated), held, target());
 }
 
+// A hand crank, a flywheel and a clockwork spring in a row on a hull floor, joined by light shafts:
+// a character at the crank holds Crank for 3 s, spinning the flywheel and winding the spring, then
+// lets go for 2 s while the spring turns the flywheel back; the speeds and winds survive a save.
+auto run_shaft_drive_check() -> void {
+    layout_welder layout;
+    const auto    hull     = layout.hull_on_frame();
+    const auto    floor    = std::ranges::find(layout.layout.parts, hull, &structure_part::id)->position + glm::vec3{0, -1.17f, 0};
+    const auto    on_floor = [&](std::string_view id, glm::vec3 offset, glm::quat rotation) {
+        const auto point = floor + offset;
+        return layout.weld(place_on_surface({
+                                                .part        = hull,
+                                                .point       = point,
+                                                .normal      = {0, 1, 0},
+                                                .face_center = point
+        },
+                                            {.kind = part_named(id), .rotation = rotation},
+                                            false));
+    };
+    const auto                 crank    = on_floor("hand_crank", {0, 0, 0.6f}, {1, 0, 0, 0});
+    const auto                 flywheel = on_floor("flywheel", {0, 0, -0.4f}, {1, 0, 0, 0});
+    const auto                 spring   = on_floor("clockwork_spring", {0, 0, -1.2f}, {0, 0, 1, 0});
+    const structure_connection driven{
+        {{{crank, 0}, {flywheel, 1}}}},
+        wound{{{{flywheel, 0}, {spring, 0}}}};
+    const auto problem = [&](const structure_connection& c) {
+        const auto found = check_connection(layout.layout, c, world_engine_settings{}.connections_per_vessel);
+        return found == connection_problem::none ? std::string_view{"allowed"} : connection_problem_text(found);
+    };
+    const auto problems = fmt::format("{}, {}", problem(driven), problem(wound));
+    layout.layout.connections.push_back(driven);
+    layout.layout.connections.push_back(wound);
+    const auto        handle = *seat_position(*std::ranges::find(layout.layout.parts, crank, &structure_part::id), 0);
+    game_state        state(0xC0FFEE1234ULL);
+    vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 2, .next_item = 1};
+    scenario.vessels.push_back({.id = 1, .faction = test_faction(1), .layout = layout.layout});
+    scenario.character_walkers.push_back({.id = 1, .faction = test_faction(1), .player = 1, .position = glm::dvec3{handle + glm::vec3{0, 0.5f, 0.3f}}});
+    in_one_group_sim(scenario);
+    add_test_players(scenario, 1);
+    state.restore_world(scenario, {});
+    const auto player = state.register_player(test_identity(1));
+    uint64_t   sequence{};
+    state.submit_command(player, {
+                                     ++sequence,
+                                     take_seat_command{.character = 1, .vessel = 1, .part = crank}
+    });
+    gameplay_tick(state);
+    const auto seated        = state.take_command_results(player).back().status;
+    const auto transmissions = shaft_transmissions(layout.layout);
+    const auto reading       = [&](const vessel_state& vessel) {
+        const auto wind = vessel.shafts.winds.empty() ? 0.0f : vessel.shafts.winds.front().angle;
+        return fmt::format("flywheel {:.2f} rad/s, spring wound {:.2f} rad", rotor_speed(*vessel.layout, vessel.shafts, flywheel).value_or(0), wind);
+    };
+    for (int tick = 0; tick < 180; ++tick) {
+        state.submit_command(player, {
+                                         ++sequence,
+                                         control_character_walker_command{.character = 1, .seat_inputs = {.axes = {1, 0, 0, 0}}}
+        });
+        gameplay_tick(state);
+    }
+    const auto held = reading(state.vessels().vessels.front());
+    for (int tick = 0; tick < 120; ++tick) {
+        state.submit_command(player, {++sequence, control_character_walker_command{.character = 1}});
+        gameplay_tick(state);
+    }
+    const auto let_go = state.vessels().vessels.front();
+    game_state restored(0xC0FFEE1234ULL);
+    restored.restore_world(serial::from_tagged_binary<vessel_checkpoint>(serial::to_tagged_binary(state.save_vessels())), {});
+    state.take_command_results(player);
+    state.submit_command(player, {
+                                     ++sequence,
+                                     remove_part_command{1, state.vessels().vessels.front().layout_revision, crank}
+    });
+    gameplay_tick(state);
+    const auto without_crank = state.take_command_results(player).back().status;
+    fmt::print("Shaft drive: {} transmission(s), jammed {}, inertia {:.2f} kg·m², shafts {}; taking the Hand crank: result {}; holding Crank for 3 s: {}; let go for 2 s: {}; after a save {}; removing the crank: result {}, {}\n",
+               transmissions.size(),
+               !transmissions.empty() && transmissions.front().wz_jammed,
+               transmissions.empty() ? 0.0f : transmissions.front().inertia,
+               problems,
+               static_cast<int>(seated),
+               held,
+               reading(let_go),
+               restored.vessels().vessels.front().shafts == let_go.shafts ? "equal" : "differ",
+               static_cast<int>(without_crank),
+               reading(state.vessels().vessels.front()));
+}
+
 // A vessel started from a hull section rather than a frame and grown with weld commands: after
 // each layout change its origin is body 0's centre of mass and its parts are where free fall
 // takes them; hull sections beyond a hinged corridor outweigh the near side and move body 0 there;
@@ -3541,6 +3628,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     run_corridor_check();
     run_hinge_check();
     run_hinge_seat_check();
+    run_shaft_drive_check();
     run_fit_check();
     run_compartment_check();
     run_start_check();

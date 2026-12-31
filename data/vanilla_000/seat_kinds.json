@@ -54,5 +54,19 @@
         "maintained_per_second": 0.5
       }
     ]
+  },
+  {
+    "id": 155,
+    "editor_name": "crank",
+    "engine_hardcoded_referenced": "",
+    "name": "Crank",
+    "axes": ["Crank"],
+    "buttons": [],
+    "behaviours": [
+      {
+        "type": "turn_crank",
+        "axis": 0
+      }
+    ]
   }
 ]

@@ -311,7 +311,17 @@ constexpr auto game_data_notes(const seat_behaviour_command_vessel*) {
     };
 }
 constexpr auto serial_tag(const seat_behaviour_command_vessel*) -> std::string_view { return "command_vessel"; }
-using seat_behaviour = std::variant<seat_behaviour_turn_hinge, seat_behaviour_command_vessel>;
+// The part's hand crank pushes by the axis, forward while positive.
+struct seat_behaviour_turn_crank {
+    uint8_t axis{};
+};
+constexpr auto game_data_notes(const seat_behaviour_turn_crank*) {
+    return std::array{
+        game_data_note{"axis", "", "Into the seat kind's axes."},
+    };
+}
+constexpr auto serial_tag(const seat_behaviour_turn_crank*) -> std::string_view { return "turn_crank"; }
+using seat_behaviour = std::variant<seat_behaviour_turn_hinge, seat_behaviour_command_vessel, seat_behaviour_turn_crank>;
 struct seat_kind_definition {
     std::string                 id;                          // "<data patch>:<number>", permanent (docs/game_data.md#record-ids).
     std::string                 editor_name;                 // Renamable; never referenced.
@@ -473,7 +483,45 @@ constexpr auto serial_tag(const foundation_module*) -> std::string_view { return
 constexpr auto serial_tag(const gameplay_container_module*) -> std::string_view { return "gameplay_container"; }
 constexpr auto serial_tag(const part_item_module*) -> std::string_view { return "part_item"; }
 constexpr auto serial_tag(const choppable_module*) -> std::string_view { return "choppable"; }
-using part_module = std::variant<thruster_module, seat_module, core_drill_module, gearbox_module, compartment_module, foundation_module, gameplay_container_module, lifting_gas_envelope_module, burner_module, control_surface_module, crafting_environment_module, part_item_module, choppable_module>;
+// Shaft parts (docs/simulation.md#shafts-and-wheels-plan). A part's rotor is its shaft sockets
+// without a port, which turn together; its speed is about the first one's outward direction.
+struct hand_crank_module {
+    float inertia{};
+    float stall_torque{};
+    float free_speed{};
+};
+constexpr auto game_data_notes(const hand_crank_module*) {
+    return std::array{
+        game_data_note{"inertia",      "kg·m²", "Of the rotor."                                                           },
+        game_data_note{"stall_torque", "N·m",   "What the character on its seat pushes with while the rotor stands still."},
+        game_data_note{"free_speed",   "rad/s", "The push falls to nothing at this speed."                                },
+    };
+}
+struct flywheel_module {
+    float inertia{};
+    float drag{};
+};
+constexpr auto game_data_notes(const flywheel_module*) {
+    return std::array{
+        game_data_note{"inertia", "kg·m²", "Of the rotor."                         },
+        game_data_note{"drag",    "N·m·s", "Torque against its turning, per rad/s."},
+    };
+}
+// Wound by turning its rotor, it pushes back by its stiffness times the angle wound.
+struct torsion_spring_module {
+    float inertia{};
+    float stiffness{};
+};
+constexpr auto game_data_notes(const torsion_spring_module*) {
+    return std::array{
+        game_data_note{"inertia",   "kg·m²",   "Of the rotor."           },
+        game_data_note{"stiffness", "N·m/rad", "Torque per radian wound."},
+    };
+}
+constexpr auto serial_tag(const hand_crank_module*) -> std::string_view { return "hand_crank"; }
+constexpr auto serial_tag(const flywheel_module*) -> std::string_view { return "flywheel"; }
+constexpr auto serial_tag(const torsion_spring_module*) -> std::string_view { return "torsion_spring"; }
+using part_module = std::variant<thruster_module, seat_module, core_drill_module, gearbox_module, compartment_module, foundation_module, gameplay_container_module, lifting_gas_envelope_module, burner_module, control_surface_module, crafting_environment_module, part_item_module, choppable_module, hand_crank_module, flywheel_module, torsion_spring_module>;
 
 struct structure_part_definition {
     std::string                          id;                          // "<data patch>:<number>", permanent (docs/game_data.md#record-ids).

@@ -69,6 +69,8 @@ auto game_state::operate_seat(group_sim_physics& physics, const simulated_charac
             [&]<class B>(const B& value) {
                 if constexpr (std::is_same_v<B, seat_behaviour_turn_hinge>)
                     turn_hinge(physics, walker.seat_vessel, walker.seat_part, -walker.seat_inputs.axes[value.axis] * value.degrees_per_second * engine.tick_seconds());
+                else if constexpr (std::is_same_v<B, seat_behaviour_turn_crank>)
+                    vessel->second.crank_efforts[walker.seat_part] = std::clamp(walker.seat_inputs.axes[value.axis], -1.0f, 1.0f);
                 else
                     for (const auto& [command, axis] : value.commands) {
                         const auto input      = walker.seat_inputs.axes[axis];

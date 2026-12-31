@@ -1,6 +1,7 @@
 #pragma once
 #include "gameplay/character_walker.hpp"
 #include "gameplay/group_sim.hpp"
+#include "gameplay/shaft.hpp"
 #include "gameplay/structure.hpp"
 #include "gameplay/world_engine_settings.hpp"
 
@@ -48,6 +49,7 @@ struct vessel_state {
     std::shared_ptr<const vessel_contents_list> inventories;
     vessel_commands                             commands;
     float                                       gas_temperature{}; // Kelvin, of every lifting gas envelope; 0 until a burner first heats it.
+    vessel_shafts                               shafts;
 };
 struct vessel_snapshot {
     uint64_t                             tick{};             // Head tick_game.

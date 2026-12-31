@@ -194,6 +194,12 @@ auto inspect_object(inspector_rows& out, const client_state& client, const inspe
             out.add_text("Kind", fmt::format("{} · {}", definition.category, kilograms(part_mass(*part))));
             if (part->damage > 0)
                 out.add_text("Damage", fmt::format("{:.0f}%", part->damage * 100));
+            if (const auto speed = rotor_speed(*vessel->layout, vessel->shafts, part->id))
+                out.add_text("Turning", fmt::format("{:.1f} rad/s · {:.0f} rpm", *speed, *speed * 60 / glm::two_pi<float>()));
+            if (find_module<torsion_spring_module>(definition)) {
+                const auto wind = std::ranges::find(vessel->shafts.winds, part->id, &spring_wind::part);
+                out.add_text("Wound", fmt::format("{:.1f} rad", wind != vessel->shafts.winds.end() ? wind->angle : 0.0f));
+            }
             if (!definition.description.empty())
                 out.add_text("About", definition.description);
             const auto parts = vessel->layout->parts.size();

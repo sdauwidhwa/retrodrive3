@@ -67,6 +67,7 @@ auto game_state::tick_game_physics(group_sim_tick& tick_group, group_sim_physics
     update_carriers(physics);
     apply_terrain_gravity(physics);
     control_character_walkers(physics, tick);
+    step_shafts(physics);
     apply_carry(physics);
     physics.world->step(engine.tick_seconds());
     for (auto& [id, vessel] : physics.vessels)

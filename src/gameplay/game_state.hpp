@@ -160,6 +160,8 @@ private:
     // The step's hits damage the parts they struck (docs/roadmap.md#damage); once per tick after
     // stepping, so new vessels take identities in a fixed order.
     auto        damage_from_impacts() -> void;
+    // Turns every transmission one tick (docs/simulation.md#shafts-and-wheels-plan).
+    auto        step_shafts(group_sim_physics& physics) -> void;
     // Destroys the part once its damage reaches 1.
     auto        damage_vessel_part(group_sim_physics& physics, vessel_id vessel, structure_part_id part, float added) -> void;
     // Removes the part with its connections and spills what it stored as loose items. Parts held on
@@ -189,16 +191,20 @@ private:
         std::vector<handle_hinge>                   v_hinges;       // One per turning hinge, in turning_hinges order.
         std::shared_ptr<const structure_layout>     layout;
         structure_body_map                          bodies;
-        std::shared_ptr<const structure_layout>     posed;             // The layout as it stands in body 0's frame; see refresh_posed_layout.
-        std::map<structure_part_id, float>          hinge_targets;     // Degrees, by turning hinge.
+        std::shared_ptr<const structure_layout>     posed;                // The layout as it stands in body 0's frame; see refresh_posed_layout.
+        std::map<structure_part_id, float>          hinge_targets;        // Degrees, by turning hinge.
         vessel_commands                             commands;
-        float                                       gas_temperature{}; // See vessel_state.
+        float                                       gas_temperature{};    // See vessel_state.
         actor_carrier                               carrier;
-        float                                       support_debt{};    // See apply_carry.
-        glm::vec3                                   known_force{};     // On every body, world space, this tick.
-        std::vector<glm::vec3>                      v_known_torques;   // By body, world space, this tick.
-        glm::vec3                                   terrain_gravity{}; // Passed to carried actors this tick; see apply_terrain_gravity.
-        std::map<structure_part_id, uint64_t>       drill_progress;    // Ticks toward the next unit, by core drill.
+        float                                       support_debt{};       // See apply_carry.
+        glm::vec3                                   known_force{};        // On every body, world space, this tick.
+        std::vector<glm::vec3>                      v_known_torques;      // By body, world space, this tick.
+        glm::vec3                                   terrain_gravity{};    // Passed to carried actors this tick; see apply_terrain_gravity.
+        std::map<structure_part_id, uint64_t>       drill_progress;       // Ticks toward the next unit, by core drill.
+        vessel_shafts                               shafts;
+        std::map<structure_part_id, float>          crank_efforts;        // This tick's, -1..1, by hand crank.
+        std::shared_ptr<const structure_layout>     transmissions_layout; // The layout transmissions were found in.
+        std::vector<shaft_transmission>             v_transmissions;
         // Replaced whole on change, so snapshots share it; null while nothing is stored.
         std::shared_ptr<const vessel_contents_list> inventories;
         uint32_t                                    inventory_revision{};

@@ -678,6 +678,69 @@
     ]
   },
   {
+    "id": 159,
+    "editor_name": "hand_crank",
+    "engine_hardcoded_referenced": "",
+    "name": "Hand crank",
+    "environment": 73,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 4
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 156,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 160,
+    "editor_name": "flywheel",
+    "engine_hardcoded_referenced": "",
+    "name": "Flywheel",
+    "environment": 73,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 12
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 157,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 161,
+    "editor_name": "clockwork_spring",
+    "engine_hardcoded_referenced": "",
+    "name": "Clockwork spring",
+    "environment": 73,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 6
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 158,
+        "count": 1
+      }
+    ]
+  },
+  {
     "id": 118,
     "editor_name": "heavy_right_angle_gearbox",
     "engine_hardcoded_referenced": "",

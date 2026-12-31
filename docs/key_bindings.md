@@ -146,7 +146,7 @@ While the focused character is seated, the seat scope takes over the walking key
 
 | Keys | Action |
 |---|---|
-| D / A | Seat axis 1 (the Hinge lever's Turn; the Helm's Yaw) |
+| D / A | Seat axis 1 (the Hinge lever's Turn; the Helm's Yaw; the Hand crank's Crank) |
 | W / S | Seat axis 2 (the Helm's Throttle, which stays where it is set) |
 | Space / LCtrl | Seat axis 3 (the Helm's Buoyancy, which stays where it is set) |
 | T / G | Seat axis 4 (the Helm's Pitch); off F, which the interaction panel takes |

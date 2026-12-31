@@ -94,6 +94,9 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
                             throw game_data_field_error(fmt::format("behaviours/{}/axis", b), "needs one of the seat kind's axes");
                         if (!positive(value.degrees_per_second))
                             throw game_data_field_error(fmt::format("behaviours/{}/degrees_per_second", b), "needs a positive rate");
+                    } else if constexpr (std::is_same_v<B, seat_behaviour_turn_crank>) {
+                        if (value.axis >= record.axes.size())
+                            throw game_data_field_error(fmt::format("behaviours/{}/axis", b), "needs one of the seat kind's axes");
                     } else {
                         for (size_t c = 0; c < value.commands.size(); ++c) {
                             if (value.commands[c].axis >= record.axes.size())
