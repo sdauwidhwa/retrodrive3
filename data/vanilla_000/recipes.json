@@ -741,6 +741,27 @@
     ]
   },
   {
+    "id": 163,
+    "editor_name": "shaft_propeller",
+    "engine_hardcoded_referenced": "",
+    "name": "Shaft propeller",
+    "environment": 73,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 8
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 162,
+        "count": 1
+      }
+    ]
+  },
+  {
     "id": 118,
     "editor_name": "heavy_right_angle_gearbox",
     "engine_hardcoded_referenced": "",

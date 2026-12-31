@@ -34,11 +34,36 @@ auto remapped_shafts(const vessel_shafts& old, const std::vector<shaft_transmiss
 }
 }
 
+auto game_state::relative_air_density(const group_sim_physics& physics, const simulated_vessel& vessel) const -> float {
+    const auto position = physics.world->get_world_transform(vessel.body).position;
+    return static_cast<float>(terrain_system::environment_at(m_terrain_world.seed(), position).air_density / terrain_system::k_sea_level_air_density);
+}
+
+auto game_state::push_shaft_propellers(const group_sim_physics& physics, simulated_vessel& vessel, vessel_force_sum& sum) const -> void {
+    std::optional<float> density;
+    for (const auto& transmission : vessel.v_transmissions) {
+        const auto speed = std::ranges::find(vessel.shafts.speeds, transmission.root, &shaft_speed::root);
+        if (speed == vessel.shafts.speeds.end())
+            continue;
+        for (const auto& rotor : transmission.v_rotors) {
+            const auto part = std::ranges::find(vessel.layout->parts, rotor.part, &structure_part::id);
+            if (const auto* p_propeller = find_module<shaft_propeller_module>(part_definition(part->kind))) {
+                if (!density)
+                    density = relative_air_density(physics, vessel);
+                const auto rotor_speed = speed->speed * rotor.factor;
+                const auto thrust      = p_propeller->thrust_coefficient * rotor_speed * std::abs(rotor_speed) * *density;
+                push_vessel_force(*physics.world, vessel, sum, vessel.bodies.body_of(part->id), part->rotation * p_propeller->thrust_direction * thrust, part->position + part->rotation * p_propeller->application_point);
+            }
+        }
+    }
+}
+
 // Each transmission's speed is integrated implicitly against its inertia, so stiff springs and
 // strong drag stay stable: J (W' - W) = dt (F - B W' - sum k K (a + dt k W')).
 auto game_state::step_shafts(group_sim_physics& physics) -> void {
     const float dt = engine.tick_seconds();
     for (auto& [id, vessel] : physics.vessels) {
+        std::optional<float> density;
         if (vessel.transmissions_layout != vessel.layout) {
             auto v_transmissions        = shaft_transmissions(*vessel.layout);
             vessel.shafts               = remapped_shafts(vessel.shafts, vessel.v_transmissions, v_transmissions, *vessel.layout);
@@ -75,6 +100,12 @@ auto game_state::step_shafts(group_sim_physics& physics) -> void {
                 }
                 if (const auto* p_flywheel = find_module<flywheel_module>(definition))
                     damping += k * k * p_flywheel->drag;
+                // Drag torque c w|w| taken as damping at the speed it starts the step with.
+                if (const auto* p_propeller = find_module<shaft_propeller_module>(definition)) {
+                    if (!density)
+                        density = relative_air_density(physics, vessel);
+                    damping += k * k * p_propeller->torque_coefficient * std::abs(k * speed) * *density;
+                }
                 if (const auto* p_spring = find_module<torsion_spring_module>(definition)) {
                     const auto wind_found  = std::ranges::find(vessel.shafts.winds, rotor.part, &spring_wind::part);
                     const auto angle       = wind_found != vessel.shafts.winds.end() ? wind_found->angle : 0.0f;

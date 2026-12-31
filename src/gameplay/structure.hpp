@@ -518,10 +518,27 @@ constexpr auto game_data_notes(const torsion_spring_module*) {
         game_data_note{"stiffness", "N·m/rad", "Torque per radian wound."},
     };
 }
+// Thrust and drag torque both grow with the square of its rotor's speed and the air's density.
+struct shaft_propeller_module {
+    float     inertia{};
+    float     thrust_coefficient{};
+    float     torque_coefficient{};
+    glm::vec3 thrust_direction{}, application_point{};
+};
+constexpr auto game_data_notes(const shaft_propeller_module*) {
+    return std::array{
+        game_data_note{"inertia",            "kg·m²",       "Of the rotor."                                                },
+        game_data_note{"thrust_coefficient", "N·s²/rad²",   "Thrust over the rotor's speed squared, in sea level air."     },
+        game_data_note{"torque_coefficient", "N·m·s²/rad²", "Drag torque over the rotor's speed squared, in sea level air."},
+        game_data_note{"thrust_direction",   "",            "Unit; thrust goes this way while the rotor turns forward."    },
+        game_data_note{"application_point",  "m",           ""                                                             },
+    };
+}
 constexpr auto serial_tag(const hand_crank_module*) -> std::string_view { return "hand_crank"; }
 constexpr auto serial_tag(const flywheel_module*) -> std::string_view { return "flywheel"; }
 constexpr auto serial_tag(const torsion_spring_module*) -> std::string_view { return "torsion_spring"; }
-using part_module = std::variant<thruster_module, seat_module, core_drill_module, gearbox_module, compartment_module, foundation_module, gameplay_container_module, lifting_gas_envelope_module, burner_module, control_surface_module, crafting_environment_module, part_item_module, choppable_module, hand_crank_module, flywheel_module, torsion_spring_module>;
+constexpr auto serial_tag(const shaft_propeller_module*) -> std::string_view { return "shaft_propeller"; }
+using part_module = std::variant<thruster_module, seat_module, core_drill_module, gearbox_module, compartment_module, foundation_module, gameplay_container_module, lifting_gas_envelope_module, burner_module, control_surface_module, crafting_environment_module, part_item_module, choppable_module, hand_crank_module, flywheel_module, torsion_spring_module, shaft_propeller_module>;
 
 struct structure_part_definition {
     std::string                          id;                          // "<data patch>:<number>", permanent (docs/game_data.md#record-ids).

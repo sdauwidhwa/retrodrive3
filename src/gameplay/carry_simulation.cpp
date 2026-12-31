@@ -59,6 +59,7 @@ auto game_state::tick_game_physics(group_sim_tick& tick_group, group_sim_physics
             // Every body, as before air forces: a force of zero still wakes a body.
             std::ranges::fill(sum.v_pushed, 1);
         }
+        push_shaft_propellers(physics, vessel, sum);
         apply_air_forces(physics, id, vessel, sum);
         for (uint32_t index = 0; index < vessel.bodies.count; ++index)
             if (sum.v_pushed[index])

@@ -659,6 +659,7 @@ auto run_shaft_drive_check() -> void {
                reading(state.vessels().vessels.front()));
 }
 
+
 // A vessel started from a hull section rather than a frame and grown with weld commands: after
 // each layout change its origin is body 0's centre of mass and its parts are where free fall
 // takes them; hull sections beyond a hinged corridor outweigh the near side and move body 0 there;
@@ -1156,6 +1157,100 @@ auto upright(glm::vec3 up) -> glm::quat {
     const glm::vec3 y{0, 1, 0};
     const auto      axis = glm::cross(y, up);
     return glm::normalize(glm::quat{1 + glm::dot(y, up), axis.x, axis.y, axis.z});
+}
+
+// A hand crank turns a shaft propeller through the fast side of a reduction gearbox, all on a hull
+// floor falling through air: holding Crank for 1 s, the propeller spins three times as fast as the
+// crank and pushes the vessel along its shaft.
+auto run_shaft_propeller_check(uint64_t seed) -> void {
+    const auto found = airship_check_location(seed);
+    if (!found)
+        return;
+    const auto      location = *found;
+    const glm::vec3 up{-glm::normalize(terrain_system::environment_at(seed, location).gravity)};
+    const auto      rotation = upright(up);
+    layout_welder   layout;
+    const auto      hull     = layout.hull_on_frame();
+    const auto      floor    = std::ranges::find(layout.layout.parts, hull, &structure_part::id)->position + glm::vec3{0, -1.17f, 0};
+    const auto      on_floor = [&](std::string_view id, glm::vec3 offset, glm::quat rotation) {
+        const auto point = floor + offset;
+        return layout.weld(place_on_surface({
+                                                .part        = hull,
+                                                .point       = point,
+                                                .normal      = {0, 1, 0},
+                                                .face_center = point
+        },
+                                            {.kind = part_named(id), .rotation = rotation},
+                                            false));
+    };
+    const auto                 crank     = on_floor("hand_crank", {0, 0, 1.4f}, {1, 0, 0, 0});
+    const auto                 gearbox   = on_floor("reduction_gearbox", {0, 0, 0.4f}, {1, 0, 0, 0});
+    const auto                 propeller = on_floor("shaft_propeller", {0, 0, -1.2f}, {0, 0, 1, 0});
+    const structure_connection slow{
+        {{{crank, 0}, {gearbox, 1}}}},
+        fast{{{{gearbox, 0}, {propeller, 0}}}};
+    const auto problem = [&](const structure_connection& c) {
+        const auto found = check_connection(layout.layout, c, world_engine_settings{}.connections_per_vessel);
+        return found == connection_problem::none ? std::string_view{"allowed"} : connection_problem_text(found);
+    };
+    const auto problems = fmt::format("{}, {}", problem(slow), problem(fast));
+    layout.layout.connections.push_back(slow);
+    layout.layout.connections.push_back(fast);
+    const auto handle = *seat_position(*std::ranges::find(layout.layout.parts, crank, &structure_part::id), 0);
+    struct outcome {
+        command_status seated{};
+        float          crank_speed{}, rotor{}, pushed{}, impulse{}, mass{};
+    };
+    const auto run = [&](float effort) {
+        game_state        state(seed);
+        vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 2, .next_item = 1};
+        scenario.vessels.push_back({.id = 1, .faction = test_faction(1), .position = location, .rotation = rotation, .layout = layout.layout});
+        scenario.character_walkers.push_back({.id = 1, .faction = test_faction(1), .player = 1, .position = location + glm::dvec3{rotation * (handle + glm::vec3{0, 0.5f, 0.3f})}});
+        in_one_group_sim(scenario, location);
+        add_test_players(scenario, 1);
+        state.restore_world(scenario, {});
+        const auto player = state.register_player(test_identity(1));
+        uint64_t   sequence{};
+        state.submit_command(player, {
+                                         ++sequence,
+                                         take_seat_command{.character = 1, .vessel = 1, .part = crank}
+        });
+        gameplay_tick(state);
+        outcome     out{.seated = state.take_command_results(player).back().status};
+        const auto  start  = state.vessels().vessels.front();
+        const auto& part   = *std::ranges::find(start.layout->parts, propeller, &structure_part::id);
+        const auto& module = *find_module<shaft_propeller_module>(part_definition(part.kind));
+        const auto  thrust = glm::normalize(start.rotation * part.rotation * module.thrust_direction);
+        for (int tick = 0; tick < 60; ++tick) {
+            // Thrust follows the speed the last tick left.
+            const auto before   = state.vessels().vessels.front();
+            const auto speed    = rotor_speed(*before.layout, before.shafts, propeller).value_or(0);
+            const auto density  = terrain_system::environment_at(seed, before.position).air_density / terrain_system::k_sea_level_air_density;
+            out.impulse        += static_cast<float>(module.thrust_coefficient * speed * std::abs(speed) * density / 60);
+            state.submit_command(player, {
+                                             ++sequence,
+                                             control_character_walker_command{.character = 1, .seat_inputs = {.axes = {effort, 0, 0, 0}}}
+            });
+            gameplay_tick(state);
+        }
+        const auto held = state.vessels().vessels.front();
+        out.crank_speed = rotor_speed(*held.layout, held.shafts, crank).value_or(0);
+        out.rotor       = rotor_speed(*held.layout, held.shafts, propeller).value_or(0);
+        out.pushed      = glm::dot(glm::vec3{held.linear_velocity - start.linear_velocity}, thrust);
+        for (const auto& item : held.layout->parts)
+            out.mass += part_mass(item);
+        return out;
+    };
+    const auto cranked = run(1), idle = run(0);
+    fmt::print("Shaft propeller: shafts {}; taking the Hand crank: result {}; holding Crank for 1 s: crank {:.2f} rad/s, propeller {:.2f} rad/s; its thrust, {:.1f} N·s in all, alone would speed the {:.0f} kg vessel up by {:.4f} m/s, which gained {:.4f} m/s along it more than without cranking\n",
+               problems,
+               static_cast<int>(cranked.seated),
+               cranked.crank_speed,
+               cranked.rotor,
+               cranked.impulse,
+               cranked.mass,
+               cranked.impulse / cranked.mass,
+               cranked.pushed - idle.pushed);
 }
 
 // The airship upright, 300 m above a link surface, with a character on the starboard propeller's
@@ -3629,6 +3724,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     run_hinge_check();
     run_hinge_seat_check();
     run_shaft_drive_check();
+    run_shaft_propeller_check(0xC0FFEE1234ULL);
     run_fit_check();
     run_compartment_check();
     run_start_check();

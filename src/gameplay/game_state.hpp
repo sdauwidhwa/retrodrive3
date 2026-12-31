@@ -355,6 +355,10 @@ private:
     static auto push_vessel_force(const physics_world& world, simulated_vessel& vessel, vessel_force_sum& sum, uint32_t body, glm::vec3 force, glm::vec3 point) -> void;
     // Drag, control surfaces and buoyancy; see docs/flight.md#drag, #control-surfaces and #buoyancy.
     auto        apply_air_forces(group_sim_physics& physics, vessel_id id, simulated_vessel& vessel, vessel_force_sum& sum) -> void;
+    // Thrust of the shaft propellers at the speeds the last step left.
+    auto        push_shaft_propellers(const group_sim_physics& physics, simulated_vessel& vessel, vessel_force_sum& sum) const -> void;
+    // Air density at body 0 over sea level's.
+    auto        relative_air_density(const group_sim_physics& physics, const simulated_vessel& vessel) const -> float;
     auto        follow_physics_origin(group_sim_physics& physics) -> void;
     auto        update_terrain_colliders(group_sim_physics& physics, uint64_t tick) -> void;
     auto        update_monolith_colliders(group_sim_physics& physics, std::span<const group_sim_member> members) -> void;

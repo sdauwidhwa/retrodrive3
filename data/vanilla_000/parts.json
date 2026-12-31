@@ -2479,6 +2479,97 @@
     ]
   },
   {
+    "id": 162,
+    "editor_name": "shaft_propeller",
+    "engine_hardcoded_referenced": "",
+    "name": "Shaft propeller",
+    "category": "Propulsion",
+    "description": "A 1.2 m propeller on the end of a light shaft, pushing along its shaft as fast as the shaft turns it: 20 N at 30 rad/s for about 100 W in sea level air, both growing with the square of its speed and with the air's density. A hand crank turns it best through the fast side of a reduction gearbox.",
+    "density": 225,
+    "drag_coefficient": 1,
+    "impact_rating": 8,
+    "shape": {
+      "pieces": [
+        {
+          "vertices": [
+            [-0.08, -0.08, -0.15],
+            [0.08, -0.08, -0.15],
+            [0.08, 0.08, -0.15],
+            [-0.08, 0.08, -0.15],
+            [-0.08, -0.08, 0.05],
+            [0.08, -0.08, 0.05],
+            [0.08, 0.08, 0.05],
+            [-0.08, 0.08, 0.05]
+          ],
+          "faces": [
+            [3, 2, 1, 0],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7]
+          ]
+        },
+        {
+          "vertices": [
+            [0.5543, 0.2296, 0.05],
+            [0.2296, 0.5543, 0.05],
+            [-0.2296, 0.5543, 0.05],
+            [-0.5543, 0.2296, 0.05],
+            [-0.5543, -0.2296, 0.05],
+            [-0.2296, -0.5543, 0.05],
+            [0.2296, -0.5543, 0.05],
+            [0.5543, -0.2296, 0.05],
+            [0.5543, 0.2296, 0.08],
+            [0.2296, 0.5543, 0.08],
+            [-0.2296, 0.5543, 0.08],
+            [-0.5543, 0.2296, 0.08],
+            [-0.5543, -0.2296, 0.08],
+            [-0.2296, -0.5543, 0.08],
+            [0.2296, -0.5543, 0.08],
+            [0.5543, -0.2296, 0.08]
+          ],
+          "faces": [
+            [7, 6, 5, 4, 3, 2, 1, 0],
+            [8, 9, 10, 11, 12, 13, 14, 15],
+            [0, 1, 9, 8],
+            [1, 2, 10, 9],
+            [2, 3, 11, 10],
+            [3, 4, 12, 11],
+            [4, 5, 13, 12],
+            [5, 6, 14, 13],
+            [6, 7, 15, 14],
+            [7, 0, 8, 15]
+          ]
+        }
+      ]
+    },
+    "appearance": {
+      "color": [0.36, 0.4, 0.3, 1],
+      "metalness": 0.6,
+      "roughness": 0.45
+    },
+    "mounts": [],
+    "sockets": [
+      {
+        "position": [0, 0, -0.15],
+        "direction": [0, 0, -1],
+        "kind": 26,
+        "port": ""
+      }
+    ],
+    "modules": [
+      {
+        "type": "shaft_propeller",
+        "inertia": 0.3,
+        "thrust_coefficient": 0.022,
+        "torque_coefficient": 0.0037,
+        "thrust_direction": [0, 0, -1],
+        "application_point": [0, 0, 0.065]
+      }
+    ]
+  },
+  {
     "id": 19,
     "editor_name": "heavy_right_angle_gearbox",
     "engine_hardcoded_referenced": "",
