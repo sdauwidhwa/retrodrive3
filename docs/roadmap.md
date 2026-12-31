@@ -156,4 +156,9 @@ Two kinds: part damage and module damage. A part contains its modules.
 - **Module damage** is functional: overheating, overspeed, overload, running outside a rated band, wear. It lowers a module's performance and then stops it, without harming the part around it, and is repaired in place. A part whose structure is badly damaged also stops its modules.
 - **Pipes, cables and shafts** take part damage: they have no modules. A pipe bursts past its pressure rating and a shaft snaps past its torque rating; once broken, the connection is removed, splitting its network.
 - **Character health** is separate and belongs with factions and combat.
-- **First causes (decided 2026-12-28):** overheating, overpressure, over-tension and collision.
+- **First causes (decided 2026-12-28):** overheating, overpressure, over-tension and collision. Over-tension is a shaft past its torque rating, and later a cable or rope pulled too hard (decided 2026-12-30); it comes with shafts. Overheating and overpressure come with fluids, gas and heat (R9).
+- **First step (decided 2026-12-30), before shafts so their ratings have something to break:**
+  - **Collision.** Each part record has a rated impact speed. A hit whose speed along the contact exceeds it adds damage growing with the square of the excess, so parts of one kind survive the same speed whatever they weigh.
+  - **Destruction.** A part whose damage reaches 1 is removed with its connections, what it stored falls out as loose items, and parts held on only through it come loose as vessels of their own. Debris items come later.
+  - **Repair** is by hand and free for now: a character holding a stone hammer works on a damaged part until its damage is gone. Repair materials come with construction from materials.
+  - Module damage waits for causes that touch modules alone: overspeed and overload with shafts, heat with R9.
