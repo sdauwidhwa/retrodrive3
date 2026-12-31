@@ -47,12 +47,15 @@ struct client_state {
     // Started by the start sprint action, ended when movement input drops below a threshold.
     bool wz_sprint_latched{};
 
-    // The camera follows the focused vessel or character. Attached, it orbits a vessel or looks
-    // through the character's eyes. Detached, it flies freely and only follows once the asset gets
-    // farther than the follow limit, keeping its offset from then on. The orbit's yaw and pitch are
-    // in orbit_frame, whose up gravity turns toward its own and free space leaves alone.
+    // The camera looks through the focused character's eyes. Detached at a helm, it orbits the
+    // helm's vessel (vessel awareness). Detached elsewhere outside vessels, it flies freely and only
+    // follows once the character gets farther than the follow limit, keeping its offset from then
+    // on (battlefield awareness, and colony management near the faction's buildings). Every
+    // character has these awareness skills until skills exist. The orbit's yaw and pitch are in
+    // orbit_frame, whose up gravity turns toward its own and free space leaves alone.
     gameplay_focus            camera_focus;
     bool                      wz_camera_detached{};
+    vessel_id                 camera_orbit_vessel{}; // While detached at a helm.
     float                     orbit_yaw{}, orbit_pitch{};
     glm::quat                 orbit_frame{1, 0, 0, 0};
     double                    orbit_distance{}; // Zero until the orbit is placed around a new asset.
@@ -90,6 +93,11 @@ struct client_state {
     bool                                         wz_build_centered{}; // As while build.center is held.
     bool                                         wz_build_fit{};      // A click picks the free end a corridor is fitted from, as build.fit does.
     std::string                                  build_status;
+    // B builds: the character from its eyes, or from the free camera near the faction's buildings;
+    // the debug free camera anywhere.
+    bool                                         wz_building{};
+    // The vessel aimed at, or the one a connection or corridor started on.
+    vessel_id                                    build_vessel{};
     // A connection starts at a clicked socket and is laid when a second one is clicked.
     std::optional<structure_socket>              connection_start, aimed_socket;
     std::optional<structure_connection>          preview_connection;
@@ -115,14 +123,21 @@ auto update_client_terrain_interest(client_state& client, game_state& state) -> 
 auto release_client_terrain_interest(client_state& client, game_state& state) -> void;
 
 auto select_gameplay_focus(client_state& client, const game_state& state, gameplay_focus choice) -> bool;
+// Whether B builds from the current view.
+auto wz_can_build(const client_state& client) -> bool;
+enum class character_awareness_skill {
+    vessel,      // At a helm, the camera orbits its vessel.
+    battlefield, // Outside vessels and away from the faction's buildings, the camera flies freely.
+    colony,      // Near the faction's buildings, the camera flies freely and builds.
+};
+// Every character has every awareness skill until skills exist.
+auto wz_has_awareness(const character_walker_state& walker, character_awareness_skill skill) -> bool;
 
 // Copies what the render thread needs for this frame; the terrain cover only when it changed.
 auto extract_gameplay_world_frame(client_state& client, const game_state& state, glm::vec2 viewport) -> gameplay_world_frame;
 
 auto update_client_gameplay(client_state& client, const game_state& state, net::client_session& session, const input::controls& input, float dt) -> void;
 
-// Enters build mode without a vessel, where the first part is placed.
-auto request_vessel_creation(client_state& client, const game_state& state) -> void;
 auto submit_first_part(client_state& client, net::client_session& session, const vessel_snapshot& latest, glm::dvec3 position, glm::quat rotation, const structure_part& part) -> void;
 auto request_character_walker_creation(client_state& client, net::client_session& session, const vessel_snapshot& latest) -> void;
 auto update_client_deposits(client_state& client, const game_state& state) -> void;

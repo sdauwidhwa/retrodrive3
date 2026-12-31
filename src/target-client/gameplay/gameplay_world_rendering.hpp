@@ -40,7 +40,9 @@ struct gameplay_world_frame {
     std::optional<structure_part>                             preview;
     std::optional<glm::dvec3>                                 preview_anchor;
     bool                                                      wz_preview_valid{};
-    // The pipes and cables tool shows the focused vessel's free sockets and the connection laid next.
+    // The preview stands in this vessel's frame, unless anchored in the world; the pipes and cables
+    // tool shows its free sockets and the connection laid next.
+    vessel_id                                                 build_vessel{};
     std::optional<connection_kind>                            shown_socket_kind;
     std::optional<structure_socket>                           connection_start, aimed_socket;
     std::optional<structure_connection>                       preview_connection;

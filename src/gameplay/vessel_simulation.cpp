@@ -307,6 +307,14 @@ auto game_state::placement_blocked(const group_sim_physics& physics, vessel_id i
     return false;
 }
 
+auto game_state::builder_status(player_id player, glm::dvec3 site) -> command_status {
+    if (allowed_control_modes.wz_debug_free_camera)
+        return command_status::applied;
+    if (!allowed_control_modes.piloting)
+        return command_status::piloting_disabled;
+    return builder_near(player, site) ? command_status::applied : command_status::no_builder_in_reach;
+}
+
 auto game_state::take_building_materials(player_id player, const structure_part& part, glm::dvec3 site, std::vector<inventory_instance>& contents) -> command_status {
     if (rules.wz_free_construction)
         return command_status::applied;
@@ -324,10 +332,8 @@ auto game_state::take_building_materials(player_id player, const structure_part&
 
 auto game_state::apply_vessel_command(player_id player, const game_command& command, command_result& result) -> void {
     if (const auto* create = std::get_if<spawn_vessel_command>(&command)) {
-        if (!allowed_control_modes.spectator) {
-            result.status = command_status::building_disabled;
+        if (result.status = builder_status(player, create->position); result.status != command_status::applied)
             return;
-        }
         if (create->part.kind == game_content().loose_items) {
             result.status = command_status::not_buildable;
             return;
@@ -391,17 +397,37 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
                 return;
             }
             if constexpr (std::is_same_v<T, despawn_vessel_command>) {
-                if (!allowed_control_modes.spectator) {
-                    result.status = command_status::building_disabled;
+                if (!allowed_control_modes.wz_debug_free_camera) {
+                    result.status = command_status::debug_free_camera_required;
                     return;
                 }
                 destroy_vessel_bodies(*physics.world, vessel);
                 physics.vessels.erase(edit.vessel);
             } else {
-                if (!allowed_control_modes.spectator) {
-                    result.status = command_status::building_disabled;
-                    return;
+                const auto vessel_pose = physics.world->get_world_transform(vessel.body);
+                const auto part_at     = [&](structure_part_id id) {
+                    const auto part = std::ranges::find(vessel.posed->parts, id, &structure_part::id);
+                    return part == vessel.posed->parts.end() ? vessel_pose.position : vessel_pose.position + glm::dvec3{vessel_pose.rotation * part->position};
+                };
+                glm::dvec3 site = vessel_pose.position;
+                if constexpr (std::is_same_v<T, weld_part_command>)
+                    site = vessel_pose.position + glm::dvec3{vessel_pose.rotation * edit.part.position};
+                else if constexpr (std::is_same_v<T, attach_part_command>) {
+                    if (const auto loose = physics.vessels.find(edit.loose); loose != physics.vessels.end())
+                        site = physics.world->get_world_transform(loose->second.body).position;
+                } else if constexpr (std::is_same_v<T, remove_part_command> || std::is_same_v<T, detach_part_command>)
+                    site = part_at(edit.part);
+                else if constexpr (std::is_same_v<T, disconnect_socket_command>)
+                    site = part_at(edit.socket.part);
+                else if constexpr (std::is_same_v<T, connect_sockets_command>) {
+                    const auto first = part_at(edit.connection.ends[0].part);
+                    if (builder_status(player, first) == command_status::applied)
+                        site = first;
+                    else
+                        site = part_at(edit.connection.ends[1].part);
                 }
+                if (result.status = builder_status(player, site); result.status != command_status::applied)
+                    return;
                 // Loose items lie as they are: nothing is built from them, onto them or out of them.
                 const auto wz_loose_items = [](const structure_layout& layout) { return std::ranges::contains(layout.parts, game_content().loose_items, &structure_part::kind); };
                 bool       wz_refused     = wz_loose_items(*vessel.layout);

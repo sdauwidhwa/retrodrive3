@@ -11,10 +11,10 @@
 // keep hover and keyboard focus.
 class gameplay_asset_explorer {
 public:
-    bool                          open{}, create_requested{}, create_character_requested{};
+    bool                          open{}, create_character_requested{};
     std::optional<gameplay_focus> selection;
 
-    auto prepare(dom_tree& tree, handle_dom_node parent, player_game_control_mode_allowed allowed_control_modes, const world_engine_settings& engine, uint64_t player, uint64_t faction, const vessel_snapshot& snapshot, gameplay_focus active, glm::vec2 extent, dom_interaction_state& interaction) -> void;
+    auto prepare(dom_tree& tree, handle_dom_node parent, player_game_control_mode_allowed allowed_control_modes, const world_engine_settings& engine, uint64_t player, const vessel_snapshot& snapshot, gameplay_focus active, glm::vec2 extent, dom_interaction_state& interaction) -> void;
     // Removes the window from the tree while closed.
     auto hide(dom_tree& tree, dom_interaction_state& interaction) -> void;
     auto window() const -> const floating_window& { return m_window; }
@@ -22,11 +22,11 @@ public:
 private:
     struct asset_row {
         std::string                                  name;
-        std::array<std::optional<gameplay_focus>, 3> cells; // Control, build, observe.
+        std::array<std::optional<gameplay_focus>, 1> cells; // Walk.
     };
     struct row_nodes {
         handle_dom_node                line, name;
-        std::array<handle_dom_node, 3> cells;
+        std::array<handle_dom_node, 1> cells;
     };
 
     auto rebuild(handle_dom_node parent, glm::vec2 extent, dom_interaction_state& interaction) -> void;
@@ -37,8 +37,9 @@ private:
     dom_scroll_view              m_list;
     std::vector<gameplay_focus>  m_views;
     std::vector<asset_row>       m_asset_rows;
-    std::optional<bool>          m_can_create_vessel, m_can_create_character; // Empty when spectator construction is disabled.
+    std::optional<bool>          m_can_create_character; // Empty when characters cannot be created.
+    bool                         m_wz_create_here{};     // At the debug free camera rather than the world spawn.
     std::vector<handle_dom_node> m_view_buttons;
     std::vector<row_nodes>       m_rows;
-    handle_dom_node              m_panel, m_current, m_create_vessel, m_create_character, m_empty, m_groups;
+    handle_dom_node              m_panel, m_current, m_create_character, m_empty, m_groups;
 };

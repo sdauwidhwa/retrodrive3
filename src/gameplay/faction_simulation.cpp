@@ -18,6 +18,11 @@ auto game_state::faction_monoliths() const -> const std::vector<faction_monolith
     return m_faction_monoliths;
 }
 
+auto game_state::world_spawn() const -> glm::dvec3 {
+    std::call_once(m_world_spawn_generated, [this] { m_world_spawn = generate_world_spawn(m_terrain_world.seed()); });
+    return m_world_spawn;
+}
+
 auto game_state::faction_of_player(player_id player) const -> faction_id {
     std::scoped_lock lock(m_command_mutex);
     const auto       found = m_registered_players.find(player);

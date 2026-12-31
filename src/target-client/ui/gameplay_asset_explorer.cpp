@@ -9,9 +9,7 @@ struct column {
     float            width;
 };
 constexpr std::array k_columns{
-    column{"Walk",    64},
-    column{"Build",   64},
-    column{"Observe", 80}
+    column{"Walk", 64}
 };
 
 auto text(handle_dom_node parent, dom_tree& tree, std::string_view value, dom_style style = {}, glm::vec4 color = ui_theme::k_text) -> handle_dom_node {
@@ -59,31 +57,22 @@ auto group_sim_lines(const vessel_snapshot& snapshot) -> std::vector<std::string
 }
 }
 
-auto gameplay_asset_explorer::prepare(dom_tree& tree, handle_dom_node parent, player_game_control_mode_allowed allowed_control_modes, const world_engine_settings& engine, uint64_t player, uint64_t faction, const vessel_snapshot& snapshot, gameplay_focus active, glm::vec2 extent, dom_interaction_state& interaction) -> void {
+auto gameplay_asset_explorer::prepare(dom_tree& tree, handle_dom_node parent, player_game_control_mode_allowed allowed_control_modes, const world_engine_settings& engine, uint64_t player, const vessel_snapshot& snapshot, gameplay_focus active, glm::vec2 extent, dom_interaction_state& interaction) -> void {
     m_p_tree = &tree;
     std::vector<gameplay_focus> views;
-    if (allowed_control_modes.spectator)
-        views.push_back({player_game_control_mode::spectator});
-    if (views.empty())
-        views.push_back({player_game_control_mode::fixed});
+    views.push_back(default_gameplay_focus(allowed_control_modes));
     std::vector<asset_row> asset_rows;
-    for (const auto& vessel : snapshot.vessels) {
-        auto& row = asset_rows.emplace_back(fmt::format("Vessel {}{}", vessel.id, carried(vessel.carrier)));
-        if (allowed_control_modes.spectator && faction && vessel.faction == faction)
-            row.cells[1] = {player_game_control_mode::build, vessel.id};
-        if (allowed_control_modes.spectator)
-            row.cells[2] = {player_game_control_mode::spectator, vessel.id};
-    }
+    for (const auto& vessel : snapshot.vessels)
+        asset_rows.emplace_back(fmt::format("Vessel {}{}", vessel.id, carried(vessel.carrier)));
     for (const auto& walker : snapshot.character_walkers) {
         auto& row = asset_rows.emplace_back(fmt::format("Character {}{}", walker.id, carried(walker.carrier)));
         if (allowed_control_modes.piloting && player && walker.player == player)
             row.cells[0] = {.mode = player_game_control_mode::walker, .character = walker.id};
     }
-    std::optional<bool> can_create_vessel, can_create_character;
-    if (allowed_control_modes.spectator) {
-        can_create_vessel    = snapshot.vessels.size() < engine.vessels;
+    std::optional<bool> can_create_character;
+    if (allowed_control_modes.wz_debug_free_camera || allowed_control_modes.piloting)
         can_create_character = snapshot.character_walkers.size() < engine.character_walkers;
-    }
+    m_wz_create_here = allowed_control_modes.wz_debug_free_camera;
 
     if (m_window.bounds.size == glm::vec2{}) {
         m_window.bounds = {
@@ -97,10 +86,9 @@ auto gameplay_asset_explorer::prepare(dom_tree& tree, handle_dom_node parent, pl
 
     if (!tree.get(m_window.frame()))
         m_window.raise();
-    const bool wz_structure = !tree.get(m_panel) || views.size() != m_view_buttons.size() || can_create_vessel.has_value() != m_can_create_vessel.has_value();
+    const bool wz_structure = !tree.get(m_panel) || views.size() != m_view_buttons.size() || can_create_character.has_value() != m_can_create_character.has_value();
     m_views                 = std::move(views);
     m_asset_rows            = std::move(asset_rows);
-    m_can_create_vessel     = can_create_vessel;
     m_can_create_character  = can_create_character;
     if (wz_structure)
         rebuild(parent, extent, interaction);
@@ -113,10 +101,11 @@ auto gameplay_asset_explorer::prepare(dom_tree& tree, handle_dom_node parent, pl
         p_current->text = to_u32string("Current view: " + focus_label(active));
     for (size_t i = 0; i < m_views.size(); ++i)
         dom_button_set(tree, m_view_buttons[i], {.label = to_u32string(focus_label(m_views[i])), .on_click = [this, view = m_views[i]] { selection = view; }, .wz_selected = m_views[i] == active});
-    if (m_can_create_vessel) {
-        dom_button_set(tree, m_create_vessel, {.label = *m_can_create_vessel ? U"Build new vessel or building" : U"Vessel limit reached", .on_click = [this] { create_requested = true; }, .wz_enabled = *m_can_create_vessel});
-        dom_button_set(tree, m_create_character, {.label = *m_can_create_character ? U"Create character here" : U"Character limit reached", .on_click = [this] { create_character_requested = true; }, .wz_enabled = *m_can_create_character});
-    }
+    if (m_can_create_character)
+        dom_button_set(tree, m_create_character, {.label      = !*m_can_create_character ? U"Character limit reached" : m_wz_create_here ? U"Create character here"
+                                                                                                                                         : U"Create character at the world spawn",
+                                                  .on_click   = [this] { create_character_requested = true; },
+                                                  .wz_enabled = *m_can_create_character});
     if (auto* p_empty = tree.get(m_empty))
         p_empty->text = m_asset_rows.empty() ? U"No vessels or characters in session" : U"";
     for (size_t i = 0; i < m_rows.size(); ++i) {
@@ -169,12 +158,9 @@ auto gameplay_asset_explorer::rebuild(handle_dom_node parent, glm::vec2 extent, 
     m_current                           = text(m_panel, tree, "");
     for (size_t i = 0; i < m_views.size(); ++i)
         m_view_buttons.push_back(dom_button(tree, m_panel, {}));
-    m_create_vessel = m_create_character = {};
-    if (m_can_create_vessel) {
-        const auto create  = dom_row(tree, m_panel);
-        m_create_vessel    = dom_button(tree, create, {}, {.flex_grow = 1});
-        m_create_character = dom_button(tree, create, {}, {.flex_grow = 1});
-    }
+    m_create_character = {};
+    if (m_can_create_character)
+        m_create_character = dom_button(tree, dom_row(tree, m_panel), {}, {.flex_grow = 1});
     // The header leaves room for the list's scroll bar so its titles stay over their columns.
     const auto header = dom_row(tree, m_panel, {.padding_right = ui_theme::k_gap + ui_theme::k_scroll_width});
     text(tree.create_box({.flex_grow = 1}, header), tree, "Asset", {}, ui_theme::k_text_muted);

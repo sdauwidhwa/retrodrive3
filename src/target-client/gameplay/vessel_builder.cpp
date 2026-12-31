@@ -12,8 +12,8 @@ auto vessel_status_text(command_status status) -> std::string_view {
         return "Something already occupies that space.";
     case command_status::not_owner:
         return "This vessel belongs to another player.";
-    case command_status::building_disabled:
-        return "Spectator construction is disabled in this session.";
+    case command_status::debug_free_camera_required:
+        return "That needs the debug free camera, which this session does not allow.";
     case command_status::piloting_disabled:
         return "Piloting is disabled in this session.";
     case command_status::stale_layout:
@@ -197,14 +197,16 @@ auto trace_terrain(const terrain_system::world& terrain, glm::dvec3 origin, glm:
 
 // A new vessel's first part stands on gravity, faces away from the camera and turns by the build
 // rotation. Aimed at nearby terrain, it rests on it; otherwise it floats ahead of the camera.
-auto update_first_part_placement(client_state& client, net::client_session& session, const input::controls& input, glm::vec3 ray, structure_part candidate) -> void {
+auto update_first_part_placement(client_state& client, net::client_session& session, const input::controls& input, glm::vec3 ray, structure_part candidate, const std::optional<glm::dvec3>& builder) -> void {
     using input::act;
-    constexpr double          ground_reach = 60, float_distance = 12;
-    const auto&               state    = session.state();
-    const auto&               terrain  = state.terrain_world();
-    const auto                gravity  = glm::vec3{terrain_system::environment_at(terrain.seed(), client.camera.position).gravity};
-    const auto                up       = glm::length(gravity) > 1e-6f ? -glm::normalize(gravity) : glm::vec3{0, 1, 0};
-    const auto                rotation = glm::normalize(view_toward(glm::vec3{client.camera.target - client.camera.position}, up) * client.build_rotation);
+    const auto                reach          = character_walker_capabilities_of().build_reach;
+    const double              ground_reach   = builder ? glm::distance(client.camera.position, *builder) + reach : 60.0;
+    const double              float_distance = builder ? std::min(12.0, ground_reach - reach * 0.5) : 12.0;
+    const auto&               state          = session.state();
+    const auto&               terrain        = state.terrain_world();
+    const auto                gravity        = glm::vec3{terrain_system::environment_at(terrain.seed(), client.camera.position).gravity};
+    const auto                up             = glm::length(gravity) > 1e-6f ? -glm::normalize(gravity) : glm::vec3{0, 1, 0};
+    const auto                rotation       = glm::normalize(view_toward(glm::vec3{client.camera.target - client.camera.position}, up) * client.build_rotation);
     std::optional<glm::dvec3> ground;
     bool                      wz_terrain_known = true;
     try {
@@ -230,44 +232,38 @@ auto update_first_part_placement(client_state& client, net::client_session& sess
     client.preview           = candidate;
     client.preview->rotation = rotation;
     client.preview_anchor    = anchor;
-    client.preview_valid     = (!foundation || touches) && std::ranges::none_of(client.displayed_vessels, [&](const auto& v) { return v.posed && overlaps_structure(candidate, anchor, rotation, *v.posed, v.position, v.rotation); });
-    client.build_hint        = foundation ? "Click to lay the foundation where it touches the ground." : "Click to place the first part.";
+    const bool wz_in_reach   = !builder || glm::distance(anchor, *builder) <= reach;
+    client.preview_valid     = wz_in_reach && (!foundation || touches) && std::ranges::none_of(client.displayed_vessels, [&](const auto& v) { return v.posed && overlaps_structure(candidate, anchor, rotation, *v.posed, v.position, v.rotation); });
+    client.build_hint        = !wz_in_reach ? fmt::format("Out of reach: the character builds within {:.0f} m.", reach) : foundation ? "Click to lay the foundation where it touches the ground."
+                                                                                                                                     : "Click to place the first part.";
     append_line(client.build_hint, construction_readout(client, state, candidate, anchor));
     if (input.fired(act::build_weld)) {
         if (client.preview_valid)
             submit_first_part(client, session, state.vessels(), anchor, rotation, candidate);
         else
-            client.build_status = foundation && !touches ? vessel_status_text(command_status::foundation_off_ground) : vessel_status_text(command_status::occupied_space);
+            client.build_status = !wz_in_reach ? vessel_status_text(command_status::no_builder_in_reach) : foundation && !touches ? vessel_status_text(command_status::foundation_off_ground)
+                                                                                                                                  : vessel_status_text(command_status::occupied_space);
     }
 }
 }
 
-auto update_attach_builder(client_state& client, net::client_session& session, const input::controls& input, const vessel_state& focused, const vessel_state& loose) -> void {
-    if (!loose.posed || loose.posed->parts.size() != 1 || loose.faction != focused.faction)
-        return;
-    const auto& layout  = *focused.posed;
-    const auto  inverse = glm::conjugate(focused.rotation);
-    const auto& name    = part_definition(loose.posed->parts.front().kind).name;
-    auto        part    = loose.posed->parts.front();
-    part.position       = inverse * glm::vec3{loose.position + glm::dvec3{loose.rotation * part.position} - focused.position};
-    part.rotation       = glm::normalize(inverse * loose.rotation * part.rotation);
-    part.id             = 0;
-    const auto flush    = flush_against(layout, part, 0.3f);
-    if (!flush) {
-        client.build_hint = fmt::format("Bring the {} against this vessel to attach it.", name);
-        return;
+// Where an aimed loose one-part vessel attaches: squared up against the first of the faction's other
+// vessels it rests against.
+auto find_attachment(const client_state& client, const vessel_state& loose) -> std::optional<std::pair<const vessel_state*, structure_part>> {
+    if (!loose.posed || loose.posed->parts.size() != 1)
+        return std::nullopt;
+    for (const auto& vessel : client.displayed_vessels) {
+        if (vessel.id == loose.id || !vessel.posed || vessel.faction != loose.faction)
+            continue;
+        const auto inverse = glm::conjugate(vessel.rotation);
+        auto       part    = loose.posed->parts.front();
+        part.position      = inverse * glm::vec3{loose.position + glm::dvec3{loose.rotation * part.position} - vessel.position};
+        part.rotation      = glm::normalize(inverse * loose.rotation * part.rotation);
+        part.id            = 0;
+        if (const auto flush = flush_against(*vessel.posed, part, 0.3f))
+            return std::pair{&vessel, *flush};
     }
-    part                 = *flush;
-    client.preview       = part;
-    client.preview_valid = can_weld(layout, part);
-    client.build_hint    = fmt::format("{} attaches the {} to this vessel.", input.keys_text(input::act::build_attach), name);
-    if (!input.fired(input::act::build_attach))
-        return;
-    if (client.preview_valid) {
-        session.submit(attach_part_command{.vessel = focused.id, .revision = focused.layout_revision, .loose = loose.id, .position = part.position, .rotation = part.rotation});
-        client.build_status.clear();
-    } else
-        client.build_status = vessel_status_text(command_status::invalid_weld);
+    return std::nullopt;
 }
 
 auto chosen_part_parameters(const client_state& client, part_kind kind) -> std::vector<float> {
@@ -282,7 +278,9 @@ auto update_vessel_builder(client_state& client, net::client_session& session, c
     client.preview_connection.reset();
     client.aimed_socket.reset();
     client.build_hint.clear();
-    if (!input.scope_active(input::scope_id::mode_build) || client.focus.mode != player_game_control_mode::build || viewport.x <= 0 || viewport.y <= 0)
+    if (!client.connection_start)
+        client.build_vessel = 0;
+    if (!input.scope_active(input::scope_id::mode_build) || !client.wz_building || viewport.x <= 0 || viewport.y <= 0)
         return;
     const auto& palette = build_palette_entries();
     for (size_t slot = 0; slot < k_build_slot_keys && slot < palette.size(); ++slot)
@@ -298,32 +296,25 @@ auto update_vessel_builder(client_state& client, net::client_session& session, c
         client.build_rotation = glm::normalize(glm::angleAxis(dt * 1.6f, glm::normalize(spin)) * client.build_rotation);
     if (input.fired(act::build_reset))
         client.build_rotation = {1, 0, 0, 0};
-    if (input.active(act::view_look) || !input.scope_hovered(input::scope_id::mode_build))
+    // While looking, the crosshair aims.
+    const bool wz_looking = input.active(act::view_look);
+    if (!wz_looking && !input.scope_hovered(input::scope_id::mode_build))
         return;
-    const auto pointer_ray = cursor_ray(client, viewport, input.mouse_position());
+    const auto pointer_ray = cursor_ray(client, viewport, wz_looking ? viewport * 0.5f : input.mouse_position());
     if (!pointer_ray)
         return;
-    const auto ray = *pointer_ray;
-    if (!client.focus.vessel) {
-        if (p_laid_kind)
-            client.build_hint = "Choose a part to start a vessel or building.";
-        else if (const auto kind = std::get<part_kind>(client.build_choice); !client.build_on_spawn)
-            update_first_part_placement(client, session, input, ray, {.kind = kind, .parameters = chosen_part_parameters(client, kind), .wz_rigid = client.build_rigid.contains(kind)});
-        return;
-    }
-    if (p_laid_kind) {
-        const auto focused = std::ranges::find(client.displayed_vessels, client.focus.vessel, &vessel_state::id);
-        if (focused != client.displayed_vessels.end() && focused->posed) {
-            const auto inverse = glm::conjugate(focused->rotation);
-            update_connection_builder(client, session, input, *focused, *p_laid_kind, inverse * glm::vec3{client.camera.position - focused->position}, inverse * ray);
-        }
-        return;
-    }
-    const auto                   build_part = std::get<part_kind>(client.build_choice);
-    const vessel_state*          nearest    = nullptr;
+    const auto                ray = *pointer_ray;
+    // A character builds within its reach; the debug free camera anywhere it aims.
+    std::optional<glm::dvec3> builder;
+    if (client.focus.mode == player_game_control_mode::walker)
+        if (const auto walker = std::ranges::find(client.displayed_character_walkers, client.focus.character, &character_walker_state::id); walker != client.displayed_character_walkers.end())
+            builder = walker->position;
+    const float                  build_reach = character_walker_capabilities_of().build_reach;
+    const float                  reach       = builder ? static_cast<float>(glm::distance(client.camera.position, *builder)) + build_reach : 100.f;
+    const auto                   in_reach    = [&](glm::dvec3 site) { return !builder || glm::distance(site, *builder) <= build_reach; };
+    const vessel_state*          nearest     = nullptr;
     std::optional<structure_hit> hit;
     glm::vec3                    local_origin{}, local_ray{};
-    constexpr float              reach = 100.f;
     for (const auto& v : client.displayed_vessels) {
         const auto delta = client.camera.position - v.position;
         if (!v.posed || glm::length(delta) > reach + structure_radius(*v.posed))
@@ -337,13 +328,31 @@ auto update_vessel_builder(client_state& client, net::client_session& session, c
             local_ray    = inv * ray;
         }
     }
-    if (!nearest)
-        return;
-    if (nearest->id != client.focus.vessel) {
-        if (const auto focused = std::ranges::find(client.displayed_vessels, client.focus.vessel, &vessel_state::id); focused != client.displayed_vessels.end() && focused->posed)
-            update_attach_builder(client, session, input, *focused, *nearest);
+    if (nearest && nearest->faction != client.faction) {
+        client.build_hint = vessel_status_text(command_status::not_owner);
         return;
     }
+    if (p_laid_kind) {
+        const auto target = std::ranges::find(client.displayed_vessels, client.connection_start ? client.build_vessel : nearest ? nearest->id
+                                                                                                                                : vessel_id{},
+                                              &vessel_state::id);
+        if (target == client.displayed_vessels.end() || !target->posed) {
+            client.connection_start.reset();
+            client.build_hint = "Aim at a vessel's free socket.";
+            return;
+        }
+        client.build_vessel = target->id;
+        const auto inverse  = glm::conjugate(target->rotation);
+        update_connection_builder(client, session, input, *target, *p_laid_kind, inverse * glm::vec3{client.camera.position - target->position}, inverse * ray);
+        return;
+    }
+    const auto build_part = std::get<part_kind>(client.build_choice);
+    if (!nearest) {
+        if (!client.build_on_spawn)
+            update_first_part_placement(client, session, input, ray, {.kind = build_part, .parameters = chosen_part_parameters(client, build_part), .wz_rigid = client.build_rigid.contains(build_part)}, builder);
+        return;
+    }
+    client.build_vessel         = nearest->id;
     const auto&          layout = *nearest->posed;
     const structure_part candidate{.kind = build_part, .rotation = client.build_rotation, .parameters = chosen_part_parameters(client, build_part), .wz_rigid = client.build_rigid.contains(build_part)};
     const auto           aimed_end = pick_free_end(layout, local_origin, local_ray, reach);
@@ -369,15 +378,28 @@ auto update_vessel_builder(client_state& client, net::client_session& session, c
         client.build_hint = aimed_end ? "Click to fit the corridor from this end." : "Aim at a free hull end to fit the corridor from.";
     else if (snapped || !client.fit_start)
         client.preview = snapped ? *snapped : place_on_surface(*hit, candidate, client.wz_build_centered || input.active(act::build_center));
-    client.preview_valid = client.preview && (client.fit_start ? wz_fitted : snapped || !wz_requires_mount(build_part)) && layout.parts.size() < session.state().engine.parts_per_vessel && can_weld(layout, *client.preview) && std::ranges::none_of(client.displayed_vessels, [&](const auto& v) { return v.id != nearest->id && overlaps_structure(*client.preview, nearest->position, nearest->rotation, *v.posed, v.position, v.rotation); });
-    if (client.preview)
+    const bool wz_in_reach = !client.preview || in_reach(nearest->position + glm::dvec3{nearest->rotation * client.preview->position});
+    client.preview_valid   = client.preview && wz_in_reach && (client.fit_start ? wz_fitted : snapped || !wz_requires_mount(build_part)) && layout.parts.size() < session.state().engine.parts_per_vessel && can_weld(layout, *client.preview) && std::ranges::none_of(client.displayed_vessels, [&](const auto& v) { return v.id != nearest->id && overlaps_structure(*client.preview, nearest->position, nearest->rotation, *v.posed, v.position, v.rotation); });
+    if (!wz_in_reach)
+        append_line(client.build_hint, fmt::format("Out of reach: the character builds within {:.0f} m.", build_reach));
+    else if (client.preview)
         append_line(client.build_hint, construction_readout(client, session.state(), *client.preview, nearest->position + glm::dvec3{nearest->rotation * client.preview->position}));
+    const auto attachment = find_attachment(client, *nearest);
+    if (attachment)
+        append_line(client.build_hint, fmt::format("{} attaches the {} to vessel {}.", input.keys_text(act::build_attach), part_definition(layout.parts.front().kind).name, attachment->first->id));
     if (input.fired(act::build_remove)) {
         session.submit(remove_part_command{nearest->id, nearest->layout_revision, hit->part});
         client.build_status.clear();
     } else if (input.fired(act::build_attach)) {
-        session.submit(detach_part_command{nearest->id, nearest->layout_revision, hit->part});
         client.build_status.clear();
+        if (attachment) {
+            const auto& [p_target, part] = *attachment;
+            if (can_weld(*p_target->posed, part))
+                session.submit(attach_part_command{.vessel = p_target->id, .revision = p_target->layout_revision, .loose = nearest->id, .position = part.position, .rotation = part.rotation});
+            else
+                client.build_status = vessel_status_text(command_status::invalid_weld);
+        } else
+            session.submit(detach_part_command{nearest->id, nearest->layout_revision, hit->part});
     } else if (input.fired(act::build_weld)) {
         if (wz_picking_start) {
             client.fit_start    = aimed_end;
@@ -387,7 +409,9 @@ auto update_vessel_builder(client_state& client, net::client_session& session, c
             session.submit(weld_part_command{nearest->id, nearest->layout_revision, *client.preview});
             client.build_status.clear();
             client.fit_start.reset();
-        } else if (client.fit_start)
+        } else if (!wz_in_reach)
+            client.build_status = vessel_status_text(command_status::no_builder_in_reach);
+        else if (client.fit_start)
             client.build_status = client.preview                                 ? "The corridor can't reach that end within its length or angle."
                                   : aimed_end && *aimed_end != *client.fit_start ? "Only straight and bent corridors fit between two ends."
                                                                                  : "Aim at a second free hull end.";

@@ -100,8 +100,8 @@ auto game_state::operate_seat(group_sim_physics& physics, const simulated_charac
 
 auto game_state::apply_character_walker_command(player_id player, const game_command& command, command_result& result) -> void {
     if (const auto* create = std::get_if<spawn_character_walker_command>(&command)) {
-        if (!allowed_control_modes.spectator) {
-            result.status = command_status::building_disabled;
+        if (!allowed_control_modes.wz_debug_free_camera && !allowed_control_modes.piloting) {
+            result.status = command_status::piloting_disabled;
             return;
         }
         if (character_walker_count() >= engine.character_walkers) {
@@ -118,9 +118,10 @@ auto game_state::apply_character_walker_command(player_id player, const game_com
         }
         if (!m_next_character_walker)
             throw std::overflow_error("character identities exhausted");
-        auto&      physics = group_sim_for(create->position, k_character_walker_bounding_radius, {});
-        auto&      world   = *physics.world;
-        const auto body    = world.create_rigid_body_world(character_walker_shape(), actor_definition_of(container_kind::character_walker).mass, create->position, {1, 0, 0, 0}, world.origin_velocity(), true, 0.0f);
+        const auto position = allowed_control_modes.wz_debug_free_camera ? create->position : world_spawn();
+        auto&      physics  = group_sim_for(position, k_character_walker_bounding_radius, {});
+        auto&      world    = *physics.world;
+        const auto body     = world.create_rigid_body_world(character_walker_shape(), actor_definition_of(container_kind::character_walker).mass, position, {1, 0, 0, 0}, world.origin_velocity(), true, 0.0f);
         if (!body)
             throw std::runtime_error("could not create character body");
         result.character = m_next_character_walker++;

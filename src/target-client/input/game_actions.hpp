@@ -25,6 +25,7 @@ enum class scope_id : int {
     walker_tools,
     walker_hands,
     mode_seat,
+    view_orbit,
     count,
 };
 
@@ -85,6 +86,7 @@ enum class act : int {
 
     view_look,
     camera_detach,
+    game_build,
     camera_zoom,
     game_inspect,
 

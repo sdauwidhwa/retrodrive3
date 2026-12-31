@@ -203,27 +203,28 @@ private:
     std::vector<handle_dom_node>                m_texts;
 };
 
+// Detached from the character's eyes: orbiting its helm's vessel or flying freely.
 auto wz_camera_detached(const client_state& client) -> bool {
-    return client.wz_camera_detached && (client.focus.vessel || client.focus.mode == player_game_control_mode::walker);
+    return client.wz_camera_detached && client.focus.mode == player_game_control_mode::walker;
 }
 
-// What WASD drives and which tools the view offers. A detached camera takes WASD from the asset.
+// What WASD drives and which tools the view offers. A free camera takes WASD from the character;
+// the orbit at a helm leaves the seat its keys.
 auto mode_scopes(const client_state& client) -> std::vector<input::scope_id> {
     using enum input::scope_id;
-    const bool detached = wz_camera_detached(client);
     switch (client.focus.mode) {
     case player_game_control_mode::spectator:
-        if (!client.focus.vessel)
-            return {camera_free, mode_spectator};
-        return {detached ? camera_free : game_view};
-    case player_game_control_mode::build:
-        return detached || !client.focus.vessel ? std::vector{camera_free, mode_build} : std::vector{mode_build};
+        return {camera_free, client.wz_building ? mode_build : mode_spectator};
     case player_game_control_mode::walker: {
-        if (detached)
-            return {camera_free};
+        if (wz_camera_detached(client) && !client.camera_orbit_vessel)
+            return client.wz_building ? std::vector{camera_free, mode_build} : std::vector{camera_free};
         const auto walker = std::ranges::find(client.displayed_character_walkers, client.focus.character, &character_walker_state::id);
+        if (client.camera_orbit_vessel)
+            return {mode_walker, walker_tools, mode_seat, view_orbit};
         if (walker != client.displayed_character_walkers.end() && walker->seat_vessel)
             return {mode_walker, walker_tools, mode_seat};
+        if (client.wz_building)
+            return {mode_walker, mode_build};
         return {mode_walker, walker_tools, walker_hands};
     }
     default:
@@ -613,14 +614,14 @@ void application::run() {
             if (explorer.open && !explorer.window().instance())
                 opened(explorer.window());
             if (explorer.open)
-                explorer.prepare(ui_tree, hud_layer, state->allowed_control_modes, state->engine, client->player, client->faction, state->vessels(), client->focus, {window_extent.width, window_extent.height}, ui_interaction);
+                explorer.prepare(ui_tree, hud_layer, state->allowed_control_modes, state->engine, client->player, state->vessels(), client->focus, {window_extent.width, window_extent.height}, ui_interaction);
             if (player_input.fired(act::walker_inventory))
                 inventory.open = !inventory.open;
             else if (inventory.window().wz_close_fired(player_input))
                 inventory.open = false;
             {
                 std::vector<interaction_option> options;
-                if (client->focus.mode == player_game_control_mode::walker && !wz_camera_detached(*client) && !menu.open)
+                if (client->focus.mode == player_game_control_mode::walker && !wz_camera_detached(*client) && !client->wz_building && !menu.open)
                     options = interaction_options(*client, *state);
                 const auto selected = select_interaction(*client, options, player_input.axis(act::walker_interaction_pick).delta);
                 if (selected && player_input.fired(act::walker_interaction_confirm)) {
@@ -754,9 +755,7 @@ void application::run() {
             bool                                     roll_hidden = false;
             std::vector<act>                         hidden;
             std::vector<std::pair<act, std::string>> labels;
-            if (client->focus.mode == player_game_control_mode::build)
-                status = fmt::format("{} selected", build_palette_entry_name(client->build_choice));
-            else if (client->focus.mode == player_game_control_mode::walker) {
+            if (client->focus.mode == player_game_control_mode::walker) {
                 const auto shown = std::ranges::find(client->displayed_character_walkers, client->focus.character, &character_walker_state::id);
                 if (shown != client->displayed_character_walkers.end()) {
                     const auto motion = unit_motion(*client, *state, shown->position, shown->linear_velocity, shown->carrier, shown->carrier_body, shown->reference * shown->gravity);
@@ -798,9 +797,13 @@ void application::run() {
                         status += " | Gathering";
                 }
             }
-            // Hide what the view ignores: zoom only orbits, only an asset can be followed, and full
-            // gravity keeps a view level.
-            const bool follows = client->focus.vessel || client->focus.mode == player_game_control_mode::walker;
+            if (client->focus.mode == player_game_control_mode::fixed)
+                status = fmt::format("{} opens Gameplay assets, where you create a character or choose one to walk.", player_input.keys_text(act::game_explorer));
+            if (client->wz_building)
+                status = fmt::format("Building, {} selected{}{}", build_palette_entry_name(client->build_choice), status.empty() ? "" : " | ", status);
+            // Hide what the view ignores: zoom only orbits, only a character's camera detaches, and
+            // full gravity keeps a view level.
+            const bool follows = client->focus.mode == player_game_control_mode::walker;
             if (roll_hidden || gravity_alignment(glm::vec3{terrain_system::environment_at(state->terrain_world().seed(), client->camera.position).gravity}) >= 1)
                 hidden.push_back(act::camera_roll);
             if (roll_hidden)
@@ -814,9 +817,13 @@ void application::run() {
                 hidden.push_back(act::walker_throw);
             else if (throw_started && throw_speed(frame_clock::now()) > 0)
                 labels.emplace_back(act::walker_throw, fmt::format("Throw, {:.0f}%", throw_speed(frame_clock::now()) / k_throw_speed_limit * 100));
-            if (!follows || wz_camera_detached(*client) || client->focus.mode == player_game_control_mode::walker)
+            if (!client->camera_orbit_vessel)
                 hidden.push_back(act::camera_zoom);
-            if (wz_camera_detached(*client))
+            if (!wz_can_build(*client))
+                hidden.push_back(act::game_build);
+            if (client->camera_orbit_vessel)
+                status = fmt::format("Orbiting vessel {}, {} looks through the eyes again{}{}", client->camera_orbit_vessel, player_input.keys_text(act::camera_detach), status.empty() ? "" : " | ", status);
+            else if (wz_camera_detached(*client))
                 status = fmt::format("Free camera, {} follows again{}{}", player_input.keys_text(act::camera_detach), status.empty() ? "" : " | ", status);
             const auto hints              = player_input.hints(hidden, labels);
             ui_tree.get(focus_help)->text = to_u32string(fmt::format("{}{}{}{}{}{}{}", focus_label(client->focus), status.empty() ? "" : "\n", status, client->build_hint.empty() ? "" : "\n", client->build_hint, client->build_status.empty() ? "" : "\n", client->build_status));
@@ -828,13 +835,13 @@ void application::run() {
             hud_layer_style.height                      = menu.open ? 0 : extent.y;
             hud_layer_style.wz_pointer_transparent      = menu.open;
             ui_tree.get(window_buttons)->style.position = glm::vec2{extent.x - k_hud_margin - k_window_button_width, k_hud_margin};
-            if (client->focus.mode == player_game_control_mode::build && !wz_camera_detached(*client)) {
+            if (player_input.scope_active(input::scope_id::mode_build)) {
                 if (player_input.fired(act::build_window))
                     build_options_window.open = !build_options_window.open;
                 else if (build_options_window.window().wz_close_fired(player_input))
                     build_options_window.open = false;
             }
-            if (client->focus.mode == player_game_control_mode::build && !wz_camera_detached(*client) && build_options_window.open) {
+            if (player_input.scope_active(input::scope_id::mode_build) && build_options_window.open) {
                 build_window_keys keys{
                     .slots  = std::vector<std::string>(build_palette_entries().size()),
                     .pitch  = player_input.keys_text(act::build_spin_x),
@@ -943,10 +950,6 @@ void application::run() {
             log_info("graphics settings saved to {}", graphics_settings_file.string());
         }
         if (mode_state == app_mode::in_game) {
-            if (std::exchange(explorer.create_requested, false)) {
-                request_vessel_creation(*client, *state);
-                explorer.open = false;
-            }
             for (auto& request : std::exchange(inventory.requests, {}))
                 session->submit(std::move(request));
             if (auto command = std::exchange(factions.command, std::nullopt))

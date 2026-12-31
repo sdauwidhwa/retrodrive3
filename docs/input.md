@@ -149,16 +149,17 @@ app                      perf keys, settings
 │  ├─ settings           blocks hud and game while open
 │  └─ text               a focused text field; blocks hud and game
 └─ game                  assets, debug overlays
-   └─ game.view          save, create, character, look, free camera, zoom
+   └─ game.view          save, create, character, look, free camera, build
       ├─ view.look       activated by look: mouse motion turns or orbits the camera
       ├─ camera.free     group drive: free camera movement, sprint, speed
       ├─ mode.walker     group drive: walk, inventory, open aimed storage
       │  └─ mode.seat    seated: seat axes and buttons; blocks mode.build and mode.spectator
+      │     └─ view.orbit  the camera orbits the helm's vessel: zoom
       ├─ mode.spectator  group tools: dig, fill
       └─ mode.build      group tools: parts, rotation, weld, remove, attach and detach, Build window
 ```
 
-`drive` holds what WASD moves: the free camera or the character, and through a seat a part or the vessel. Detaching the camera from a character requests `camera.free` in place of `mode.walker`; build keeps `mode.build` beside it. `app`, `ui` and `hud` are declared `hover_one_child`: the pointer is over the UI or the game, over one UI tree, and over one HUD window.
+`drive` holds what WASD moves: the free camera or the character, and through a seat a part or the vessel. Detaching the camera from a character requests `camera.free` in place of `mode.walker`, and near the faction's buildings building keeps `mode.build` beside it; building while walking requests `mode.build` in place of `walker.tools`, and the debug free camera in place of `mode.spectator`. The orbit at a helm keeps `mode.walker` and `mode.seat`, so the seat keys still fly the vessel. `app`, `ui` and `hud` are declared `hover_one_child`: the pointer is over the UI or the game, over one UI tree, and over one HUD window.
 
 Every `floating_window` frame declares the `window` scope; scopes of the window's own go on its content box. `window.close` (Esc) fires in one window instance, and each window checks whether it is its own. The instance comes from the first request naming the scope: Settings while open (it is modal), then the hovered window, then the window holding focus, then the window opened last. Instances carry a per-tree serial, so windows of the diagnostics tree and the HUD tree never collide. Below `game.view` the hover chain branches, so the free camera and the build tools both receive the pointer.
 

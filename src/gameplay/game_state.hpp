@@ -77,6 +77,7 @@ struct game_state {
     auto apply_server_factions(faction_roster value) -> void;
     // Generated on first use.
     auto faction_monoliths() const -> const std::vector<faction_monolith>&;
+    auto world_spawn() const -> glm::dvec3;
     // Generated on first use and kept; safe from any thread.
     auto trees_in_cell(tree_cell_id cell) const -> std::shared_ptr<const std::vector<tree>>;
     auto save_vessels() const -> vessel_checkpoint;
@@ -129,6 +130,9 @@ private:
     auto        deliver_output(std::vector<material_source>& sources, item_kind kind, uint32_t count) -> bool;
     // The player's character nearest the site within its build reach.
     auto        builder_near(player_id player, glm::dvec3 site) -> std::optional<character_walker_id>;
+    // Whether the player may build at the site: one of its characters within build reach, unless the
+    // debug free camera is allowed.
+    auto        builder_status(player_id player, glm::dvec3 site) -> command_status;
     // Takes what building the part takes from the sources (docs/construction.md#building-from-materials);
     // a stored part brings what it holds into contents.
     auto        take_construction_materials(std::vector<material_source>& sources, const structure_part& part, std::vector<inventory_instance>& contents) -> command_status;
@@ -459,6 +463,8 @@ private:
     faction_id                             m_next_faction{k_first_player_faction};
     faction_roster                         m_faction_roster; // What factions() returns; rebuilt by publish_factions.
     mutable std::once_flag                 m_monoliths_generated;
+    mutable glm::dvec3                     m_world_spawn{};
+    mutable std::once_flag                 m_world_spawn_generated;
     mutable std::vector<faction_monolith>  m_faction_monoliths;
     player_id                              m_next_player{1};
     server_command_id                      m_next_command{1};

@@ -76,6 +76,8 @@ auto build() -> schema {
     scope(scope_id::mode_seat, "mode.seat", "mode.walker", {
     },
           {.blocks = {"mode.build", "mode.spectator", "walker.hands"}, .label = "Seat"});
+    // At a helm, the camera orbits the vessel; the wheel zooms it rather than picking interactions.
+    scope(scope_id::view_orbit, "view.orbit", "mode.seat", {}, {.label = "Vessel orbit"});
 
     const auto action = [&](act id, std::string name, std::string scope_name, action_kind kind, std::string label, binding defaults, int hint = 0, std::string activates = {}) {
         if (out.actions.size() != static_cast<size_t>(id))
@@ -139,7 +141,8 @@ auto build() -> schema {
 
     action(act::view_look, "view.look", "game.view", continuous, "Look", keys({"RMB"}), 20, "view.look");
     action(act::camera_detach, "camera.detach", "game.view", once, "Free camera", keys({"V"}), 4);
-    action(act::camera_zoom, "camera.zoom", "game.view", axis, "Zoom", wheel(), 5);
+    action(act::game_build, "game.build", "game.view", once, "Build", keys({"B"}), 4);
+    action(act::camera_zoom, "camera.zoom", "view.orbit", axis, "Zoom", wheel(), 5);
     action(act::game_inspect, "game.inspect", "game.view", once, "Inspect", {.entries = {ref("general.inspect")}}, 3);
 
     action(act::look_yaw, "look.yaw", "view.look", axis, "Turn", {.motions = {{motion::mouse_x, 1}}});
@@ -169,7 +172,7 @@ auto build() -> schema {
     action(act::build_center, "build.center", "mode.build", continuous, "Center on face", keys({"LAlt"}), 8);
     action(act::build_fit, "build.fit", "mode.build", once, "Fit corridor between ends", keys({"G"}), 6);
     action(act::build_remove, "build.remove", "mode.build", once, "Remove aimed part or connection", keys({"Del"}), 7);
-    action(act::build_attach, "build.attach", "mode.build", once, "Attach aimed loose part to the vessel, or detach aimed part", keys({"B"}), 5);
+    action(act::build_attach, "build.attach", "mode.build", once, "Attach aimed loose part to the vessel, or detach aimed part", keys({"T"}), 5);
     action(act::build_window, "build.window", "mode.build", once, "Show or hide the Build window", keys({"O"}), 4);
     action(act::build_weld, "build.weld", "mode.build", once, "Weld or connect", keys({"LMB"}), 15);
 

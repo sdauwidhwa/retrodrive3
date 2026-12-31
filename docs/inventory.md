@@ -77,7 +77,7 @@ Only characters move items. `move_item_command` names the acting character, the 
 
 The change is made on copies of the actors' inventories and committed whole: revisions increment, masses update. Plain stacks merge into the first equal stack, otherwise they are appended. Contents and revisions are part of `hash_state`.
 
-`spawn_item_command` is a spectator tool: it creates items in any inventory, under the same admission rules. Despawning a character or a vessel destroys its contents.
+`spawn_item_command` is a debug free camera tool: it creates items in any inventory, under the same admission rules. Despawning a character or a vessel destroys its contents.
 
 ## Holding
 

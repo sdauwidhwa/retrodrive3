@@ -371,7 +371,7 @@ auto world_menu_page::add_options(handle_dom_node parent, bool wz_fixed_editable
         });
         dom_caption(tree, row, detail, ui_theme::k_text_muted);
     };
-    toggle("Spectating and building", "Free camera, building, and creating vessels, characters and items.", m_options.allowed_control_modes.spectator);
+    toggle("Debug free camera", "For testing: a free camera that builds anywhere, creates vessels, characters and items where it is, and digs terrain. Without it, players build only within reach of their characters.", m_options.allowed_control_modes.wz_debug_free_camera);
     toggle("Piloting", "Players fly their vessels, walk their characters and move their items.", m_options.allowed_control_modes.piloting);
     toggle("Player versus player", "Player factions may set each other hostile.", m_options.rules.wz_player_versus_player);
     toggle("Free construction", "Building takes no materials; otherwise a character within 10 m of the part pays for it.", m_options.rules.wz_free_construction);

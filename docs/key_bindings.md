@@ -61,9 +61,10 @@ Pointer use inside windows that is not rebindable: in the timeline, wheel zooms 
 | F3 | Game | Debug overlay: player, terrain revision, profiler status |
 | F4 | Game | Terrain LOD colors |
 | F5 | Game | Switch the terrain mesh between cubic and smooth |
-| Hold RMB, move mouse | View | Look, or orbit the followed vessel |
-| V | View | Detach or reattach the camera |
-| Wheel | View | Orbit distance |
+| Hold RMB, move mouse | View | Look, or orbit the helm's vessel |
+| V | View | Detach or reattach the camera: on a helm, orbit its vessel; outside every vessel, fly freely ([main.md](main.md#follow-camera)) |
+| B | View | Build, or stop building: walking, not seated; with the camera detached near your faction's buildings; or with the debug free camera ([main.md](main.md#building-and-piloting-a-vessel)) |
+| Wheel | Vessel orbit | Orbit distance, while the camera orbits the helm's vessel |
 | Ctrl+LMB | View | Inspect the part, character or monolith under the pointer, or under the crosshair while looking; over any window, the stack or object under the pointer, such as an inventory row or a row in a tooltip ([roadmap.md](roadmap.md#object-inspector)). `game.inspect` and `ui.inspect` both use `general.inspect`, so rebinding it moves both |
 
 ## Free camera
@@ -90,14 +91,14 @@ Start sprint (a toggle) has no default key.
 | Keys | Action |
 |---|---|
 | 1-9 | Select the part in that slot of the Build window (see [main.md](main.md#building-and-piloting-a-vessel)). Parts past the ninth slot are chosen by clicking. |
-| Move pointer / LMB | Preview a part on the aimed surface / weld it; when building a new vessel or building, preview the first part on the aimed terrain or ahead of the camera / place it |
+| Move pointer / LMB | Preview a part on the aimed vessel / weld it; aiming at no vessel, preview a new vessel's first part on the aimed terrain or ahead of the camera / place it. While looking (RMB), the crosshair aims. A character builds within 10 m of its centre |
 | Hold LAlt | Center the placement on the aimed face; the Build window can keep it on |
 | G | Choose the aimed free hull end, then fit the chosen straight or bent corridor from it to the end aimed at; G again cancels ([construction.md](construction.md#parametric-parts)). With fitting on in the Build window, LMB on a free end chooses it instead. |
 | Hold R / F, Z / X, Q / E | Rotate the part about the vessel's pitch, yaw and roll axes; a first part turns from upright, facing away from the camera |
 | 0 | Restore the original rotation |
 | O | Show or hide the Build window, where every option above can also be set |
 | Del | Remove the aimed part with its pipes, cables and shafts, unless that would cut the vessel in two. Removing the last part removes the vessel. |
-| B | Attach the aimed loose one-part vessel, such as a crate, to this vessel where it stands, squared up against the face nearest it; or detach the aimed part of this vessel into a loose one-part vessel, unless that would cut the vessel in two. Either keeps what it holds. |
+| T | Attach the aimed loose one-part vessel, such as a crate, to the vessel of your faction it rests against, squared up against the face nearest it; or detach the aimed part of a larger vessel into a loose one-part vessel, unless that would cut the vessel in two. Either keeps what it holds. |
 
 Pipes, cables and shafts are chosen in the Build window like parts, after them. With one chosen, its kind's free sockets show as small cubes in its colour. LMB on a socket starts a connection and LMB on a matching socket lays it; the preview is red, with the reason, when the building rules refuse it. LMB on the first socket again, or away from sockets, cancels. Del removes the aimed connection of that kind.
 

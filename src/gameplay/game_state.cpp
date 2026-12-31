@@ -190,6 +190,8 @@ auto game_state::apply_tick_commands(thread_pool* p_workers) -> bool {
             apply_faction_command(command.player, payload, result);
         } else if (!is_terrain_command(payload)) {
             apply_vessel_command(command.player, payload, result);
+        } else if (!allowed_control_modes.wz_debug_free_camera) {
+            result.status = command_status::debug_free_camera_required;
         } else {
             std::visit([&](const auto& value) {
                 using T = std::decay_t<decltype(value)>;

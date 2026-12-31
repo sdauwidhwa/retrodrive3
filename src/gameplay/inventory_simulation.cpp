@@ -215,8 +215,8 @@ auto game_state::apply_inventory_command(player_id player, const game_command& c
     };
 
     if (const auto* spawn = std::get_if<spawn_item_command>(&command)) {
-        if (!allowed_control_modes.spectator) {
-            result.status = command_status::building_disabled;
+        if (!allowed_control_modes.wz_debug_free_camera) {
+            result.status = command_status::debug_free_camera_required;
             return;
         }
         auto actor = actor_of(spawn->destination);

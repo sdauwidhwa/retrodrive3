@@ -673,8 +673,8 @@ auto test_game_keymap() -> void {
     test.release("Q");
 
     test.move(motion::wheel_y, 1);
-    test.frame({test.request("mode.build")});
-    check(test.value("camera.zoom").delta != 0 && test.value("camera.speed").delta == 0, "the wheel zooms an attached orbit");
+    test.frame({test.request("mode.walker"), test.request("mode.seat"), test.request("view.orbit")});
+    check(test.value("camera.zoom").delta != 0 && test.value("walker.interaction_pick").delta == 0 && test.value("camera.speed").delta == 0, "the wheel zooms the orbit at a helm");
     test.move(motion::wheel_y, 1);
     test.frame({test.request("camera.free"), test.request("mode.build")});
     check(test.value("camera.zoom").delta == 0 && test.value("camera.speed").delta != 0, "a detached camera takes the wheel for its speed");

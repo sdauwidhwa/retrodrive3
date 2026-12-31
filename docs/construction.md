@@ -92,7 +92,7 @@ Welding, building in place, dismantling and detaching are instant once their inp
 
 ## Starting vessels and buildings
 
-- **Any first part (built).** **Build new vessel or building** enters build mode without a vessel, flying the camera as a free spectator. The part chosen in the Build window follows the pointer, standing on local gravity, facing away from the camera and turned by the build rotation: on terrain the pointer aims at within 60 m, it rests on it, and otherwise it floats 12 m ahead. Clicking starts a vessel from it with its chosen parameters, and build mode carries on with that vessel. The frame is an ordinary part that nothing requires.
+- **Any first part (built).** Building (B) and aiming at no vessel, the part chosen in the Build window follows the aim, standing on local gravity, facing away from the camera and turned by the build rotation: on terrain aimed at within the character's build reach it rests on it, and otherwise it floats a little ahead; the debug free camera reaches 60 m and floats it 12 m ahead. Clicking starts a vessel from it with its chosen parameters, and building carries on. The frame is an ordinary part that nothing requires.
 - **Origin at the heaviest body (built).** A vessel's origin is the centre of mass of its heaviest body by its parts' mass, with ties going to the body holding the lowest part id. It is recomputed on every layout change and only translates: every part's stored pose moves by the same offset, the vessel keeps its orientation and every body keeps its place in the world. That body is body 0, and the vessel's radius, and with it its simulation group's bounds, stays tight.
 - **Removing the last part (built)** deletes the vessel.
 - **No splitting by removal.** Removing, dismantling or detaching a part is refused while it would cut the vessel in two, across welds and hinges alike. Only damage splits vessels (roadmap R6).
@@ -129,7 +129,7 @@ These steps are not on the [roadmap](roadmap.md) yet.
 1. **Recipes and crafting environments** ([crafting.md](crafting.md)).
 2. **Building in place** from the material sources (built, without the crafting environment), then **dismantling**.
 3. **Assembled parts in storage**: the part stack, folded part forms, welding from storage, and detaching into storage. This needs part storage (R5).
-4. **Loose parts (built)**: detaching into the world as a one-part vessel, and attaching a loose part by merging its vessel, with B in build mode ([furniture.md](furniture.md)). Detaching a part that would cut its vessel in two is refused.
+4. **Loose parts (built)**: detaching into the world as a one-part vessel, and attaching a loose part by merging its vessel, with T while building ([furniture.md](furniture.md)). Detaching a part that would cut its vessel in two is refused.
 
 ## Open questions
 

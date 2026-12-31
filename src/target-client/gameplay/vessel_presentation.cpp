@@ -174,10 +174,10 @@ auto destroy_preview_connection(graphics::renderer& engine, graphics::render_sce
     rendering.preview_connection_shown.reset();
 }
 
-// Free sockets of the shown kind on the focused vessel; the aimed and the started one stand out.
+// Free sockets of the shown kind on the vessel built on; the aimed and the started one stand out.
 auto sync_socket_markers(gameplay_world_rendering& rendering, const gameplay_world_frame& frame, graphics::render_scene& scene) -> void {
     size_t     used{};
-    const auto focused = std::ranges::find(frame.vessels, frame.focus.vessel, &vessel_state::id);
+    const auto focused = std::ranges::find(frame.vessels, frame.build_vessel, &vessel_state::id);
     if (frame.shown_socket_kind && focused != frame.vessels.end() && focused->posed) {
         const auto& layout = *focused->posed;
         for (const auto& part : layout.parts) {
@@ -515,7 +515,7 @@ auto sync_vessel_visuals(gameplay_world_rendering& rendering, const gameplay_wor
         }
         for (size_t i = 0; i < visual.connections.size(); ++i)
             place_rendered(scene, visual.connections[i], vessel.position, body_to_anchor(visual.connection_bodies[i]));
-        if (frame.focus.vessel == vessel.id && frame.preview_connection) {
+        if (frame.build_vessel == vessel.id && frame.preview_connection) {
             const auto key = std::tuple{vessel.id, vessel.layout_revision, *frame.preview_connection};
             if (rendering.preview_connection_shown != key) {
                 destroy_preview_connection(engine, scene, rendering);
@@ -532,7 +532,7 @@ auto sync_vessel_visuals(gameplay_world_rendering& rendering, const gameplay_wor
                 p_object->simple_pbr.material.handle = frame.wz_preview_valid ? rendering.valid_preview_material : rendering.invalid_preview_material;
             place_rendered(scene, rendering.preview_connection_render, vessel.position, vessel_to_anchor);
         }
-        if (frame.focus.vessel == vessel.id && frame.preview && !frame.preview_anchor)
+        if (frame.build_vessel == vessel.id && frame.preview && !frame.preview_anchor)
             show_preview(vessel.position, vessel_to_anchor * pose_matrix(frame.preview->position, frame.preview->rotation));
     }
     if (!wz_show_preview)

@@ -64,6 +64,10 @@ struct faction_monolith {
 };
 inline constexpr glm::vec3 k_faction_monolith_half_extent{1.5f, 6.0f, 0.5f};
 
-auto generate_npc_factions(uint64_t seed) -> std::vector<faction_state>;
+auto                    generate_npc_factions(uint64_t seed) -> std::vector<faction_state>;
 // Factions whose site found no surface have no monolith.
-auto generate_faction_monoliths(uint64_t seed) -> std::vector<faction_monolith>;
+auto                    generate_faction_monoliths(uint64_t seed) -> std::vector<faction_monolith>;
+// Where characters appear without the debug free camera: standing on the ground the monoliths stand
+// on, or at the world origin if there is none.
+inline constexpr double k_world_spawn_height = 1.5;
+auto                    generate_world_spawn(uint64_t seed) -> glm::dvec3;

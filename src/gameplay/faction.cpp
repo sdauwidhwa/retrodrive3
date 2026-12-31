@@ -6,6 +6,7 @@
 #include <array>
 #include <glm/gtc/constants.hpp>
 #include <limits>
+#include <optional>
 
 namespace {
 
@@ -82,10 +83,16 @@ auto generate_npc_factions(uint64_t seed) -> std::vector<faction_state> {
     return result;
 }
 
-// Ground is the surface of the links between junctions. The sites lie on the side of the link
-// nearest the world origin that faces it, within a few kilometres of the point nearest the origin:
-// the first ground a player flying in from the origin reaches.
-auto generate_faction_monoliths(uint64_t seed) -> std::vector<faction_monolith> {
+namespace {
+// Ground is the surface of the links between junctions. Sites lie on the side of the link nearest the
+// world origin that faces it, within a few kilometres of the point nearest the origin: the first
+// ground a player flying in from the origin reaches.
+struct origin_ground {
+    glm::dvec3 start_point{}, axis{}, side{}, other_side{};
+    double     length{}, closest{};
+};
+
+auto find_origin_ground(uint64_t seed) -> std::optional<origin_ground> {
     const auto                       junctions = terrain_system::generate_junctions_near(seed, glm::dvec3{-200000}, glm::dvec3{200000});
     const auto                       links     = terrain_system::generate_links(seed, junctions);
     const std::array<glm::dvec3, 2>* p_link{};
@@ -98,38 +105,64 @@ auto generate_faction_monoliths(uint64_t seed) -> std::vector<faction_monolith> 
             p_link  = &link;
         }
     }
-    std::vector<faction_monolith> result;
     if (!p_link)
+        return std::nullopt;
+    origin_ground ground{.start_point = (*p_link)[0]};
+    const auto    along = (*p_link)[1] - ground.start_point;
+    ground.length       = glm::length(along);
+    ground.axis         = along / ground.length;
+    ground.side         = glm::normalize(glm::cross(ground.axis, std::abs(ground.axis.y) < 0.9 ? glm::dvec3{0, 1, 0} : glm::dvec3{1, 0, 0}));
+    ground.other_side   = glm::cross(ground.axis, ground.side);
+    ground.closest      = std::clamp(glm::dot(-ground.start_point, ground.axis), 0.0, ground.length);
+    return ground;
+}
+
+struct ground_site {
+    glm::dvec3 surface{}, up{};
+};
+
+auto find_ground_site(uint64_t seed, const origin_ground& ground, seeded_random& random) -> std::optional<ground_site> {
+    for (int attempt = 0; attempt < 24; ++attempt) {
+        const auto   center = ground.start_point + ground.axis * std::clamp(ground.closest + (random.next() - 0.5) * 4000.0, 0.0, ground.length);
+        const auto   toward = -center - ground.axis * glm::dot(-center, ground.axis);
+        const double facing = glm::length(toward) > 1.0 ? deterministic_math::atan2(glm::dot(toward, ground.other_side), glm::dot(toward, ground.side)) : 0.0;
+        const double angle  = facing + (random.next() - 0.5) * 0.3;
+        const auto   out    = ground.side * deterministic_math::cos(angle) + ground.other_side * deterministic_math::sin(angle);
+        double       radius = 0;
+        while (radius < 40000 && terrain_system::generated_signed_distance(seed, center + out * radius, 0) < 0)
+            radius += 10;
+        if (radius >= 40000)
+            continue;
+        const auto surface = terrain_system::project_to_generated_surface(seed, center + out * radius, 2.0, 24);
+        if (!surface)
+            continue;
+        const auto gravity = terrain_system::environment_at(seed, *surface).gravity;
+        return ground_site{.surface = *surface, .up = glm::length(gravity) > 0.5 ? -glm::normalize(gravity) : glm::normalize(terrain_system::generated_gradient(seed, *surface, 2.0))};
+    }
+    return std::nullopt;
+}
+}
+
+auto generate_faction_monoliths(uint64_t seed) -> std::vector<faction_monolith> {
+    std::vector<faction_monolith> result;
+    const auto                    ground = find_origin_ground(seed);
+    if (!ground)
         return result;
-    const auto   start_point = (*p_link)[0];
-    const auto   along       = (*p_link)[1] - start_point;
-    const double length      = glm::length(along);
-    const auto   axis        = along / length;
-    const auto   side        = glm::normalize(glm::cross(axis, std::abs(axis.y) < 0.9 ? glm::dvec3{0, 1, 0} : glm::dvec3{1, 0, 0}));
-    const auto   other_side  = glm::cross(axis, side);
-    const double closest     = std::clamp(glm::dot(-start_point, axis), 0.0, length);
     for (const auto& faction : generate_npc_factions(seed)) {
         seeded_random random{hash_mix(seed ^ 0x3010117ULL ^ hash_mix(faction.id))};
-        for (int attempt = 0; attempt < 24; ++attempt) {
-            const auto   center = start_point + axis * std::clamp(closest + (random.next() - 0.5) * 4000.0, 0.0, length);
-            const auto   toward = -center - axis * glm::dot(-center, axis);
-            const double facing = glm::length(toward) > 1.0 ? deterministic_math::atan2(glm::dot(toward, other_side), glm::dot(toward, side)) : 0.0;
-            const double angle  = facing + (random.next() - 0.5) * 0.3;
-            const auto   out    = side * deterministic_math::cos(angle) + other_side * deterministic_math::sin(angle);
-            double       radius = 0;
-            while (radius < 40000 && terrain_system::generated_signed_distance(seed, center + out * radius, 0) < 0)
-                radius += 10;
-            if (radius >= 40000)
-                continue;
-            const auto surface = terrain_system::project_to_generated_surface(seed, center + out * radius, 2.0, 24);
-            if (!surface)
-                continue;
-            const auto gravity = terrain_system::environment_at(seed, *surface).gravity;
-            const auto up      = glm::length(gravity) > 0.5 ? -glm::normalize(gravity) : glm::normalize(terrain_system::generated_gradient(seed, *surface, 2.0));
-            const auto yaw     = static_cast<float>(random.next() * glm::two_pi<double>());
-            result.push_back({.faction = faction.id, .center = *surface + up * (static_cast<double>(k_faction_monolith_half_extent.y) - 1.0), .rotation = align_up(up) * deterministic_math::angle_axis(yaw, glm::vec3{0, 1, 0})});
-            break;
+        if (const auto site = find_ground_site(seed, *ground, random)) {
+            const auto yaw = static_cast<float>(random.next() * glm::two_pi<double>());
+            result.push_back({.faction = faction.id, .center = site->surface + site->up * (static_cast<double>(k_faction_monolith_half_extent.y) - 1.0), .rotation = align_up(site->up) * deterministic_math::angle_axis(yaw, glm::vec3{0, 1, 0})});
         }
     }
     return result;
+}
+
+auto generate_world_spawn(uint64_t seed) -> glm::dvec3 {
+    const auto ground = find_origin_ground(seed);
+    if (!ground)
+        return {};
+    seeded_random random{hash_mix(seed ^ 0x5ba3e5ULL)};
+    const auto    site = find_ground_site(seed, *ground, random);
+    return site ? site->surface + site->up * k_world_spawn_height : glm::dvec3{};
 }
