@@ -68,6 +68,37 @@ Check each generator's licence terms for commercial use before shipping its outp
 4. Sampling and blending: either our own (glTF channels are linear, step or cubic spline per joint; enough for a few clips) or ozz-animation, which is a complete runtime with sampling, blending, IK and a glTF importer. ACL compresses clips and matters only once there are many of them.
 5. Bounds: skinned objects need conservative bounds for culling and shadows.
 
+## Character bodies
+
+Every human character is one mesh with one fixed topology: head and body are not split. What differs between characters is morph weights, and clothing follows the body.
+
+### Base mesh
+
+- Built from the realistic male of Blender Studio's Human Base Meshes 1.4.1 (CC0) by scripts kept beside the working file, `art_sources/characters/character_base_mesh.blend`, in `art_sources/characters/build_scripts/`.
+- Neutral build: 180 cm and about 73 kg (72.6 L), legs, spine, neck and arms lengthened along their bones with girths kept and the head unchanged; pectorals halved, no genitals and no nipples, a slight pubic mound; muscle definition strengthened between the 3 mm and 15 mm scales on the torso, neck and limbs.
+- LOD0 is the upstream base subdivided once: 42,342 vertices, 84,680 triangles. Its first 10,582 vertices are the upstream base vertices in their order, so LOD1 is those vertices with the upstream faces and shares LOD0's skin weights, morph deltas and baked result. LOD2 and beyond are simplified with meshoptimizer, and each of their vertices is stored as fixed weights of LOD0 vertices, so the engine derives every LOD from LOD0.
+- Finer sculpted detail stays in the working file as multires levels and reaches the game as a tangent-space normal map baked onto LOD0. Normals and tangents are recomputed from the morphed positions (tangents with MikkTSpace, matching the bake). Object-space normal maps and baked large-scale ambient occlusion are not used, since morphs change both.
+
+### Skeleton
+
+- Each joint is the average of a fixed set of vertices, mostly the loop where two body regions meet (the upper-arm loop for the elbow, the seventh neck ring for the head). Whatever morphs move, the joints follow, and the bind pose is recomputed from the morphed mesh.
+- 19 bones for now: pelvis, lower and upper spine, neck, head, and per side clavicle, upper arm, forearm, hand, thigh, shin and foot. Fingers, toes, twist bones, jaw and eyes come with animation.
+
+### Morphs
+
+- **Identity morphs** (sex, age, proportions, nose, jaw) are summed once when a character is created or changed. **Expression morphs** (speech, emotion, blinking) are applied every frame; they touch only the face, so the engine recomputes only the vertices a morph moves and the normals one ring beyond them. glTF sparse accessors store both kinds.
+- One feature per slider, limited to one region and authored against the neutral base. Features are never taken wholesale from another body, because a whole-body difference couples bulk, posture and lengths into every slider. A preset such as female sets several sliders and keeps each adjustable.
+- A slider may have several steps, each a key named `feature@step` (`chin@-1`, `chin@1`, `chin@2`); the neutral base is step 0 and has no key. A value between two steps weights those two keys linearly so they sum to one, so the shape can change character along the slider instead of growing in a straight line. Blender previews this with drivers; glTF carries only the keys and their names, and the engine computes the weights.
+- Keys store position deltas only. Detail that must change with a morph (wrinkles with age or expression) comes from blended normal maps, not from the keys.
+
+### Clothing
+
+Each clothing vertex is bound to three body vertices by weights and an offset, so clothing follows whatever body is baked.
+
+### Engine bake
+
+When a character changes: sum the identity morphs on LOD0, place the joints from their vertex sets, recompute normals and tangents, then derive the lower LODs. Each frame: apply expression morphs to the face vertices, then skin.
+
 ## Animation and collision
 
 The simulation must not depend on animation, because the server and client have to agree on every hash.
@@ -83,8 +114,9 @@ Until skinning lands, characters stay rigid-piece puppets: the body turns toward
 1. Load glTF props through the existing static path, with validation and packing in the build.
 2. Blender scripts for the first parametric parts (propeller blade, envelope). Their collision stays in code.
 3. Skinned vertex format, joint palette and glTF skin import, starting with one humanoid and an idle and a walk clip.
-4. Bone-attached kinematic shapes for characters.
-5. Creatures.
+4. Character bodies: export the base mesh with its LODs, skeleton and identity morphs, and bake it in the engine.
+5. Bone-attached kinematic shapes for characters.
+6. Creatures.
 
 ## Sources
 
@@ -93,4 +125,5 @@ Until skinning lands, characters stay rigid-piece puppets: the body turns toward
 - AI generators: [Meshy vs Tripo](https://oryn.dev/blog/meshy-vs-tripo), [Fuser comparison](https://fuser.studio/articles/best-ai-3d-model-generators), [MetaCreations overview](https://metacreations.com/3d/ai-3d-model-generators/)
 - Rigging: [Ludo.ai auto-rigging comparison](https://ludo.ai/compare/best-ai-auto-rigging-tools), [Voyager Mixamo alternatives](https://voyager.so/blog/mixamo-alternative), [Vi3W creature rigging guide](https://vi3w.in/guides/mixamo-alternative), [Meshy auto-rigging comparison](https://www.meshy.ai/blog/best-ai-auto-rigging-tool)
 - Packing and validation: [gltfpack README](https://app.unpkg.com/gltfpack@0.23.0/files/README.md), [meshoptimizer releases](https://github.com/zeux/meshoptimizer/releases), [KHR_texture_basisu](https://github.com/KhronosGroup/glTF/pull/1612)
+- Character base: [Human Base Meshes bundle 1.4.1](https://mirror.blender.org/demo/asset-bundles/human-base-meshes/human-base-meshes-bundle-v1.4.1.zip) (CC0)
 - Animation runtime: [ozz-animation](https://awesomeopensource.com/project/guillaumeblanc/ozz-animation), [ACL](https://nfrechette.github.io/2018/07/21/acl_v1.0.0/)
