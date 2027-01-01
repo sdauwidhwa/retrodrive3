@@ -70,7 +70,7 @@ Check each generator's licence terms for commercial use before shipping its outp
 
 ## Character bodies
 
-Every human character is one mesh with one fixed topology: head and body are not split. What differs between characters is morph weights, and clothing follows the body.
+Every human character is one mesh with one fixed topology: head and body are not split. What differs between characters is bone lengths and morph weights, and clothing follows the body.
 
 ### Base mesh
 
@@ -81,13 +81,15 @@ Every human character is one mesh with one fixed topology: head and body are not
 
 ### Skeleton
 
-- Each joint is the average of a fixed set of vertices, mostly the loop where two body regions meet (the upper-arm loop for the elbow, the seventh neck ring for the head). Whatever morphs move, the joints follow, and the bind pose is recomputed from the morphed mesh.
+- Proportions come from the skeleton. Each bone has a length factor, applied along the bone's own axis: its children move with its end but are not scaled by it, which would shear them. Height, limb lengths, shoulder width (the clavicles) and hip width (the pelvis) are length factors. The mesh follows through its skin weights, so girths stay.
+- In the base, each joint is the average of a fixed set of vertices, mostly the loop where two body regions meet (the upper-arm loop for the elbow, the seventh neck ring for the head). Morphs must leave these in place: the build fails if a morph moves any joint by more than 2 mm.
+- Face bones that identity morphs have to move (eyes with eye spacing, the jaw with jaw length) are decided with the face rig: either they get length factors too, or they are placed from their vertex sets.
 - 19 bones for now: pelvis, lower and upper spine, neck, head, and per side clavicle, upper arm, forearm, hand, thigh, shin and foot. Fingers, toes, twist bones, jaw and eyes come with animation.
 
 ### Morphs
 
-- **Identity morphs** (sex, age, proportions, nose, jaw) are summed once when a character is created or changed. **Expression morphs** (speech, emotion, blinking) are applied every frame; they touch only the face, so the engine recomputes only the vertices a morph moves and the normals one ring beyond them. glTF sparse accessors store both kinds.
-- One feature per slider, limited to one region and authored against the neutral base. Features are never taken wholesale from another body, because a whole-body difference couples bulk, posture and lengths into every slider. A preset such as female sets several sliders and keeps each adjustable.
+- **Identity morphs** (sex features, age, muscle and fat, nose, jaw) are summed once when a character is created or changed. **Expression morphs** (speech, emotion, blinking) are applied every frame; they touch only the face, so the engine recomputes only the vertices a morph moves and the normals one ring beyond them. glTF sparse accessors store both kinds.
+- Morphs change shape, never proportions. One feature per slider, limited to one region and authored against the neutral base. Features are never taken wholesale from another body, because a whole-body difference couples bulk, posture and lengths into every slider. A preset such as female sets several sliders and bone lengths and keeps each adjustable.
 - A slider may have several steps, each a key named `feature@step` (`chin@-1`, `chin@1`, `chin@2`); the neutral base is step 0 and has no key. A value between two steps weights those two keys linearly so they sum to one, so the shape can change character along the slider instead of growing in a straight line. Blender previews this with drivers; glTF carries only the keys and their names, and the engine computes the weights.
 - Keys store position deltas only. Detail that must change with a morph (wrinkles with age or expression) comes from blended normal maps, not from the keys.
 
@@ -97,7 +99,7 @@ Each clothing vertex is bound to three body vertices by weights and an offset, s
 
 ### Engine bake
 
-When a character changes: sum the identity morphs on LOD0, place the joints from their vertex sets, recompute normals and tangents, then derive the lower LODs. Each frame: apply expression morphs to the face vertices, then skin.
+When a character changes: sum the identity morphs on LOD0, apply the bone length factors to the skeleton and, through the skin weights, to the mesh, recompute normals and tangents, then derive the lower LODs. Each frame: apply expression morphs to the face vertices, then skin.
 
 ## Animation and collision
 
