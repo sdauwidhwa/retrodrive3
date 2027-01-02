@@ -2,7 +2,9 @@
     "files.eol": "\n",
     "retrodrive.llvmBin": "llvm-reflection/build/toolchain/bin",
     "clangd.path": "${workspaceFolder}/${config:retrodrive.llvmBin}/clangd",
-    "clangd.arguments": ["--compile-commands-dir=${workspaceFolder}/build/game"],
+    "clangd.arguments": [
+        "--compile-commands-dir=${workspaceFolder}/build/game"
+    ],
     "clangd.checkUpdates": false,
     "cSpell.customDictionaries": {
         "custom-dictionary-workspace": {
@@ -11,6 +13,11 @@
             "addWords": true,
             "scope": "workspace"
         }
+    },
+    "cSpell.useGitignore": false,
+    "cSpell.enabledFileTypes": {
+        "markdown": true,
+        "plaintext": true
     },
     "search.exclude": {
         "**/build": true,
