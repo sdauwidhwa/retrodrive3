@@ -5,6 +5,7 @@
 #include "gameplay/game_content.hpp"
 #include "gameplay/game_state.hpp"
 #include "gameplay/orientation.hpp"
+#include "gameplay/wind.hpp"
 #include "graphics/graphics_settings.hpp"
 #include "graphics/renderer.hpp"
 #include "input/controls.hpp"
@@ -29,6 +30,7 @@
 #include "ui/inspector_window.hpp"
 #include "ui/interaction_panel.hpp"
 #include "ui/inventory_window.hpp"
+#include "ui/marker_overlay.hpp"
 #include "ui/menu_screen.hpp"
 #include "ui/quick_bar.hpp"
 #include "utils/defer.hpp"
@@ -65,12 +67,13 @@ struct unit_motion_reading {
     glm::vec3 velocity{};
     glm::vec3 gravity{};
     double    air_density{};
+    float     wind{};
 };
 // Against the carrier's body and in the gravity it gives while carried; against the world and in
 // the terrain's gravity otherwise.
 auto unit_motion(const client_state& client, const game_state& state, glm::dvec3 position, glm::vec3 velocity, vessel_id carrier, uint32_t carrier_body, std::optional<glm::vec3> carried_gravity) -> unit_motion_reading {
     const auto          environment = terrain_system::environment_at(state.terrain_world().seed(), position);
-    unit_motion_reading out{.velocity = velocity, .gravity = glm::vec3{environment.gravity}, .air_density = environment.air_density};
+    unit_motion_reading out{.velocity = velocity, .gravity = glm::vec3{environment.gravity}, .air_density = environment.air_density, .wind = glm::length(wind_at(state.terrain_world().seed(), position, environment))};
     if (const auto found = std::ranges::find(client.displayed_vessels, carrier, &vessel_state::id); carrier && found != client.displayed_vessels.end() && carrier_body <= found->bodies.size()) {
         const auto [linear, angular]  = carrier_body ? std::pair{found->bodies[carrier_body - 1].linear_velocity, found->bodies[carrier_body - 1].angular_velocity} : std::pair{found->linear_velocity, found->angular_velocity};
         out.velocity                 -= linear + glm::cross(angular, glm::vec3{position - vessel_body_frame(*found, carrier_body).first});
@@ -80,11 +83,12 @@ auto unit_motion(const client_state& client, const game_state& state, glm::dvec3
     return out;
 }
 
-// Speed, vertical speed where gravity holds, the gravity felt and the air outside.
-auto unit_readout(glm::vec3 velocity, glm::vec3 gravity, double air_density) -> std::string {
-    const float strength  = glm::length(gravity);
-    const float alignment = gravity_alignment(gravity);
-    auto        text      = fmt::format("{:.1f} m/s", glm::length(velocity));
+// Speed, vertical speed where gravity holds, the gravity felt and the air and wind outside.
+auto unit_readout(const unit_motion_reading& motion) -> std::string {
+    const auto& [velocity, gravity, air_density, wind] = motion;
+    const float strength                               = glm::length(gravity);
+    const float alignment                              = gravity_alignment(gravity);
+    auto        text                                   = fmt::format("{:.1f} m/s", glm::length(velocity));
     if (alignment > 0)
         text += fmt::format(", vertical {:+.1f} m/s", glm::dot(velocity, -gravity / strength));
     if (alignment >= 1)
@@ -93,7 +97,7 @@ auto unit_readout(glm::vec3 velocity, glm::vec3 gravity, double air_density) -> 
         text += fmt::format(" | Weak gravity {:.2f} m/s2", strength);
     else
         text += strength >= 0.01f ? fmt::format(" | Zero gravity ({:.2f} m/s2)", strength) : std::string{" | Zero gravity"};
-    return text + fmt::format(" | Air {:.2f} kg/m3", air_density);
+    return text + fmt::format(" | Air {:.2f} kg/m3, wind {:.1f} m/s", air_density, wind);
 }
 
 // The nearest trees in the camera's tree cell and the 26 around it, placed on first use.
@@ -202,11 +206,6 @@ private:
     std::vector<std::tuple<size_t, bool, bool>> m_shape;
     std::vector<handle_dom_node>                m_texts;
 };
-
-// Detached from the character's eyes: orbiting its helm's vessel or flying freely.
-auto wz_camera_detached(const client_state& client) -> bool {
-    return client.wz_camera_detached && client.focus.mode == player_game_control_mode::walker;
-}
 
 // What WASD drives and which tools the view offers. A free camera takes WASD from the character;
 // the orbit at a helm leaves the seat its keys.
@@ -350,6 +349,7 @@ void application::run() {
     inspector_window                       inspector;
     chat_window                            chat;
     interaction_panel                      interactions;
+    marker_overlay                         markers;
     // When G went down while carrying; the longer it is held, the faster the throw.
     std::optional<frame_clock::time_point> throw_started;
     constexpr double                       k_throw_tap_seconds = 0.2, k_throw_full_seconds = 1.2;
@@ -595,6 +595,7 @@ void application::run() {
             inspector.hide(ui_tree, ui_interaction);
             chat.hide(ui_tree, ui_interaction);
             interactions.hide(ui_tree);
+            markers.hide(ui_tree);
             quick_slots.hide(ui_tree);
             build_options_window.hide(ui_tree, ui_interaction);
             close_session();
@@ -614,7 +615,7 @@ void application::run() {
             if (explorer.open && !explorer.window().instance())
                 opened(explorer.window());
             if (explorer.open)
-                explorer.prepare(ui_tree, hud_layer, state->allowed_control_modes, state->engine, client->player, state->vessels(), client->focus, {window_extent.width, window_extent.height}, ui_interaction);
+                explorer.prepare(ui_tree, hud_layer, state->allowed_control_modes, state->engine, client->player, state->vessels(), client->focus, client->marked_assets, {window_extent.width, window_extent.height}, ui_interaction);
             if (player_input.fired(act::walker_inventory))
                 inventory.open = !inventory.open;
             else if (inventory.window().wz_close_fired(player_input))
@@ -759,7 +760,7 @@ void application::run() {
                 const auto shown = std::ranges::find(client->displayed_character_walkers, client->focus.character, &character_walker_state::id);
                 if (shown != client->displayed_character_walkers.end()) {
                     const auto motion = unit_motion(*client, *state, shown->position, shown->linear_velocity, shown->carrier, shown->carrier_body, shown->reference * shown->gravity);
-                    status            = fmt::format("{} | {}\n{}", shown->carrier ? fmt::format("Carried by vessel {}", shown->carrier) : "Free", shown->grounded ? "Grounded" : "EVA", unit_readout(motion.velocity, motion.gravity, motion.air_density));
+                    status            = fmt::format("{} | {}\n{}", shown->carrier ? fmt::format("Carried by vessel {}", shown->carrier) : "Free", shown->grounded ? "Grounded" : "EVA", unit_readout(motion));
                     if (shown->inventories) {
                         const auto name_of = [&](const std::optional<held_item>& held) -> std::string_view {
                             const auto* p_stack = held_stack(*shown->inventories, shown->id, held);
@@ -790,7 +791,7 @@ void application::run() {
                         if (p_kind && std::ranges::any_of(p_kind->behaviours, [](const seat_behaviour& behaviour) { return std::holds_alternative<seat_behaviour_command_vessel>(behaviour); })) {
                             const auto& vessel  = *seat->first;
                             const auto  ship    = unit_motion(*client, *state, vessel.position, vessel.linear_velocity, vessel.carrier, 0, std::nullopt);
-                            status             += fmt::format("\nVessel {}: throttle {:.0f}%, buoyancy {:.0f}%{} | {} | {:.1f} deg/s spin", vessel.id, vessel.commands.throttle * 100, vessel.commands.buoyancy * 100, vessel.gas_temperature != 0 ? fmt::format(", gas {:.0f} K", vessel.gas_temperature) : std::string{}, unit_readout(ship.velocity, ship.gravity, ship.air_density), glm::degrees(glm::length(vessel.angular_velocity)));
+                            status             += fmt::format("\nVessel {}: throttle {:.0f}%, buoyancy {:.0f}%{} | {} | {:.1f} deg/s spin", vessel.id, vessel.commands.throttle * 100, vessel.commands.buoyancy * 100, vessel.gas_temperature != 0 ? fmt::format(", gas {:.0f} K", vessel.gas_temperature) : std::string{}, unit_readout(ship), glm::degrees(glm::length(vessel.angular_velocity)));
                         }
                     }
                     if (shown->extract)
@@ -961,6 +962,9 @@ void application::run() {
             if (const auto choice = std::exchange(explorer.selection, std::nullopt))
                 if (select_gameplay_focus(*client, *state, *choice))
                     explorer.open = false;
+            if (const auto toggled = std::exchange(explorer.mark_toggled, std::nullopt))
+                if (!client->marked_assets.erase(*toggled))
+                    client->marked_assets.insert(*toggled);
         }
         bool wz_save_requested{};
         if (const auto request = menu.take_request())
@@ -1051,6 +1055,10 @@ void application::run() {
             update_client_gameplay(*client, *state, *session, player_input, frame_time);
             update_vessel_builder(*client, *session, player_input, {window_extent.width, window_extent.height}, frame_time);
             update_client_terrain_interest(*client, *state);
+            if (menu.open)
+                markers.hide(ui_tree);
+            else
+                markers.prepare(ui_tree, hud_layer, *client, {window_extent.width, window_extent.height}, ui_renderer.atlas());
 
             constexpr double terraform_radius = 3.0;
             constexpr double terraform_reach  = 8.0;

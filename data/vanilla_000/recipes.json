@@ -1214,6 +1214,33 @@
     ]
   },
   {
+    "id": 176,
+    "editor_name": "backpack",
+    "engine_hardcoded_referenced": "",
+    "name": "Backpack",
+    "environment": 72,
+    "work": 0,
+    "inputs": [
+      {
+        "item": 78,
+        "part": null,
+        "count": 20
+      },
+      {
+        "item": 79,
+        "part": null,
+        "count": 2
+      }
+    ],
+    "outputs": [
+      {
+        "item": 31,
+        "part": null,
+        "count": 1
+      }
+    ]
+  },
+  {
     "id": 154,
     "editor_name": "stone_hammer",
     "engine_hardcoded_referenced": "",
@@ -1351,6 +1378,80 @@
       {
         "item": null,
         "part": 167,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 179,
+    "editor_name": "windmill",
+    "engine_hardcoded_referenced": "",
+    "name": "Windmill",
+    "environment": 73,
+    "work": 0,
+    "inputs": [
+      {
+        "item": 79,
+        "part": null,
+        "count": 60
+      },
+      {
+        "item": 78,
+        "part": null,
+        "count": 80
+      },
+      {
+        "item": 168,
+        "part": null,
+        "count": 2
+      },
+      {
+        "item": 169,
+        "part": null,
+        "count": 4
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 177,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 180,
+    "editor_name": "excavator",
+    "engine_hardcoded_referenced": "",
+    "name": "Excavator",
+    "environment": 73,
+    "work": 0,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 40
+      },
+      {
+        "item": 168,
+        "part": null,
+        "count": 2
+      },
+      {
+        "item": 169,
+        "part": null,
+        "count": 4
+      },
+      {
+        "item": 170,
+        "part": null,
+        "count": 1
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 178,
         "count": 1
       }
     ]

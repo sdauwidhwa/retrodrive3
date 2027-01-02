@@ -1,5 +1,6 @@
 #include "gameplay/game_content.hpp"
 #include "gameplay/gameplay_world_rendering.hpp"
+#include "gameplay/wind.hpp"
 #include "graphics/asset_manager.hpp"
 #include "graphics/cpu/gltf.hpp"
 #include "graphics/cpu/mesh.hpp"
@@ -154,6 +155,10 @@ auto destroy_vessel_visual(graphics::renderer& engine, graphics::render_scene& s
     for (auto& part : visual.parts)
         destroy_rendered(scene, part.render);
     visual.parts.clear();
+    for (auto& rotor : visual.rotors)
+        for (auto* p_render : {&rotor.head, &rotor.rotor})
+            destroy_rendered(scene, *p_render);
+    visual.rotors.clear();
     for (auto& render : visual.connections)
         destroy_rendered(scene, render);
     visual.connections.clear();
@@ -286,6 +291,13 @@ auto ensure_part_meshes(gameplay_world_rendering& rendering, graphics::renderer&
         if (const auto* p_storage = find_module<gameplay_container_module>(definition))
             for (const auto& step : p_storage->fill_steps)
                 fill_meshes.push_back(assets.upload_mesh(pieces_mesh(step.pieces)));
+        auto& [head, rotor] = rendering.part_rotor_meshes.emplace_back();
+        if (const auto* p_propeller = find_module<shaft_propeller_module>(definition)) {
+            if (!p_propeller->head_pieces.empty())
+                head = assets.upload_mesh(pieces_mesh(p_propeller->head_pieces));
+            if (!p_propeller->rotor_pieces.empty())
+                rotor = assets.upload_mesh(pieces_mesh(p_propeller->rotor_pieces));
+        }
         rendering.part_materials.push_back(assets.upload_solid_material(definition.appearance.color, definition.appearance.metalness, definition.appearance.roughness));
     }
 }
@@ -422,6 +434,17 @@ auto sync_character_walker_visuals(gameplay_world_rendering& rendering, const ga
     }
 }
 
+auto place_rotor(graphics::render_scene& scene, const gameplay_world_frame& frame, const shaft_propeller_module& propeller, handle_rendered_object_primary head, handle_rendered_object_primary rotor, const glm::dvec3& anchor, const glm::mat4& part_to_anchor, glm::vec3 velocity, float angle) -> void {
+    const auto point   = anchor + glm::dvec3{
+                                      part_to_anchor * glm::vec4{propeller.application_point, 1}
+    };
+    const auto seed    = frame.p_terrain_world->seed();
+    const auto airflow = glm::transpose(glm::mat3{part_to_anchor}) * (wind_at(seed, point, terrain_system::environment_at(seed, point)) - velocity);
+    const auto posed   = part_to_anchor * glm::mat4_cast(propeller_head(propeller, airflow));
+    place_rendered(scene, head, anchor, posed);
+    place_rendered(scene, rotor, anchor, posed * pose_matrix(propeller.application_point, glm::angleAxis(angle, propeller.thrust_direction)) * pose_matrix(-propeller.application_point, glm::quat{1, 0, 0, 0}));
+}
+
 auto sync_vessel_visuals(gameplay_world_rendering& rendering, const gameplay_world_frame& frame, graphics::renderer& engine, graphics::render_scene& scene) -> void {
     if ((!frame.vessels.empty() || frame.preview) && !rendering.socket_marker_mesh) {
         ensure_part_meshes(rendering, engine);
@@ -438,6 +461,7 @@ auto sync_vessel_visuals(gameplay_world_rendering& rendering, const gameplay_wor
         destroy_vessel_visual(engine, scene, item.second);
         return true;
     });
+    const auto rotor_seconds   = static_cast<float>(std::clamp(frame.vessel_render_time - std::exchange(rendering.rotor_time, frame.vessel_render_time), 0.0, 0.25));
     bool       wz_show_preview = false;
     const auto show_preview    = [&](glm::dvec3 anchor, const glm::mat4& part_to_anchor) {
         wz_show_preview  = true;
@@ -461,12 +485,19 @@ auto sync_vessel_visuals(gameplay_world_rendering& rendering, const gameplay_wor
             p_object->simple_pbr.material.handle = look;
         }
         place_rendered(scene, rendering.preview_render, anchor, part_to_anchor);
+        for (size_t i = 0; i < rendering.preview_rotor_renders.size(); ++i)
+            show_rendered(scene, rendering.preview_rotor_renders[i], rendering.part_rotor_meshes[part.kind.value][i], look);
+        if (const auto* p_propeller = find_module<shaft_propeller_module>(part_definition(part.kind)); p_propeller && frame.p_terrain_world)
+            place_rotor(scene, frame, *p_propeller, rendering.preview_rotor_renders[0], rendering.preview_rotor_renders[1], anchor, part_to_anchor, {}, 0);
     };
     if (frame.preview && frame.preview_anchor)
         show_preview(*frame.preview_anchor, pose_matrix(frame.preview->position, frame.preview->rotation));
     for (const auto& vessel : frame.vessels) {
         auto& visual = rendering.vessel_visuals[vessel.id];
         if (visual.layout_revision != vessel.layout_revision) {
+            std::map<structure_part_id, float> angles;
+            for (const auto& rotor : visual.rotors)
+                angles.emplace(rotor.part, rotor.angle);
             destroy_vessel_visual(engine, scene, visual);
             graphics::asset_manager assets(engine);
             const auto              bodies = map_structure_bodies(*vessel.layout);
@@ -498,6 +529,28 @@ auto sync_vessel_visuals(gameplay_world_rendering& rendering, const gameplay_wor
                     });
                 }
             }
+            for (const auto& part : vessel.layout->parts) {
+                const auto& [head, rotor] = rendering.part_rotor_meshes[part.kind.value];
+                if (!head && !rotor)
+                    continue;
+                const auto material = rendering.part_materials[part.kind.value];
+                visual.rotors.push_back({
+                    .head         = head ? create_rendered(scene, head, material) : handle_rendered_object_primary{},
+                    .rotor        = rotor ? create_rendered(scene, rotor, material) : handle_rendered_object_primary{},
+                    .part_to_body = pose_matrix(part.position, part.rotation),
+                    .body         = bodies.body_of(part.id),
+                    .part         = part.id,
+                    .kind         = part.kind,
+                    .angle        = angles[part.id],
+                });
+            }
+            if (!visual.rotors.empty())
+                for (const auto& transmission : shaft_transmissions(*vessel.layout))
+                    for (const auto& turning : transmission.v_rotors)
+                        if (const auto found = std::ranges::find(visual.rotors, turning.part, &gameplay_world_rendering::rotor_visual::part); found != visual.rotors.end()) {
+                            found->transmission_root = transmission.root;
+                            found->factor            = turning.factor;
+                        }
             visual.layout_revision = vessel.layout_revision;
         }
         const glm::mat4        vessel_to_anchor = glm::mat4_cast(vessel.rotation);
@@ -512,6 +565,12 @@ auto sync_vessel_visuals(gameplay_world_rendering& rendering, const gameplay_wor
                     p_object->simple_mesh.mesh = filled_part_mesh(rendering, part.kind, p_held ? std::span{p_held->inventories} : std::span<const inventory_instance>{});
             }
             place_rendered(scene, part.render, vessel.position, body_to_anchor(part.body) * part.part_to_body);
+        }
+        for (auto& rotor : visual.rotors) {
+            if (const auto speed = std::ranges::find(vessel.shafts.speeds, rotor.transmission_root, &shaft_speed::root); speed != vessel.shafts.speeds.end())
+                rotor.angle = std::remainder(rotor.angle + speed->speed * rotor.factor * rotor_seconds, glm::two_pi<float>());
+            if (frame.p_terrain_world)
+                place_rotor(scene, frame, *find_module<shaft_propeller_module>(part_definition(rotor.kind)), rotor.head, rotor.rotor, vessel.position, body_to_anchor(rotor.body) * rotor.part_to_body, vessel.linear_velocity, rotor.angle);
         }
         for (size_t i = 0; i < visual.connections.size(); ++i)
             place_rendered(scene, visual.connections[i], vessel.position, body_to_anchor(visual.connection_bodies[i]));
@@ -535,8 +594,11 @@ auto sync_vessel_visuals(gameplay_world_rendering& rendering, const gameplay_wor
         if (frame.build_vessel == vessel.id && frame.preview && !frame.preview_anchor)
             show_preview(vessel.position, vessel_to_anchor * pose_matrix(frame.preview->position, frame.preview->rotation));
     }
-    if (!wz_show_preview)
+    if (!wz_show_preview) {
         destroy_rendered(scene, rendering.preview_render);
+        for (auto& render : rendering.preview_rotor_renders)
+            destroy_rendered(scene, render);
+    }
     if (!frame.preview_connection && rendering.preview_connection_shown)
         destroy_preview_connection(engine, scene, rendering);
     sync_socket_markers(rendering, frame, scene);
@@ -564,6 +626,8 @@ auto close_gameplay_world_rendering(gameplay_world_rendering& rendering, graphic
     rendering.terrain_renderer.close(engine, scene);
     rendering.tree_renderer.close(engine, scene);
     destroy_rendered(scene, rendering.preview_render);
+    for (auto& render : rendering.preview_rotor_renders)
+        destroy_rendered(scene, render);
     if (rendering.preview_part_mesh)
         engine.destroy_primary_mesh(rendering.preview_part_mesh);
     rendering.preview_part_mesh = {};
@@ -608,6 +672,11 @@ auto close_gameplay_world_rendering(gameplay_world_rendering& rendering, graphic
         for (const auto mesh : meshes)
             engine.destroy_primary_mesh(mesh);
     rendering.part_fill_meshes.clear();
+    for (const auto& meshes : rendering.part_rotor_meshes)
+        for (const auto mesh : meshes)
+            if (mesh)
+                engine.destroy_primary_mesh(mesh);
+    rendering.part_rotor_meshes.clear();
     rendering.part_materials.clear();
     for (const auto& [kind, mesh] : rendering.held_rod_meshes)
         engine.destroy_primary_mesh(mesh);

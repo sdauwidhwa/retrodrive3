@@ -1,6 +1,7 @@
 #include "ui/inspector_content.hpp"
 #include "gameplay/terrain.hpp"
 #include "gameplay/vessel.hpp"
+#include "gameplay/wind.hpp"
 #include "utils/serial/json.hpp"
 #include <fmt/ranges.h>
 #include <fstream>
@@ -198,13 +199,25 @@ auto inspect_object(inspector_rows& out, const client_state& client, uint64_t te
             if (const auto speed = rotor_speed(*vessel->layout, vessel->shafts, part->id))
                 out.add_text("Turning", fmt::format("{:.1f} rad/s · {:.0f} rpm", *speed, *speed * 60 / glm::two_pi<float>()));
             if (const auto* p_propeller = find_module<shaft_propeller_module>(definition)) {
-                const auto speed   = rotor_speed(*vessel->layout, vessel->shafts, part->id).value_or(0.0f);
-                const auto density = terrain_system::environment_at(terrain_seed, vessel->position).air_density;
-                out.add_text("Thrust", fmt::format("{:.1f} N in {:.3f} kg/m³ air", p_propeller->thrust_coefficient * speed * std::abs(speed) * static_cast<float>(density / terrain_system::k_sea_level_air_density), density));
+                const auto speed            = rotor_speed(*vessel->layout, vessel->shafts, part->id).value_or(0.0f);
+                const auto [center, turned] = vessel_body_frame(*vessel, 0);
+                const auto posed            = std::ranges::find(vessel->posed->parts, part->id, &structure_part::id);
+                const auto point            = center + glm::dvec3{turned * (posed->position + posed->rotation * p_propeller->application_point)};
+                const auto air              = terrain_system::environment_at(terrain_seed, point);
+                const auto wind             = wind_at(terrain_seed, point, air);
+                const auto airflow          = glm::conjugate(turned * posed->rotation) * (wind - vessel->linear_velocity);
+                const auto advance          = -glm::dot(airflow, propeller_head(*p_propeller, airflow) * p_propeller->thrust_direction);
+                out.add_text("Thrust", fmt::format("{:.1f} N in {:.3f} kg/m³ air", propeller_load_of(*p_propeller, speed, advance, static_cast<float>(air.air_density / terrain_system::k_sea_level_air_density)).thrust, air.air_density));
+                out.add_text("Wind", fmt::format("{:.1f} m/s · {:.1f} m/s through the rotor", glm::length(wind), std::abs(advance)));
             }
             if (const auto machine = std::ranges::find(vessel->crafting_machines, part->id, &crafting_machine_state::part); machine != vessel->crafting_machines.end()) {
                 const auto& recipe = recipe_definition_of(machine->recipe);
                 out.add_text("Making", fmt::format("{} · {:.1f} of {:.1f} kJ", recipe.name, std::min(machine->work, recipe.work) / 1000, recipe.work / 1000));
+            }
+            if (const auto* p_excavator = find_module<excavator_module>(definition)) {
+                const auto digging = std::ranges::find(vessel->excavators, part->id, &excavator_state::part);
+                const auto found   = digging != vessel->excavators.end() ? deposit_at(terrain_seed, digging->deposit) : std::nullopt;
+                out.add_text("Digging", found ? fmt::format("{} · {:.0f} of {:.0f} J", deposit_name(*found), std::min(digging->work, p_excavator->work_per_unit), p_excavator->work_per_unit) : fmt::format("nothing: no deposit within {:.0f} m, or its output is full", p_excavator->reach));
             }
             if (find_module<torsion_spring_module>(definition)) {
                 const auto wind = std::ranges::find(vessel->shafts.winds, part->id, &spring_wind::part);

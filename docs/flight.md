@@ -72,11 +72,11 @@ Built. A part with a `lifting_gas_envelope` module holds a gas; one with a `burn
 
 ## Drag
 
-Built. Every part with a `drag_coefficient` above 0 drags at the centre of its bounding box: −½ × air density × coefficient × area × |u| × u, where u is that point's velocity through the air, from its body's velocity and spin, and the area is what the bounding box shows the airflow (its three faces' areas weighted by the flow's direction in the part's axes). Applied per part, it also damps spin and makes tails weathervane, without a separate angular term.
+Built. Every part with a `drag_coefficient` above 0 drags at the centre of its bounding box: −½ × air density × coefficient × area × |u| × u, where u is that point's velocity through the air, from its body's velocity and spin less the [wind](simulation.md#wind) unless the vessel is parked, and the area is what the bounding box shows the airflow (its three faces' areas weighted by the flow's direction in the part's axes). Applied per part, it also damps spin and makes tails weathervane, without a separate angular term.
 
 - Parts inside a hull drag too, and parts behind others are not shielded; both are simplifications until a vessel's outer surface is known.
 - Vanilla coefficients: 1 for most parts, 0.6 for the propeller engine, 0.3 for the gas envelope, and 0 for the control surface, whose plate pushes instead ([Control surfaces](#control-surfaces)).
-- The test airship coasting from 15 m/s slows to about 6 m/s in 10 s, its spin nearly gone; with both propellers manned it nears 9.6 m/s, nose a few degrees down because its thrust sits below the envelope's drag.
+- The test airship coasting from 15 m/s slows to about 6 m/s in 10 s, its spin nearly gone; with both propellers manned it nears 9.4 m/s through the air, nose a few degrees down because its thrust sits below the envelope's drag.
 
 ## Control surfaces
 
@@ -89,7 +89,7 @@ Built. A part with a `control_surface` module is a flat plate at its `center`, f
 
 ## Physics needed
 
-- Air: density by altitude (built); buoyancy from envelope volume and gas temperature (built, [Buoyancy](#buoyancy)); drag (built, [Drag](#drag)); control surfaces produce force growing with the square of airspeed (built, [Control surfaces](#control-surfaces)), and propeller thrust falls with density (built). Wind comes later.
+- Air: density by altitude (built); buoyancy from envelope volume and gas temperature (built, [Buoyancy](#buoyancy)); drag (built, [Drag](#drag)); control surfaces produce force growing with the square of airspeed (built, [Control surfaces](#control-surfaces)), and propeller thrust falls with density (built); wind ([simulation.md](simulation.md#wind), built).
 - Gas temperature per vessel until the machine stratum handles heat (built).
 
 ## Built so far
@@ -97,7 +97,7 @@ Built. A part with a `control_surface` module is a flat plate at its `center`, f
 - Hull sections, bulkheads, port covers, propeller engines, control surfaces, burners and gas envelopes, with the Build window and mount snapping; see [main.md](main.md#building-and-piloting-a-vessel).
 - Seats on the propeller engine, control surface and burner. Getting on and off, one character per seat, release when pushed away, saved with the world.
 - Seat kinds (Lever, Hinge lever), several seats per part, and the one Seated action state; a seat is manned and carries its character only while that state operates it, from the tick after the character takes it. Seat inputs on generic slots, and the `turn_hinge` behaviour driving the hinged corridor's Hinge lever. Forwarding seat inputs to signals waits for the signal network.
-- The Helm: a character on it sets the vessel commands with its seat keys; direct piloting is gone. Propeller engines push along their shaft only while manned, scaled by the throttle and air density, and less with airspeed along the thrust, to none at the record's `zero_thrust_airspeed` (25 m/s). The rocket engine follows the throttle without an operator; it stays as an off-tier test part until the space tier.
+- The Helm: a character on it sets the vessel commands with its seat keys; direct piloting is gone. Propeller engines push along their shaft only while manned, scaled by the throttle and air density, and less with speed through the air along the thrust, to none at the record's `zero_thrust_airspeed` (25 m/s). The rocket engine follows the throttle without an operator; it stays as an off-tier test part until the space tier.
 - Gravity, pressure, temperature and air density from the blurred terrain ([main.md](main.md#environment)). Gravity pulls uncarried vessels and terrain colliders let them land ([main.md](main.md#gravity-and-orientation)); lifting gas envelopes and burners give buoyancy ([Buoyancy](#buoyancy)), every part drags ([Drag](#drag)) and manned control surfaces steer ([Control surfaces](#control-surfaces)).
 
 ## First slice

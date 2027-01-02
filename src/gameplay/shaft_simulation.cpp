@@ -1,5 +1,6 @@
 #include "gameplay/game_content.hpp"
 #include "gameplay/game_state.hpp"
+#include "gameplay/wind.hpp"
 #include <map>
 #include <ranges>
 
@@ -41,6 +42,27 @@ auto game_state::relative_air_density(const group_sim_physics& physics, const si
     return static_cast<float>(terrain_system::environment_at(m_terrain_world.seed(), position).air_density / terrain_system::k_sea_level_air_density);
 }
 
+auto game_state::propeller_airflow_of(const physics_world& world, const simulated_vessel& vessel, const structure_part& part, const shaft_propeller_module& propeller) const -> propeller_airflow {
+    const auto body     = vessel.body_handle(vessel.bodies.body_of(part.id));
+    const auto pose     = world.get_world_transform(body);
+    const auto motion   = world.motion(body);
+    const auto point    = pose.position + glm::dvec3{pose.rotation * (part.position + part.rotation * propeller.application_point)};
+    const auto velocity = glm::vec3{motion.linear_velocity} + glm::cross(motion.angular_velocity, glm::vec3{point - motion.center_of_mass});
+    const auto seed     = m_terrain_world.seed();
+    const auto airflow  = glm::conjugate(pose.rotation * part.rotation) * (wind_at(seed, point, terrain_system::environment_at(seed, point)) - velocity);
+    const auto head     = propeller_head(propeller, airflow);
+    return {head, -glm::dot(airflow, head * propeller.thrust_direction)};
+}
+
+auto game_state::refresh_transmissions(simulated_vessel& vessel) -> void {
+    if (vessel.transmissions_layout == vessel.layout)
+        return;
+    auto v_transmissions        = shaft_transmissions(*vessel.layout);
+    vessel.shafts               = remapped_shafts(vessel.shafts, vessel.v_transmissions, v_transmissions, *vessel.layout);
+    vessel.transmissions_layout = vessel.layout;
+    vessel.v_transmissions      = std::move(v_transmissions);
+}
+
 auto game_state::push_shaft_propellers(const group_sim_physics& physics, simulated_vessel& vessel, vessel_force_sum& sum) const -> void {
     std::optional<float> density;
     for (const auto& transmission : vessel.v_transmissions) {
@@ -52,9 +74,13 @@ auto game_state::push_shaft_propellers(const group_sim_physics& physics, simulat
             if (const auto* p_propeller = find_module<shaft_propeller_module>(part_definition(part->kind))) {
                 if (!density)
                     density = relative_air_density(physics, vessel);
-                const auto rotor_speed = speed->speed * rotor.factor;
-                const auto thrust      = p_propeller->thrust_coefficient * rotor_speed * std::abs(rotor_speed) * *density;
-                push_vessel_force(*physics.world, vessel, sum, vessel.bodies.body_of(part->id), part->rotation * p_propeller->thrust_direction * thrust, part->position + part->rotation * p_propeller->application_point);
+                const auto rotor_speed     = speed->speed * rotor.factor;
+                const auto [head, advance] = propeller_airflow_of(*physics.world, vessel, *part, *p_propeller);
+                const auto thrust          = propeller_load_of(*p_propeller, rotor_speed, advance, *density).thrust;
+                // The wind turns a parked vessel's rotor without pushing the vessel.
+                if (vessel.wz_parked && thrust * advance < 0)
+                    continue;
+                push_vessel_force(*physics.world, vessel, sum, vessel.bodies.body_of(part->id), part->rotation * head * p_propeller->thrust_direction * thrust, part->position + part->rotation * head * p_propeller->application_point);
             }
         }
     }
@@ -68,12 +94,6 @@ auto game_state::step_shafts(group_sim_physics& physics) -> void {
     const float dt = engine.tick_seconds();
     for (auto& [id, vessel] : physics.vessels) {
         std::optional<float> density;
-        if (vessel.transmissions_layout != vessel.layout) {
-            auto v_transmissions        = shaft_transmissions(*vessel.layout);
-            vessel.shafts               = remapped_shafts(vessel.shafts, vessel.v_transmissions, v_transmissions, *vessel.layout);
-            vessel.transmissions_layout = vessel.layout;
-            vessel.v_transmissions      = std::move(v_transmissions);
-        }
         if (vessel.v_transmissions.empty())
             continue;
         const auto    wear = [&](float torque, float rating) { return std::max(0.0f, std::abs(torque) / rating - 1) * k_overload_wear_per_second * dt; };
@@ -86,7 +106,7 @@ auto game_state::step_shafts(group_sim_physics& physics) -> void {
                 float                        force{}, damping{}, stiffness{};
                 float                        angle{};
                 const torsion_spring_module* p_spring{};
-                crafting_machine_state*      p_work{}; // Of a crafting machine at work.
+                float*                       p_work{}; // Of a crafting machine or excavator at work.
                 float                        work_damping{};
             };
             std::vector<rotor_load> v_loads(transmission.v_rotors.size());
@@ -112,16 +132,26 @@ auto game_state::step_shafts(group_sim_physics& physics) -> void {
                 if (const auto* p_machine = find_module<crafting_machine_module>(definition)) {
                     load.damping += k * k * p_machine->drag;
                     if (const auto state = std::ranges::find(vessel.crafting_machines, rotor.part, &crafting_machine_state::part); state != vessel.crafting_machines.end() && wz_machine_working(physics, id, vessel, *state)) {
-                        load.p_work        = &*state;
+                        load.p_work        = &state->work;
                         load.work_damping  = k * k * p_machine->load;
                         load.damping      += load.work_damping;
                     }
                 }
-                // Drag torque c w|w| taken as damping at the speed it starts the step with.
+                if (const auto* p_excavator = find_module<excavator_module>(definition)) {
+                    load.damping += k * k * p_excavator->drag;
+                    if (const auto state = std::ranges::find(vessel.excavators, rotor.part, &excavator_state::part); state != vessel.excavators.end()) {
+                        load.p_work        = &state->work;
+                        load.work_damping  = k * k * p_excavator->load;
+                        load.damping      += load.work_damping;
+                    }
+                }
+                // Taken at the speed it starts the step with.
                 if (const auto* p_propeller = find_module<shaft_propeller_module>(definition)) {
                     if (!density)
                         density = relative_air_density(physics, vessel);
-                    load.damping += k * k * p_propeller->torque_coefficient * std::abs(k * speed) * *density;
+                    const auto air  = propeller_load_of(*p_propeller, k * speed, propeller_airflow_of(*physics.world, vessel, *std::ranges::find(vessel.layout->parts, rotor.part, &structure_part::id), *p_propeller).advance, *density);
+                    load.force     += k * air.drive;
+                    load.damping   += k * k * air.damping;
                 }
                 if (const auto* p_spring = find_module<torsion_spring_module>(definition)) {
                     const auto wind_found  = std::ranges::find(vessel.shafts.winds, rotor.part, &spring_wind::part);
@@ -153,7 +183,7 @@ auto game_state::step_shafts(group_sim_physics& physics) -> void {
                 const auto& rotor = transmission.v_rotors[r];
                 const auto& load  = v_loads[r];
                 if (load.p_work)
-                    load.p_work->work += dt * load.work_damping * next_speed * next_speed;
+                    *load.p_work += dt * load.work_damping * next_speed * next_speed;
                 v_torques[rotor.socket] += load.force - (load.damping + dt * load.stiffness) * next_speed;
                 if (load.p_spring) {
                     const auto angle = load.angle + dt * rotor.factor * next_speed;
@@ -208,6 +238,7 @@ auto game_state::finish_machine_recipes() -> void {
         for (auto& physics : tick_group.v_group_sim_physics)
             for (auto& [id, vessel] : physics.vessels) {
                 std::erase_if(vessel.crafting_machines, [&](const auto& state) { return !valid_crafting_machine(*vessel.layout, state); });
+                std::erase_if(vessel.excavators, [&](const auto& state) { return !std::ranges::contains(vessel.layout->parts, state.part, &structure_part::id); });
                 for (auto& state : vessel.crafting_machines) {
                     const auto& recipe = recipe_definition_of(state.recipe);
                     const auto* p_held = vessel.inventories ? find_part_inventories(*vessel.inventories, state.part) : nullptr;

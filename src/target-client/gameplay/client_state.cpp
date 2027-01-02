@@ -230,6 +230,7 @@ auto extract_gameplay_world_frame(client_state& client, const game_state& state,
     gameplay_world_frame frame{
         .render_origin_world     = client.render_origin.position,
         .render_to_clip          = client.camera.render_to_clip(aspect, client.render_origin.position),
+        .vessel_render_time      = client.vessel_render_time,
         .camera_render_position  = client.camera.position_relative_to(client.render_origin.position),
         .camera_near_z           = client.camera.near_z,
         .camera_far_z            = client.camera.far_z,
@@ -419,6 +420,10 @@ auto request_character_walker_creation(client_state& client, net::client_session
     session.submit(spawn_character_walker_command{client.camera.position});
     client.walk_on_spawn = highest_id(latest.character_walkers);
     client.build_status  = session.state().allowed_control_modes.wz_debug_free_camera ? "Creating character here..." : "Creating character at the world spawn...";
+}
+
+auto wz_camera_detached(const client_state& client) -> bool {
+    return client.wz_camera_detached && client.focus.mode == player_game_control_mode::walker;
 }
 
 auto cursor_ray(const client_state& client, glm::vec2 viewport, glm::vec2 point) -> std::optional<glm::vec3> {

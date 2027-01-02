@@ -1,5 +1,6 @@
 #include "gameplay/client_state.hpp"
 #include "gameplay/orientation.hpp"
+#include "gameplay/wind.hpp"
 #include "input/controls.hpp"
 #include "network/session.hpp"
 #include "ui/build_window.hpp"
@@ -138,6 +139,19 @@ auto construction_readout(const client_state& client, const game_state& state, c
     }
     return lacking.empty() ? std::string{"Materials: no recipe builds this part."} : lacking;
 }
+// How well a rotor placed there would catch the wind; empty for other parts.
+auto wind_readout(const game_state& state, const structure_part& part, glm::dvec3 site, glm::quat rotation) -> std::string {
+    const auto* p_propeller = find_module<shaft_propeller_module>(part_definition(part.kind));
+    if (!p_propeller)
+        return {};
+    const auto seed  = state.terrain_world().seed();
+    const auto point = site + glm::dvec3{rotation * p_propeller->application_point};
+    const auto wind  = wind_at(seed, point, terrain_system::environment_at(seed, point));
+    const auto speed = glm::length(wind);
+    if (p_propeller->head_axis != glm::vec3{})
+        return fmt::format("Wind: {:.1f} m/s at the rotor, whose head turns to face it.", speed);
+    return fmt::format("Wind: {:.1f} m/s at the rotor, {:.0f}% of it through the rotor.", speed, speed > 0 ? 100 * std::abs(glm::dot(wind, rotation * p_propeller->thrust_direction)) / speed : 0.0f);
+}
 auto append_line(std::string& text, std::string_view line) -> void {
     if (!line.empty())
         text += text.empty() ? std::string{line} : fmt::format("\n{}", line);
@@ -237,6 +251,7 @@ auto update_first_part_placement(client_state& client, net::client_session& sess
     client.build_hint        = !wz_in_reach ? fmt::format("Out of reach: the character builds within {:.0f} m.", reach) : foundation ? "Click to lay the foundation where it touches the ground."
                                                                                                                                      : "Click to place the first part.";
     append_line(client.build_hint, construction_readout(client, state, candidate, anchor));
+    append_line(client.build_hint, wind_readout(state, candidate, anchor, rotation));
     if (input.fired(act::build_weld)) {
         if (client.preview_valid)
             submit_first_part(client, session, state.vessels(), anchor, rotation, candidate);
@@ -382,8 +397,11 @@ auto update_vessel_builder(client_state& client, net::client_session& session, c
     client.preview_valid   = client.preview && wz_in_reach && (client.fit_start ? wz_fitted : snapped || !wz_requires_mount(build_part)) && layout.parts.size() < session.state().engine.parts_per_vessel && can_weld(layout, *client.preview) && std::ranges::none_of(client.displayed_vessels, [&](const auto& v) { return v.id != nearest->id && overlaps_structure(*client.preview, nearest->position, nearest->rotation, *v.posed, v.position, v.rotation); });
     if (!wz_in_reach)
         append_line(client.build_hint, fmt::format("Out of reach: the character builds within {:.0f} m.", build_reach));
-    else if (client.preview)
-        append_line(client.build_hint, construction_readout(client, session.state(), *client.preview, nearest->position + glm::dvec3{nearest->rotation * client.preview->position}));
+    else if (client.preview) {
+        const auto site = nearest->position + glm::dvec3{nearest->rotation * client.preview->position};
+        append_line(client.build_hint, construction_readout(client, session.state(), *client.preview, site));
+        append_line(client.build_hint, wind_readout(session.state(), *client.preview, site, nearest->rotation * client.preview->rotation));
+    }
     const auto attachment = find_attachment(client, *nearest);
     if (attachment)
         append_line(client.build_hint, fmt::format("{} attaches the {} to vessel {}.", input.keys_text(act::build_attach), part_definition(layout.parts.front().kind).name, attachment->first->id));

@@ -1,4 +1,5 @@
 #include "gameplay/game_state.hpp"
+#include "gameplay/wind.hpp"
 #include "utils/deterministic_math.hpp"
 
 namespace {
@@ -28,6 +29,12 @@ auto game_state::apply_air_forces(group_sim_physics& physics, vessel_id id, simu
             reading = terrain_system::environment_at(m_terrain_world.seed(), world.motion(vessel.body).center_of_mass);
         return *reading;
     };
+    std::optional<glm::vec3> wind;
+    const auto               wind_here = [&] {
+        if (!wind)
+            wind = vessel.wz_parked ? glm::vec3{} : wind_at(m_terrain_world.seed(), world.motion(vessel.body).center_of_mass, air_here());
+        return *wind;
+    };
     std::vector<std::optional<std::pair<physics_world::rigid_body_world_transform, physics_world::rigid_body_motion>>> v_bodies(vessel.bodies.count);
     const auto                                                                                                         body_state = [&](uint32_t index) -> const auto& {
         if (!v_bodies[index])
@@ -43,7 +50,7 @@ auto game_state::apply_air_forces(group_sim_physics& physics, vessel_id id, simu
         const auto& [pose, motion] = body_state(index);
         const auto center          = part.position + part.rotation * ((geometry->bounds_minimum + geometry->bounds_maximum) * 0.5f);
         const auto offset          = glm::vec3{pose.position + glm::dvec3{pose.rotation * center} - motion.center_of_mass};
-        const auto velocity        = glm::vec3{motion.linear_velocity} + glm::cross(motion.angular_velocity, offset);
+        const auto velocity        = glm::vec3{motion.linear_velocity} + glm::cross(motion.angular_velocity, offset) - wind_here();
         const auto speed           = glm::length(velocity);
         if (!(speed > 1e-4f))
             continue;
@@ -71,7 +78,7 @@ auto game_state::apply_air_forces(group_sim_physics& physics, vessel_id id, simu
         const auto& [pose, motion] = body_state(index);
         const auto center          = part.position + part.rotation * p_surface->center;
         const auto point           = pose.position + glm::dvec3{pose.rotation * center};
-        const auto velocity        = glm::vec3{motion.linear_velocity} + glm::cross(motion.angular_velocity, glm::vec3{point - motion.center_of_mass});
+        const auto velocity        = glm::vec3{motion.linear_velocity} + glm::cross(motion.angular_velocity, glm::vec3{point - motion.center_of_mass}) - wind_here();
         const auto speed           = glm::length(velocity);
         if (!(speed > 1e-4f))
             continue;

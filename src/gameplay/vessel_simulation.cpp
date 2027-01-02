@@ -645,6 +645,7 @@ auto game_state::publish_vessels() -> void {
                 published.gas_temperature    = vessel.gas_temperature;
                 published.shafts             = vessel.shafts;
                 published.crafting_machines  = vessel.crafting_machines;
+                published.excavators         = vessel.excavators;
             }
             for (const auto& [id, walker] : physics.character_walkers) {
                 const auto position  = physics.world->get_world_transform(walker.body).position;
@@ -793,6 +794,13 @@ auto game_state::hash_state() const -> uint64_t {
                     mix(machine.recipe.value);
                     mix(machine.work);
                 }
+                for (const auto& excavator : vessel.excavators) {
+                    mix(excavator.part);
+                    mix(excavator.deposit.x);
+                    mix(excavator.deposit.y);
+                    mix(excavator.deposit.z);
+                    mix(excavator.work);
+                }
                 if (vessel.inventory_revision) {
                     mix(vessel.inventory_revision);
                     for (const auto& entry : *vessel.inventories) {
@@ -889,7 +897,7 @@ auto game_state::save_vessels() const -> vessel_checkpoint {
         out.factions.push_back({id, faction.name, faction.stances});
     out.faction_invitations.assign(m_faction_invitations.begin(), m_faction_invitations.end());
     for (const auto& v : m_vessel_snapshot.vessels)
-        out.vessels.push_back({v.id, v.group_sim_tick, v.faction, v.position, v.rotation, v.linear_velocity, v.angular_velocity, *v.layout, v.bodies, v.hinges, v.inventories ? *v.inventories : vessel_contents_list{}, v.commands, v.gas_temperature, v.shafts, v.crafting_machines});
+        out.vessels.push_back({v.id, v.group_sim_tick, v.faction, v.position, v.rotation, v.linear_velocity, v.angular_velocity, *v.layout, v.bodies, v.hinges, v.inventories ? *v.inventories : vessel_contents_list{}, v.commands, v.gas_temperature, v.shafts, v.crafting_machines, v.excavators});
     for (const auto& w : m_vessel_snapshot.character_walkers)
         out.character_walkers.push_back({w.id, w.group_sim_tick, w.faction, w.player, w.position, w.linear_velocity, glm::normalize(w.reference * w.look), *w.inventories, w.seat_vessel, w.seat_part, w.seat_index, w.action_states, w.held_main_hand, w.held_off_hand, w.extract});
     for (const auto& [id, state] : m_deposits)
@@ -969,6 +977,12 @@ auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const t
     for (const auto& v : saved.vessels)
         if ((std::ranges::adjacent_find(v.crafting_machines, std::ranges::greater_equal{}, &crafting_machine_state::part) != v.crafting_machines.end()) || !std::ranges::all_of(v.crafting_machines, [&](const auto& machine) { return valid_crafting_machine(v.layout, machine); }))
             throw std::runtime_error("invalid saved crafting machine");
+    for (const auto& v : saved.vessels)
+        if ((std::ranges::adjacent_find(v.excavators, std::ranges::greater_equal{}, &excavator_state::part) != v.excavators.end()) || !std::ranges::all_of(v.excavators, [&](const auto& state) {
+                const auto part = std::ranges::find(v.layout.parts, state.part, &structure_part::id);
+                return part != v.layout.parts.end() && find_module<excavator_module>(part_definition(part->kind)) && std::isfinite(state.work) && state.work >= 0 && state.deposit.kind == deposit_class::finite && deposit_at(m_terrain_world.seed(), state.deposit);
+            }))
+            throw std::runtime_error("invalid saved excavator");
     for (const auto& w : saved.character_walkers)
         if (!w.inventories.empty() && !valid_inventories(inventory_definitions_of(container_kind::character_walker), w.inventories, saved.next_item, item_ids))
             throw std::runtime_error("invalid saved character inventory");
@@ -1011,7 +1025,7 @@ auto game_state::restore_world(const vessel_checkpoint& saved, std::span<const t
     }
     for (const auto& v : saved.vessels) {
         auto&            target = *find_group_sim(v.group_sim);
-        simulated_vessel vessel{.faction = v.faction, .layout = std::make_shared<structure_layout>(v.layout), .commands = v.commands, .gas_temperature = v.gas_temperature, .shafts = v.shafts, .crafting_machines = v.crafting_machines};
+        simulated_vessel vessel{.faction = v.faction, .layout = std::make_shared<structure_layout>(v.layout), .commands = v.commands, .gas_temperature = v.gas_temperature, .shafts = v.shafts, .crafting_machines = v.crafting_machines, .excavators = v.excavators};
         if (!v.inventories.empty()) {
             vessel.inventories        = std::make_shared<const vessel_contents_list>(v.inventories);
             vessel.inventory_revision = 1;

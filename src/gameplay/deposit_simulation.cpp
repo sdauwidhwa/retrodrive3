@@ -112,6 +112,54 @@ auto game_state::deliver_extracted(character_walker_id character, item_kind item
     return false;
 }
 
+auto game_state::run_excavators(group_sim_physics& physics, simulated_vessel& vessel) -> void {
+    std::vector<excavator_state> v_digging;
+    const auto                   pose = physics.world->get_world_transform(vessel.body);
+    for (const auto& part : vessel.posed->parts) {
+        const auto* p_excavator = find_module<excavator_module>(part_definition(part.kind));
+        if (!p_excavator)
+            continue;
+        const auto at       = pose.position + glm::dvec3{pose.rotation * part.position};
+        const auto distance = [&](const deposit& value) { return glm::distance(at, value.center) - value.radius; };
+        const auto diggable = [&](deposit_id id) -> std::optional<deposit> {
+            const auto& found = cached_deposit(id);
+            return found && distance(*found) <= p_excavator->reach && deposit_taken(id) < found->content.count ? found : std::nullopt;
+        };
+        const auto      owners  = part_inventory_definitions(part.kind);
+        const auto*     p_held  = vessel.inventories ? find_part_inventories(*vessel.inventories, part.id) : nullptr;
+        auto            held    = p_held ? p_held->inventories : std::vector<inventory_instance>(owners.size());
+        const auto      last    = std::ranges::find(vessel.excavators, part.id, &excavator_state::part);
+        excavator_state digging = last != vessel.excavators.end() ? *last : excavator_state{.part = part.id};
+        if (last != vessel.excavators.end()) {
+            bool wz_dug = false;
+            while (digging.work >= p_excavator->work_per_unit) {
+                const auto from = diggable(digging.deposit);
+                if (!from || !inventory_deliver(owners, held, new_item_stack(from->content.kind, 1)))
+                    break;
+                take_from_deposit(digging.deposit);
+                digging.work -= p_excavator->work_per_unit;
+                wz_dug        = true;
+            }
+            if (wz_dug)
+                store_part_inventories(*physics.world, vessel, part.id, held);
+        }
+        auto next = last != vessel.excavators.end() ? diggable(digging.deposit) : std::nullopt;
+        if (!next) {
+            // Cells reach past the deposits in them, whose bodies may stand up to this far out.
+            constexpr double k_radius_most = 3;
+            for (const auto id : deposit_cells_near(at, p_excavator->reach + k_radius_most, deposit_class::finite))
+                if (const auto found = diggable(id); found && (!next || distance(*found) < distance(*next)))
+                    next = found;
+        }
+        if (!next || !inventory_deliver(owners, held, new_item_stack(next->content.kind, 1)))
+            continue;
+        digging.deposit = next->id;
+        v_digging.push_back(digging);
+    }
+    std::ranges::sort(v_digging, {}, &excavator_state::part);
+    vessel.excavators = std::move(v_digging);
+}
+
 // Serial and in group then ID order, so the outcome does not depend on runtime jobs.
 auto game_state::extract_deposits() -> void {
     const auto tick = m_tick_game_head;
@@ -245,6 +293,7 @@ auto game_state::extract_deposits() -> void {
                             break;
                     }
                 }
+                run_excavators(physics, vessel);
                 std::erase_if(vessel.drill_progress, [&](const auto& item) { return std::ranges::none_of(vessel.layout->parts, [&](const auto& part) { return part.id == item.first; }); });
             }
         }

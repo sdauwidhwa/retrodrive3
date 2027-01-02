@@ -34,7 +34,7 @@ auto deposit_at(uint64_t seed, deposit_id id) -> std::optional<deposit> {
     const glm::dvec3 origin = glm::dvec3{static_cast<double>(id.x), static_cast<double>(id.y), static_cast<double>(id.z)} * cell;
     seeded_random    random{hash_values(0, seed ^ 0xde9051700ULL ^ std::to_underlying(id.kind), id.x, id.y, id.z)};
     const bool       wz_core = id.kind == deposit_class::core;
-    if (random.next() >= (wz_core ? 0.35 : 0.2))
+    if (random.next() >= (wz_core ? 0.35 : 0.8))
         return std::nullopt;
     glm::dvec3 start;
     for (int axis = 0; axis < 3; ++axis)

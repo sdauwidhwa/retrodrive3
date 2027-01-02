@@ -27,6 +27,7 @@ struct saved_vessel {
     float                               gas_temperature{};
     vessel_shafts                       shafts;
     std::vector<crafting_machine_state> crafting_machines;
+    std::vector<excavator_state>        excavators;
 };
 
 struct saved_character_walker {

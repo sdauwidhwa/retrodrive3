@@ -5,6 +5,7 @@
 #include "gameplay/game_state.hpp"
 #include "gameplay/orientation.hpp"
 #include "gameplay/script_host.hpp"
+#include "gameplay/wind.hpp"
 #include "log/log.hpp"
 #include "network/client_auth.hpp"
 #include "network/host_status_query.hpp"
@@ -1219,6 +1220,8 @@ auto run_connection_check(uint64_t seed) -> void {
                shaft_state.vessels().vessels.front().layout->connections.size());
 }
 
+auto wind_over(uint64_t seed, glm::dvec3 position) -> glm::vec3 { return wind_at(seed, position, terrain_system::environment_at(seed, position)); }
+
 // 300 m above the surface of the first link, in the air.
 auto airship_check_location(uint64_t seed) -> std::optional<glm::dvec3> {
     const auto junctions = terrain_system::generate_junctions_near(seed, glm::dvec3{-200000}, glm::dvec3{200000});
@@ -1441,7 +1444,9 @@ auto run_shaft_propeller_check(uint64_t seed) -> void {
             const auto before   = state.vessels().vessels.front();
             const auto speed    = rotor_speed(*before.layout, before.shafts, propeller).value_or(0);
             const auto density  = terrain_system::environment_at(seed, before.position).air_density / terrain_system::k_sea_level_air_density;
-            out.impulse        += static_cast<float>(module.thrust_coefficient * speed * std::abs(speed) * density / 60);
+            const auto point    = before.position + glm::dvec3{before.rotation * (part.position + part.rotation * module.application_point)};
+            const auto advance  = glm::dot(before.linear_velocity - wind_over(seed, point), before.rotation * part.rotation * module.thrust_direction);
+            out.impulse        += propeller_load_of(module, speed, advance, static_cast<float>(density)).thrust / 60;
             state.submit_command(player, {
                                              ++sequence,
                                              control_character_walker_command{.character = 1, .seat_inputs = {.axes = {effort, 0, 0, 0}}}
@@ -1457,20 +1462,20 @@ auto run_shaft_propeller_check(uint64_t seed) -> void {
         return out;
     };
     const auto cranked = run(1), idle = run(0);
-    fmt::print("Shaft propeller: shafts {}; taking the Hand crank: result {}; holding Crank for 1 s: crank {:.2f} rad/s, propeller {:.2f} rad/s; its thrust, {:.1f} N·s in all, alone would speed the {:.0f} kg vessel up by {:.4f} m/s, which gained {:.4f} m/s along it more than without cranking\n",
+    fmt::print("Shaft propeller: shafts {}; taking the Hand crank: result {}; holding Crank for 1 s: crank {:.2f} rad/s, propeller {:.2f} rad/s; its thrust, {:.1f} N·s in all more than without cranking, alone would speed the {:.0f} kg vessel up by {:.3f} mm/s, which gained {:.3f} mm/s along it more\n",
                problems,
                static_cast<int>(cranked.seated),
                cranked.crank_speed,
                cranked.rotor,
-               cranked.impulse,
+               cranked.impulse - idle.impulse,
                cranked.mass,
-               cranked.impulse / cranked.mass,
-               cranked.pushed - idle.pushed);
+               1000 * (cranked.impulse - idle.impulse) / cranked.mass,
+               1000 * (cranked.pushed - idle.pushed));
 }
 
 // The airship upright, 300 m above a link surface, with a character on the starboard propeller's
 // lever. Without the operator the throttle does nothing; with it the propeller pushes forward in
-// proportion to air density, and less from 20 m/s.
+// proportion to air density, and less from 20 m/s. Speeds are through the air.
 auto run_airship_check(uint64_t seed) -> void {
     const auto found = airship_check_location(seed);
     if (!found)
@@ -1485,21 +1490,22 @@ auto run_airship_check(uint64_t seed) -> void {
     float           mass{};
     for (const auto& part : layout.parts)
         mass += part_mass(part);
-    const auto run = [&](bool manned, float start_speed) {
+    const auto wind = wind_over(seed, location);
+    const auto run  = [&](bool manned, float start_speed) {
         game_state        state(seed, false, k_debug_control_modes);
         vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 2, .next_item = 1};
         scenario.vessels.push_back({.id              = 1,
                                     .faction         = test_faction(1),
                                     .position        = location,
                                     .rotation        = rotation,
-                                    .linear_velocity = thrust * start_speed,
+                                    .linear_velocity = wind + thrust * start_speed,
                                     .layout          = layout,
                                     .commands        = {.throttle = 1}});
         scenario.character_walkers.push_back({.id              = 1,
                                               .faction         = test_faction(1),
                                               .player          = 1,
                                               .position        = location + glm::dvec3{rotation * glm::vec3{0, -0.25f, 2.7f}},
-                                              .linear_velocity = thrust * start_speed});
+                                              .linear_velocity = wind + thrust * start_speed});
         in_one_group_sim(scenario, location);
         add_test_players(scenario, 1);
         state.restore_world(scenario, {});
@@ -1523,7 +1529,7 @@ auto run_airship_check(uint64_t seed) -> void {
             restored.restore_world(serial::from_tagged_binary<vessel_checkpoint>(serial::to_tagged_binary(state.save_vessels())), {});
             return restored.vessels().character_walkers.front().seat_part;
         }();
-        const auto velocity = snapshot.vessels.front().linear_velocity;
+        const auto velocity = snapshot.vessels.front().linear_velocity - wind;
         return std::tuple{glm::dot(velocity, thrust) - start_speed, -glm::dot(velocity, up), snapshot.character_walkers.front().seat_part, seat, restored_seat};
     };
     const auto [idle, idle_fall, idle_seat, idle_status, idle_restored] = run(false, 0);
@@ -2357,7 +2363,7 @@ auto run_buoyancy_check(uint64_t seed) -> void {
 
 // The upright airship at the gas temperature that carries it: coasting from 15 m/s forward while
 // turning at 0.3 rad/s, drag slows both; with characters on both propellers at full throttle for
-// 60 s, and one on the burner holding the gas there, it nears its top speed.
+// 60 s, and one on the burner holding the gas there, it nears its top speed. Speeds are through the air.
 auto run_drag_check(uint64_t seed) -> void {
     const auto found = airship_check_location(seed);
     if (!found)
@@ -2390,7 +2396,7 @@ auto run_drag_check(uint64_t seed) -> void {
             .faction          = test_faction(1),
             .position         = *found,
             .rotation         = rotation,
-            .linear_velocity  = forward * speed,
+            .linear_velocity  = wind_over(seed, *found) + forward * speed,
             .angular_velocity = up * turn,
             .layout           = layout,
             .commands         = {.throttle = 1, .buoyancy = trim},
@@ -2399,7 +2405,7 @@ auto run_drag_check(uint64_t seed) -> void {
         if (wz_crewed)
             for (character_walker_id id = 1; id <= 3; ++id) {
                 const auto& part = *std::ranges::find(layout.parts, crewed[id - 1], &structure_part::id);
-                scenario.character_walkers.push_back({.id = id, .faction = test_faction(1), .player = 1, .position = *found + glm::dvec3{rotation * (*seat_position(part, 0) + glm::vec3{0, -0.3f, 0})}});
+                scenario.character_walkers.push_back({.id = id, .faction = test_faction(1), .player = 1, .position = *found + glm::dvec3{rotation * (*seat_position(part, 0) + glm::vec3{0, -0.3f, 0})}, .linear_velocity = wind_over(seed, *found) + forward * speed});
             }
         in_one_group_sim(scenario, *found);
         add_test_players(scenario, 1);
@@ -2413,15 +2419,16 @@ auto run_drag_check(uint64_t seed) -> void {
                 });
         for (int tick = 0; tick < ticks; ++tick)
             gameplay_tick(state);
-        const auto& vessel = state.vessels().vessels.front();
-        return std::tuple{glm::length(vessel.linear_velocity - up * glm::dot(vessel.linear_velocity, up)), glm::dot(vessel.angular_velocity, up), glm::degrees(deterministic_math::asin(std::clamp(glm::dot(vessel.rotation * glm::vec3{0, 0, -1}, up), -1.0f, 1.0f))), glm::dot(vessel.linear_velocity, up)};
+        const auto& vessel  = state.vessels().vessels.front();
+        const auto  through = vessel.linear_velocity - wind_over(seed, vessel.position);
+        return std::tuple{glm::length(through - up * glm::dot(through, up)), glm::dot(vessel.angular_velocity, up), glm::degrees(deterministic_math::asin(std::clamp(glm::dot(vessel.rotation * glm::vec3{0, 0, -1}, up), -1.0f, 1.0f))), glm::dot(vessel.linear_velocity, up)};
     };
     const auto [coasted, turning, coast_pitch, coast_climb] = run(15, 0.3f, false, 600);
     const auto [top, top_turning, top_pitch, top_climb]     = run(0, 0, true, 3600);
     fmt::print("Drag: coasting 10 s from 15 m/s and 0.300 rad/s, {:.2f} m/s and {:.3f} rad/s; both propellers manned at full throttle for 60 s from rest with the burner at {:.3f} buoyancy, {:.2f} m/s, nose {:.1f}° up, climbing {:.2f} m/s\n", coasted, turning, trim, top, top_pitch, top_climb);
 }
 
-// The upright airship, carried by its gas, flying forward at 10 m/s with characters at the helm,
+// The upright airship, carried by its gas, flying forward through the air at 10 m/s with characters at the helm,
 // on the ceiling rudder and on the starboard elevator: for 3 s hands off, holding yaw right and
 // holding pitch up. The manned surfaces answer the command their placement turns the vessel by.
 auto run_control_surface_check(uint64_t seed) -> void {
@@ -2455,7 +2462,7 @@ auto run_control_surface_check(uint64_t seed) -> void {
             .faction         = test_faction(1),
             .position        = *found,
             .rotation        = rotation,
-            .linear_velocity = rotation * glm::vec3{0, 0, -10},
+            .linear_velocity = wind_over(seed, *found) + rotation * glm::vec3{0, 0, -10},
             .layout          = layout,
             .gas_temperature = hover
         });
@@ -2467,7 +2474,7 @@ auto run_control_surface_check(uint64_t seed) -> void {
                 .faction         = test_faction(1),
                 .player          = 1,
                 .position        = *found + glm::dvec3{rotation * handle},
-                .linear_velocity = rotation * glm::vec3{0, 0, -10}
+                .linear_velocity = wind_over(seed, *found) + rotation * glm::vec3{0, 0, -10}
             });
         }
         in_one_group_sim(scenario, *found);
@@ -3066,6 +3073,111 @@ auto find_link_surface(uint64_t seed) -> std::optional<link_surface> {
     const auto surface = axis + out * radius;
     return link_surface{surface, -glm::normalize(terrain_system::environment_at(seed, surface).gravity), along};
 }
+
+// A windmill facing the wind on one foundation drives an excavator on the next, beside a finite
+// deposit, for 40 s; a save in the middle goes on the same. Then a crate resting on the ground
+// stays put for 10 s, while one falling from 200 m is carried along by the wind.
+auto run_windmill_check(uint64_t seed) -> void {
+    const auto site = find_link_surface(seed);
+    if (!site)
+        return;
+    std::optional<deposit> found;
+    for (const auto cell : deposit_cells_near(site->surface, 200, deposit_class::finite))
+        if (!found)
+            found = deposit_at(seed, cell);
+    if (!found)
+        return;
+    const auto up   = glm::vec3{site->up};
+    const auto turn = view_toward(-glm::normalize(wind_over(seed, found->center + site->up * 10.0)), up);
+
+    layout_welder rig;
+    rig.layout.welds.clear();
+    rig.layout.parts = {
+        {.id = 1, .kind = part_named("foundation")}
+    };
+    rig.layout.revision  = 1;
+    const auto half_turn = glm::quat{0, 0, 1, 0};
+    rig.weld({
+        .kind     = part_named("foundation"),
+        .position = {0, 0, 3}
+    });
+    const auto                 excavator = rig.weld({
+        .kind     = part_named("excavator"),
+        .position = {0, 1.05f, 3},
+        .rotation = half_turn
+    });
+    // Last, so that a transmission still naming it after its removal crashes.
+    const auto                 windmill  = rig.weld({
+        .kind     = part_named("windmill"),
+        .position = {0, 3.3f, 0}
+    });
+    const structure_connection shaft{{{{windmill, 0}, {excavator, 0}}}};
+    const auto                 problem = check_connection(rig.layout, shaft, world_engine_settings{}.connections_per_vessel);
+    rig.layout.connections.push_back(shaft);
+
+    game_state        state(seed, false, k_debug_control_modes);
+    vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_item = 1};
+    scenario.vessels.push_back({.id = 1, .faction = test_faction(1), .position = found->center - glm::dvec3{turn * glm::vec3{0, 1.05f, 5.5f + found->radius}}, .rotation = turn, .layout = rig.layout});
+    in_one_group_sim(scenario, found->center);
+    add_test_players(scenario, 1);
+    state.restore_world(scenario, {});
+    const auto run = [](game_state& target, int ticks) {
+        for (int tick = 0; tick < ticks; ++tick)
+            gameplay_tick(target);
+    };
+    const auto reading = [&](const game_state& from) {
+        const auto  vessel = from.vessels().vessels.front();
+        const auto* p_held = vessel.inventories ? find_part_inventories(*vessel.inventories, excavator) : nullptr;
+        return fmt::format("{:.3f} rad/s, {} taken, {} in its output, {:.1f} J toward the next", rotor_speed(*vessel.layout, vessel.shafts, windmill).value_or(0), from.deposit_taken(found->id), p_held ? inventory_loose_count(p_held->inventories, found->content.kind) : 0, vessel.excavators.empty() ? 0.0f : vessel.excavators.front().work);
+    };
+    run(state, 1200);
+    game_state restored(seed, false, k_debug_control_modes);
+    restored.restore_world(serial::from_tagged_binary<vessel_checkpoint>(serial::to_tagged_binary(state.save_vessels())), {});
+    run(state, 1200);
+    run(restored, 1200);
+    const auto turned = reading(state);
+    const auto rotor  = state.vessels().vessels.front().position + glm::dvec3{
+                                                                       turn * glm::vec3{0, 6.3f, 0}
+    };
+
+    const auto player = state.register_player(test_identity(1));
+    state.submit_command(player, {
+                                     1,
+                                     remove_part_command{1, state.vessels().vessels.front().layout_revision, windmill}
+    });
+    run(state, 60);
+    const auto results = state.take_command_results(player);
+    const auto removed = fmt::format("result {}, {} parts and {} turning left", results.empty() ? -1 : static_cast<int>(results.back().status), state.vessels().vessels.front().layout->parts.size(), state.vessels().vessels.front().shafts.speeds.size());
+
+    game_state        crates(seed, false, k_debug_control_modes);
+    vessel_checkpoint dropped{.next_vessel = 3, .next_player = 2, .next_item = 1};
+    for (const auto& [id, height] : {
+             std::pair{1, 1.0  },
+             std::pair{2, 200.0}
+    })
+        dropped.vessels.push_back({.id = static_cast<vessel_id>(id), .faction = test_faction(1), .position = site->surface + site->up * height, .rotation = turn, .layout = crate_layout()});
+    in_one_group_sim(dropped, site->surface);
+    add_test_players(dropped, 1);
+    crates.restore_world(dropped, {});
+    const auto blowing = glm::normalize(wind_over(seed, site->surface + site->up * 200.0));
+    run(crates, 180);
+    const auto before = crates.vessels();
+    run(crates, 600);
+    fmt::print("Windmill: shaft {}; wind {:.2f} m/s at the rotor, {:.2f} 1 m, {:.2f} 10 m and {:.2f} 200 m above the ground; after 40 s {} ({} holds {}); saved at 20 s and continued {}; removing the turning windmill: {}; a crate on the ground moved {:.3f} m in 10 s, one falling for 3 s drifts at {:.2f} m/s along the wind\n",
+               problem == connection_problem::none ? std::string_view{"allowed"} : connection_problem_text(problem),
+               glm::length(wind_over(seed, rotor)),
+               glm::length(wind_over(seed, site->surface + site->up * 1.0)),
+               glm::length(wind_over(seed, site->surface + site->up * 10.0)),
+               glm::length(wind_over(seed, site->surface + site->up * 200.0)),
+               turned,
+               deposit_name(*found),
+               found->content.count,
+               reading(restored) == turned ? "the same" : reading(restored),
+               removed,
+               glm::distance(before.vessels[0].position, crates.vessels().vessels[0].position),
+               glm::dot(before.vessels[1].linear_velocity, blowing));
+}
+
 
 // A character beside the trunk nearest a link surface snaps it off by hand, with a basket dropped beside it.
 auto run_tree_snapping_check(uint64_t seed) -> void {
@@ -3987,6 +4099,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     run_hinge_seat_check();
     run_shaft_drive_check();
     run_crafting_machine_check();
+    run_windmill_check(0xC0FFEE1234ULL);
     run_shaft_propeller_check(0xC0FFEE1234ULL);
     run_shaft_wear_check();
     run_fit_check();

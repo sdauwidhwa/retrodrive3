@@ -45,7 +45,7 @@ Decided and first built 2027-01-01: timed recipes, and a press and a lathe drive
 - **Timed recipes.** A recipe's `work`, in joules, is what a machine's shaft must do for one run. It is positive exactly for recipes whose crafting environment a machine provides, which characters cannot craft themselves.
 - **Load.** While it works, a machine holds its shaft back by its `load` times the shaft's speed, and the power that takes, load × speed², goes into the recipe. So more power finishes it sooner, and a gearbox matches a fast or slow drive to it. Idle, only its small `drag` is left.
 - **One drive for all.** Every machine has a light shaft socket. The press and the lathe also have a crank of their own, so that one character can run them: at its 100 W or so, 3 kJ take about 30 s.
-- **Manned.** A machine works only while a character is on its seat; with an outside drive it need not crank. Automatic machines come later.
+- **Manned.** A machine works only while a character is on its seat; with an outside drive it need not crank.
 - **Choosing.** The inventory window lists a machine's recipes under its inventories, with what it waits for. It repeats the chosen one while its staging inventory holds a run's inputs and its output has room for the products.
 - **Inputs are taken when a run ends,** so nothing is lost if the machine is destroyed halfway, beyond the work. Choosing another recipe, or moving the machine to another vessel, loses the work done; saves keep it.
 - **Its contents are its own.** Crafting by hand, building and extraction neither take from a machine's inventories nor put anything into them.
@@ -56,11 +56,11 @@ Decided and first built 2027-01-01: timed recipes, and a press and a lathe drive
 | Lathe | 3 white metal shards → 1 white metal gear | 4 kJ |
 | Lathe | 1 white metal shards → 2 white metal bearings | 3 kJ |
 
-Each machine is built from 24 shards with building tools. The gearboxes are made of gears, bearings and cases instead of shards.
+Each machine is built from 24 shards with building tools. The excavator takes 40 shards, 2 gears, 4 bearings and a case; the windmill 60 wood sticks, 80 plant fiber, 2 gears and 4 bearings. The gearboxes are made of gears, bearings and cases instead of shards.
 
 Planned:
 
-- **Automatic machines,** such as a mill, need only power and no operator. Decided 2027-01-01: they take inputs only from their own staging inventory, which characters refill, and never from storage nearby. Products go to their own output inventory.
+- **Automatic machines,** such as a mill, need only power and no operator. The first is the [excavator](natural_resources.md#extraction), which needs no inputs; the [windmill](simulation.md#wind) can drive it. Decided 2027-01-01: they take inputs only from their own staging inventory, which characters refill, and never from storage nearby. Products go to their own output inventory.
 - **Substances.** Recipes may also take and give liquids, gases and powders by mass ([inventory.md](inventory.md#substances-in-container-items-plan)).
 
 ## Staging inventory
@@ -94,6 +94,7 @@ Built. The raw materials come from [natural_resources.md](natural_resources.md#s
 | 6, 3 or 12 plant fiber | By hand | Belt, pouch or basket |
 | 3 plant fiber, 1 wood stick | By hand | Belt holster |
 | 4 plant fiber, 1 wood stick | By hand | Back sling, worn on the back, whose holster takes a shovel or spear |
+| 20 plant fiber, 2 wood stick | By hand | Backpack of 35 L, worn on the back, whose holster takes a shovel or spear |
 | 1 stone, 1 plant fiber, 1 wood stick | By hand | Stone hammer, which repairs damaged parts ([roadmap.md](roadmap.md#damage)) |
 
 Spears have no use until there is combat. Axes fell trees and cut them up into wood chunks ([natural_resources.md](natural_resources.md#felling-and-cutting-up)), which nothing uses yet. Tools work from the main hand, so a stone shovel needs a 2 m holster, on the backpack or a body harness, to be at hand ([inventory.md](inventory.md#holding)). The furnace is too big for any inventory, so it is built in place from 30 stones in build mode ([construction.md](construction.md#building-from-materials)).

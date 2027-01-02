@@ -26,6 +26,7 @@ inline auto deposit_display_radius(const displayed_deposit& shown) -> float {
 struct gameplay_world_frame {
     glm::dvec3                                                render_origin_world{0.0};
     glm::mat4                                                 render_to_clip{1.0f};
+    double                                                    vessel_render_time{};
     glm::vec3                                                 camera_render_position{0.0f};
     float                                                     camera_near_z{0.1f};
     float                                                     camera_far_z{500000.0f};
@@ -74,7 +75,19 @@ struct gameplay_world_rendering {
         structure_part_id              part{};
         part_kind                      kind{};
     };
+    // The head and rotor of a part that draws them turning (shaft_propeller_module).
+    struct rotor_visual {
+        handle_rendered_object_primary head, rotor;
+        glm::mat4                      part_to_body{1.0f};
+        uint32_t                       body{};
+        structure_part_id              part{};
+        part_kind                      kind{};
+        structure_socket               transmission_root;
+        float                          factor{};
+        float                          angle{}; // Turned by its displayed speed, on this client alone.
+    };
     struct vessel_visual {
+        std::vector<rotor_visual>                   rotors;
         std::vector<vessel_part_visual>             parts;
         std::vector<handle_rendered_object_primary> connections;
         std::vector<uint32_t>                       connection_bodies;
@@ -90,6 +103,8 @@ struct gameplay_world_rendering {
     std::unordered_map<vessel_id, vessel_visual>                         vessel_visuals;
     std::vector<handle_mesh_asset>                                       part_meshes;          // By part kind; empty for kinds with parameters.
     std::vector<std::vector<handle_mesh_asset>>                          part_fill_meshes;     // By part kind and gameplay container fill step.
+    std::vector<std::array<handle_mesh_asset, 2>>                        part_rotor_meshes;    // By part kind: the head and rotor drawn turning.
+    double                                                               rotor_time{};         // Of the last frame, in vessel_render_time.
     std::vector<handle_primary_pbr_material>                             part_materials;       // By part kind.
     handle_primary_pbr_material                                          valid_preview_material, invalid_preview_material;
     std::vector<handle_primary_pbr_material>                             connection_materials; // By connection kind.
@@ -110,6 +125,7 @@ struct gameplay_world_rendering {
     handle_primary_pbr_material                                         monolith_material;
     std::map<faction_id, handle_rendered_object_primary>                monolith_visuals;
     handle_rendered_object_primary                                      preview_render;
+    std::array<handle_rendered_object_primary, 2>                       preview_rotor_renders;
     handle_mesh_asset                                                   preview_part_mesh; // For a preview part with parameters.
     std::pair<part_kind, std::vector<float>>                            preview_part_mesh_shape;
     graphics::terrain_render_manager                                    terrain_renderer;

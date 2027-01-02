@@ -550,6 +550,21 @@ auto compile_part_definition(structure_part_definition& definition) -> void {
             if (!std::ranges::contains(definition.sockets, std::string{}, &part_socket::port))
                 throw game_data_field_error(fmt::format("modules/{}", m), "needs a shaft socket without a port");
         }
+        if (const auto* p_excavator = std::get_if<excavator_module>(&definition.modules[m])) {
+            for (const auto& [field, value] : {
+                     std::pair{"reach",         p_excavator->reach        },
+                     {"work_per_unit", p_excavator->work_per_unit},
+                     {"load",          p_excavator->load         }
+            })
+                if (!positive(value))
+                    throw game_data_field_error(fmt::format("modules/{}/{}", m, field), "needs a positive value");
+            if (!(p_excavator->drag >= 0 && std::isfinite(p_excavator->drag)))
+                throw game_data_field_error(fmt::format("modules/{}/drag", m), "needs a drag of zero or more");
+            if (const auto* p_storage = find_module<gameplay_container_module>(definition); !p_storage || p_storage->inventories.size() != 1)
+                throw game_data_field_error(fmt::format("modules/{}", m), "needs a gameplay container with one inventory, its output");
+            if (!std::ranges::contains(definition.sockets, std::string{}, &part_socket::port))
+                throw game_data_field_error(fmt::format("modules/{}", m), "needs a shaft socket without a port");
+        }
         if (const auto* p_flywheel = std::get_if<flywheel_module>(&definition.modules[m]); p_flywheel && !(p_flywheel->drag >= 0 && std::isfinite(p_flywheel->drag)))
             throw game_data_field_error(fmt::format("modules/{}/drag", m), "needs a drag of zero or more");
         if (const auto* p_spring = std::get_if<torsion_spring_module>(&definition.modules[m]))
@@ -562,12 +577,21 @@ auto compile_part_definition(structure_part_definition& definition) -> void {
         if (const auto* p_propeller = std::get_if<shaft_propeller_module>(&definition.modules[m])) {
             for (const auto& [field, value] : {
                      std::pair{"thrust_coefficient", p_propeller->thrust_coefficient},
-                     {"torque_coefficient", p_propeller->torque_coefficient}
+                     {"torque_coefficient", p_propeller->torque_coefficient},
+                     {"radius",             p_propeller->radius            },
+                     {"pitch",              p_propeller->pitch             }
             })
                 if (!positive(value))
                     throw game_data_field_error(fmt::format("modules/{}/{}", m, field), "needs a positive value");
+            if (p_propeller->thrust_coefficient * p_propeller->pitch > p_propeller->torque_coefficient)
+                throw game_data_field_error(fmt::format("modules/{}/torque_coefficient", m), "needs at least the thrust coefficient times the pitch, or the propeller would give more than it takes");
             if (std::abs(glm::length(p_propeller->thrust_direction) - 1) > 1e-3f)
                 throw game_data_field_error(fmt::format("modules/{}/thrust_direction", m), "needs a unit direction");
+            const auto& axis = p_propeller->head_axis;
+            if (axis != glm::vec3{} && !(std::abs(glm::length(axis) - 1) <= 1e-3f && std::abs(glm::dot(axis, p_propeller->thrust_direction)) <= 1e-3f))
+                throw game_data_field_error(fmt::format("modules/{}/head_axis", m), "needs a unit direction square to the thrust direction, or zero");
+            check_pieces(p_propeller->head_pieces, fmt::format("modules/{}/head_pieces", m));
+            check_pieces(p_propeller->rotor_pieces, fmt::format("modules/{}/rotor_pieces", m));
         }
         if (const auto* p_gearbox = std::get_if<gearbox_module>(&definition.modules[m])) {
             if (!positive(p_gearbox->torque_rating))
@@ -1104,7 +1128,34 @@ auto part_inventory_definitions(part_kind kind) -> std::span<const inventory_def
     return p_storage ? std::span{p_storage->inventories} : std::span<const inventory_definition>{};
 }
 
-auto wz_shared_storage(part_kind kind) -> bool { return !part_inventory_definitions(kind).empty() && !find_module<crafting_machine_module>(part_definition(kind)); }
+auto wz_shared_storage(part_kind kind) -> bool { return !part_inventory_definitions(kind).empty() && !find_module<crafting_machine_module>(part_definition(kind)) && !find_module<excavator_module>(part_definition(kind)); }
+
+auto propeller_head(const shaft_propeller_module& propeller, glm::vec3 airflow) -> glm::quat {
+    const auto& axis   = propeller.head_axis;
+    const auto  across = airflow - axis * glm::dot(airflow, axis);
+    const auto  speed  = glm::length(across);
+    if (axis == glm::vec3{} || !(speed > 1e-3f))
+        return {1, 0, 0, 0};
+    const auto  facing = across / -speed;
+    const float along  = glm::dot(propeller.thrust_direction, facing);
+    if (along < -0.99999f)
+        return {0, axis.x, axis.y, axis.z};
+    const auto side = axis * glm::dot(glm::cross(propeller.thrust_direction, facing), axis);
+    return glm::normalize(glm::quat{1 + along, side.x, side.y, side.z});
+}
+
+auto propeller_load_of(const shaft_propeller_module& propeller, float speed, float advance, float density) -> propeller_load {
+    // The blades push by how far they screw ahead of the air, at the airspeed their tips meet, and
+    // the torque gives exactly the power that push takes; the rest of the torque is their friction.
+    const auto tip      = std::sqrt(propeller.radius * speed * (propeller.radius * speed) + advance * advance);
+    const auto grip     = propeller.thrust_coefficient / (propeller.radius * propeller.pitch) * tip * density;
+    const auto friction = (propeller.torque_coefficient - propeller.thrust_coefficient * propeller.pitch) * std::abs(speed) * density;
+    return {
+        .drive   = grip * propeller.pitch * advance,
+        .damping = grip * propeller.pitch * propeller.pitch + friction,
+        .thrust  = grip * (propeller.pitch * speed - advance),
+    };
+}
 
 auto wz_requires_mount(part_kind kind) -> bool {
     return std::ranges::any_of(part_definition(kind).mounts, [](const auto& mount) { return mount.kind == part_mount_kind::plug; });

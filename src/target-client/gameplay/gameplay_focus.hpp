@@ -9,6 +9,18 @@ struct gameplay_focus {
     bool                     operator==(const gameplay_focus&) const = default;
 };
 
+// What Gameplay assets lists.
+enum class gameplay_asset_kind { vessel,
+                                 character };
+struct gameplay_asset {
+    gameplay_asset_kind kind{};
+    uint64_t            id{};
+    auto                operator<=>(const gameplay_asset&) const = default;
+};
+inline auto gameplay_asset_name(gameplay_asset asset) -> std::string {
+    return fmt::format("{} {}", asset.kind == gameplay_asset_kind::vessel ? "Vessel" : "Character", asset.id);
+}
+
 inline auto default_gameplay_focus(player_game_control_mode_allowed allowed_control_modes) -> gameplay_focus {
     return {allowed_control_modes.wz_debug_free_camera ? player_game_control_mode::spectator : player_game_control_mode::fixed};
 }

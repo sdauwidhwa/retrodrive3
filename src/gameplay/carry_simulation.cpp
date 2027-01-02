@@ -1,4 +1,5 @@
 #include "gameplay/game_state.hpp"
+#include "gameplay/wind.hpp"
 #include "perf/zone_marker.hpp"
 
 namespace {
@@ -27,6 +28,7 @@ auto game_state::tick_game_physics(group_sim_tick& tick_group, group_sim_physics
             std::scoped_lock lock(m_command_mutex);
             wz_attended = wz_faction_attended(vessel.faction);
         }
+        update_parked(physics, vessel);
         vessel.known_force = {};
         vessel.v_known_torques.assign(vessel.bodies.count, {});
         vessel_force_sum sum{.v_forces = std::vector<glm::vec3>(vessel.bodies.count), .v_pushed = std::vector<uint8_t>(vessel.bodies.count)};
@@ -50,7 +52,9 @@ auto game_state::tick_game_physics(group_sim_tick& tick_group, group_sim_physics
                     const auto pose      = physics.world->get_world_transform(body);
                     const auto motion    = physics.world->motion(body);
                     const auto offset    = glm::vec3{pose.position + glm::dvec3{pose.rotation * point} - motion.center_of_mass};
-                    const auto velocity  = glm::vec3{motion.linear_velocity} + glm::cross(motion.angular_velocity, offset);
+                    const auto place     = motion.center_of_mass + glm::dvec3{offset};
+                    const auto wind      = vessel.wz_parked ? glm::vec3{} : wind_at(m_terrain_world.seed(), place, terrain_system::environment_at(m_terrain_world.seed(), place));
+                    const auto velocity  = glm::vec3{motion.linear_velocity} + glm::cross(motion.angular_velocity, offset) - wind;
                     const auto airspeed  = glm::dot(velocity, pose.rotation * part.rotation * glm::normalize(p_thruster->force));
                     scale               *= std::clamp(1 - airspeed / p_thruster->zero_thrust_airspeed, 0.0f, 1.0f);
                 }
@@ -59,6 +63,7 @@ auto game_state::tick_game_physics(group_sim_tick& tick_group, group_sim_physics
             // Every body, as before air forces: a force of zero still wakes a body.
             std::ranges::fill(sum.v_pushed, 1);
         }
+        refresh_transmissions(vessel);
         push_shaft_propellers(physics, vessel, sum);
         apply_air_forces(physics, id, vessel, sum);
         for (uint32_t index = 0; index < vessel.bodies.count; ++index)
@@ -73,6 +78,13 @@ auto game_state::tick_game_physics(group_sim_tick& tick_group, group_sim_physics
     physics.world->step(engine.tick_seconds());
     for (auto& [id, vessel] : physics.vessels)
         refresh_posed_layout(*physics.world, vessel);
+}
+
+auto game_state::update_parked(const group_sim_physics& physics, simulated_vessel& vessel) const -> void {
+    const auto& world    = *physics.world;
+    const auto  grounded = [&](handle_rigid_body body) { return physics.wz_static_colliders() && world.wz_touching_static(body, k_support_margin); };
+    vessel.wz_on_ground  = grounded(vessel.body);
+    vessel.wz_parked     = vessel.wz_on_ground || vessel.carrier.vessel || !world.wz_active(vessel.body) || std::ranges::contains(vessel.bodies.v_fixed, true) || std::ranges::any_of(vessel.v_other_bodies, grounded);
 }
 
 // The origin follows the group's mass-weighted motion, so Jolt keeps small velocities and positions.
@@ -265,7 +277,7 @@ auto game_state::apply_terrain_gravity(group_sim_physics& physics) -> void {
         const auto gravity = pull(vessel.body);
         for (const auto body : vessel.v_other_bodies)
             pull(body);
-        if (!physics.wz_static_colliders() || !world.wz_touching_static(vessel.body, k_support_margin))
+        if (!vessel.wz_on_ground)
             vessel.terrain_gravity = gravity;
     }
     for (auto& [id, walker] : physics.character_walkers)

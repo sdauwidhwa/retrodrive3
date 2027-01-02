@@ -1031,6 +1031,11 @@ private:
             return;
 
         device_context::instance().wait_idle();
+        // The size above comes from the main thread and may lag behind the surface's own.
+        if (!window().wz_surface_has_area()) {
+            window().mark_framebuffer_resized();
+            return;
+        }
         drain_cancelled_primary_mesh_uploads();
         mark_all_submissions_complete();
         {

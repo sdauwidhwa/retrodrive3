@@ -20,7 +20,7 @@ enum class deposit_class : uint8_t { finite,
                                      count };
 
 inline constexpr double k_deposit_cell_finite = 40.0;
-inline constexpr double k_deposit_cell_core   = 3000.0;
+inline constexpr double k_deposit_cell_core   = 1500.0;
 
 // A finite deposit of this resource holds finite_count_minimum + finite_count_span * size of its
 // item, with size uniform in [0, 1).

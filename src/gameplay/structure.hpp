@@ -530,22 +530,61 @@ constexpr auto game_data_notes(const torsion_spring_module*) {
         game_data_note{"torque_rating", "N·m",     "Wound past this torque, it wears and at last breaks."},
     };
 }
-// Thrust and drag torque both grow with the square of its rotor's speed and the air's density.
+// A propeller, or a windmill where the wind drives it (docs/simulation.md#wind): in still air its
+// thrust and drag torque grow with the square of its rotor's speed.
 struct shaft_propeller_module {
-    float     inertia{};
-    float     thrust_coefficient{};
-    float     torque_coefficient{};
-    glm::vec3 thrust_direction{}, application_point{};
+    float                     inertia{};
+    float                     radius{};
+    float                     pitch{};
+    float                     thrust_coefficient{};
+    float                     torque_coefficient{};
+    glm::vec3                 thrust_direction{}, application_point{};
+    glm::vec3                 head_axis{};
+    // Drawn only: the solid shape stands still.
+    std::vector<convex_piece> head_pieces, rotor_pieces;
 };
 constexpr auto game_data_notes(const shaft_propeller_module*) {
     return std::array{
-        game_data_note{"inertia",            "kg·m²",       "Of the rotor."                                                },
-        game_data_note{"thrust_coefficient", "N·s²/rad²",   "Thrust over the rotor's speed squared, in sea level air."     },
-        game_data_note{"torque_coefficient", "N·m·s²/rad²", "Drag torque over the rotor's speed squared, in sea level air."},
-        game_data_note{"thrust_direction",   "",            "Unit; thrust goes this way while the rotor turns forward."    },
-        game_data_note{"application_point",  "m",           ""                                                             },
+        game_data_note{"inertia",            "kg·m²",       "Of the rotor."                                                                                                                         },
+        game_data_note{"radius",             "m",           "Of the rotor."                                                                                                                         },
+        game_data_note{"pitch",              "m/rad",       "How far it screws through the air per radian without pushing."                                                                         },
+        game_data_note{"thrust_coefficient", "N·s²/rad²",   "Thrust over the rotor's speed squared, in still sea level air."                                                                        },
+        game_data_note{"torque_coefficient", "N·m·s²/rad²", "Drag torque over the rotor's speed squared, in still sea level air."                                                                   },
+        game_data_note{"thrust_direction",   "",            "Unit; thrust goes this way while the rotor turns forward."                                                                             },
+        game_data_note{"application_point",  "m",           ""                                                                                                                                      },
+        game_data_note{"head_axis",          "",            "Unit, through the part's origin and square to thrust_direction: the head turns about it to face the oncoming air. Zero keeps it fixed."},
+        game_data_note{"head_pieces",        "m",           "Drawn turning with the head."                                                                                                          },
+        game_data_note{"rotor_pieces",       "m",           "Drawn turning with the head and, about thrust_direction through application_point, with the shaft."                                    },
     };
 }
+struct propeller_load {
+    float drive{};   // Torque the airflow gives the rotor.
+    float damping{}; // Torque against its turning, per rad/s.
+    float thrust{};  // Along thrust_direction.
+};
+// How the head stands in the part, the airflow given in the part's frame.
+auto propeller_head(const shaft_propeller_module& propeller, glm::vec3 airflow) -> glm::quat;
+// At a rotor speed, moving along thrust_direction through air of a density relative to sea level's.
+auto propeller_load_of(const shaft_propeller_module& propeller, float speed, float advance, float density) -> propeller_load;
+// Digs the nearest finite deposit within reach into the part's inventory while its shaft turns
+// (docs/natural_resources.md#extraction).
+struct excavator_module {
+    float reach{};
+    float work_per_unit{};
+    float inertia{};
+    float drag{};
+    float load{};
+};
+constexpr auto game_data_notes(const excavator_module*) {
+    return std::array{
+        game_data_note{"reach",         "m",     "From the part to a deposit's surface."                                                         },
+        game_data_note{"work_per_unit", "J",     "What its shaft must do to dig one unit."                                                       },
+        game_data_note{"inertia",       "kg·m²", "Of the rotor."                                                                                 },
+        game_data_note{"drag",          "N·m·s", "Torque against its turning, per rad/s, digging or not."                                        },
+        game_data_note{"load",          "N·m·s", "Further torque while it digs, per rad/s; the power it takes, load × speed², goes into digging."},
+    };
+}
+constexpr auto serial_tag(const excavator_module*) -> std::string_view { return "excavator"; }
 // Runs the recipes of its crafting environment for the character on its seat, taking from the part's
 // first inventory, the staging inventory, into its second (docs/crafting.md#powered-machines).
 struct crafting_machine_module {
@@ -567,7 +606,7 @@ constexpr auto serial_tag(const hand_crank_module*) -> std::string_view { return
 constexpr auto serial_tag(const flywheel_module*) -> std::string_view { return "flywheel"; }
 constexpr auto serial_tag(const torsion_spring_module*) -> std::string_view { return "torsion_spring"; }
 constexpr auto serial_tag(const shaft_propeller_module*) -> std::string_view { return "shaft_propeller"; }
-using part_module = std::variant<thruster_module, seat_module, core_drill_module, gearbox_module, compartment_module, foundation_module, gameplay_container_module, lifting_gas_envelope_module, burner_module, control_surface_module, crafting_environment_module, part_item_module, choppable_module, hand_crank_module, flywheel_module, torsion_spring_module, shaft_propeller_module, crafting_machine_module>;
+using part_module = std::variant<thruster_module, seat_module, core_drill_module, gearbox_module, compartment_module, foundation_module, gameplay_container_module, lifting_gas_envelope_module, burner_module, control_surface_module, crafting_environment_module, part_item_module, choppable_module, hand_crank_module, flywheel_module, torsion_spring_module, shaft_propeller_module, crafting_machine_module, excavator_module>;
 
 struct structure_part_definition {
     std::string                          id;                          // "<data patch>:<number>", permanent (docs/game_data.md#record-ids).

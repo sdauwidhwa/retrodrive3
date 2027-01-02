@@ -216,6 +216,9 @@ private:
         std::shared_ptr<const structure_layout>     transmissions_layout; // The layout transmissions were found in.
         std::vector<shaft_transmission>             v_transmissions;
         std::vector<crafting_machine_state>         crafting_machines;    // See vessel_state.
+        std::vector<excavator_state>                excavators;           // See vessel_state.
+        bool                                        wz_on_ground{};       // Body 0 touches something static this tick.
+        bool                                        wz_parked{};          // On the ground, asleep or carried: the wind does not push it.
         std::map<structure_part_id, float>          part_wear;            // Added by overloaded shaft parts this tick, applied after the step.
         std::map<structure_socket, float>           connection_wear;      // Likewise by shafts, by either end.
         // Replaced whole on change, so snapshots share it; null while nothing is stored.
@@ -369,17 +372,27 @@ private:
     // Drag, control surfaces and buoyancy; see docs/flight.md#drag, #control-surfaces and #buoyancy.
     auto        apply_air_forces(group_sim_physics& physics, vessel_id id, simulated_vessel& vessel, vessel_force_sum& sum) -> void;
     // Thrust of the shaft propellers at the speeds the last step left.
+    static auto refresh_transmissions(simulated_vessel& vessel) -> void;
     auto        push_shaft_propellers(const group_sim_physics& physics, simulated_vessel& vessel, vessel_force_sum& sum) const -> void;
+    auto        update_parked(const group_sim_physics& physics, simulated_vessel& vessel) const -> void;
+    // How fast a propeller moves along its thrust through the air, wind included.
+    struct propeller_airflow {
+        glm::quat head{1, 0, 0, 0};
+        float     advance{}; // Speed of the rotor through the air along its thrust.
+    };
+    auto propeller_airflow_of(const physics_world& world, const simulated_vessel& vessel, const structure_part& part, const shaft_propeller_module& propeller) const -> propeller_airflow;
+    // Delivers what the excavators dug and picks what they dig until the next tick.
+    auto run_excavators(group_sim_physics& physics, simulated_vessel& vessel) -> void;
     // Air density at body 0 over sea level's.
-    auto        relative_air_density(const group_sim_physics& physics, const simulated_vessel& vessel) const -> float;
-    auto        follow_physics_origin(group_sim_physics& physics) -> void;
-    auto        update_terrain_colliders(group_sim_physics& physics, uint64_t tick) -> void;
-    auto        update_monolith_colliders(group_sim_physics& physics, std::span<const group_sim_member> members) -> void;
-    auto        update_tree_colliders(group_sim_physics& physics, std::span<const group_sim_member> members, uint64_t tick) -> void;
+    auto relative_air_density(const group_sim_physics& physics, const simulated_vessel& vessel) const -> float;
+    auto follow_physics_origin(group_sim_physics& physics) -> void;
+    auto update_terrain_colliders(group_sim_physics& physics, uint64_t tick) -> void;
+    auto update_monolith_colliders(group_sim_physics& physics, std::span<const group_sim_member> members) -> void;
+    auto update_tree_colliders(group_sim_physics& physics, std::span<const group_sim_member> members, uint64_t tick) -> void;
     // Shared by every group; built from the authority's chunk when its revision changes.
-    auto        terrain_collider_shape(terrain_system::chunk_id id, uint64_t tick) -> const terrain_shape;
-    auto        evict_terrain_shapes(uint64_t tick) -> void;
-    auto        update_carriers(group_sim_physics& physics) -> void;
+    auto terrain_collider_shape(terrain_system::chunk_id id, uint64_t tick) -> const terrain_shape;
+    auto evict_terrain_shapes(uint64_t tick) -> void;
+    auto update_carriers(group_sim_physics& physics) -> void;
     struct placed_compartment {
         actor_carrier carrier;
         glm::dvec3    center{};

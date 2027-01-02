@@ -31,6 +31,13 @@ struct vessel_commands {
 };
 // Wire/gameplay values, never Jolt IDs or client render handles. The vessel's own pose and
 // velocities are body 0's.
+// An excavator with a deposit in reach and room for what it digs.
+struct excavator_state {
+    structure_part_id part{};
+    deposit_id        deposit;
+    float             work{}; // Joules toward the next unit.
+    auto              operator==(const excavator_state&) const -> bool = default;
+};
 struct vessel_state {
     vessel_id                                   id{};
     uint64_t                                    faction{}; // Zero for none, as for a felled tree.
@@ -52,6 +59,7 @@ struct vessel_state {
     float                                       gas_temperature{}; // Kelvin, of every lifting gas envelope; 0 until a burner first heats it.
     vessel_shafts                               shafts;
     std::vector<crafting_machine_state>         crafting_machines; // With a recipe chosen, by part.
+    std::vector<excavator_state>                excavators;        // Digging, by part.
 };
 struct vessel_snapshot {
     uint64_t                             tick{};             // Head tick_game.

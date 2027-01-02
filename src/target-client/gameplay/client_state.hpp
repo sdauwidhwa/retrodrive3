@@ -9,6 +9,7 @@
 #include "utils/debug_table.hpp"
 
 #include <glm/ext/vector_float2.hpp>
+#include <set>
 #include <variant>
 
 struct game_state;
@@ -64,6 +65,7 @@ struct client_state {
     // Wheel-adjustable spectator navigation speed in world units per second.
     float                                        spectator_move_speed{8.0f};
     gameplay_focus                               focus;
+    std::set<gameplay_asset>                     marked_assets; // Shown with a marker on this client only.
     // While a creation is pending: the highest ID known when it was requested.
     std::optional<vessel_id>                     build_on_spawn;
     std::optional<character_walker_id>           walk_on_spawn;
@@ -123,6 +125,8 @@ auto update_client_terrain_interest(client_state& client, game_state& state) -> 
 auto release_client_terrain_interest(client_state& client, game_state& state) -> void;
 
 auto select_gameplay_focus(client_state& client, const game_state& state, gameplay_focus choice) -> bool;
+// Detached from the character's eyes: orbiting its helm's vessel or flying freely.
+auto wz_camera_detached(const client_state& client) -> bool;
 // Whether B builds from the current view.
 auto wz_can_build(const client_state& client) -> bool;
 enum class character_awareness_skill {
@@ -160,6 +164,19 @@ auto interaction_options(const client_state& client, const game_state& state) ->
 auto select_interaction(client_state& client, const std::vector<interaction_option>& options, float scroll) -> std::optional<size_t>;
 // Dropping what the character carries in both hands, thrown at the speed; none while it carries nothing.
 auto drop_carried(const character_walker_state& walker, float speed) -> std::optional<drop_item_command>;
+struct world_marker {
+    std::string name;
+    glm::dvec3  position{};
+    bool        wz_asset{}; // Marked by the player; others follow from the tool in hand.
+};
+// The marked assets, and the deposits the tool in the focused character's main hand works on.
+auto                   world_markers(const client_state& client) -> std::vector<world_marker>;
+inline constexpr float k_marker_edge = 24; // Pixels from the viewport's edge a marker out of view is held at.
+struct projected_marker {
+    glm::vec2 point{};
+    bool      wz_in_view{}; // Else the point lies on the edge, toward the position.
+};
+auto project_marker(const client_state& client, glm::vec2 viewport, glm::dvec3 position) -> projected_marker;
 auto describe_nearby_deposits(const client_state& client) -> std::vector<debug_table_row>;
 // The displayed vessel and part of a character's seat, if both are shown.
 auto displayed_seat(const client_state& client, const character_walker_state& walker) -> std::optional<std::pair<const vessel_state*, const structure_part*>>;

@@ -261,6 +261,14 @@ public:
 
     // GLFW answers size queries on the main thread only, so the main thread caches the size here
     // for the render thread.
+    [[nodiscard]] auto wz_surface_has_area() const -> bool {
+        VkSurfaceCapabilitiesKHR capabilities{};
+        rendered_window_detail::check(
+            vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device_context::instance().physical_device(), m_surface.get(), &capabilities),
+            "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
+        return capabilities.currentExtent.width > 0 && capabilities.currentExtent.height > 0;
+    }
+
     auto refresh_framebuffer_size() noexcept -> void {
         int width{0};
         int height{0};
