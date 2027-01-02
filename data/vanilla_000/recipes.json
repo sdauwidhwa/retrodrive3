@@ -5,6 +5,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Tool kit",
     "environment": 72,
+    "work": 0,
     "inputs": [
       {
         "item": 34,
@@ -26,6 +27,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Small crate",
     "environment": 73,
+    "work": 0,
     "inputs": [
       {
         "item": 34,
@@ -47,6 +49,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Stone shovel",
     "environment": 72,
+    "work": 0,
     "inputs": [
       {
         "item": 77,
@@ -78,6 +81,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Stone pickaxe",
     "environment": 72,
+    "work": 0,
     "inputs": [
       {
         "item": 77,
@@ -109,6 +113,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Stone spear",
     "environment": 72,
+    "work": 0,
     "inputs": [
       {
         "item": 77,
@@ -140,6 +145,7 @@
     "engine_hardcoded_referenced": "",
     "name": "White metal shards",
     "environment": 90,
+    "work": 0,
     "inputs": [
       {
         "item": 80,
@@ -166,6 +172,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Crude white metal spear",
     "environment": 72,
+    "work": 0,
     "inputs": [
       {
         "item": 34,
@@ -197,6 +204,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Crude white metal shovel",
     "environment": 72,
+    "work": 0,
     "inputs": [
       {
         "item": 34,
@@ -228,6 +236,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Crude white metal pickaxe",
     "environment": 72,
+    "work": 0,
     "inputs": [
       {
         "item": 34,
@@ -259,6 +268,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Furnace",
     "environment": 72,
+    "work": 0,
     "inputs": [
       {
         "item": 77,
@@ -280,6 +290,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Frame",
     "environment": 73,
+    "work": 0,
     "inputs": [
       {
         "item": 34,
@@ -306,6 +317,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Rocket engine",
     "environment": 73,
+    "work": 0,
     "inputs": [
       {
         "item": 34,
@@ -327,6 +339,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Hull section",
     "environment": 73,
+    "work": 0,
     "inputs": [
       {
         "item": 34,
@@ -348,6 +361,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Bulkhead",
     "environment": 73,
+    "work": 0,
     "inputs": [
       {
         "item": 34,
@@ -369,6 +383,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Port cover",
     "environment": 73,
+    "work": 0,
     "inputs": [
       {
         "item": 34,
@@ -390,6 +405,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Propeller engine",
     "environment": 73,
+    "work": 0,
     "inputs": [
       {
         "item": 34,
@@ -416,6 +432,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Control surface",
     "environment": 73,
+    "work": 0,
     "inputs": [
       {
         "item": 34,
@@ -447,6 +464,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Burner",
     "environment": 73,
+    "work": 0,
     "inputs": [
       {
         "item": 34,
@@ -468,6 +486,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Gas envelope",
     "environment": 72,
+    "work": 0,
     "inputs": [
       {
         "item": 78,
@@ -494,6 +513,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Core drill",
     "environment": 73,
+    "work": 0,
     "inputs": [
       {
         "item": 34,
@@ -515,6 +535,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Small pipe junction",
     "environment": 73,
+    "work": 0,
     "inputs": [
       {
         "item": 34,
@@ -536,6 +557,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Large pipe junction",
     "environment": 73,
+    "work": 0,
     "inputs": [
       {
         "item": 34,
@@ -557,6 +579,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Cable junction box",
     "environment": 73,
+    "work": 0,
     "inputs": [
       {
         "item": 34,
@@ -578,6 +601,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Utility pass-through",
     "environment": 73,
+    "work": 0,
     "inputs": [
       {
         "item": 34,
@@ -599,6 +623,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Small tank",
     "environment": 73,
+    "work": 0,
     "inputs": [
       {
         "item": 34,
@@ -620,11 +645,22 @@
     "engine_hardcoded_referenced": "",
     "name": "Right-angle gearbox",
     "environment": 73,
+    "work": 0,
     "inputs": [
       {
-        "item": 34,
+        "item": 168,
         "part": null,
-        "count": 6
+        "count": 2
+      },
+      {
+        "item": 169,
+        "part": null,
+        "count": 4
+      },
+      {
+        "item": 170,
+        "part": null,
+        "count": 1
       }
     ],
     "outputs": [
@@ -641,11 +677,22 @@
     "engine_hardcoded_referenced": "",
     "name": "Reduction gearbox",
     "environment": 73,
+    "work": 0,
     "inputs": [
       {
-        "item": 34,
+        "item": 168,
         "part": null,
-        "count": 8
+        "count": 2
+      },
+      {
+        "item": 169,
+        "part": null,
+        "count": 4
+      },
+      {
+        "item": 170,
+        "part": null,
+        "count": 1
       }
     ],
     "outputs": [
@@ -662,11 +709,22 @@
     "engine_hardcoded_referenced": "",
     "name": "Transfer gearbox",
     "environment": 73,
+    "work": 0,
     "inputs": [
       {
-        "item": 34,
+        "item": 168,
         "part": null,
-        "count": 8
+        "count": 3
+      },
+      {
+        "item": 169,
+        "part": null,
+        "count": 6
+      },
+      {
+        "item": 170,
+        "part": null,
+        "count": 1
       }
     ],
     "outputs": [
@@ -683,6 +741,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Hand crank",
     "environment": 73,
+    "work": 0,
     "inputs": [
       {
         "item": 34,
@@ -704,6 +763,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Flywheel",
     "environment": 73,
+    "work": 0,
     "inputs": [
       {
         "item": 34,
@@ -725,6 +785,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Clockwork spring",
     "environment": 73,
+    "work": 0,
     "inputs": [
       {
         "item": 34,
@@ -746,6 +807,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Shaft propeller",
     "environment": 73,
+    "work": 0,
     "inputs": [
       {
         "item": 34,
@@ -767,11 +829,22 @@
     "engine_hardcoded_referenced": "",
     "name": "Heavy right-angle gearbox",
     "environment": 73,
+    "work": 0,
     "inputs": [
       {
-        "item": 34,
+        "item": 168,
         "part": null,
-        "count": 20
+        "count": 4
+      },
+      {
+        "item": 169,
+        "part": null,
+        "count": 4
+      },
+      {
+        "item": 170,
+        "part": null,
+        "count": 2
       }
     ],
     "outputs": [
@@ -788,11 +861,22 @@
     "engine_hardcoded_referenced": "",
     "name": "Step gearbox",
     "environment": 73,
+    "work": 0,
     "inputs": [
       {
-        "item": 34,
+        "item": 168,
         "part": null,
-        "count": 15
+        "count": 4
+      },
+      {
+        "item": 169,
+        "part": null,
+        "count": 6
+      },
+      {
+        "item": 170,
+        "part": null,
+        "count": 2
       }
     ],
     "outputs": [
@@ -809,6 +893,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Corridor",
     "environment": 73,
+    "work": 0,
     "inputs": [
       {
         "item": 34,
@@ -830,6 +915,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Bent corridor",
     "environment": 73,
+    "work": 0,
     "inputs": [
       {
         "item": 34,
@@ -851,6 +937,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Hinged corridor",
     "environment": 73,
+    "work": 0,
     "inputs": [
       {
         "item": 34,
@@ -872,6 +959,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Foundation",
     "environment": 72,
+    "work": 0,
     "inputs": [
       {
         "item": 77,
@@ -893,6 +981,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Cargo crate",
     "environment": 73,
+    "work": 0,
     "inputs": [
       {
         "item": 34,
@@ -919,6 +1008,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Helm",
     "environment": 73,
+    "work": 0,
     "inputs": [
       {
         "item": 34,
@@ -945,6 +1035,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Belt",
     "environment": 72,
+    "work": 0,
     "inputs": [
       {
         "item": 78,
@@ -966,6 +1057,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Belt holster",
     "environment": 72,
+    "work": 0,
     "inputs": [
       {
         "item": 78,
@@ -992,6 +1084,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Pouch",
     "environment": 72,
+    "work": 0,
     "inputs": [
       {
         "item": 78,
@@ -1013,6 +1106,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Basket",
     "environment": 72,
+    "work": 0,
     "inputs": [
       {
         "item": 78,
@@ -1034,6 +1128,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Stone axe",
     "environment": 72,
+    "work": 0,
     "inputs": [
       {
         "item": 77,
@@ -1065,6 +1160,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Crude white metal axe",
     "environment": 72,
+    "work": 0,
     "inputs": [
       {
         "item": 34,
@@ -1096,6 +1192,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Back sling",
     "environment": 72,
+    "work": 0,
     "inputs": [
       {
         "item": 78,
@@ -1122,6 +1219,7 @@
     "engine_hardcoded_referenced": "",
     "name": "Stone hammer",
     "environment": 72,
+    "work": 0,
     "inputs": [
       {
         "item": 77,
@@ -1143,6 +1241,116 @@
       {
         "item": 153,
         "part": null,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 171,
+    "editor_name": "white_metal_gear",
+    "engine_hardcoded_referenced": "",
+    "name": "White metal gear",
+    "environment": 165,
+    "work": 4000,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 3
+      }
+    ],
+    "outputs": [
+      {
+        "item": 168,
+        "part": null,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 172,
+    "editor_name": "white_metal_bearing",
+    "engine_hardcoded_referenced": "",
+    "name": "White metal bearings",
+    "environment": 165,
+    "work": 3000,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 1
+      }
+    ],
+    "outputs": [
+      {
+        "item": 169,
+        "part": null,
+        "count": 2
+      }
+    ]
+  },
+  {
+    "id": 173,
+    "editor_name": "white_metal_case",
+    "engine_hardcoded_referenced": "",
+    "name": "White metal case",
+    "environment": 164,
+    "work": 3000,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 4
+      }
+    ],
+    "outputs": [
+      {
+        "item": 170,
+        "part": null,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 174,
+    "editor_name": "press",
+    "engine_hardcoded_referenced": "",
+    "name": "Press",
+    "environment": 73,
+    "work": 0,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 24
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 166,
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": 175,
+    "editor_name": "lathe",
+    "engine_hardcoded_referenced": "",
+    "name": "Lathe",
+    "environment": 73,
+    "work": 0,
+    "inputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 24
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 167,
         "count": 1
       }
     ]

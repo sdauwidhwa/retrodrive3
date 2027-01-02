@@ -90,7 +90,7 @@ auto game_state::material_sources(character_walker_id character) -> std::vector<
     for (const auto& [id, vessel] : walker.p_physics->vessels) {
         const auto pose = walker.p_physics->world->get_world_transform(vessel.body);
         for (const auto& part : vessel.posed->parts)
-            if (!part_inventory_definitions(part.kind).empty() && glm::length(pose.position + glm::dvec3{pose.rotation * part.position} - here) <= character_walker_capabilities_of().inventory_reach)
+            if (wz_shared_storage(part.kind) && glm::length(pose.position + glm::dvec3{pose.rotation * part.position} - here) <= character_walker_capabilities_of().inventory_reach)
                 sources.push_back(*find_material_source({container_kind::vessel_part, id, part.id}));
     }
     return sources;
@@ -262,6 +262,10 @@ auto game_state::apply_inventory_command(player_id player, const game_command& c
             result.status = command_status::built_in_place_only;
             return;
         }
+        if (recipe.work > 0) {
+            result.status = command_status::no_crafting_environment;
+            return;
+        }
         const auto environment = recipe.environment.index;
         const auto provides    = [&](const auto& modules) {
             return std::ranges::any_of(modules, [&](const auto& module) {
@@ -301,6 +305,45 @@ auto game_state::apply_inventory_command(player_id player, const game_command& c
         for (auto& source : sources)
             if (source.wz_touched)
                 commit_material_source(source);
+        return;
+    }
+
+    if (const auto* choice = std::get_if<set_machine_recipe_command>(&command)) {
+        result.character  = choice->character;
+        result.vessel     = choice->vessel;
+        const auto walker = find_character_walker(choice->character);
+        if (!walker.p_walker) {
+            result.status = command_status::unknown_character;
+            return;
+        }
+        if (walker.p_walker->player != player || !allowed_control_modes.piloting) {
+            result.status = command_status::not_owner;
+            return;
+        }
+        const auto machine = find_material_source({container_kind::vessel_part, choice->vessel, choice->part});
+        if (!machine) {
+            result.status = command_status::unknown_container;
+            return;
+        }
+        if (!wz_within_inventory_reach(choice->character, *walker.p_physics, walker.p_physics->world->get_world_transform(walker.p_walker->body).position, *machine)) {
+            result.status = command_status::out_of_reach;
+            return;
+        }
+        auto&      vessel = *find_vessel(choice->vessel).p_vessel;
+        const auto state  = crafting_machine_state{.part = choice->part, .recipe = choice->recipe.value_or(recipe_kind{})};
+        if (choice->recipe && !valid_crafting_machine(*vessel.layout, state)) {
+            result.status = command_status::no_crafting_environment;
+            return;
+        }
+        const auto entry    = std::ranges::lower_bound(vessel.crafting_machines, choice->part, {}, &crafting_machine_state::part);
+        const bool wz_found = entry != vessel.crafting_machines.end() && entry->part == choice->part;
+        if (!choice->recipe) {
+            if (wz_found)
+                vessel.crafting_machines.erase(entry);
+        } else if (!wz_found)
+            vessel.crafting_machines.insert(entry, state);
+        else if (entry->recipe != state.recipe)
+            *entry = state;
         return;
     }
 

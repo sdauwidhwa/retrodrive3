@@ -53,6 +53,14 @@ struct craft_recipe_command {
     character_walker_id character{};
     recipe_kind         recipe{};
 };
+// Chooses what a crafting machine within the character's reach makes, or nothing. Choosing another
+// recipe loses the work done.
+struct set_machine_recipe_command {
+    character_walker_id        character{};
+    vessel_id                  vessel{};
+    structure_part_id          part{};
+    std::optional<recipe_kind> recipe;
+};
 // Drops count items of the source stack in front of the character, lying as the world's rules
 // group them; an assembled part's item lies as that part, loose (docs/inventory.md#loose-items).
 // A speed throws them along the character's look, on top of its own velocity.
@@ -158,7 +166,7 @@ struct set_faction_stance_command {
     faction_id     faction{};
     faction_stance stance{};
 };
-using game_command = std::variant<terraform_command, extract_terrain_command, spawn_vessel_command, despawn_vessel_command, weld_part_command, remove_part_command, spawn_character_walker_command, despawn_character_walker_command, control_character_walker_command, move_item_command, spawn_item_command, take_seat_command, connect_sockets_command, disconnect_socket_command, invite_to_faction_command, accept_faction_invitation_command, leave_faction_command, set_faction_stance_command, attach_part_command, detach_part_command, craft_recipe_command, drop_item_command, pick_up_command, hold_item_command, gather_command>;
+using game_command = std::variant<terraform_command, extract_terrain_command, spawn_vessel_command, despawn_vessel_command, weld_part_command, remove_part_command, spawn_character_walker_command, despawn_character_walker_command, control_character_walker_command, move_item_command, spawn_item_command, take_seat_command, connect_sockets_command, disconnect_socket_command, invite_to_faction_command, accept_faction_invitation_command, leave_faction_command, set_faction_stance_command, attach_part_command, detach_part_command, craft_recipe_command, drop_item_command, pick_up_command, hold_item_command, gather_command, set_machine_recipe_command>;
 inline auto is_faction_command(const game_command& c) -> bool {
     return std::holds_alternative<invite_to_faction_command>(c) || std::holds_alternative<accept_faction_invitation_command>(c) || std::holds_alternative<leave_faction_command>(c) || std::holds_alternative<set_faction_stance_command>(c);
 }

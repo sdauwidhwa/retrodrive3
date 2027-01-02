@@ -86,6 +86,8 @@ auto game_state::step_shafts(group_sim_physics& physics) -> void {
                 float                        force{}, damping{}, stiffness{};
                 float                        angle{};
                 const torsion_spring_module* p_spring{};
+                crafting_machine_state*      p_work{}; // Of a crafting machine at work.
+                float                        work_damping{};
             };
             std::vector<rotor_load> v_loads(transmission.v_rotors.size());
             for (size_t r = 0; r < transmission.v_rotors.size(); ++r) {
@@ -107,6 +109,14 @@ auto game_state::step_shafts(group_sim_physics& physics) -> void {
                 }
                 if (const auto* p_flywheel = find_module<flywheel_module>(definition))
                     load.damping += k * k * p_flywheel->drag;
+                if (const auto* p_machine = find_module<crafting_machine_module>(definition)) {
+                    load.damping += k * k * p_machine->drag;
+                    if (const auto state = std::ranges::find(vessel.crafting_machines, rotor.part, &crafting_machine_state::part); state != vessel.crafting_machines.end() && wz_machine_working(physics, id, vessel, *state)) {
+                        load.p_work        = &*state;
+                        load.work_damping  = k * k * p_machine->load;
+                        load.damping      += load.work_damping;
+                    }
+                }
                 // Drag torque c w|w| taken as damping at the speed it starts the step with.
                 if (const auto* p_propeller = find_module<shaft_propeller_module>(definition)) {
                     if (!density)
@@ -140,8 +150,10 @@ auto game_state::step_shafts(group_sim_physics& physics) -> void {
             for (size_t i = 0; i < v_torques.size(); ++i)
                 v_torques[i] = -transmission.v_inertias[i] * acceleration;
             for (size_t r = 0; r < v_loads.size(); ++r) {
-                const auto& rotor        = transmission.v_rotors[r];
-                const auto& load         = v_loads[r];
+                const auto& rotor = transmission.v_rotors[r];
+                const auto& load  = v_loads[r];
+                if (load.p_work)
+                    load.p_work->work += dt * load.work_damping * next_speed * next_speed;
                 v_torques[rotor.socket] += load.force - (load.damping + dt * load.stiffness) * next_speed;
                 if (load.p_spring) {
                     const auto angle = load.angle + dt * rotor.factor * next_speed;
@@ -180,6 +192,34 @@ auto game_state::step_shafts(group_sim_physics& physics) -> void {
         vessel.shafts = std::move(next);
         vessel.crank_efforts.clear();
     }
+}
+
+auto game_state::wz_machine_working(const group_sim_physics& physics, vessel_id id, const simulated_vessel& vessel, const crafting_machine_state& state) const -> bool {
+    const auto* p_held = vessel.inventories ? find_part_inventories(*vessel.inventories, state.part) : nullptr;
+    if (!p_held || !valid_crafting_machine(*vessel.layout, state) || !wz_manned(physics, id, state.part))
+        return false;
+    auto    trial = p_held->inventories;
+    item_id next_item{1};
+    return run_machine_recipe(recipe_definition_of(state.recipe), std::ranges::find(vessel.layout->parts, state.part, &structure_part::id)->kind, trial, next_item) == machine_run::done;
+}
+
+auto game_state::finish_machine_recipes() -> void {
+    for (auto& tick_group : m_v_group_sim_tick)
+        for (auto& physics : tick_group.v_group_sim_physics)
+            for (auto& [id, vessel] : physics.vessels) {
+                std::erase_if(vessel.crafting_machines, [&](const auto& state) { return !valid_crafting_machine(*vessel.layout, state); });
+                for (auto& state : vessel.crafting_machines) {
+                    const auto& recipe = recipe_definition_of(state.recipe);
+                    const auto* p_held = vessel.inventories ? find_part_inventories(*vessel.inventories, state.part) : nullptr;
+                    if (state.work < recipe.work || !p_held)
+                        continue;
+                    auto inventories = p_held->inventories;
+                    if (run_machine_recipe(recipe, std::ranges::find(vessel.layout->parts, state.part, &structure_part::id)->kind, inventories, m_next_item) != machine_run::done)
+                        continue;
+                    store_part_inventories(*physics.world, vessel, state.part, std::move(inventories));
+                    state.work = std::min(state.work - recipe.work, recipe.work);
+                }
+            }
 }
 
 auto game_state::apply_shaft_wear() -> void {

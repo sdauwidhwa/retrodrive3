@@ -292,7 +292,11 @@ constexpr auto game_data_notes(const seat_behaviour_turn_hinge*) {
 }
 constexpr auto serial_tag(const seat_behaviour_turn_hinge*) -> std::string_view { return "turn_hinge"; }
 // See docs/flight.md#vessel-commands.
-enum class vessel_command_axis : uint8_t { pitch, yaw, roll, throttle, buoyancy };
+enum class vessel_command_axis : uint8_t { pitch,
+                                           yaw,
+                                           roll,
+                                           throttle,
+                                           buoyancy };
 struct seat_vessel_command {
     vessel_command_axis command{};
     uint8_t             axis{};
@@ -542,11 +546,28 @@ constexpr auto game_data_notes(const shaft_propeller_module*) {
         game_data_note{"application_point",  "m",           ""                                                             },
     };
 }
+// Runs the recipes of its crafting environment for the character on its seat, taking from the part's
+// first inventory, the staging inventory, into its second (docs/crafting.md#powered-machines).
+struct crafting_machine_module {
+    catalog_reference<crafting_environment_definition> environment;
+    float                                              inertia{};
+    float                                              drag{};
+    float                                              load{};
+};
+constexpr auto game_data_notes(const crafting_machine_module*) {
+    return std::array{
+        game_data_note{"environment", "",      "Of the recipes it runs."                                                                            },
+        game_data_note{"inertia",     "kg·m²", "Of the rotor."                                                                                      },
+        game_data_note{"drag",        "N·m·s", "Torque against its turning, per rad/s, working or not."                                             },
+        game_data_note{"load",        "N·m·s", "Further torque while it works, per rad/s; the power it takes, load × speed², is work on the recipe."},
+    };
+}
+constexpr auto serial_tag(const crafting_machine_module*) -> std::string_view { return "crafting_machine"; }
 constexpr auto serial_tag(const hand_crank_module*) -> std::string_view { return "hand_crank"; }
 constexpr auto serial_tag(const flywheel_module*) -> std::string_view { return "flywheel"; }
 constexpr auto serial_tag(const torsion_spring_module*) -> std::string_view { return "torsion_spring"; }
 constexpr auto serial_tag(const shaft_propeller_module*) -> std::string_view { return "shaft_propeller"; }
-using part_module = std::variant<thruster_module, seat_module, core_drill_module, gearbox_module, compartment_module, foundation_module, gameplay_container_module, lifting_gas_envelope_module, burner_module, control_surface_module, crafting_environment_module, part_item_module, choppable_module, hand_crank_module, flywheel_module, torsion_spring_module, shaft_propeller_module>;
+using part_module = std::variant<thruster_module, seat_module, core_drill_module, gearbox_module, compartment_module, foundation_module, gameplay_container_module, lifting_gas_envelope_module, burner_module, control_surface_module, crafting_environment_module, part_item_module, choppable_module, hand_crank_module, flywheel_module, torsion_spring_module, shaft_propeller_module, crafting_machine_module>;
 
 struct structure_part_definition {
     std::string                          id;                          // "<data patch>:<number>", permanent (docs/game_data.md#record-ids).
@@ -584,6 +605,9 @@ auto compile_part_definition(structure_part_definition& definition) -> void;
 auto part_definition(part_kind kind) -> const structure_part_definition&;
 // The inventories of a part's gameplay container module; none without one.
 auto part_inventory_definitions(part_kind kind) -> std::span<const inventory_definition>;
+// Whether crafting, building and extraction may use the part's storage: a crafting machine's holds
+// what was chosen for it.
+auto wz_shared_storage(part_kind kind) -> bool;
 
 // One float per parameter of the part's shape kind, in this order.
 struct part_parameter {

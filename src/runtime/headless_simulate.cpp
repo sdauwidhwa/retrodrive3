@@ -662,6 +662,87 @@ auto run_shaft_drive_check() -> void {
 }
 
 
+// A lathe on a hull floor with 7 shards staged for bearings. Crafting its recipe by hand and choosing
+// the press's are refused; unmanned it does nothing, manned it stays still until its operator holds
+// Crank, which makes 2 bearings per run; a save keeps the work done; with the shards gone it stops;
+// and a tool kit crafted beside it may use none of what it holds.
+auto run_crafting_machine_check() -> void {
+    layout_welder     layout;
+    const auto        hull  = layout.hull_on_frame();
+    const auto        floor = std::ranges::find(layout.layout.parts, hull, &structure_part::id)->position + glm::vec3{0, -1.17f, 0};
+    const auto        lathe = layout.weld(place_on_surface({
+                                                               .part        = hull,
+                                                               .point       = floor,
+                                                               .normal      = {0, 1, 0},
+                                                               .face_center = floor
+    },
+                                                           {.kind = part_named("lathe")},
+                                                           false));
+    const auto        metal = item_named("white_metal_shards"), bearing = item_named("white_metal_bearing");
+    const auto        handle = *seat_position(*std::ranges::find(layout.layout.parts, lathe, &structure_part::id), 0);
+    game_state        state(0xC0FFEE1234ULL, false, k_debug_control_modes);
+    vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 2, .next_item = 1};
+    scenario.vessels.push_back({.id = 1, .faction = test_faction(1), .layout = layout.layout});
+    scenario.character_walkers.push_back({.id = 1, .faction = test_faction(1), .player = 1, .position = glm::dvec3{handle + glm::vec3{0, 0.3f, 0.3f}}});
+    in_one_group_sim(scenario);
+    add_test_players(scenario, 1);
+    state.restore_world(scenario, {});
+    const auto player = state.register_player(test_identity(1));
+    uint64_t   sequence{};
+    const auto run = [&](game_command command) {
+        state.submit_command(player, {++sequence, std::move(command)});
+        gameplay_tick(state);
+        const auto results = state.take_command_results(player);
+        return static_cast<int>(results.empty() ? command_status::count : results.back().status);
+    };
+    const auto work = [&](int ticks, float crank) {
+        for (int tick = 0; tick < ticks; ++tick)
+            run(control_character_walker_command{.character = 1, .seat_inputs = {.axes = {crank, 0, 0, 0}}});
+    };
+    const auto reading = [&](const game_state& from) {
+        const auto  vessel = from.vessels().vessels.front();
+        const auto* p_held = vessel.inventories ? find_part_inventories(*vessel.inventories, lathe) : nullptr;
+        const auto  held   = [&](size_t index, item_kind kind) { return p_held ? inventory_loose_count({p_held->inventories[index]}, kind) : 0; };
+        return fmt::format("{} shards, {} bearings, {:.0f} J at {:.2f} rad/s", held(0, metal), held(1, bearing), vessel.crafting_machines.empty() ? 0.0f : vessel.crafting_machines.front().work, rotor_speed(*vessel.layout, vessel.shafts, lathe).value_or(0));
+    };
+    const auto       recipe = [](std::string_view name) { return vanilla_named<recipe_definition>(name); };
+    const auto       choose = [&](std::string_view name) { return run(set_machine_recipe_command{.character = 1, .vessel = 1, .part = lathe, .recipe = recipe(name)}); };
+    std::vector<int> v_results{
+        run(spawn_item_command{.destination = {{container_kind::vessel_part, 1, lathe}, 0}, .kind = metal, .count = 7}
+        ),
+        run(craft_recipe_command{.character = 1, .recipe = recipe("white_metal_bearing")}
+        ),
+        choose("white_metal_case"),
+        choose("white_metal_bearing"),
+    };
+    work(60, 0);
+    const auto unmanned = reading(state);
+    v_results.push_back(run(take_seat_command{.character = 1, .vessel = 1, .part = lathe}));
+    work(60, 0);
+    const auto idle = reading(state);
+    work(2400, 1);
+    const auto cranked = reading(state);
+    game_state restored(0xC0FFEE1234ULL, false, k_debug_control_modes);
+    restored.restore_world(serial::from_tagged_binary<vessel_checkpoint>(serial::to_tagged_binary(state.save_vessels())), {});
+    const auto reloaded = reading(restored);
+    v_results.push_back(run(craft_recipe_command{.character = 1, .recipe = recipe("tool_kit")}));
+    work(12000, 1);
+    const auto spent = reading(state);
+    fmt::print("Crafting machine: staging shards, its recipe by hand, the press's, its own, its seat: results {} (want {}, {}, {}, {}, {}; then a tool kit from what it holds {}); unmanned: {}; idle: {}; cranked 40 s: {}; after a save: {}; cranked 200 s more: {}\n",
+               fmt::join(v_results, ", "),
+               static_cast<int>(command_status::applied),
+               static_cast<int>(command_status::no_crafting_environment),
+               static_cast<int>(command_status::no_crafting_environment),
+               static_cast<int>(command_status::applied),
+               static_cast<int>(command_status::applied),
+               static_cast<int>(command_status::missing_materials),
+               unmanned,
+               idle,
+               cranked,
+               reloaded == cranked ? "equal" : reloaded,
+               spent);
+}
+
 // A vessel started from a hull section rather than a frame and grown with weld commands: after
 // each layout change its origin is body 0's centre of mass and its parts are where free fall
 // takes them; hull sections beyond a hinged corridor outweigh the near side and move body 0 there;
@@ -3905,6 +3986,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     run_hinge_check();
     run_hinge_seat_check();
     run_shaft_drive_check();
+    run_crafting_machine_check();
     run_shaft_propeller_check(0xC0FFEE1234ULL);
     run_shaft_wear_check();
     run_fit_check();

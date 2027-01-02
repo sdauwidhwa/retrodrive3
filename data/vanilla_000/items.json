@@ -586,5 +586,41 @@
         "repair_per_stroke": 0.05
       }
     ]
+  },
+  {
+    "id": 168,
+    "editor_name": "white_metal_gear",
+    "engine_hardcoded_referenced": "",
+    "name": "White metal gear",
+    "category": "general",
+    "mass": 1.2,
+    "volume_folded": 0.0004,
+    "volume_full": 0.0004,
+    "inventories": [],
+    "modules": []
+  },
+  {
+    "id": 169,
+    "editor_name": "white_metal_bearing",
+    "engine_hardcoded_referenced": "",
+    "name": "White metal bearing",
+    "category": "general",
+    "mass": 0.2,
+    "volume_folded": 0.0001,
+    "volume_full": 0.0001,
+    "inventories": [],
+    "modules": []
+  },
+  {
+    "id": 170,
+    "editor_name": "white_metal_case",
+    "engine_hardcoded_referenced": "",
+    "name": "White metal case",
+    "category": "general",
+    "mass": 1.8,
+    "volume_folded": 0.003,
+    "volume_full": 0.003,
+    "inventories": [],
+    "modules": []
   }
 ]

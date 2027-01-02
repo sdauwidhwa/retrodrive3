@@ -38,6 +38,43 @@ A recipe is a record in a recipe catalog of the data patches ([game_data.md](gam
 
 Environments are modules, so a data patch adds one by adding a module to a record. A recipe names the environment it needs.
 
+## Powered machines
+
+Decided and first built 2027-01-01: timed recipes, and a press and a lathe driven by shafts.
+
+- **Timed recipes.** A recipe's `work`, in joules, is what a machine's shaft must do for one run. It is positive exactly for recipes whose crafting environment a machine provides, which characters cannot craft themselves.
+- **Load.** While it works, a machine holds its shaft back by its `load` times the shaft's speed, and the power that takes, load × speed², goes into the recipe. So more power finishes it sooner, and a gearbox matches a fast or slow drive to it. Idle, only its small `drag` is left.
+- **One drive for all.** Every machine has a light shaft socket. The press and the lathe also have a crank of their own, so that one character can run them: at its 100 W or so, 3 kJ take about 30 s.
+- **Manned.** A machine works only while a character is on its seat; with an outside drive it need not crank. Automatic machines come later.
+- **Choosing.** The inventory window lists a machine's recipes under its inventories, with what it waits for. It repeats the chosen one while its staging inventory holds a run's inputs and its output has room for the products.
+- **Inputs are taken when a run ends,** so nothing is lost if the machine is destroyed halfway, beyond the work. Choosing another recipe, or moving the machine to another vessel, loses the work done; saves keep it.
+- **Its contents are its own.** Crafting by hand, building and extraction neither take from a machine's inventories nor put anything into them.
+
+| Machine | Recipe | Work |
+|---|---|---|
+| Press | 4 white metal shards → 1 white metal case | 3 kJ |
+| Lathe | 3 white metal shards → 1 white metal gear | 4 kJ |
+| Lathe | 1 white metal shards → 2 white metal bearings | 3 kJ |
+
+Each machine is built from 24 shards with building tools. The gearboxes are made of gears, bearings and cases instead of shards.
+
+Planned:
+
+- **Automatic machines,** such as a mill, need only power and no operator. Decided 2027-01-01: they take inputs only from their own staging inventory, which characters refill, and never from storage nearby. Products go to their own output inventory.
+- **Substances.** Recipes may also take and give liquids, gases and powders by mass ([inventory.md](inventory.md#substances-in-container-items-plan)).
+
+## Staging inventory
+
+Decided 2027-01-01. A crafting table or crafting machine, manned or unmanned, has a staging inventory. Its main purpose is choosing inputs: when several stacks would do, such as ingots of different alloys or quality, the player puts the ones to use there. It also stores things like a chest.
+
+Built for the press and the lathe: a part with a `crafting_machine` module has two inventories, Staging and Output. Automatic machines, and staging at crafting tables, are not built. Proposed:
+
+- **Only staged items are used.** When several staged stacks fit one input, the first in the inventory goes first, so the player orders them. Staged items the recipe does not need stay untouched.
+- **Output is separate,** so a product is never taken as an input by accident.
+- **Without a staging inventory,** by hand or building in place, the lowest quality that meets the recipe is taken first.
+
+**Open: reworking crafting.** Recipes will need to check whether an input is valid beyond its item and count, and inputs will affect the product. How is not designed yet; the staging inventory is where a player would see why an input is refused and what the product would be.
+
 ## First material chain
 
 Built. The raw materials come from [natural_resources.md](natural_resources.md#sources-of-the-first-chain).
@@ -78,7 +115,25 @@ Metal comes in shapes, each its own item:
 
 - **Some metals have no crude shapes.** Advanced metals and alloys skip shards.
 - **Smelting alloys ignores shape.** Any shape of the input metals goes in.
-- **Crafting asks for a shape and a performance.** A recipe names the shape it needs and a performance its input must meet. Input that exceeds it lets the recipe use less material, so the part is lighter. Performance is not modelled yet; today a recipe names an item and a count.
+- **Crafting asks for a shape and a performance.** A recipe names the shape it needs and a performance its input must meet. Input that exceeds it lets the recipe use less material, so the part is lighter. Performance comes from the [alloy](#alloys-plan) and is not modelled yet; today a recipe names an item and a count.
+
+## Alloys (plan)
+
+Decided 2027-01-01, except where marked proposed. Molten metal is a mixture like any other ([simulation.md](simulation.md#fluids-plan)). Formed into a shape, it keeps its composition and gets an alloy type.
+
+- **Identity tree.** Each alloy is a record naming its parent, as biomes do, and the rules on the edge from it. Starting from the root, impure metal, the pick descends to a child whose rules all hold and stops where none do. Scrap is metal that stays at the root.
+- **Rules** are ranges, each of one component's share or one **forming condition**, such as peak temperature, cooling rate, pressure or grain size. Both are judged together, so heat treatment and nanomaterials are further edges of the same tree. Example: impure metal → white metal (white metal at least 70%) → white bronze (red metal 5 to 15%) → quenched white bronze (cooling rate above a limit).
+- **Forming conditions** come from the process that formed the metal. A simple machine may give fixed ones from its record (proposed), so the tree does not wait for simulated cooling.
+- **The type is fixed once determined.** It is stored with the item, and storing, moving or cold shaping never changes it.
+- **Heat treatment resumes from the current node; resmelting starts from the root.** Heat treatment judges the unchanged composition under its new conditions, but only against the children of the alloy's current type, so it can only go deeper or change nothing. Rules already passed are not checked again: tempering a quenched alloy, which cools slowly, does not undo the quench. Going back up takes resmelting.
+- **Overlapping siblings (proposed).** Compiling the game data refuses siblings of one data patch whose ranges can all hold at once; between data patches the later loaded wins.
+- **Quality (proposed).** Each rule has an ideal value: 1 there, falling to 0 at the edge of the range. The lowest of an alloy's rules is its quality, and performance goes from its parent's to its own by it. With a parent of strength 100 and an alloy of 180, 8% red metal in a range of 5 to 15% with its ideal at 10% gives quality 0.6 and strength 148. So nothing jumps at the edge of a range. Forming conditions are judged once and not stored, since a later heat treatment has different ones: the item keeps the lowest quality among the forming rules it has passed, and the quality of its composition is computed from the stored shares.
+- **One item per shape.** An ingot or sheet is one item for every alloy; its composition, type and forming quality are `item_traits` ([inventory.md](inventory.md#terms)). Shares are rounded to 0.1% (proposed).
+- **Stacks.** Only equal batches stack in the data. The inventory window folds stacks of one shape and type into a row with their range of quality, which expands into batches.
+- **Recipes** may name any point of the tree, which accepts every alloy below it.
+- **Recycling.** Everything made of metal, parts included, keeps the blended composition of the metal in it, and melting it returns that. The effects of forming are lost, so a melted nanomaterial is only its metals again. Mixed scrap dilutes good metal, so sorting pays. A melt that fits no alloy stays at the root as scrap, which has the root's poor performance.
+- **Separating metals.** Acids and other processes take mixed metal apart again, so scrap is never a dead end. Proposed: an acid is a component whose reactions ([simulation.md](simulation.md#fluids-plan)) dissolve some metals and leave others solid, and a further reaction recovers the dissolved metal.
+- **Products assembled from several alloys (later).** Simple products such as an axe do not track which alloy each piece is made of. Complex parts such as an engine are made from smaller component items: bearings, cases, gears, magnetos and cables. How the alloys of components affect the finished part is left for later.
 
 ## Order of work
 

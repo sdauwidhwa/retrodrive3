@@ -9,7 +9,7 @@ Status: the first slice is implemented. Characters and parts with storage, such 
 | `src/gameplay/loose_item_simulation.cpp` | `drop_item_command` and `pick_up_command`, and loose items vessels |
 | `src/target-client/ui/inventory_window.*` | The inventory window |
 
-Inventory holds countable items: parts, tools, wearables, boxed goods. Fluids, gases and heat belong to `group_sim_circuit` (see [simulation.md](simulation.md)), never to an inventory. A tank is a circuit node, not an inventory.
+Inventory holds countable items: parts, tools, wearables, boxed goods. Fluids, gases and heat belong to `group_sim_circuit` (see [simulation.md](simulation.md)), never to an inventory. A tank is a circuit node, not an inventory. Small amounts are carried in container items such as bottles ([planned](#substances-in-container-items-plan)).
 
 ## Terms
 
@@ -26,7 +26,7 @@ Inventory holds countable items: parts, tools, wearables, boxed goods. Fluids, g
 | inventory | The property of holding items. A container may have several (a vest's pockets). |
 | container | Anything with at least one inventory: a character, a part with storage such as a crate, a backpack, later a machine part |
 | `inventory_definition` | An inventory's props: name, volume capacity, item limit, allowed categories, worn, the longest held item it admits (`length_limit`, zero for any) and quick ([Holding](#holding)). A character's come from `data/vanilla_000/actors.json`, along with its mass, movement and reach; a part's from its `gameplay_container` module. |
-| `inventory_instance` | The data block of one inventory on one container. What other things reference: a machine's input and output, a crafting table's tool drawer and staging area. |
+| `inventory_instance` | The data block of one inventory on one container. What other things reference: a machine's input and output, a crafting table's tool drawer and [staging inventory](crafting.md#staging-inventory). |
 | `inventory_content` | The stacks inside an `inventory_instance` (its `content` member) |
 | `container_ref` | A character or a container item by ID, or a vessel part by vessel and part ID |
 | `inventory_address` | A `container_ref` plus the index of one of its inventories. Stable while the container exists. |
@@ -134,6 +134,16 @@ Dropped items lie in the world as vessels, so they are carried, grouped, saved a
 | One per item | Each item lies as its own loose items vessel, as a stress test of the vessel system. |
 
 Under one per item, 700 stones dropped at once on the ground fall into a heap that comes to rest with none in the rock. Ticks then take about 11 ms instead of 0.05 ms on the Windows development machine and 22 ms on the Linux laptop, against 16.7 ms per tick at 60 ticks per second. On Windows that is mostly per-vessel upkeep outside the physics step: terrain colliders around each actor (about 2.7 ms), terrain gravity looked up per vessel (2 ms), air forces and carriers (about 1 ms), and the physics step itself (3.5 ms).
+
+## Substances in container items (plan)
+
+Decided 2027-01-01: liquids, gases and powders are carried only in container items made for them. The rest is proposed.
+
+- **Containers.** An item with a substance container module, such as a bottle, jerrycan, gas canister or sack, has a capacity and says whether it holds liquid, gas or powder. Whole solid pieces, such as coal, ice or ingots, stay ordinary counted items.
+- **Contents are a trait.** `item_traits` gains the mass of each component held, in whole grams, so equally filled bottles stack and others don't. The contents add to the item's mass; its volume stays that of the container. They are not an inventory and take no `item_id`.
+- **Inert while carried.** Contents have the surroundings' temperature and do not react, boil or settle; heat is lost on filling, so steam cannot be bottled.
+- **Filling and pouring** move a mixture between a container item and a tank or another container item, mixing with what is there. They are new commands, offered on the interaction panel.
+- **Recipes** may take or give a substance: a component, a mass and a minimum purity. It is taken out of container items and tanks within reach, the emptied container staying where it is. An output goes only into an empty container or one holding the same component, so crafting never spoils other contents.
 
 ## Requirements not built yet
 

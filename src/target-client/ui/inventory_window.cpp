@@ -53,6 +53,11 @@ auto stacks_text(const std::vector<recipe_stack>& stacks) -> std::string {
     return out.empty() ? "nothing" : out;
 }
 
+auto machine_state_of(const vessel_state& vessel, structure_part_id part) -> const crafting_machine_state* {
+    const auto found = std::ranges::find(vessel.crafting_machines, part, &crafting_machine_state::part);
+    return found != vessel.crafting_machines.end() ? &*found : nullptr;
+}
+
 auto item_label(const item_stack& stack, uint64_t tick, const world_engine_settings& engine) -> std::string {
     std::string label{item_definition_of(stack.kind).name};
     if (stack.traits.quality)
@@ -73,20 +78,26 @@ auto inventory_window::prepare(dom_tree& tree, handle_dom_node parent, const ves
     m_status                                               = status;
     const auto                                      walker = std::ranges::find(snapshot.character_walkers, player, &character_walker_state::player);
     std::vector<std::pair<container_ref, uint32_t>> signature;
+    std::vector<std::optional<recipe_kind>>         recipe_signature;
     if (walker != snapshot.character_walkers.end()) {
         signature.emplace_back(container_ref{container_kind::character_walker, walker->id}, walker->inventory_revision);
-        for_each_storage_in_reach(snapshot, walker->position, [&](const vessel_state& vessel, const structure_part& part) { signature.emplace_back(container_ref{container_kind::vessel_part, vessel.id, part.id}, vessel.inventory_revision); });
+        for_each_storage_in_reach(snapshot, walker->position, [&](const vessel_state& vessel, const structure_part& part) {
+            signature.emplace_back(container_ref{container_kind::vessel_part, vessel.id, part.id}, vessel.inventory_revision);
+            const auto* p_machine = machine_state_of(vessel, part.id);
+            recipe_signature.push_back(p_machine ? std::optional{p_machine->recipe} : std::nullopt);
+        });
     }
     if (reveal) {
-        m_selected = inventory_address{*std::exchange(reveal, std::nullopt), 0};
-        m_wz_dirty = true;
+        m_selected         = inventory_address{*std::exchange(reveal, std::nullopt), 0};
+        m_wz_recipes_shown = false;
+        m_wz_dirty         = true;
     }
     if (!tree.get(m_window.frame()))
         m_window.raise();
     std::array<std::optional<held_item>, 2> held{};
     if (walker != snapshot.character_walkers.end())
         held = {walker->held_main_hand, walker->held_off_hand};
-    if (signature != m_signature || held != m_held_signature || !tree.get(m_window.frame()))
+    if (signature != m_signature || recipe_signature != m_recipe_signature || held != m_held_signature || !tree.get(m_window.frame()))
         m_wz_dirty = true;
     if (m_window.bounds.size == glm::vec2{}) {
         m_window.bounds = {
@@ -100,10 +111,11 @@ auto inventory_window::prepare(dom_tree& tree, handle_dom_node parent, const ves
         m_drag.reset();
     }
     if (m_wz_dirty && !m_drag) {
-        m_signature      = std::move(signature);
-        m_held_signature = held;
-        m_walker         = walker != snapshot.character_walkers.end() ? walker->id : 0;
-        m_p_snapshot     = std::make_shared<const vessel_snapshot>(snapshot);
+        m_signature        = std::move(signature);
+        m_recipe_signature = std::move(recipe_signature);
+        m_held_signature   = held;
+        m_walker           = walker != snapshot.character_walkers.end() ? walker->id : 0;
+        m_p_snapshot       = std::make_shared<const vessel_snapshot>(snapshot);
         rebuild(parent, extent, interaction);
         m_wz_dirty = false;
     }
@@ -117,6 +129,8 @@ auto inventory_window::prepare(dom_tree& tree, handle_dom_node parent, const ves
     }
     if (auto* p_status = tree.get(m_status_text))
         p_status->text = to_u32string(m_status);
+    if (auto* p_machine = tree.get(m_machine_text))
+        p_machine->text = to_u32string(machine_status(snapshot));
     if (auto* p_split = tree.get(m_split_text))
         p_split->text = m_wz_split ? U"Dragging half stacks · out of the window drops" : U"Hold Shift to drag half · out of the window drops";
     m_window.layout(tree, extent);
@@ -243,6 +257,7 @@ auto inventory_window::rebuild(handle_dom_node parent, glm::vec2 extent, dom_int
     }
     if (shown.p_inventory->content.empty())
         text(tree, m_content_view.content(), "Empty", ui_theme::k_text_muted);
+    fill_machine(shown.address);
 
     const auto carried = inventories_mass(*walker->inventories);
     const auto footer  = dom_row(tree, content);
@@ -351,6 +366,63 @@ auto inventory_window::fill_content(handle_dom_node pane, const listed_inventory
     cell(tree, header, k_mass_width, "Mass", ui_theme::k_text_muted);
 }
 
+auto inventory_window::fill_machine(const inventory_address& shown) -> void {
+    m_machine_text    = {};
+    const auto vessel = std::ranges::find(m_p_snapshot->vessels, shown.container.id, &vessel_state::id);
+    if (shown.container.kind != container_kind::vessel_part || vessel == m_p_snapshot->vessels.end() || !vessel->layout)
+        return;
+    const auto  part      = std::ranges::find(vessel->layout->parts, shown.container.part, &structure_part::id);
+    const auto* p_machine = part != vessel->layout->parts.end() ? find_module<crafting_machine_module>(part_definition(part->kind)) : nullptr;
+    if (!p_machine)
+        return;
+    auto&       tree    = *m_p_tree;
+    const auto  content = m_content_view.content();
+    const auto* p_state = machine_state_of(*vessel, part->id);
+    text(tree, content, "Recipes: takes from Staging, puts into Output", ui_theme::k_text_muted, {.padding_top = ui_theme::k_gap});
+    m_machine_text      = text(tree, content, "", ui_theme::k_info);
+    const auto& recipes = game_content().recipes;
+    for (uint16_t r = 0; r < recipes.size(); ++r) {
+        const auto& recipe = recipes[r];
+        if (recipe.environment.index != p_machine->environment.index)
+            continue;
+        const bool wz_chosen = p_state && p_state->recipe == recipe_kind{r};
+        const auto row       = dom_row(tree, content, {.padding_left = 4, .padding_right = 4, .padding_top = 2, .padding_bottom = 2});
+        tree.get(row)->key   = dom_key(fmt::format("inventory/machine_recipe/{}", recipe.id));
+        const auto details   = tree.create_box({.width_mode = dom_size_mode::fixed, .flex_grow = 1}, row);
+        text(tree, details, fmt::format("{} → {}", stacks_text(recipe.inputs), stacks_text(recipe.outputs)));
+        text(tree, details, fmt::format("{:.1f} kJ", recipe.work / 1000), ui_theme::k_text_muted);
+        dom_button(tree, row, {.label = wz_chosen ? U"Stop" : U"Make", .on_click = [this, ref = shown.container, chosen = wz_chosen ? std::nullopt : std::optional{recipe_kind{r}}] { requests.push_back(set_machine_recipe_command{.character = m_walker, .vessel = ref.id, .part = ref.part, .recipe = chosen}); }}, dom_fit());
+    }
+}
+
+auto inventory_window::machine_status(const vessel_snapshot& snapshot) const -> std::string {
+    if (!m_selected)
+        return {};
+    const auto vessel = std::ranges::find(snapshot.vessels, m_selected->container.id, &vessel_state::id);
+    if (vessel == snapshot.vessels.end() || !vessel->layout)
+        return {};
+    const auto  part    = std::ranges::find(vessel->layout->parts, m_selected->container.part, &structure_part::id);
+    const auto* p_state = machine_state_of(*vessel, m_selected->container.part);
+    if (part == vessel->layout->parts.end() || !p_state)
+        return "Choose a recipe to make.";
+    const auto&      recipe      = recipe_definition_of(p_state->recipe);
+    const auto*      p_held      = vessel->inventories ? find_part_inventories(*vessel->inventories, part->id) : nullptr;
+    auto             inventories = p_held ? p_held->inventories : std::vector<inventory_instance>(2);
+    item_id          next_item{1};
+    const auto       run       = run_machine_recipe(recipe, part->kind, inventories, next_item);
+    const bool       wz_manned = std::ranges::any_of(snapshot.character_walkers, [&](const auto& walker) { return walker.seat_vessel == vessel->id && walker.seat_part == part->id; });
+    std::string_view progress  = "working";
+    if (run == machine_run::missing_inputs)
+        progress = "needs more in Staging";
+    else if (run == machine_run::output_full)
+        progress = "Output is full";
+    else if (!wz_manned)
+        progress = "needs an operator at its handle";
+    else if (rotor_speed(*vessel->layout, vessel->shafts, part->id).value_or(0) == 0)
+        progress = "its shaft is still";
+    return fmt::format("{} · {:.0f}% · {}", recipe.name, std::min(p_state->work / recipe.work, 1.0f) * 100, progress);
+}
+
 // Each recipe with what it takes and gives, and what keeps the character from crafting it now:
 // its environment, or materials in the character's inventories and storage within reach. Room for
 // the outputs is left to the authority, whose refusal shows in the footer.
@@ -361,18 +433,24 @@ auto inventory_window::fill_recipes(handle_dom_node pane, const character_walker
         if (ref.kind != container_kind::vessel_part)
             continue;
         const auto vessel = std::ranges::find(m_p_snapshot->vessels, ref.id, &vessel_state::id);
-        if (vessel != m_p_snapshot->vessels.end() && vessel->inventories)
+        if (vessel == m_p_snapshot->vessels.end() || !vessel->posed)
+            continue;
+        if (const auto part = std::ranges::find(vessel->posed->parts, ref.part, &structure_part::id); part == vessel->posed->parts.end() || !wz_shared_storage(part->kind))
+            continue;
+        if (vessel->inventories)
             if (const auto* p_held = find_part_inventories(*vessel->inventories, ref.part))
                 v_sources.push_back(&p_held->inventories);
     }
-    text(tree, pane, "Materials: what the character and storage within reach have / what it takes. What is made goes to the first place with room.", ui_theme::k_text_muted);
+    text(tree, pane, "Materials: what the character and storage within reach have / what it takes. What is made goes to the first place with room. Machines list their own recipes.", ui_theme::k_text_muted);
     m_content_view.create(tree, pane, {.flex_grow = 1});
     tree.get(m_content_view.content())->style.gap = 4;
     const auto& recipes                           = game_content().recipes;
     for (uint16_t r = 0; r < recipes.size(); ++r) {
-        const auto& recipe      = recipes[r];
-        const auto  environment = recipe.environment.index;
-        bool        wz_present  = game_content().crafting_environments[environment.value].wz_always_available || holds_environment(*walker.inventories, environment);
+        const auto& recipe = recipes[r];
+        if (recipe.work > 0)
+            continue;
+        const auto environment = recipe.environment.index;
+        bool       wz_present  = game_content().crafting_environments[environment.value].wz_always_available || holds_environment(*walker.inventories, environment);
         for (const auto& vessel : m_p_snapshot->vessels)
             if (vessel.posed)
                 for (const auto& part : vessel.posed->parts)

@@ -1,5 +1,6 @@
 #pragma once
 #include "gameplay/character_walker.hpp"
+#include "gameplay/crafting.hpp"
 #include "gameplay/group_sim.hpp"
 #include "gameplay/shaft.hpp"
 #include "gameplay/structure.hpp"
@@ -16,7 +17,7 @@ struct vessel_body_state {
 // Only parts holding something have an entry.
 struct part_inventories {
     structure_part_id               part{};
-    std::vector<inventory_instance> inventories; // One per inventory of the part's gameplay container module.
+    std::vector<inventory_instance> inventories;            // One per inventory of the part's gameplay container module.
 };
 using vessel_contents_list = std::vector<part_inventories>; // Sorted by part.
 struct vessel_hinge_state {
@@ -50,6 +51,7 @@ struct vessel_state {
     vessel_commands                             commands;
     float                                       gas_temperature{}; // Kelvin, of every lifting gas envelope; 0 until a burner first heats it.
     vessel_shafts                               shafts;
+    std::vector<crafting_machine_state>         crafting_machines; // With a recipe chosen, by part.
 };
 struct vessel_snapshot {
     uint64_t                             tick{};             // Head tick_game.

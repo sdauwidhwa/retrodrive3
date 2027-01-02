@@ -166,6 +166,9 @@ private:
     auto        damage_from_impacts() -> void;
     // Turns every transmission one tick (docs/simulation.md#shafts-and-wheels-plan).
     auto        step_shafts(group_sim_physics& physics) -> void;
+    // Runs the recipes of crafting machines whose work is done, once per tick after stepping, so new
+    // container items take identities in a fixed order.
+    auto        finish_machine_recipes() -> void;
     // The step's shaft wear, once per tick after stepping; at 1 a shaft is removed, a part destroyed.
     auto        apply_shaft_wear() -> void;
     auto        damage_vessel_connection(group_sim_physics& physics, vessel_id vessel, structure_socket socket, float added) -> void;
@@ -212,6 +215,7 @@ private:
         std::map<structure_part_id, float>          crank_efforts;        // This tick's, -1..1, by hand crank.
         std::shared_ptr<const structure_layout>     transmissions_layout; // The layout transmissions were found in.
         std::vector<shaft_transmission>             v_transmissions;
+        std::vector<crafting_machine_state>         crafting_machines;    // See vessel_state.
         std::map<structure_part_id, float>          part_wear;            // Added by overloaded shaft parts this tick, applied after the step.
         std::map<structure_socket, float>           connection_wear;      // Likewise by shafts, by either end.
         // Replaced whole on change, so snapshots share it; null while nothing is stored.
@@ -407,6 +411,8 @@ private:
     auto                                              turn_hinge(group_sim_physics& physics, vessel_id vessel, structure_part_id part, float degrees) -> void;
     auto                                              operate_seat(group_sim_physics& physics, const simulated_character_walker& walker) -> void;
     auto                                              seat_world_position(const group_sim_physics& physics, vessel_id vessel, structure_part_id part, uint16_t seat) const -> std::optional<glm::dvec3>;
+    // Manned, with a run's inputs staged and room for its outputs.
+    auto                                              wz_machine_working(const group_sim_physics& physics, vessel_id id, const simulated_vessel& vessel, const crafting_machine_state& state) const -> bool;
     auto                                              wz_manned(const group_sim_physics& physics, vessel_id vessel, structure_part_id part) const -> bool;
     auto                                              placement_blocked(const group_sim_physics& physics, vessel_id ignore, const structure_part& part, glm::dvec3 origin, glm::quat rotation, vessel_id also_ignore = 0) const -> bool;
     std::vector<group_sim_tick>                       m_v_group_sim_tick; // Sorted by ID.

@@ -120,7 +120,9 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
                     throw game_data_field_error(fmt::format("modules/{}/seats", m), "needs at least one seat");
                 for (size_t s = 0; s < p_seats->seats.size(); ++s)
                     resolve(content, p_seats->seats[s].kind, fmt::format("modules/{}/seats/{}/kind", m, s));
-            } else if (auto* p_environment = std::get_if<crafting_environment_module>(&record.modules[m]))
+            } else if (auto* p_machine = std::get_if<crafting_machine_module>(&record.modules[m]))
+                resolve(content, p_machine->environment, fmt::format("modules/{}/environment", m));
+            else if (auto* p_environment = std::get_if<crafting_environment_module>(&record.modules[m]))
                 resolve(content, p_environment->environment, fmt::format("modules/{}/environment", m));
     });
     compile_catalog(content.items, patches, "item", [&](auto& record) {
@@ -227,6 +229,12 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
     check_biome_catalog(content.biomes);
     compile_catalog(content.recipes, patches, "recipe", [&](auto& record) {
         resolve(content, record.environment, "environment");
+        const bool wz_machine = std::ranges::any_of(content.parts, [&](const structure_part_definition& part) {
+            const auto* p_machine = find_module<crafting_machine_module>(part);
+            return p_machine && p_machine->environment.index == record.environment.index;
+        });
+        if (!(record.work >= 0 && std::isfinite(record.work)) || (record.work > 0) != wz_machine)
+            throw game_data_field_error("work", wz_machine ? "needs positive work for a crafting machine's recipe" : "needs no work without a crafting machine for its environment");
         if (record.outputs.empty())
             throw game_data_field_error("outputs", "needs at least one output");
         for (const auto& [field, stacks] : {
@@ -247,7 +255,7 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
                 } else {
                     resolve(content, *stack.part, path + "/part");
                     if (!content.part_items[stack.part->index.value]) {
-                        if (stacks == &record.inputs || stack.count != 1)
+                        if (stacks == &record.inputs || stack.count != 1 || wz_machine)
                             throw game_data_field_error(path + "/part", "has parameters, so it can only be a single output, built in place");
                         continue;
                     }

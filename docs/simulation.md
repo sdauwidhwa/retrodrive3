@@ -186,20 +186,27 @@ The goal is an economy of heating and cooling that players optimize: an engine r
 
 ### Fluids (plan)
 
-Liquids for hydraulics and for producing liquid substances, alongside the gases above, with phase change, mixtures and separation.
+Liquids for hydraulics and for producing liquid substances, alongside the gases above, with phase change, mixtures and separation. The mixture rules were decided 2027-01-01; values marked proposed are not.
 
-- **Components.** Every substance is a mixture of components, which are data records: density, heat capacity per phase, melting point and latent heat, boiling point and latent heat of vaporisation (which give its vapour pressure at any temperature), viscosity, and what they react with or corrode. "Wine" or "diesel" is a composition, not a record.
+- **Components.** Every substance is a mixture of components, which are data records: density, family, melting and boiling points, molar mass, heat capacity per phase, solubility in water, viscosity and its modules ([Component modules](#component-modules-plan)). "Wine" or "diesel" is a composition, not a record. Latent heats follow from the melting and boiling points instead of being recorded: `13 · R · T_boil / molar mass` to vaporise and `2.6 · R · T_melt / molar mass` to melt, within a few percent of water's.
 - **Pipes hold nothing.** A pipe has friction from its length and diameter, but no volume: what enters one end leaves the other in the same step. So there is no transport delay, nothing is stranded in pipes, and a pipe network is solved like a power grid, with pressure for voltage and flow for current. Junctions and fittings hold nothing either. A pipe carries whatever enters it, gas and liquid alike; the node receiving it sorts out the phases.
-- **Nodes that hold substance** are tanks, machine reservoirs, hydraulic cylinders and accumulators; the gas nodes above are the same nodes. Each holds a mass of each component and one internal energy, from which follow its temperature and each component's solid, liquid and gas fractions. At a melting or boiling point, heat goes into the phase change before temperature moves, so thawing a frozen tank takes time and fuel, and keeping molten salt molten takes steady heat.
-- **Evaporation and condensation** follow Raoult's law: each component's vapour pressure over a mixture is its share of the liquid times its own vapour pressure. Each step moves the gas toward that balance at a rate rather than solving it exactly. Volatile components enrich the vapour, so distillation separates mixtures, and a heated sealed tank builds pressure toward its rating.
-- **Layers.** Under the vessel's apparent gravity a node settles into layers by density: solids sink, or float when lighter; liquids that don't mix layer up; gas sits on top. Layer heights treat the node as a column along gravity, its volume spread evenly over its height in that direction; this is approximate by design. A node's pressure is its gas's plus the head of the liquid above each socket.
+- **Nodes that hold substance** are tanks, machine reservoirs, hydraulic cylinders and accumulators; the gas nodes above are the same nodes. Each holds the solid, liquid and gas mass of each component and one internal energy; temperature, pressure, layers and shares are derived. At a melting or boiling point, heat goes into the phase change before temperature moves, so thawing a frozen tank takes time and fuel, and keeping molten salt molten takes steady heat.
+- **Evaporation and condensation** follow Raoult's law: each component's vapour pressure over a mixture is its molar share of the liquid layer times its own vapour pressure, which its boiling point alone gives: `p = 1 atm · e^(13 · (1 − T_boil / T))`. Each step moves the gas toward that balance at a rate rather than solving it exactly. A heated sealed tank builds pressure toward its rating.
+- **Distillation and cascades.** Volatile components enrich the vapour, the more so the further apart the boiling points are. Stills in series, each returning its leftovers to the one before, trade more machines for purity, and each still trades yield for purity. Calculated for equal parts boiling at 400 K and 500 K, recovering 80% of the lighter: one still gives 82% purity, two 96%, three 99.5%. Close boilers, such as ethanol and water, gain at most a factor of about 2.2 in their ratio per still.
+- **Layers.** Under the vessel's apparent gravity a node settles into layers by density: solids sink, or float when lighter; liquids layer by family; gas sits on top. There are four liquid families, watery, oily, molten metal and slag: liquids of one family always mix, liquids of different families never do. Layer heights treat the node as a column along gravity, its volume spread evenly over its height in that direction; this is approximate by design. A node's pressure is its gas's plus the head of the liquid above each socket.
+- **Metals melt together.** Mixed metals melt and freeze as one, at the average of their melting points by share, or gentle heating would separate an alloy for free. How they become alloys is in [crafting.md](crafting.md#alloys-plan).
+- **Dissolving.** A soluble solid, such as salt, dissolves up to its solubility per mass of water and counts as watery liquid; what is over it lies as a solid, so boiling brine dry leaves salt.
 - **Sockets draw by height.** A socket takes from the layer at its height, so a socket below the surface gives liquid and one above it gas. Without apparent gravity there are no layers and a socket draws a mix of every fluid phase in proportion; bladders or settling thrust fix that.
-- **Solids never flow.** Frozen components stay in their node, settled by density, until melted. Solids enter and leave as items through machines such as melters, hoppers and scrapers.
+- **Solids never flow.** They stay in their node, settled by density, until melted or dissolved, and enter and leave as items through machines such as melters, hoppers and scrapers.
+- **Mixtures of solids** other than formed metal are never loose items. Scraped out as powder they go into a container item, a sack or jar, which carries their composition as a bottle does a liquid's ([inventory.md](inventory.md#substances-in-container-items-plan)). Scraping never separates anything: salt is separated from mineral residue by dissolving it, draining the brine and boiling that dry.
 - **Flow.** Each step, given the pressures of the holding nodes and of pumps, one solve gives the pressure at every junction and the flow through every pipe. Friction grows with the square of flow, so the solve uses each pipe's resistance at the previous step's flow. The holding nodes then integrate their masses and energies.
 - **Mixing.** A pipe carries the mixture of the layer it draws from. A junction carries the flow-weighted mix of what flows into it. Mixing is never forbidden: hooking sewage to drinking water contaminates it.
-- **Reactions** run inside nodes at rates set by temperature and the components present: fermenting sugar to ethanol, with a little methanol by temperature and yeast; burning; corroding. Brewing, then distilling in a cascade to strip methanol and concentrate flavours, needs nothing more.
-- **Quality and waste.** Every consumer, such as a drinker, an engine, a market or a machine input, has an acceptance spec: ranges for some components and limits on contaminants. Inside its spec a mixture's quality is how close it comes to that consumer's ideal; outside every spec it is waste until settled, distilled or filtered into something useful. An engine fed water-laden diesel loses efficiency and, past its spec, takes damage.
-- **Materials.** Harsh components corrode pipes, tanks and machines not built for them, wearing them toward leaks; some consumers accept only what passed through food-grade parts.
+- **Reactions** run inside any node. Each is a data record naming its one to three ingredients, its products, a temperature range, a rate and its heat; a node checks each record for its ingredients and temperature, so components are never checked in pairs and a combination no record names does nothing. Fermenting sugar to ethanol, with a little methanol, burning, and a fuel vapour exploding in a tank are all such records. Brewing, then distilling in a cascade to strip methanol and concentrate flavours, needs nothing more.
+- **Quality and waste.** An engine or burner judges its feed by properties, never by a list of components: the usable share is the mass share that burns and boils below the consumer's limit. It runs fully above one usable share and stalls below another (proposed 95% and 80% for light engines), so a new component works without editing any engine. Proposed limits: light engine 450 K, heavy engine 650 K, burner 700 K. Cooking oil, boiling at about 600 K, thus spoils a light engine's fuel and runs a heavy engine or burner, and since it mixes with light oil only distilling takes it out. Water does not burn, so it is never usable. Recipes name the components they need and a minimum purity.
+- **Materials (later).** Harsh components corrode pipes, tanks and machines not built for them, wearing them toward leaks; some consumers accept only what passed through food-grade parts.
+- **Crude oil** (proposed) comes from underground cores as a composition: 40% light oil (boils at 400 K), 35% heavy oil (500 K), 22% water and 3% silver salts. Raw it runs a burner poorly; settled, its brine drains off below; distilled, it gives engine fuel. Water comes from ice deposits in the Snow biome.
+- **Order.** Liquids with tanks, pumps, valves and layers come first, then heat and gas, then stills and fuel use. Pipe walls, clogging, corrosion and hydraulics come after those.
+- **Fuel use (decided 2027-01-01).** Once fuel exists, propeller engines, burners and rocket engines need it by default; a world option keeps them running without.
 
 **Pipe walls and clogging**
 
@@ -210,6 +217,29 @@ Liquids for hydraulics and for producing liquid substances, alongside the gases 
 - **Accumulators** are the only give in a hydraulic circuit: a gas-charged volume that stores energy and smooths pressure.
 - **Limits.** Pipes, tanks, pumps and cylinders have pressure ratings, beyond which they leak and then burst. A positive-displacement pump pushing into a closed valve with no relief valve or accumulator raises pressure without bound within a step and bursts something: the hydraulic version of a jam. Relief valves cap pressure by opening.
 - **Actuation.** Hydraulic cylinders work clutches, brakes, valves and controls; their force is pressure times area, and they take fluid to move, so starving them makes actuation slow or weak.
+
+### Component modules (plan)
+
+Decided 2027-01-01. What a component is good for, beyond its physical properties, is a list of modules on its record, as on items and parts. Modules carry amounts, which a bare tag could not: a poison says which debuff and how much is harmful.
+
+| Module | Holds | Read by |
+|---|---|---|
+| fuel | Heating value | Engines, burners |
+| nutrition | Nutrients per kilogram, hydration among them | Digestion |
+| poison | Debuff, harmful dose | Digestion |
+| psychic charge | Energy per kilogram | Psychic machines |
+
+- **Several at once.** Cooking oil is fuel and nutrition; ethanol is fuel, nutrition and mild poison.
+- **Not modules.** Dissolving follows from the liquid family and solubility. A recipe names a component directly; a group such as "cooking fat" is added only once several components should be interchangeable.
+- **Stored charge is another component.** A substance that stores energy, such as a psychic capacitor substance, is two components, charged and uncharged, which charging and discharging turn into each other. Half charged is a mixture of both, so nodes need no further state.
+- **When.** Each module is added together with the system that reads it, fuel first. Characters have no hunger, health or enjoyment yet.
+
+**Digestion.** Each component of what a character eats or drinks acts by its own mass, so any mixture works:
+
+- Nutrition adds its nutrients.
+- Poison adds to a dose in the body, which clears over time; its debuff starts above a threshold, so traces are harmless. Poison alone does not lower enjoyment, so it goes unnoticed.
+- A component with neither lowers enjoyment by its share of the meal. A seasoning module, for what improves food in small shares, such as salt, may come later.
+- Solid food follows the same rule (proposed): its item record lists the components it is made of.
 
 ### Shafts and wheels (plan)
 

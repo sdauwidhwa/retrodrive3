@@ -107,7 +107,7 @@ auto construction_readout(const client_state& client, const game_state& state, c
     for (const auto& vessel : client.displayed_vessels)
         if (vessel.posed && vessel.inventories)
             for (const auto& entry : *vessel.inventories)
-                if (const auto stored = std::ranges::find(vessel.posed->parts, entry.part, &structure_part::id); stored != vessel.posed->parts.end() && glm::length(vessel.position + glm::dvec3{vessel.rotation * stored->position} - p_builder->position) <= walking.inventory_reach)
+                if (const auto stored = std::ranges::find(vessel.posed->parts, entry.part, &structure_part::id); stored != vessel.posed->parts.end() && wz_shared_storage(stored->kind) && glm::length(vessel.position + glm::dvec3{vessel.rotation * stored->position} - p_builder->position) <= walking.inventory_reach)
                     sources.push_back(&entry.inventories);
     const auto have = [&](item_kind kind) {
         uint64_t total{};

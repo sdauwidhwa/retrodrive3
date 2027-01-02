@@ -12,7 +12,8 @@
 // right. Stacks are dragged onto any inventory in either pane, or out of every window to drop them;
 // holding the split action drags half.
 // Crafting, below the containers, lists the recipes instead (docs/crafting.md).
-// Rebuilds when an inventory revision, the containers in reach or the selection change.
+// A crafting machine's inventories also list its recipes.
+// Rebuilds when an inventory revision, a machine's recipe, the containers in reach or the selection change.
 class inventory_window {
 public:
     bool                         open{};
@@ -53,17 +54,21 @@ private:
     auto make_draggable(handle_dom_node node, dragged_stack dragged) -> void;
     auto fill_content(handle_dom_node pane, const listed_inventory& shown) -> void;
     auto fill_recipes(handle_dom_node pane, const character_walker_state& walker) -> void;
+    // The machine's recipes, below what the shown inventory holds, when it is a crafting machine's.
+    auto fill_machine(const inventory_address& shown) -> void;
+    auto machine_status(const vessel_snapshot& snapshot) const -> std::string;
     auto drop(glm::vec2 point) -> void;
 
     dom_tree*                                       m_p_tree{};
     handle_dom_node                                 m_parent; // Releasing a drag over it drops into the world.
     floating_window                                 m_window;
     dom_scroll_view                                 m_tree_view, m_content_view;
-    handle_dom_node                                 m_ghost, m_status_text, m_split_text;
+    handle_dom_node                                 m_ghost, m_status_text, m_split_text, m_machine_text;
     std::shared_ptr<const vessel_snapshot>          m_p_snapshot;
     inspector_shared_state*                         m_p_inspector_shared{};
     character_walker_id                             m_walker{};
     std::vector<std::pair<container_ref, uint32_t>> m_signature;
+    std::vector<std::optional<recipe_kind>>         m_recipe_signature; // Chosen on the crafting machines in reach.
     std::array<std::optional<held_item>, 2>         m_held_signature;
     std::vector<listed_inventory>                   m_v_listed;
     std::deque<std::vector<inventory_instance>>     m_v_empty_parts; // Listed for storage parts that hold nothing.

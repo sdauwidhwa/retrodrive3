@@ -41,6 +41,8 @@ auto valid_command(const game_command& command) -> bool {
             return value.character && valid_address(value.source) && valid_address(value.destination) && valid_item_kind(value.kind) && value.count && value.count <= k_item_stack_limit;
         } else if constexpr (std::is_same_v<T, craft_recipe_command>) {
             return value.character && serial_valid(value.recipe);
+        } else if constexpr (std::is_same_v<T, set_machine_recipe_command>) {
+            return value.character && value.vessel && value.part && (!value.recipe || serial_valid(*value.recipe));
         } else if constexpr (std::is_same_v<T, drop_item_command>) {
             return value.character && valid_address(value.source) && valid_item_kind(value.kind) && value.count && value.count <= k_item_stack_limit && value.speed >= 0 && value.speed <= k_throw_speed_limit;
         } else if constexpr (std::is_same_v<T, pick_up_command>) {
@@ -182,7 +184,7 @@ auto game_state::apply_tick_commands(thread_pool* p_workers) -> bool {
             std::holds_alternative<control_character_walker_command>(payload) || std::holds_alternative<take_seat_command>(payload) || std::holds_alternative<hold_item_command>(payload) ||
             std::holds_alternative<gather_command>(payload)) {
             apply_character_walker_command(command.player, payload, result);
-        } else if (std::holds_alternative<move_item_command>(payload) || std::holds_alternative<spawn_item_command>(payload) || std::holds_alternative<craft_recipe_command>(payload)) {
+        } else if (std::holds_alternative<move_item_command>(payload) || std::holds_alternative<spawn_item_command>(payload) || std::holds_alternative<craft_recipe_command>(payload) || std::holds_alternative<set_machine_recipe_command>(payload)) {
             apply_inventory_command(command.player, payload, result);
         } else if (std::holds_alternative<drop_item_command>(payload) || std::holds_alternative<pick_up_command>(payload)) {
             apply_loose_item_command(command.player, payload, result);
@@ -259,6 +261,7 @@ auto gameplay_tick(game_state& state, thread_pool* p_workers) -> void {
     state.step_groups_sim(p_workers);
     state.damage_from_impacts();
     state.apply_shaft_wear();
+    state.finish_machine_recipes();
     state.evict_terrain_shapes(head);
     for (auto& tick_group : state.m_v_group_sim_tick)
         tick_group.tick = head;

@@ -40,6 +40,7 @@ Built ahead of R3: parametric corridors and joints, since damage, furniture, doc
 3. **The inspector (R3), showing full state for now.** Every object's complete state is shown live, without readouts by characters. Later, monitor screen parts show a dashboard of picked parts and picked states ([Object inspector](#object-inspector)).
 4. **The machine stratum core (R7) and shafts (R8).**
 5. **Views tied to characters (built 2026-12-31)**, every character having the awareness skills until skills exist ([Views and control](#views-and-control)).
+6. **Powered machines (first version built 2027-01-01)**, before fluids: timed recipes, and a press and a lathe driven by the existing shafts or their own cranks ([crafting.md](crafting.md#powered-machines)). Liquids, heat and gas, then stills follow ([simulation.md](simulation.md#fluids-plan)).
 
 Vanilla seats keep a small set of built-in behaviours; seat script hooks are deferred ([flight.md](flight.md#seats)).
 

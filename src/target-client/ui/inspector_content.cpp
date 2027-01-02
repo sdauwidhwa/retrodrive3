@@ -202,6 +202,10 @@ auto inspect_object(inspector_rows& out, const client_state& client, uint64_t te
                 const auto density = terrain_system::environment_at(terrain_seed, vessel->position).air_density;
                 out.add_text("Thrust", fmt::format("{:.1f} N in {:.3f} kg/m³ air", p_propeller->thrust_coefficient * speed * std::abs(speed) * static_cast<float>(density / terrain_system::k_sea_level_air_density), density));
             }
+            if (const auto machine = std::ranges::find(vessel->crafting_machines, part->id, &crafting_machine_state::part); machine != vessel->crafting_machines.end()) {
+                const auto& recipe = recipe_definition_of(machine->recipe);
+                out.add_text("Making", fmt::format("{} · {:.1f} of {:.1f} kJ", recipe.name, std::min(machine->work, recipe.work) / 1000, recipe.work / 1000));
+            }
             if (find_module<torsion_spring_module>(definition)) {
                 const auto wind = std::ranges::find(vessel->shafts.winds, part->id, &spring_wind::part);
                 out.add_text("Wound", fmt::format("{:.1f} rad", wind != vessel->shafts.winds.end() ? wind->angle : 0.0f));

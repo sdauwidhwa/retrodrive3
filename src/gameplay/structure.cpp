@@ -537,6 +537,19 @@ auto compile_part_definition(structure_part_definition& definition) -> void {
             })
                 if (!positive(value))
                     throw game_data_field_error(fmt::format("modules/{}/{}", m, field), "needs a positive value");
+        if (const auto* p_machine = std::get_if<crafting_machine_module>(&definition.modules[m])) {
+            if (!positive(p_machine->load))
+                throw game_data_field_error(fmt::format("modules/{}/load", m), "needs a positive value");
+            if (!(p_machine->drag >= 0 && std::isfinite(p_machine->drag)))
+                throw game_data_field_error(fmt::format("modules/{}/drag", m), "needs a drag of zero or more");
+            const auto* p_storage = find_module<gameplay_container_module>(definition);
+            if (!p_storage || p_storage->inventories.size() != 2)
+                throw game_data_field_error(fmt::format("modules/{}", m), "needs a gameplay container with two inventories, staging and output");
+            if (!find_module<seat_module>(definition))
+                throw game_data_field_error(fmt::format("modules/{}", m), "needs a seat for its operator");
+            if (!std::ranges::contains(definition.sockets, std::string{}, &part_socket::port))
+                throw game_data_field_error(fmt::format("modules/{}", m), "needs a shaft socket without a port");
+        }
         if (const auto* p_flywheel = std::get_if<flywheel_module>(&definition.modules[m]); p_flywheel && !(p_flywheel->drag >= 0 && std::isfinite(p_flywheel->drag)))
             throw game_data_field_error(fmt::format("modules/{}/drag", m), "needs a drag of zero or more");
         if (const auto* p_spring = std::get_if<torsion_spring_module>(&definition.modules[m]))
@@ -1090,6 +1103,8 @@ auto part_inventory_definitions(part_kind kind) -> std::span<const inventory_def
     const auto* p_storage = find_module<gameplay_container_module>(part_definition(kind));
     return p_storage ? std::span{p_storage->inventories} : std::span<const inventory_definition>{};
 }
+
+auto wz_shared_storage(part_kind kind) -> bool { return !part_inventory_definitions(kind).empty() && !find_module<crafting_machine_module>(part_definition(kind)); }
 
 auto wz_requires_mount(part_kind kind) -> bool {
     return std::ranges::any_of(part_definition(kind).mounts, [](const auto& mount) { return mount.kind == part_mount_kind::plug; });

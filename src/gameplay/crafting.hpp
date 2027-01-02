@@ -33,12 +33,14 @@ struct recipe_definition {
     std::string                                        engine_hardcoded_referenced; // Empty unless engine code names the record by ID; then says where and why (docs/game_data.md#engine-references).
     std::string                                        name;
     catalog_reference<crafting_environment_definition> environment;
+    float                                              work{};
     std::vector<recipe_stack>                          inputs, outputs;
 };
 constexpr auto game_data_notes(const recipe_definition*) {
     return std::array{
-        game_data_note{"inputs",  "", "Taken from the character's inventories, then from storage within reach. Container items cannot be crafted yet."},
-        game_data_note{"outputs", "", "Put in the same places, in the same order."                                                                    },
+        game_data_note{"work",    "J", "What a crafting machine's shaft does to run it; positive for the recipes of crafting machines, zero for the rest."                            },
+        game_data_note{"inputs",  "",  "Taken from the character's inventories, then from storage within reach, or from the machine's staging. Container items cannot be crafted yet."},
+        game_data_note{"outputs", "",  "Put in the same places, in the same order, or in the machine's output."                                                                       },
     };
 }
 using recipe_kind = catalog_index<recipe_definition>;
@@ -57,3 +59,21 @@ auto wz_recipe_builds(const recipe_definition& recipe, part_kind kind) -> bool;
 // inputs for building it in place grow by this, rounded up.
 auto construction_scale(const structure_part& part) -> double;
 auto construction_count(uint32_t count, double scale) -> uint32_t;
+
+enum class machine_run : uint8_t { done,
+                                   missing_inputs,
+                                   output_full,
+                                   count };
+// Runs the recipe once on the inventories of a crafting machine part, which are left changed only
+// when it is done. Container items made take their IDs from next_item.
+auto run_machine_recipe(const recipe_definition& recipe, part_kind machine, std::vector<inventory_instance>& inventories, item_id& next_item) -> machine_run;
+// A crafting machine's chosen recipe and the work done on its next run.
+struct crafting_machine_state {
+    structure_part_id part{};
+    recipe_kind       recipe{};
+    float             work{}; // Joules.
+    auto              operator==(const crafting_machine_state&) const -> bool = default;
+};
+inline auto serial_valid(const crafting_machine_state& value) -> bool { return std::isfinite(value.work) && value.work >= 0; }
+// Whether the state's part is in the layout and runs its recipe.
+auto        valid_crafting_machine(const structure_layout& layout, const crafting_machine_state& state) -> bool;

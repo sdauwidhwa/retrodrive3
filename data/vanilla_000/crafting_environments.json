@@ -19,5 +19,19 @@
     "engine_hardcoded_referenced": "",
     "name": "Furnace",
     "wz_always_available": false
+  },
+  {
+    "id": 164,
+    "editor_name": "press",
+    "engine_hardcoded_referenced": "",
+    "name": "Press",
+    "wz_always_available": false
+  },
+  {
+    "id": 165,
+    "editor_name": "lathe",
+    "engine_hardcoded_referenced": "",
+    "name": "Lathe",
+    "wz_always_available": false
   }
 ]

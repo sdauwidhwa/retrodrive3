@@ -3860,5 +3860,239 @@
         ]
       }
     ]
+  },
+  {
+    "id": 166,
+    "editor_name": "press",
+    "engine_hardcoded_referenced": "",
+    "name": "Press",
+    "category": "Industry",
+    "description": "Presses metal into cases. It works for the character at its handle on what its Staging holds, and puts what it makes into its Output. Its own crank turns it at up to about 100 W; a light shaft at its back can drive it faster.",
+    "density": 700,
+    "drag_coefficient": 1,
+    "impact_rating": 10,
+    "shape": {
+      "pieces": [
+        {
+          "vertices": [
+            [-0.4, -0.65, -0.3],
+            [0.4, -0.65, -0.3],
+            [0.4, 0.05, -0.3],
+            [-0.4, 0.05, -0.3],
+            [-0.4, -0.65, 0.3],
+            [0.4, -0.65, 0.3],
+            [0.4, 0.05, 0.3],
+            [-0.4, 0.05, 0.3]
+          ],
+          "faces": [
+            [3, 2, 1, 0],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7]
+          ]
+        },
+        {
+          "vertices": [
+            [-0.3, 0.05, -0.3],
+            [0.3, 0.05, -0.3],
+            [0.3, 0.75, -0.3],
+            [-0.3, 0.75, -0.3],
+            [-0.3, 0.05, 0.1],
+            [0.3, 0.05, 0.1],
+            [0.3, 0.75, 0.1],
+            [-0.3, 0.75, 0.1]
+          ],
+          "faces": [
+            [3, 2, 1, 0],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7]
+          ]
+        }
+      ]
+    },
+    "appearance": {
+      "color": [0.36, 0.4, 0.3, 1],
+      "metalness": 0.6,
+      "roughness": 0.45
+    },
+    "mounts": [],
+    "sockets": [
+      {
+        "position": [0, -0.3, -0.3],
+        "direction": [0, 0, -1],
+        "kind": 26,
+        "port": ""
+      }
+    ],
+    "modules": [
+      {
+        "type": "seat",
+        "seats": [
+          {
+            "handle": [0, 0.25, 0.65],
+            "kind": 155
+          }
+        ]
+      },
+      {
+        "type": "hand_crank",
+        "inertia": 0.05,
+        "stall_torque": 40,
+        "free_speed": 10
+      },
+      {
+        "type": "gameplay_container",
+        "inventories": [
+          {
+            "name": "Staging",
+            "capacity_volume": 0.05,
+            "item_limit": 0,
+            "categories": 127,
+            "wz_worn": false,
+            "length_limit": 0,
+            "wz_quick": false
+          },
+          {
+            "name": "Output",
+            "capacity_volume": 0.05,
+            "item_limit": 0,
+            "categories": 127,
+            "wz_worn": false,
+            "length_limit": 0,
+            "wz_quick": false
+          }
+        ],
+        "fill_steps": []
+      },
+      {
+        "type": "crafting_machine",
+        "environment": 164,
+        "inertia": 0.3,
+        "drag": 0.05,
+        "load": 4
+      }
+    ]
+  },
+  {
+    "id": 167,
+    "editor_name": "lathe",
+    "engine_hardcoded_referenced": "",
+    "name": "Lathe",
+    "category": "Industry",
+    "description": "Turns metal into gears and bearings. It works for the character at its handle on what its Staging holds, and puts what it makes into its Output. Its own crank turns it at up to about 100 W; a light shaft at its left end can drive it faster.",
+    "density": 500,
+    "drag_coefficient": 1,
+    "impact_rating": 10,
+    "shape": {
+      "pieces": [
+        {
+          "vertices": [
+            [-0.7, -0.45, -0.25],
+            [0.7, -0.45, -0.25],
+            [0.7, 0.15, -0.25],
+            [-0.7, 0.15, -0.25],
+            [-0.7, -0.45, 0.25],
+            [0.7, -0.45, 0.25],
+            [0.7, 0.15, 0.25],
+            [-0.7, 0.15, 0.25]
+          ],
+          "faces": [
+            [3, 2, 1, 0],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7]
+          ]
+        },
+        {
+          "vertices": [
+            [-0.7, 0.15, -0.2],
+            [-0.3, 0.15, -0.2],
+            [-0.3, 0.5, -0.2],
+            [-0.7, 0.5, -0.2],
+            [-0.7, 0.15, 0.2],
+            [-0.3, 0.15, 0.2],
+            [-0.3, 0.5, 0.2],
+            [-0.7, 0.5, 0.2]
+          ],
+          "faces": [
+            [3, 2, 1, 0],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7]
+          ]
+        }
+      ]
+    },
+    "appearance": {
+      "color": [0.36, 0.4, 0.3, 1],
+      "metalness": 0.6,
+      "roughness": 0.45
+    },
+    "mounts": [],
+    "sockets": [
+      {
+        "position": [-0.7, 0.3, 0],
+        "direction": [-1, 0, 0],
+        "kind": 26,
+        "port": ""
+      }
+    ],
+    "modules": [
+      {
+        "type": "seat",
+        "seats": [
+          {
+            "handle": [0, 0.45, 0.6],
+            "kind": 155
+          }
+        ]
+      },
+      {
+        "type": "hand_crank",
+        "inertia": 0.05,
+        "stall_torque": 40,
+        "free_speed": 10
+      },
+      {
+        "type": "gameplay_container",
+        "inventories": [
+          {
+            "name": "Staging",
+            "capacity_volume": 0.05,
+            "item_limit": 0,
+            "categories": 127,
+            "wz_worn": false,
+            "length_limit": 0,
+            "wz_quick": false
+          },
+          {
+            "name": "Output",
+            "capacity_volume": 0.05,
+            "item_limit": 0,
+            "categories": 127,
+            "wz_worn": false,
+            "length_limit": 0,
+            "wz_quick": false
+          }
+        ],
+        "fill_steps": []
+      },
+      {
+        "type": "crafting_machine",
+        "environment": 165,
+        "inertia": 0.3,
+        "drag": 0.05,
+        "load": 4
+      }
+    ]
   }
 ]

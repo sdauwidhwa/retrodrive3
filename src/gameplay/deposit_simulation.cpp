@@ -230,7 +230,7 @@ auto game_state::extract_deposits() -> void {
                         const auto frame = world.get_world_transform(other.body);
                         for (const auto& stored : other.posed->parts) {
                             const auto owners = part_inventory_definitions(stored.kind);
-                            if (owners.empty() || glm::distance(frame.position + glm::dvec3{frame.rotation * stored.position}, at) > p_drill->storage_reach)
+                            if (!wz_shared_storage(stored.kind) || glm::distance(frame.position + glm::dvec3{frame.rotation * stored.position}, at) > p_drill->storage_reach)
                                 continue;
                             const auto* p_held = other.inventories ? find_part_inventories(*other.inventories, stored.id) : nullptr;
                             auto        draft  = p_held ? p_held->inventories : std::vector<inventory_instance>(owners.size());

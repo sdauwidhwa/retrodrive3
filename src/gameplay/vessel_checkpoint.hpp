@@ -13,19 +13,20 @@ struct saved_group_sim {
 };
 
 struct saved_vessel {
-    vessel_id                       id{};
-    group_sim_tick_id               group_sim{};
-    faction_id                      faction{};
-    glm::dvec3                      position{};
-    glm::quat                       rotation{1, 0, 0, 0};
-    glm::vec3                       linear_velocity{}, angular_velocity{};
-    structure_layout                layout;
-    std::vector<vessel_body_state>  bodies;
-    std::vector<vessel_hinge_state> hinges;
-    vessel_contents_list            inventories;
-    vessel_commands                 commands;
-    float                           gas_temperature{};
-    vessel_shafts                   shafts;
+    vessel_id                           id{};
+    group_sim_tick_id                   group_sim{};
+    faction_id                          faction{};
+    glm::dvec3                          position{};
+    glm::quat                           rotation{1, 0, 0, 0};
+    glm::vec3                           linear_velocity{}, angular_velocity{};
+    structure_layout                    layout;
+    std::vector<vessel_body_state>      bodies;
+    std::vector<vessel_hinge_state>     hinges;
+    vessel_contents_list                inventories;
+    vessel_commands                     commands;
+    float                               gas_temperature{};
+    vessel_shafts                       shafts;
+    std::vector<crafting_machine_state> crafting_machines;
 };
 
 struct saved_character_walker {
