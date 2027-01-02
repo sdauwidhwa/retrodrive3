@@ -4,6 +4,7 @@
 #include "input/controls.hpp"
 #include "network/session.hpp"
 #include "ui/build_window.hpp"
+#include "ui/item_material_text.hpp"
 
 auto vessel_status_text(command_status status) -> std::string_view {
     switch (status) {
@@ -110,12 +111,6 @@ auto construction_readout(const client_state& client, const game_state& state, c
             for (const auto& entry : *vessel.inventories)
                 if (const auto stored = std::ranges::find(vessel.posed->parts, entry.part, &structure_part::id); stored != vessel.posed->parts.end() && wz_shared_storage(stored->kind) && glm::length(vessel.position + glm::dvec3{vessel.rotation * stored->position} - p_builder->position) <= walking.inventory_reach)
                     sources.push_back(&entry.inventories);
-    const auto have = [&](item_kind kind) {
-        uint64_t total{};
-        for (const auto* p_source : sources)
-            total += inventory_loose_count(*p_source, kind);
-        return total;
-    };
     if (const auto item = game_content().part_items[part.kind.value]; item && std::ranges::any_of(sources, [&](const auto* p_source) { return inventory_holds_kind(*p_source, *item); }))
         return fmt::format("Materials: a stored {} near character {}.", part_definition(part.kind).name, p_builder->id);
     const auto  scale = construction_scale(part);
@@ -125,12 +120,10 @@ auto construction_readout(const client_state& client, const game_state& state, c
             continue;
         std::string needs, missing;
         for (const auto& input : recipe.inputs) {
-            const auto kind   = recipe_stack_item(input);
-            const auto count  = construction_count(input.count, scale);
-            const auto held   = have(kind);
-            needs            += fmt::format("{}{} × {}", needs.empty() ? "" : ", ", count, item_definition_of(kind).name);
-            if (held < count)
-                missing += fmt::format("{}{} more {}", missing.empty() ? "" : ", ", count - held, item_definition_of(kind).name);
+            const auto stock  = recipe_input_stock_of(input, sources, scale);
+            needs            += fmt::format("{}{}", needs.empty() ? "" : ", ", recipe_input_text(input, scale));
+            if (!stock.missing.empty())
+                missing += fmt::format("{}{}", missing.empty() ? "" : ", ", stock.missing);
         }
         if (missing.empty())
             return fmt::format("Materials: {} near character {} ({}).", needs, p_builder->id, recipe.name);

@@ -63,6 +63,8 @@ auto describe_nearby_deposits(const client_state& client) -> std::vector<debug_t
             row.values.push_back(fmt::format("{}", shown.value.content.count));
             row.note = item_definition_of(shown.value.content.kind).name;
         }
+        if (const auto grade = deposit_grade_text(shown.value); !grade.empty())
+            row.note = grade;
         rows.push_back(std::move(row));
     }
     return rows;

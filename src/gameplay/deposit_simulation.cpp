@@ -90,9 +90,8 @@ auto game_state::apply_server_trees(std::span<const tree_state> changed) -> void
     publish_felled_trees();
 }
 
-auto game_state::deliver_extracted(character_walker_id character, item_kind item) -> bool {
-    auto       sources = material_sources(character);
-    const auto unit    = new_item_stack(item, 1);
+auto game_state::deliver_extracted(character_walker_id character, const item_stack& unit) -> bool {
+    auto sources = material_sources(character);
     for (auto& source : sources) {
         bool wz_delivered = false;
         if (source.ref.kind == container_kind::vessel_part && find_vessel(source.ref.id).p_vessel->posed->parts.front().kind == game_content().loose_items) {
@@ -132,12 +131,12 @@ auto game_state::run_excavators(group_sim_physics& physics, simulated_vessel& ve
         excavator_state digging = last != vessel.excavators.end() ? *last : excavator_state{.part = part.id};
         if (last != vessel.excavators.end()) {
             bool wz_dug = false;
-            while (digging.work >= p_excavator->work_per_unit) {
+            while (true) {
                 const auto from = diggable(digging.deposit);
-                if (!from || !inventory_deliver(owners, held, new_item_stack(from->content.kind, 1)))
+                if (!from || digging.work < p_excavator->work_per_unit / from->ease || !inventory_deliver(owners, held, deposit_unit(*from)))
                     break;
                 take_from_deposit(digging.deposit);
-                digging.work -= p_excavator->work_per_unit;
+                digging.work -= p_excavator->work_per_unit / from->ease;
                 wz_dug        = true;
             }
             if (wz_dug)
@@ -151,7 +150,7 @@ auto game_state::run_excavators(group_sim_physics& physics, simulated_vessel& ve
                 if (const auto found = diggable(id); found && (!next || distance(*found) < distance(*next)))
                     next = found;
         }
-        if (!next || !inventory_deliver(owners, held, new_item_stack(next->content.kind, 1)))
+        if (!next || !inventory_deliver(owners, held, deposit_unit(*next)))
             continue;
         digging.deposit = next->id;
         v_digging.push_back(digging);
@@ -170,18 +169,24 @@ auto game_state::extract_deposits() -> void {
             auto& world = *physics.world;
             for (auto& [id, walker] : physics.character_walkers) {
                 // Until its action state lets it work, a gathering character waits.
-                const auto               target = walker.action_behaviours & character_action_behaviour_bit<action_behaviour_extract>() ? walker.extract : std::nullopt;
-                const auto               here   = world.motion(walker.body).center_of_mass;
-                std::optional<item_kind> unit;
-                const chopping_module*   p_axe{};
-                const repairing_module*  p_hammer{};
-                double                   seconds_per_unit{};
+                const auto                      target = walker.action_behaviours & character_action_behaviour_bit<action_behaviour_extract>() ? walker.extract : std::nullopt;
+                const auto                      here   = world.motion(walker.body).center_of_mass;
+                std::optional<item_stack>       unit;
+                std::optional<chopping_module>  axe;
+                std::optional<repairing_module> hammer;
+                const auto*                     p_tool = held_stack(*walker.inventories, id, walker.held_main_hand);
+                const auto                      power  = p_tool ? power_factor(p_tool->traits.material.qualities) : 1.0f;
+                const auto                      swing  = [&](const chopping_module& with) {
+                    axe                   = with;
+                    axe->work_per_stroke *= power;
+                };
+                double seconds_per_unit{};
                 if (const auto* p_deposit = target ? std::get_if<deposit_id>(&*target) : nullptr; p_deposit && p_deposit->kind == deposit_class::finite) {
                     const auto& found       = cached_deposit(*p_deposit);
                     const auto* p_extractor = found ? held_extractor(*walker.inventories, id, walker.held_main_hand, found->resource) : nullptr;
                     if (p_extractor && deposit_taken(*p_deposit) < found->content.count && glm::distance(here, found->center) - found->radius <= p_extractor->reach) {
-                        unit             = found->content.kind;
-                        seconds_per_unit = p_extractor->seconds_per_unit;
+                        unit             = deposit_unit(*found);
+                        seconds_per_unit = p_extractor->seconds_per_unit / (found->ease * power);
                     }
                 } else if (const auto* p_tree = target ? std::get_if<tree_id>(&*target) : nullptr) {
                     const auto  found  = find_tree(*p_tree);
@@ -190,27 +195,28 @@ auto game_state::extract_deposits() -> void {
                     if (!found || tree_felled(*p_tree))
                         ;
                     else if (p_held && tree_trunk_distance(*found, here) <= p_held->reach) {
-                        p_axe            = p_held;
+                        swing(*p_held);
                         seconds_per_unit = p_held->seconds_per_stroke;
                     } else if (wz_bare_hands(*walker.inventories, id, walker.held_main_hand) && tree_trunk_distance(*found, here) <= hands.reach)
                         if (const auto snapped = tree_snapped(*p_tree); snapped < tree_snap_count(*found)) {
-                            unit             = tree_snapped_item(*found, snapped);
+                            unit             = new_item_stack(tree_snapped_item(*found, snapped), 1);
                             seconds_per_unit = hands.seconds_per_unit;
                         }
                 } else if (const auto* p_part = target ? std::get_if<chopped_part>(&*target) : nullptr) {
                     const auto* p_held = held_chopper(*walker.inventories, id, walker.held_main_hand);
                     if (p_held && part_within(physics, *p_part, here, p_held->reach)) {
-                        p_axe            = p_held;
+                        swing(*p_held);
                         seconds_per_unit = p_held->seconds_per_stroke;
                     }
                 } else if (const auto* p_repaired = target ? std::get_if<repaired_part>(&*target) : nullptr) {
                     const auto* p_held = held_repairer(*walker.inventories, id, walker.held_main_hand);
                     if (p_held && wz_repairable(physics, *p_repaired, here, p_held->reach)) {
-                        p_hammer         = p_held;
-                        seconds_per_unit = p_held->seconds_per_stroke;
+                        hammer                     = *p_held;
+                        hammer->repair_per_stroke *= power;
+                        seconds_per_unit           = p_held->seconds_per_stroke;
                     }
                 }
-                if (!unit && !p_axe && !p_hammer) {
+                if (!unit && !axe && !hammer) {
                     if (target)
                         walker.extract.reset();
                     walker.extract_progress = 0;
@@ -222,15 +228,15 @@ auto game_state::extract_deposits() -> void {
                 if (++walker.extract_progress < ticks)
                     continue;
                 walker.extract_progress = 0;
-                if (p_hammer) {
-                    if (!repair_part(physics, std::get<repaired_part>(*target), *p_hammer))
+                if (hammer) {
+                    if (!repair_part(physics, std::get<repaired_part>(*target), *hammer))
                         walker.extract.reset();
                     continue;
                 }
-                if (p_axe) {
+                if (axe) {
                     // The first stroke on a standing tree fells it and lands on its root.
                     auto part = std::get_if<chopped_part>(&*target) ? std::optional{std::get<chopped_part>(*target)} : fell_tree(physics, *find_tree(std::get<tree_id>(*target)));
-                    if (!part || !chop_part(physics, id, *part, *p_axe))
+                    if (!part || !chop_part(physics, id, *part, *axe))
                         walker.extract.reset();
                     else
                         walker.extract = *part;
@@ -269,10 +275,10 @@ auto game_state::extract_deposits() -> void {
                         progress = 0;
                         continue;
                     }
-                    if (++progress < engine.seconds_to_ticks(p_drill->seconds_per_unit))
+                    if (++progress < engine.seconds_to_ticks(p_drill->seconds_per_unit / core->ease))
                         continue;
                     progress        = 0;
-                    const auto unit = new_item_stack(core->content.kind, 1);
+                    const auto unit = deposit_unit(*core);
                     bool       wz_delivered{};
                     for (auto& [other_id, other] : physics.vessels) {
                         const auto frame = world.get_world_transform(other.body);

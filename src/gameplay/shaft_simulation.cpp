@@ -8,6 +8,11 @@ namespace {
 constexpr float k_resting_speed            = 1e-3f; // rad/s below which a transmission is stored as still.
 constexpr float k_overload_wear_per_second = 1;     // Damage a second for each multiple of its rating a part is over by.
 
+auto part_power_of(const structure_layout& layout, structure_part_id part) -> float {
+    const auto found = std::ranges::find(layout.parts, part, &structure_part::id);
+    return found != layout.parts.end() ? power_factor(found->material.qualities) : 1;
+}
+
 auto part_definition_of(const structure_layout& layout, structure_part_id part) -> const structure_part_definition* {
     const auto found = std::ranges::find(layout.parts, part, &structure_part::id);
     return found != layout.parts.end() ? &part_definition(found->kind) : nullptr;
@@ -189,7 +194,7 @@ auto game_state::step_shafts(group_sim_physics& physics) -> void {
                     const auto angle = load.angle + dt * rotor.factor * next_speed;
                     if (angle != 0)
                         next.winds.push_back({rotor.part, angle});
-                    if (const auto added = wear(load.p_spring->stiffness * angle, load.p_spring->torque_rating); added > 0)
+                    if (const auto added = wear(load.p_spring->stiffness * angle, load.p_spring->torque_rating * part_power_of(*vessel.layout, rotor.part)); added > 0)
                         vessel.part_wear[rotor.part] += added;
                 }
             }
@@ -211,7 +216,7 @@ auto game_state::step_shafts(group_sim_physics& physics) -> void {
                 } else if (transmission.v_links[index] == shaft_link::gearbox) {
                     const auto* p_gearbox = find_module<gearbox_module>(*part_definition_of(*vessel.layout, socket.part));
                     const auto  heaviest  = std::max(std::abs(torque / transmission.v_factors[index]), std::abs(torque / transmission.v_factors[parent]));
-                    if (const auto added = wear(heaviest, p_gearbox->torque_rating); added > 0)
+                    if (const auto added = wear(heaviest, p_gearbox->torque_rating * part_power_of(*vessel.layout, socket.part)); added > 0)
                         vessel.part_wear[socket.part] += added;
                 }
                 if (transmission.v_links[index] != shaft_link::root)

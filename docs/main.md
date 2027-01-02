@@ -433,7 +433,7 @@ Hit-tests the pointer once per update for hover/click/drag. Like CSS `:hover`, t
 `marker_overlay` (`ui/marker_overlay.hpp`) marks world objects on the screen with a symbol, a name and the distance from the camera, through terrain and below every window. `world_markers` (`gameplay/client_markers.cpp`) decides what is marked:
 
 - **Assets the player marked** in Gameplay assets, in yellow. One out of view is held at the screen's edge with an arrow toward it. The marks belong to this client alone: the server and other players do not know them, and they end with the session. Your own character has no marker while you look through its eyes.
-- **Deposits the tool in the main hand works on**, in blue, within the 300 m at which deposits are shown, and only in view. Bare hands mark nothing, since they gather loose stones and would always mark them.
+- **Deposits the tool in the main hand works on**, in blue, within the 300 m at which deposits are shown, and only in view, with the share of what each is dug for and its ease of extraction ([mixtures.md](mixtures.md#deposit-grades)). Bare hands mark nothing, since they gather loose stones and would always mark them.
 
 A label that would cover a nearer one shrinks to its symbol; marked assets come before deposits. The overlay lays out its nodes after the camera has moved, so markers do not trail the view.
 

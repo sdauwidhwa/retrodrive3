@@ -96,6 +96,23 @@ auto deposit_at(uint64_t seed, deposit_id id) -> std::optional<deposit> {
     }
     const auto& resource = deposit_resource_of(result.resource);
     result.content       = wz_core ? item_stack{.kind = resource.item.index} : new_item_stack(resource.item.index, resource.finite_count_minimum + static_cast<uint32_t>(resource.finite_count_span * size));
+    const auto graded    = [&](double minimum, double maximum) {
+        const auto steps = std::lround((maximum - minimum) / k_deposit_grade_step);
+        return minimum + static_cast<double>(std::min(static_cast<long>(random.next() * static_cast<double>(steps + 1)), steps)) * k_deposit_grade_step;
+    };
+    if (resource.ease_minimum < resource.ease_maximum)
+        result.ease = static_cast<float>(graded(resource.ease_minimum, resource.ease_maximum));
+    if (resource.remainder) {
+        mixture_masses shares;
+        double         rest = 1;
+        for (const auto& entry : resource.components) {
+            const auto share               = graded(entry.minimum, entry.maximum);
+            shares[entry.component.index] += share;
+            rest                          -= share;
+        }
+        shares[resource.remainder->index]          = rest;
+        result.content.traits.material.composition = composition_of(shares, 1);
+    }
     return result;
 }
 
@@ -144,6 +161,17 @@ auto held_chopper(const std::vector<inventory_instance>& inventories, uint64_t c
 auto held_repairer(const std::vector<inventory_instance>& inventories, uint64_t character, const std::optional<held_item>& main_hand) -> const repairing_module* {
     const auto* p_stack = wz_hands_busy(inventories) ? nullptr : held_stack(inventories, character, main_hand);
     return p_stack ? find_module<repairing_module>(item_definition_of(p_stack->kind)) : nullptr;
+}
+
+auto deposit_unit(const deposit& value) -> item_stack {
+    auto unit   = new_item_stack(value.content.kind, 1);
+    unit.traits = value.content.traits;
+    return unit;
+}
+
+auto deposit_grade_text(const deposit& value) -> std::string {
+    const auto& composition = value.content.traits.material.composition;
+    return composition.empty() ? std::string{} : fmt::format("{} · {:.2f}× output", composition_text(composition), value.ease);
 }
 
 auto deposit_name(const deposit& value) -> std::string_view {

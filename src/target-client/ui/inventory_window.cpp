@@ -2,6 +2,7 @@
 #include "gameplay/game_content.hpp"
 #include "ui/dom_widgets.hpp"
 #include "ui/gameplay_tooltips.hpp"
+#include "ui/item_material_text.hpp"
 
 namespace {
 constexpr float k_tree_width   = 210;
@@ -49,7 +50,7 @@ auto holds_environment(const std::vector<inventory_instance>& inventories, craft
 auto stacks_text(const std::vector<recipe_stack>& stacks) -> std::string {
     std::string out;
     for (const auto& stack : stacks)
-        out += fmt::format("{}{} × {}", out.empty() ? "" : ", ", stack.count, recipe_stack_name(stack));
+        out += fmt::format("{}{}", out.empty() ? "" : ", ", recipe_input_text(stack));
     return out.empty() ? "nothing" : out;
 }
 
@@ -60,8 +61,8 @@ auto machine_state_of(const vessel_state& vessel, structure_part_id part) -> con
 
 auto item_label(const item_stack& stack, uint64_t tick, const world_engine_settings& engine) -> std::string {
     std::string label{item_definition_of(stack.kind).name};
-    if (stack.traits.quality)
-        label += fmt::format(" · {:.0f}%", *stack.traits.quality * 100);
+    if (const auto batch = batch_text(stack); !batch.empty())
+        label += " · " + batch;
     if (stack.traits.tick_expiry)
         label += *stack.traits.tick_expiry > tick ? fmt::format(" · {:.0f} s left", engine.ticks_to_seconds(*stack.traits.tick_expiry - tick)) : " · expired";
     return label;
@@ -216,11 +217,58 @@ auto inventory_window::rebuild(handle_dom_node parent, glm::vec2 extent, dom_int
     const auto quick = quick_items(inventory_definitions_of(container_kind::character_walker), *walker->inventories, {container_kind::character_walker, walker->id});
     m_content_view.create(tree, pane, {.flex_grow = 1});
     tree.get(m_content_view.content())->style.gap = 2;
-    for (uint32_t i = 0; i < shown.p_inventory->content.size(); ++i) {
-        const auto& stack      = shown.p_inventory->content[i];
-        const auto& definition = item_definition_of(stack.kind);
-        const auto  row        = dom_row(tree, m_content_view.content(), {.padding_left = 4, .padding_right = 4, .padding_top = 2, .padding_bottom = 2, .highlight_color = ui_theme::k_hover});
-        tree.get(row)->key     = dom_key(fmt::format("inventory/stack/{}/{}/{}/{}/{}", std::to_underlying(shown.address.container.kind), shown.address.container.id, shown.address.container.part, shown.address.index, i));
+    // Batches are listed where the first of their kind lies.
+    std::vector<std::pair<uint32_t, uint32_t>> v_rows; // A stack, and how many batches its kind has here.
+    const auto&                                stacks = shown.p_inventory->content;
+    const auto                                 same   = [&](uint32_t a, uint32_t b) { return stacks[a].kind == stacks[b].kind && !stacks[a].id && !stacks[b].id; };
+    for (uint32_t i = 0; i < stacks.size(); ++i) {
+        bool wz_listed = false;
+        for (uint32_t j = 0; j < i; ++j)
+            wz_listed = wz_listed || same(i, j);
+        if (wz_listed)
+            continue;
+        uint32_t batches{};
+        for (uint32_t j = i; j < stacks.size(); ++j)
+            batches += j == i || same(i, j);
+        for (uint32_t j = i; j < stacks.size(); ++j)
+            if (j == i || same(i, j))
+                v_rows.emplace_back(j, batches);
+    }
+    for (size_t r = 0; r < v_rows.size(); ++r) {
+        const auto [i, batches] = v_rows[r];
+        const auto& stack       = stacks[i];
+        const auto& definition  = item_definition_of(stack.kind);
+        const bool  wz_unfolded = batches > 1 && std::ranges::contains(m_v_unfolded, stack.kind);
+        if (batches > 1 && (!r || !same(i, v_rows[r - 1].first))) {
+            uint32_t count{};
+            double   volume{}, mass{};
+            for (uint32_t b = 0; b < batches; ++b) {
+                const auto& batch  = stacks[v_rows[r + b].first];
+                count             += batch.count;
+                volume            += item_volume(batch);
+                mass              += item_mass(batch);
+            }
+            const auto header      = dom_row(tree, m_content_view.content(), {.padding_left = 4, .padding_right = 4, .padding_top = 2, .padding_bottom = 2, .highlight_color = ui_theme::k_hover});
+            tree.get(header)->key  = dom_key(fmt::format("inventory/batches/{}/{}/{}/{}/{}", std::to_underlying(shown.address.container.kind), shown.address.container.id, shown.address.container.part, shown.address.index, stack.kind.value));
+            const auto header_icon = tree.create_box({.width_mode = dom_size_mode::fixed, .width = k_icon_size, .padding_top = (ui_theme::k_glyph_height - k_icon_size) / 2, .flex_shrink = 0}, header);
+            tree.create_box({.width_mode = dom_size_mode::fixed, .width = k_icon_size, .height_mode = dom_size_mode::fixed, .height = k_icon_size, .background_color = category_color(definition.category)}, header_icon);
+            text(tree, tree.create_box({.width_mode = dom_size_mode::fixed, .flex_grow = 1}, header), fmt::format("{} · {} batches, click to {}", definition.name, batches, wz_unfolded ? "fold" : "list"));
+            cell(tree, header, k_count_width, fmt::format("{}", count));
+            cell(tree, header, k_volume_width, litres(volume));
+            cell(tree, header, k_mass_width, kilograms(mass));
+            make_draggable(header, {.source = shown.address, .kind = stack.kind, .count = count, .label = to_u32string(definition.name), .wz_kind = true});
+            tree.get(header)->on_click = [this, kind = stack.kind] {
+                if (m_drag && m_drag->wz_moved)
+                    return;
+                if (!std::erase(m_v_unfolded, kind))
+                    m_v_unfolded.push_back(kind);
+                m_wz_dirty = true;
+            };
+        }
+        if (batches > 1 && !wz_unfolded)
+            continue;
+        const auto row     = dom_row(tree, m_content_view.content(), {.padding_left = batches > 1 ? 4 + k_indent : 4, .padding_right = 4, .padding_top = 2, .padding_bottom = 2, .highlight_color = ui_theme::k_hover});
+        tree.get(row)->key = dom_key(fmt::format("inventory/stack/{}/{}/{}/{}/{}", std::to_underlying(shown.address.container.kind), shown.address.container.id, shown.address.container.part, shown.address.index, i));
         show_item_stack(tree, row, std::shared_ptr<const item_stack>(snapshot, &stack), *m_p_inspector_shared);
         const auto icon_box = tree.create_box({.width_mode = dom_size_mode::fixed, .width = k_icon_size, .padding_top = (ui_theme::k_glyph_height - k_icon_size) / 2, .flex_shrink = 0}, row);
         tree.create_box({.width_mode = dom_size_mode::fixed, .width = k_icon_size, .height_mode = dom_size_mode::fixed, .height = k_icon_size, .background_color = category_color(definition.category)}, icon_box);
@@ -461,12 +509,9 @@ auto inventory_window::fill_recipes(handle_dom_node pane, const character_walker
         std::string materials;
         bool        wz_lacking = false;
         for (const auto& input : recipe.inputs) {
-            const auto kind = recipe_stack_item(input);
-            uint64_t   have{};
-            for (const auto* p_source : v_sources)
-                have += inventory_loose_count(*p_source, kind);
-            wz_lacking |= have < input.count;
-            materials  += fmt::format("{}{} {}/{}", materials.empty() ? "" : " · ", item_definition_of(kind).name, have, input.count);
+            const auto stock  = recipe_input_stock_of(input, v_sources);
+            wz_lacking       |= !stock.missing.empty();
+            materials        += fmt::format("{}{}", materials.empty() ? "" : " · ", stock.text);
         }
         const auto& place    = game_content().crafting_environments[environment.value];
         const bool  wz_built = wz_recipe_built_in_place(recipe);
@@ -490,11 +535,31 @@ auto inventory_window::fill_recipes(handle_dom_node pane, const character_walker
         text(tree, m_content_view.content(), "This game has no recipes.", ui_theme::k_text_muted);
 }
 
+auto inventory_window::dragged_stacks() const -> std::vector<std::pair<uint32_t, uint32_t>> {
+    auto left = m_wz_split ? (m_drag->count + 1) / 2 : m_drag->count;
+    if (!m_drag->wz_kind)
+        return {
+            {m_drag->stack, left}
+        };
+    std::vector<std::pair<uint32_t, uint32_t>> v_stacks;
+    const auto                                 listed = std::ranges::find(m_v_listed, m_drag->source, &listed_inventory::address);
+    if (listed == m_v_listed.end())
+        return v_stacks;
+    const auto& content = listed->p_inventory->content;
+    for (auto i = static_cast<uint32_t>(content.size()); i-- > 0 && left;)
+        if (content[i].kind == m_drag->kind && !content[i].id) {
+            v_stacks.emplace_back(i, std::min(left, content[i].count));
+            left -= v_stacks.back().second;
+        }
+    return v_stacks;
+}
+
 auto inventory_window::drop(glm::vec2 point) -> void {
     auto&      tree = *m_p_tree;
     const auto hit  = hit_test(tree, tree.root(), point);
     if (!hit.wz_valid() || hit == tree.root() || hit == m_parent) {
-        requests.push_back(drop_item_command{.character = m_walker, .source = m_drag->source, .stack = m_drag->stack, .kind = m_drag->kind, .count = m_wz_split ? (m_drag->count + 1) / 2 : m_drag->count});
+        for (const auto [stack, count] : dragged_stacks())
+            requests.push_back(drop_item_command{.character = m_walker, .source = m_drag->source, .stack = stack, .kind = m_drag->kind, .count = count});
         return;
     }
     for (auto node = hit; node.wz_valid(); node = tree.get(node)->parent) {
@@ -503,12 +568,8 @@ auto inventory_window::drop(glm::vec2 point) -> void {
             continue;
         const bool wz_itself = m_drag->id && target->address.container == container_ref{container_kind::item, m_drag->id};
         if (target->address != m_drag->source && !wz_itself)
-            requests.push_back(move_item_command{.character   = m_walker,
-                                                 .source      = m_drag->source,
-                                                 .stack       = m_drag->stack,
-                                                 .kind        = m_drag->kind,
-                                                 .count       = m_wz_split ? (m_drag->count + 1) / 2 : m_drag->count,
-                                                 .destination = target->address});
+            for (const auto [stack, count] : dragged_stacks())
+                requests.push_back(move_item_command{.character = m_walker, .source = m_drag->source, .stack = stack, .kind = m_drag->kind, .count = count, .destination = target->address});
         return;
     }
 }

@@ -156,7 +156,7 @@ auto game_state::chop_part(group_sim_physics& physics, character_walker_id chara
     std::vector<item_stack> v_left;
     for (const auto& yield : chopped.yields) {
         auto count = static_cast<uint32_t>(geometry->volume * yield.per_cubic_metre);
-        while (count && deliver_extracted(character, yield.item.index))
+        while (count && deliver_extracted(character, new_item_stack(yield.item.index, 1)))
             --count;
         if (count)
             v_left.push_back(new_item_stack(yield.item.index, count));

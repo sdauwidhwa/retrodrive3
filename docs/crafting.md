@@ -71,7 +71,7 @@ Built for the press and the lathe: a part with a `crafting_machine` module has t
 
 - **Only staged items are used.** When several staged stacks fit one input, the first in the inventory goes first, so the player orders them. Staged items the recipe does not need stay untouched.
 - **Output is separate,** so a product is never taken as an input by accident.
-- **Without a staging inventory,** by hand or building in place, the lowest quality that meets the recipe is taken first.
+- **Without a staging inventory (not built: batches are taken in the order they lie),** by hand or building in place, the lowest quality that meets the recipe is taken first.
 
 **Open: reworking crafting.** Recipes will need to check whether an input is valid beyond its item and count, and inputs will affect the product. How is not designed yet; the staging inventory is where a player would see why an input is refused and what the product would be.
 
@@ -101,6 +101,19 @@ Spears have no use until there is combat. Axes fell trees and cut them up into w
 
 - **Wood (planned).** Felled trunks, or the wood chunks cut from them, sawn into planks by hand with building tools, or at a sawbench.
 
+## Smelting and slag
+
+Built 2027-01-02.
+
+- **Inputs by contained mass.** An input with `contains` names a component and a mass instead of a count: the recipe takes whole items until they hold that much. Crafting lists such an input in kilograms (White metal ore with 1.60/2.00 kg white metal).
+- **White metal shards** are smelted four at a time (2 kg) from ore holding 2 kg of white metal and coal holding 1.4 kg of coal. The poorest ore and coal take 8 and 4, as many as before grades; the richest 4 and 3.
+- **The metal keeps its impurities.** Every metal in the ore goes into the shards by its share, which decides their [alloy](#alloys). Stone does not.
+- **Rocky slag** is the stone of the ore and the ash of the coal, in whole kilograms. It is a better building material than loose stones: a furnace takes 20 instead of 30, a foundation 40 instead of 60.
+- **Metal slag** is the metal that did not fit into the shards, in whole half kilograms, so mostly rich or impure ore leaves some. Its composition is not tracked. One metal slag and one rocky slag make two **flux** by hand.
+- **Flux** is a smelting agent: shards smelted with one flux need half the coal.
+- **Rounding down loses the rest,** as does ore beyond the 2 kg. Smelting never makes mass.
+- **Separating first (planned).** Crushing and washing ore before smelting leaves its stone as rocky slag and gives a purer ore.
+
 ## Metal shapes (plan)
 
 Metal comes in shapes, each its own item:
@@ -116,11 +129,11 @@ Metal comes in shapes, each its own item:
 
 - **Some metals have no crude shapes.** Advanced metals and alloys skip shards.
 - **Smelting alloys ignores shape.** Any shape of the input metals goes in.
-- **Crafting asks for a shape and a performance.** A recipe names the shape it needs and a performance its input must meet. Input that exceeds it lets the recipe use less material, so the part is lighter. Performance comes from the [alloy](#alloys-plan) and is not modelled yet; today a recipe names an item and a count.
+- **Crafting asks for a shape and a performance.** A recipe names the shape it needs and a performance its input must meet. Input that exceeds it lets the recipe use less material, so the part is lighter. Performance will come from the [alloy](#alloys); today a recipe names an item and a count or a contained mass.
 
-## Alloys (plan)
+## Alloys
 
-Decided 2027-01-01, except where marked proposed. Molten metal is a mixture like any other ([simulation.md](simulation.md#fluids-plan)). Formed into a shape, it keeps its composition and gets an alloy type.
+Decided 2027-01-01, except where marked proposed. The tree judging composition, the qualities it gives and blending by recipes are built; forming conditions, heat treatment, recipes asking for an alloy, recycling and separating metals are not. Molten metal is a mixture like any other ([simulation.md](simulation.md#fluids-plan)). Formed into a shape, it keeps its composition and gets an alloy type.
 
 - **Identity tree.** Each alloy is a record naming its parent, as biomes do, and the rules on the edge from it. Starting from the root, impure metal, the pick descends to a child whose rules all hold and stops where none do. Scrap is metal that stays at the root.
 - **Rules** are ranges, each of one component's share or one **forming condition**, such as peak temperature, cooling rate, pressure or grain size. Both are judged together, so heat treatment and nanomaterials are further edges of the same tree. Example: impure metal → white metal (white metal at least 70%) → white bronze (red metal 5 to 15%) → quenched white bronze (cooling rate above a limit).
@@ -128,9 +141,11 @@ Decided 2027-01-01, except where marked proposed. Molten metal is a mixture like
 - **The type is fixed once determined.** It is stored with the item, and storing, moving or cold shaping never changes it.
 - **Heat treatment resumes from the current node; resmelting starts from the root.** Heat treatment judges the unchanged composition under its new conditions, but only against the children of the alloy's current type, so it can only go deeper or change nothing. Rules already passed are not checked again: tempering a quenched alloy, which cools slowly, does not undo the quench. Going back up takes resmelting.
 - **Overlapping siblings (proposed).** Compiling the game data refuses siblings of one data patch whose ranges can all hold at once; between data patches the later loaded wins.
-- **Quality (proposed).** Each rule has an ideal value: 1 there, falling to 0 at the edge of the range. The lowest of an alloy's rules is its quality, and performance goes from its parent's to its own by it. With a parent of strength 100 and an alloy of 180, 8% red metal in a range of 5 to 15% with its ideal at 10% gives quality 0.6 and strength 148. So nothing jumps at the edge of a range. Forming conditions are judged once and not stored, since a later heat treatment has different ones: the item keeps the lowest quality among the forming rules it has passed, and the quality of its composition is computed from the stored shares.
-- **One item per shape.** An ingot or sheet is one item for every alloy; its composition, type and forming quality are `item_traits` ([inventory.md](inventory.md#terms)). Shares are rounded to 0.1% (proposed).
-- **Stacks.** Only equal batches stack in the data. The inventory window folds stacks of one shape and type into a row with their range of quality, which expands into batches.
+- **Properties.** Each alloy has a hardness, a toughness and a lightness from 0 to 1, pure white metal having 0.5 of each. Each rule has an ideal share: there the alloy has its own properties, and toward the edges of the range they fall back to its parent's, by the rule furthest from its ideal. So nothing jumps at the edge of a range. They become the [qualities](mixtures.md#qualities) of what is made from the metal.
+- **Vanilla (built).** Impure metal is the root (0.3 hardness, 0.3 toughness). White metal is at least 70% white metal, best pure (0.5, 0.5). White bronze is white metal with 5 to 18% red metal, best at 10% (0.8, 0.6), and slightly heavier.
+- **Forming quality (proposed).** Forming conditions are judged once and not stored, since a later heat treatment has different ones: the item keeps the lowest closeness among the forming rules it has passed, while that of its composition is computed from the stored shares.
+- **One item per shape.** An ingot or sheet is one item for every alloy; its composition is saved with it ([mixtures.md](mixtures.md#tags-facts-and-effects)). A product's shares are rounded to 1%. Composition alone decides the type so far, so the type is computed; it will be stored with its forming quality once forming conditions exist.
+- **Stacks.** Only equal batches stack in the data. The inventory window folds the batches of one item into a row, which expands on a click.
 - **Recipes** may name any point of the tree, which accepts every alloy below it.
 - **Recycling.** Everything made of metal, parts included, keeps the blended composition of the metal in it, and melting it returns that. The effects of forming are lost, so a melted nanomaterial is only its metals again. Mixed scrap dilutes good metal, so sorting pays. A melt that fits no alloy stays at the root as scrap, which has the root's poor performance.
 - **Separating metals.** Acids and other processes take mixed metal apart again, so scrap is never a dead end. Proposed: an acid is a component whose reactions ([simulation.md](simulation.md#fluids-plan)) dissolve some metals and leave others solid, and a further reaction recovers the dissolved metal.

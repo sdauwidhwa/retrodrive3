@@ -9,7 +9,9 @@
     "volume_folded": 0.0008,
     "volume_full": 0.0008,
     "inventories": [],
-    "modules": []
+    "modules": [],
+    "composition": [],
+    "use": "none"
   },
   {
     "id": 29,
@@ -26,7 +28,9 @@
         "type": "crafting_environment",
         "environment": 73
       }
-    ]
+    ],
+    "composition": [],
+    "use": "none"
   },
   {
     "id": 30,
@@ -38,7 +42,9 @@
     "volume_folded": 0.04,
     "volume_full": 0.04,
     "inventories": [],
-    "modules": []
+    "modules": [],
+    "composition": [],
+    "use": "none"
   },
   {
     "id": 31,
@@ -69,7 +75,9 @@
         "wz_quick": true
       }
     ],
-    "modules": []
+    "modules": [],
+    "composition": [],
+    "use": "none"
   },
   {
     "id": 32,
@@ -118,7 +126,9 @@
         "wz_quick": true
       }
     ],
-    "modules": []
+    "modules": [],
+    "composition": [],
+    "use": "none"
   },
   {
     "id": 33,
@@ -130,7 +140,18 @@
     "volume_folded": 0.0004,
     "volume_full": 0.0004,
     "inventories": [],
-    "modules": []
+    "modules": [],
+    "composition": [
+      {
+        "component": 184,
+        "share": 0.7
+      },
+      {
+        "component": 183,
+        "share": 0.3
+      }
+    ],
+    "use": "none"
   },
   {
     "id": 34,
@@ -142,7 +163,14 @@
     "volume_folded": 0.0001,
     "volume_full": 0.0001,
     "inventories": [],
-    "modules": []
+    "modules": [],
+    "composition": [
+      {
+        "component": 181,
+        "share": 1
+      }
+    ],
+    "use": "none"
   },
   {
     "id": 35,
@@ -166,7 +194,9 @@
         "grip": "one_hand",
         "length": 0.3
       }
-    ]
+    ],
+    "composition": [],
+    "use": "none"
   },
   {
     "id": 77,
@@ -178,7 +208,14 @@
     "volume_folded": 0.0006,
     "volume_full": 0.0006,
     "inventories": [],
-    "modules": []
+    "modules": [],
+    "composition": [
+      {
+        "component": 183,
+        "share": 1
+      }
+    ],
+    "use": "none"
   },
   {
     "id": 78,
@@ -190,7 +227,9 @@
     "volume_folded": 0.0001,
     "volume_full": 0.0001,
     "inventories": [],
-    "modules": []
+    "modules": [],
+    "composition": [],
+    "use": "none"
   },
   {
     "id": 79,
@@ -202,7 +241,9 @@
     "volume_folded": 0.0006,
     "volume_full": 0.0006,
     "inventories": [],
-    "modules": []
+    "modules": [],
+    "composition": [],
+    "use": "none"
   },
   {
     "id": 80,
@@ -214,7 +255,18 @@
     "volume_folded": 0.0004,
     "volume_full": 0.0004,
     "inventories": [],
-    "modules": []
+    "modules": [],
+    "composition": [
+      {
+        "component": 181,
+        "share": 0.25
+      },
+      {
+        "component": 183,
+        "share": 0.75
+      }
+    ],
+    "use": "none"
   },
   {
     "id": 81,
@@ -238,7 +290,9 @@
         "grip": "two_hands",
         "length": 1.2
       }
-    ]
+    ],
+    "composition": [],
+    "use": "none"
   },
   {
     "id": 82,
@@ -262,7 +316,9 @@
         "grip": "one_hand",
         "length": 0.6
       }
-    ]
+    ],
+    "composition": [],
+    "use": "none"
   },
   {
     "id": 83,
@@ -280,7 +336,9 @@
         "grip": "two_hands",
         "length": 2
       }
-    ]
+    ],
+    "composition": [],
+    "use": "none"
   },
   {
     "id": 84,
@@ -298,7 +356,14 @@
         "grip": "two_hands",
         "length": 2
       }
-    ]
+    ],
+    "composition": [
+      {
+        "component": 181,
+        "share": 1
+      }
+    ],
+    "use": "blade"
   },
   {
     "id": 85,
@@ -322,7 +387,14 @@
         "grip": "two_hands",
         "length": 1.2
       }
-    ]
+    ],
+    "composition": [
+      {
+        "component": 181,
+        "share": 1
+      }
+    ],
+    "use": "blade"
   },
   {
     "id": 86,
@@ -346,7 +418,14 @@
         "grip": "one_hand",
         "length": 0.6
       }
-    ]
+    ],
+    "composition": [
+      {
+        "component": 181,
+        "share": 1
+      }
+    ],
+    "use": "blade"
   },
   {
     "id": 127,
@@ -386,7 +465,9 @@
         "wz_quick": true
       }
     ],
-    "modules": []
+    "modules": [],
+    "composition": [],
+    "use": "none"
   },
   {
     "id": 128,
@@ -408,7 +489,9 @@
         "wz_quick": true
       }
     ],
-    "modules": []
+    "modules": [],
+    "composition": [],
+    "use": "none"
   },
   {
     "id": 129,
@@ -430,7 +513,9 @@
         "wz_quick": true
       }
     ],
-    "modules": []
+    "modules": [],
+    "composition": [],
+    "use": "none"
   },
   {
     "id": 130,
@@ -479,7 +564,9 @@
         "wz_quick": true
       }
     ],
-    "modules": []
+    "modules": [],
+    "composition": [],
+    "use": "none"
   },
   {
     "id": 132,
@@ -503,7 +590,9 @@
         "seconds_per_stroke": 1,
         "work_per_stroke": 1
       }
-    ]
+    ],
+    "composition": [],
+    "use": "none"
   },
   {
     "id": 133,
@@ -527,7 +616,14 @@
         "seconds_per_stroke": 1,
         "work_per_stroke": 2
       }
-    ]
+    ],
+    "composition": [
+      {
+        "component": 181,
+        "share": 1
+      }
+    ],
+    "use": "blade"
   },
   {
     "id": 141,
@@ -539,7 +635,9 @@
     "volume_folded": 0.005,
     "volume_full": 0.005,
     "inventories": [],
-    "modules": []
+    "modules": [],
+    "composition": [],
+    "use": "none"
   },
   {
     "id": 151,
@@ -561,7 +659,9 @@
         "wz_quick": true
       }
     ],
-    "modules": []
+    "modules": [],
+    "composition": [],
+    "use": "none"
   },
   {
     "id": 153,
@@ -585,7 +685,9 @@
         "seconds_per_stroke": 1,
         "repair_per_stroke": 0.05
       }
-    ]
+    ],
+    "composition": [],
+    "use": "none"
   },
   {
     "id": 168,
@@ -597,7 +699,14 @@
     "volume_folded": 0.0004,
     "volume_full": 0.0004,
     "inventories": [],
-    "modules": []
+    "modules": [],
+    "composition": [
+      {
+        "component": 181,
+        "share": 1
+      }
+    ],
+    "use": "machine"
   },
   {
     "id": 169,
@@ -609,7 +718,14 @@
     "volume_folded": 0.0001,
     "volume_full": 0.0001,
     "inventories": [],
-    "modules": []
+    "modules": [],
+    "composition": [
+      {
+        "component": 181,
+        "share": 1
+      }
+    ],
+    "use": "machine"
   },
   {
     "id": 170,
@@ -621,6 +737,60 @@
     "volume_folded": 0.003,
     "volume_full": 0.003,
     "inventories": [],
-    "modules": []
+    "modules": [],
+    "composition": [
+      {
+        "component": 181,
+        "share": 1
+      }
+    ],
+    "use": "machine"
+  },
+  {
+    "id": 188,
+    "editor_name": "rocky_slag",
+    "engine_hardcoded_referenced": "",
+    "name": "Rocky slag",
+    "category": "general",
+    "mass": 1,
+    "volume_folded": 0.0004,
+    "volume_full": 0.0004,
+    "inventories": [],
+    "modules": [],
+    "composition": [
+      {
+        "component": 183,
+        "share": 1
+      }
+    ],
+    "use": "none"
+  },
+  {
+    "id": 189,
+    "editor_name": "metal_slag",
+    "engine_hardcoded_referenced": "",
+    "name": "Metal slag",
+    "category": "general",
+    "mass": 0.5,
+    "volume_folded": 0.0002,
+    "volume_full": 0.0002,
+    "inventories": [],
+    "modules": [],
+    "composition": [],
+    "use": "none"
+  },
+  {
+    "id": 190,
+    "editor_name": "flux",
+    "engine_hardcoded_referenced": "",
+    "name": "Flux",
+    "category": "general",
+    "mass": 0.25,
+    "volume_folded": 0.0002,
+    "volume_full": 0.0002,
+    "inventories": [],
+    "modules": [],
+    "composition": [],
+    "use": "none"
   }
 ]

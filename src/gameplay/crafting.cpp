@@ -24,20 +24,115 @@ auto construction_scale(const structure_part& part) -> double {
 
 auto construction_count(uint32_t count, double scale) -> uint32_t { return static_cast<uint32_t>(std::ceil(count * scale - 1e-6)); }
 
+auto recipe_need_of(const recipe_stack& input, double scale) -> recipe_need {
+    return input.contains ? recipe_need{.mass = input.contains->mass * scale} : recipe_need{.count = construction_count(input.count, scale)};
+}
+
+auto take_recipe_input(std::vector<inventory_instance>& inventories, const recipe_stack& input, recipe_need& need, std::vector<item_stack>& taken) -> void {
+    const auto kind = recipe_stack_item(input);
+    if (input.contains)
+        need.mass -= inventory_take_component(inventories, kind, input.contains->component.index, need.mass, taken);
+    else
+        need.count -= inventory_take(inventories, kind, need.count, &taken);
+}
+
+auto blended_material(std::span<const item_stack> taken, material_use use) -> item_material {
+    item_material  out;
+    mixture_masses metals, raw;
+    double         raw_mass{}, component_items_mass{}, power{}, durability{}, lightness{};
+    const auto     weigh = [&](const item_qualities& qualities, double mass) {
+        power      += qualities.power * mass;
+        durability += qualities.durability * mass;
+        lightness  += qualities.lightness * mass;
+    };
+    for (const auto& stack : taken) {
+        const auto composition = item_composition(stack);
+        const auto mass        = item_mass(stack);
+        add_masses(metals, composition, mass, true);
+        if (item_definition_of(stack.kind).use == material_use::none)
+            add_masses(raw, composition, mass, true);
+        else {
+            component_items_mass += mass;
+            weigh(stack.traits.material.qualities, mass);
+        }
+    }
+    for (const auto& [component, mass] : raw)
+        raw_mass += mass;
+    out.composition = composition_of(metals, k_mixture_product_step);
+    if (use == material_use::none)
+        return out;
+    if (const auto alloy = alloy_of(composition_of(raw, k_mixture_product_step)))
+        weigh(qualities_for(alloy->properties, use), raw_mass);
+    else
+        raw_mass = 0;
+    if (const auto total = raw_mass + component_items_mass; total > 0) {
+        const auto mean = [&](double sum) { return static_cast<uint8_t>(std::lround(sum / total)); };
+        out.qualities   = {mean(power), mean(durability), mean(lightness)};
+    }
+    return out;
+}
+
+auto recipe_makes(const recipe_definition& recipe, std::span<const item_stack> taken) -> std::vector<item_stack> {
+    std::vector<item_stack> v_made;
+    for (const auto& output : recipe.outputs) {
+        if (output.part && !game_content().part_items.at(output.part->index.value))
+            continue;
+        auto        made       = new_item_stack(recipe_stack_item(output), output.count);
+        const auto& definition = item_definition_of(made.kind);
+        if (definition.use != material_use::none || !definition.composition.empty()) {
+            made.traits.material = blended_material(taken, definition.use);
+            // Made of just what its record says, it stacks with those that say nothing.
+            if (made.traits.material.composition == composition_of(definition.composition))
+                made.traits.material.composition.clear();
+        }
+        v_made.push_back(std::move(made));
+    }
+    if (!recipe.slag)
+        return v_made;
+    mixture_masses masses, held;
+    for (const auto& stack : taken)
+        add_masses(masses, item_composition(stack), item_mass(stack), false);
+    for (const auto& stack : v_made)
+        add_masses(held, item_composition(stack), item_mass(stack), true);
+    double stone{}, metal{};
+    for (const auto& [component, mass] : masses) {
+        const auto family  = mixture_component_of(component).family;
+        stone             += family == mixture_family::slag ? mass : 0;
+        metal             += family == mixture_family::metal ? mass : 0;
+    }
+    for (const auto& [component, mass] : held)
+        metal -= mass;
+    for (const auto& [kind, mass] : {
+             std::pair{recipe.slag->rocky.index, stone},
+             std::pair{recipe.slag->metal.index, metal}
+    })
+        if (const auto count = std::floor(mass / item_definition_of(kind).mass + k_component_mass_tolerance); count >= 1)
+            v_made.push_back(new_item_stack(kind, static_cast<uint32_t>(count)));
+    return v_made;
+}
+
 auto run_machine_recipe(const recipe_definition& recipe, part_kind machine, std::vector<inventory_instance>& inventories, item_id& next_item) -> machine_run {
     std::vector<inventory_instance> staging{inventories.at(0)}, output{inventories.at(1)};
-    for (const auto& input : recipe.inputs)
-        if (inventory_take(staging, recipe_stack_item(input), input.count) != input.count)
+    std::vector<item_stack>         taken;
+    for (const auto& input : recipe.inputs) {
+        auto need = recipe_need_of(input);
+        take_recipe_input(staging, input, need, taken);
+        if (!need.met())
             return machine_run::missing_inputs;
+    }
     const auto owners = part_inventory_definitions(machine).subspan(1, 1);
     auto       next   = next_item;
-    for (const auto& made : recipe.outputs) {
-        const auto kind        = recipe_stack_item(made);
-        const bool wz_contains = wz_container(kind);
+    for (const auto& made : recipe_makes(recipe, taken)) {
+        const bool wz_contains = wz_container(made.kind);
         for (uint32_t i = 0; i < (wz_contains ? made.count : 1); ++i) {
             if (!next)
                 throw std::overflow_error("item identities exhausted");
-            if (!inventory_deliver(owners, output, wz_contains ? new_item_stack(kind, 1, next++) : new_item_stack(kind, made.count)))
+            auto stack = made;
+            if (wz_contains) {
+                stack.count = 1;
+                stack.id    = next++;
+            }
+            if (!inventory_deliver(owners, output, stack))
                 return machine_run::output_full;
         }
     }

@@ -1801,8 +1801,8 @@ auto run_crafting_check(uint64_t seed) -> void {
              std::pair{"stone",           1},
              {"plant_fiber",     3},
              {"wood_stick",      2},
-             {"white_metal_ore", 4},
-             {"coal",            2}
+             {"white_metal_ore", 8},
+             {"coal",            4}
     })
         run(spawn_item_command{.destination = backpack, .kind = item_named(name), .count = static_cast<uint32_t>(number)});
     std::vector<int> v_chain{craft("stone_shovel"), craft("stone_pickaxe"), craft("white_metal_shards"), craft("white_metal_shards"), craft("white_metal_shards"), craft("crude_white_metal_spear")};
@@ -2079,6 +2079,148 @@ auto run_construction_check(uint64_t seed) -> void {
                held(shards));
 }
 
+// Mixtures (docs/mixtures.md): what smelting takes and leaves for ores of several grades, the alloys
+// along the share of red metal, and a character beside a furnace, holding two batches of rich ore,
+// that smelts them, forges a pickaxe and builds a small pipe junction, whose materials survive a save and
+// picking it up and dropping it again.
+auto run_mixture_check(uint64_t seed) -> void {
+    const auto white = vanilla_named<mixture_component_definition>("white_metal"), red = vanilla_named<mixture_component_definition>("red_metal"), stone = vanilla_named<mixture_component_definition>("stone");
+    const auto ore = item_named("white_metal_ore"), coal = item_named("coal"), shards = item_named("white_metal_shards");
+    const auto graded = [&](uint32_t count, double of_white, double of_red) {
+        auto stack                        = new_item_stack(ore, count);
+        stack.traits.material.composition = composition_of(
+            mixture_masses{
+                {white, of_white             },
+                {red,   of_red               },
+                {stone, 1 - of_white - of_red}
+        },
+            1);
+        return stack;
+    };
+    std::vector<std::string> v_smelts;
+    for (const auto& [of_white, of_red] : {
+             std::pair{0.25, 0.0 },
+             std::pair{0.25, 0.1 },
+             std::pair{0.4,  0.05},
+             std::pair{0.45, 0.0 },
+             std::pair{0.6,  0.1 }
+    }) {
+        const auto&                     recipe = recipe_definition_of(vanilla_named<recipe_definition>("white_metal_shards"));
+        std::vector<inventory_instance> held{{.content = {graded(20, of_white, of_red), new_item_stack(coal, 20)}}};
+        std::vector<item_stack>         taken;
+        double                          in{}, out{};
+        for (const auto& input : recipe.inputs) {
+            auto need = recipe_need_of(input);
+            take_recipe_input(held, input, need, taken);
+        }
+        std::string made;
+        for (const auto& stack : taken)
+            in += item_mass(stack);
+        for (const auto& stack : recipe_makes(recipe, taken)) {
+            out  += item_mass(stack);
+            made += fmt::format(", {} {}", stack.count, item_definition_of(stack.kind).name);
+            if (stack.kind == shards)
+                made += fmt::format(" ({})", alloy_name(alloy_of(item_composition(stack))->alloy));
+        }
+        v_smelts.push_back(fmt::format("{:.0f}%+{:.0f}%: {} ore {} coal{}{}", of_white * 100, of_red * 100, taken[0].count, taken[1].count, made, out <= in ? "" : " MASS GAINED"));
+    }
+    std::vector<std::string> v_alloys;
+    for (const int share : {0, 4, 5, 10, 14, 18, 29, 31}) {
+        const auto found = *alloy_of(composition_of(
+            mixture_masses{
+                {white, 100 - share},
+                {red,   share      }
+        },
+            1));
+        v_alloys.push_back(fmt::format("{}% {} {:.2f}/{:.2f}", share, alloy_name(found.alloy), found.properties.hardness, found.properties.toughness));
+    }
+    fmt::print("Smelting by grade: {}; hardness/toughness by red metal: {}\n", fmt::join(v_smelts, "; "), fmt::join(v_alloys, ", "));
+
+    const glm::dvec3  where{0, 100000, 0};
+    game_state        state(seed, false, k_debug_control_modes);
+    vessel_checkpoint scenario{.next_vessel = 2, .next_player = 2, .next_character_walker = 2, .next_item = 2};
+    scenario.vessels.push_back({
+        .id       = 1,
+        .faction  = test_faction(1),
+        .position = where + glm::dvec3{0, 0, 2},
+        .layout   = {.parts = {{.id = 1, .kind = part_named("furnace")}}}
+    });
+    auto inventories                = std::vector<inventory_instance>(inventory_definitions_of(container_kind::character_walker).size());
+    auto backpack                   = new_item_stack(item_named("backpack"), 1, 1);
+    backpack.inventories[0].content = {graded(5, 0.4, 0.05), graded(10, 0.6, 0.05), new_item_stack(coal, 20), new_item_stack(item_named("tool_kit"), 1), new_item_stack(item_named("plant_fiber"), 1), new_item_stack(item_named("wood_stick"), 1)};
+    inventories[0].content.push_back(std::move(backpack));
+    scenario.character_walkers.push_back({.id = 1, .faction = test_faction(1), .player = 1, .position = where, .inventories = std::move(inventories)});
+    in_one_group_sim(scenario, where);
+    add_test_players(scenario, 1);
+    state.restore_world(scenario, {});
+    const auto player = state.register_player(test_identity(1));
+    uint64_t   sequence{};
+    const auto run = [&](game_command command) {
+        state.submit_command(player, {++sequence, std::move(command)});
+        gameplay_tick(state);
+        const auto results = state.take_command_results(player);
+        return results.empty() ? command_result{.status = command_status::count} : results.back();
+    };
+    const auto craft = [&](std::string_view recipe) { return static_cast<int>(run(craft_recipe_command{.character = 1, .recipe = vanilla_named<recipe_definition>(recipe)}).status); };
+    const auto in    = [](const game_state& from, item_kind kind) {
+        std::vector<std::string> v_found;
+        const auto               visit = [&](this const auto& self, const std::vector<inventory_instance>& held) -> void {
+            for (const auto& inventory : held)
+                for (const auto& stack : inventory.content) {
+                    if (const auto& [power, durability, lightness] = stack.traits.material.qualities; stack.kind == kind)
+                        v_found.push_back(fmt::format("{} of {} {}/{}/{} {:.2f} kg", stack.count, composition_text(item_composition(stack)), power, durability, lightness, item_mass(stack)));
+                    self(stack.inventories);
+                }
+        };
+        visit(*from.vessels().character_walkers.front().inventories);
+        return fmt::format("{}", fmt::join(v_found, " and "));
+    };
+    std::vector<int> v_results{craft("white_metal_shards"), craft("white_metal_shards"), craft("white_metal_shards")};
+    const auto       smelted = in(state, shards);
+    v_results.push_back(craft("crude_white_metal_pickaxe"));
+    const auto placed = run(spawn_vessel_command{
+        .position = where + glm::dvec3{2, 0, 0},
+        .part     = {.kind = part_named("small_pipe_junction")}
+    });
+    v_results.push_back(static_cast<int>(placed.status));
+    const auto part_in = [&](const game_state& from) {
+        const auto vessels = from.vessels().vessels;
+        const auto found   = std::ranges::find_if(vessels, [](const vessel_state& vessel) { return vessel.layout->parts.front().kind == part_named("small_pipe_junction"); });
+        if (found == vessels.end())
+            return std::string{"nothing"};
+        const auto& part                           = found->layout->parts.front();
+        const auto& [power, durability, lightness] = part.material.qualities;
+        return fmt::format("{} {}/{}/{} {:.2f} kg", composition_text(part.material.composition), power, durability, lightness, part_mass(part));
+    };
+    const auto built = part_in(state);
+    game_state restored(seed, false, k_debug_control_modes);
+    restored.restore_world(serial::from_tagged_binary<vessel_checkpoint>(serial::to_tagged_binary(state.save_vessels())), {});
+    const auto pickaxe       = item_named("crude_white_metal_pickaxe");
+    const bool wz_same       = part_in(restored) == built && in(restored, pickaxe) == in(state, pickaxe);
+    const auto junction_item = *game_content().part_items[part_named("small_pipe_junction").value];
+    v_results.push_back(static_cast<int>(run(pick_up_command{.character = 1, .vessel = placed.vessel}).status));
+    const auto              picked_up = in(state, junction_item);
+    const auto              pockets   = *state.vessels().character_walkers.front().inventories;
+    const auto&             stored    = pockets[0].content.front().inventories.front().content;
+    const inventory_address in_backpack{
+        {container_kind::item, 1},
+        0
+    };
+    const auto at = std::ranges::find(stored, junction_item, &item_stack::kind);
+    if (at != stored.end())
+        v_results.push_back(static_cast<int>(run(drop_item_command{.character = 1, .source = in_backpack, .stack = static_cast<uint32_t>(at - stored.begin()), .kind = junction_item, .count = 1}).status));
+    fmt::print("Materials: results {}; shards {}; pickaxe {}; rocky slag {}, metal slag {}; small pipe junction built of {}, {} after a save, picked up as {}, {} once dropped\n",
+               v_results,
+               smelted,
+               in(state, pickaxe),
+               in(state, item_named("rocky_slag")),
+               in(state, item_named("metal_slag")),
+               built,
+               wz_same ? "the same" : "DIFFERENT",
+               picked_up,
+               part_in(state) == built ? "the same" : "DIFFERENT");
+}
+
 // Frames flung at others: at 21 m/s against a lone frame, which dents both; at 30 m/s through the
 // hull section between a frame and another hull section, which destroys both, the far hull section
 // coming loose as its own vessel; and at 30 m/s through a small crate holding coal, which spills.
@@ -2341,7 +2483,7 @@ auto run_buoyancy_check(uint64_t seed) -> void {
             });
         for (int tick = 0; tick < 600; ++tick)
             gameplay_tick(state);
-        const auto& vessel = state.vessels().vessels.front();
+        const auto vessel = state.vessels().vessels.front();
         return std::pair{vessel.gas_temperature, glm::dot(vessel.linear_velocity, up)};
     };
     const auto [cooled, sinking] = run(static_cast<float>(hover), false);
@@ -2419,7 +2561,7 @@ auto run_drag_check(uint64_t seed) -> void {
                 });
         for (int tick = 0; tick < ticks; ++tick)
             gameplay_tick(state);
-        const auto& vessel  = state.vessels().vessels.front();
+        const auto vessel  = state.vessels().vessels.front();
         const auto  through = vessel.linear_velocity - wind_over(seed, vessel.position);
         return std::tuple{glm::length(through - up * glm::dot(through, up)), glm::dot(vessel.angular_velocity, up), glm::degrees(deterministic_math::asin(std::clamp(glm::dot(vessel.rotation * glm::vec3{0, 0, -1}, up), -1.0f, 1.0f))), glm::dot(vessel.linear_velocity, up)};
     };
@@ -2498,7 +2640,7 @@ auto run_control_surface_check(uint64_t seed) -> void {
             });
             gameplay_tick(state);
         }
-        const auto& vessel = state.vessels().vessels.front();
+        const auto vessel = state.vessels().vessels.front();
         return std::tuple{seated, glm::dot(vessel.angular_velocity, -(vessel.rotation * glm::vec3{0, 1, 0})), glm::dot(vessel.angular_velocity, vessel.rotation * glm::vec3{1, 0, 0})};
     };
     const auto [seated, still_yaw, still_pitch] = run({});
@@ -2964,6 +3106,18 @@ auto run_deposit_check(uint64_t seed) -> void {
                repeated,
                buried,
                wrapped);
+    std::map<std::string, size_t> v_grades;
+    float                         easiest = 0, hardest = 100;
+    size_t                        graded = 0;
+    for (const auto* p_found : {&finite, &cores})
+        for (const auto& d : *p_found)
+            if (!d.content.traits.material.composition.empty()) {
+                ++graded;
+                ++v_grades[deposit_grade_text(d).substr(0, deposit_grade_text(d).find(" · "))];
+                easiest = std::max(easiest, d.ease);
+                hardest = std::min(hardest, d.ease);
+            }
+    fmt::print("Deposit grades: {} of {} graded in {} compositions, ease {:.2f} to {:.2f}\n", graded, finite.size() + cores.size(), v_grades.size(), hardest, easiest);
     const auto by_hand = std::ranges::find_if(finite, [](const deposit& d) { return std::ranges::contains(character_walker_capabilities_of().bare_hands.resources, d.resource, [](const auto& reference) { return reference.index; }); });
     if (by_hand == finite.end() || cores.empty())
         return;
@@ -4094,6 +4248,7 @@ auto run_headless_simulate(const launch_headless_simulate& command, const path_c
     run_crafting_check(0xC0FFEE1234ULL);
     run_holding_check(0xC0FFEE1234ULL);
     run_construction_check(0xC0FFEE1234ULL);
+    run_mixture_check(0xC0FFEE1234ULL);
     run_corridor_check();
     run_hinge_check();
     run_hinge_seat_check();

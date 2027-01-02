@@ -110,15 +110,16 @@ auto game_state::commit_material_source(material_source& source) -> void {
     world.set_mass(walker.body, static_cast<float>(mass));
 }
 
-auto game_state::take_materials(std::vector<material_source>& sources, item_kind kind, uint32_t count) -> bool {
+auto game_state::take_materials(std::vector<material_source>& sources, const recipe_stack& input, double scale, std::vector<item_stack>& taken) -> bool {
+    auto need = recipe_need_of(input, scale);
     for (auto& source : sources) {
-        if (!count)
+        if (need.met())
             break;
-        const auto took    = inventory_take(source.draft, kind, count);
-        count             -= took;
-        source.wz_touched  = source.wz_touched || took;
+        const auto before = taken.size();
+        take_recipe_input(source.draft, input, need, taken);
+        source.wz_touched = source.wz_touched || taken.size() > before;
     }
-    return !count;
+    return need.met();
 }
 
 auto game_state::deliver_materials(std::vector<material_source>& sources, const item_stack& stack) -> bool {
@@ -130,13 +131,16 @@ auto game_state::deliver_materials(std::vector<material_source>& sources, const 
     return false;
 }
 
-auto game_state::deliver_output(std::vector<material_source>& sources, item_kind kind, uint32_t count) -> bool {
-    if (!wz_container(kind))
-        return deliver_materials(sources, new_item_stack(kind, count));
-    for (uint32_t i = 0; i < count; ++i) {
+auto game_state::deliver_output(std::vector<material_source>& sources, const item_stack& made) -> bool {
+    if (!wz_container(made.kind))
+        return deliver_materials(sources, made);
+    for (uint32_t i = 0; i < made.count; ++i) {
         if (!m_next_item)
             throw std::overflow_error("item identities exhausted");
-        if (!deliver_materials(sources, new_item_stack(kind, 1, m_next_item++)))
+        auto stack  = made;
+        stack.count = 1;
+        stack.id    = m_next_item++;
+        if (!deliver_materials(sources, stack))
             return false;
     }
     return true;
@@ -156,20 +160,23 @@ auto game_state::builder_near(player_id player, glm::dvec3 site) -> std::optiona
     return nearest;
 }
 
-auto game_state::take_construction_materials(std::vector<material_source>& sources, const structure_part& part, std::vector<inventory_instance>& contents) -> command_status {
+auto game_state::take_construction_materials(std::vector<material_source>& sources, structure_part& part, std::vector<inventory_instance>& contents) -> command_status {
     if (const auto item = game_content().part_items[part.kind.value]) {
         if (wz_container(*item))
             for (auto& source : sources)
                 if (auto stored = inventory_take_container(source.draft, *item)) {
                     source.wz_touched = true;
                     contents          = std::move(stored->inventories);
+                    part.material     = std::move(stored->traits.material);
                     return command_status::applied;
                 }
-        auto trial = sources;
-        if (!wz_container(*item) && take_materials(trial, *item, 1)) {
-            sources = std::move(trial);
-            return command_status::applied;
-        }
+        if (!wz_container(*item))
+            for (auto& source : sources)
+                if (std::vector<item_stack> taken; inventory_take(source.draft, *item, 1, &taken)) {
+                    source.wz_touched = true;
+                    part.material     = std::move(taken.front().traits.material);
+                    return command_status::applied;
+                }
     }
     const auto first_item = m_next_item;
     const auto scale      = construction_scale(part);
@@ -177,20 +184,21 @@ auto game_state::take_construction_materials(std::vector<material_source>& sourc
     for (const auto& recipe : game_content().recipes) {
         if (!wz_recipe_builds(recipe, part.kind))
             continue;
-        status     = command_status::missing_materials;
-        auto trial = sources;
-        if (!std::ranges::all_of(recipe.inputs, [&](const recipe_stack& input) { return take_materials(trial, recipe_stack_item(input), construction_count(input.count, scale)); }))
+        status                        = command_status::missing_materials;
+        auto                    trial = sources;
+        std::vector<item_stack> taken;
+        if (!std::ranges::all_of(recipe.inputs, [&](const recipe_stack& input) { return take_materials(trial, input, scale, taken); }))
             continue;
         // One of the part is the part being built; the rest of what the recipe makes goes to the sources.
-        bool wz_built{}, wz_delivered{true};
-        for (const auto& output : recipe.outputs) {
-            auto count = output.count;
-            if (!wz_built && output.part && output.part->index == part.kind) {
+        bool       wz_built{}, wz_delivered{true};
+        const auto item = game_content().part_items[part.kind.value];
+        for (auto made : recipe_makes(recipe, taken)) {
+            if (!wz_built && item && made.kind == *item) {
                 wz_built = true;
-                --count;
+                --made.count;
             }
-            if (count)
-                wz_delivered = wz_delivered && deliver_output(trial, recipe_stack_item(output), count);
+            if (made.count)
+                wz_delivered = wz_delivered && deliver_output(trial, made);
         }
         if (!wz_delivered) {
             m_next_item = first_item;
@@ -198,6 +206,8 @@ auto game_state::take_construction_materials(std::vector<material_source>& sourc
             continue;
         }
         sources = std::move(trial);
+        if (const auto use = part_definition(part.kind).use; use != material_use::none)
+            part.material = blended_material(taken, use);
         return command_status::applied;
     }
     return status;
@@ -289,15 +299,16 @@ auto game_state::apply_inventory_command(player_id player, const game_command& c
             result.status = command_status::no_crafting_environment;
             return;
         }
-        auto sources = material_sources(craft->character);
+        auto                    sources = material_sources(craft->character);
+        std::vector<item_stack> taken;
         for (const auto& input : recipe.inputs)
-            if (!take_materials(sources, recipe_stack_item(input), input.count)) {
+            if (!take_materials(sources, input, 1, taken)) {
                 result.status = command_status::missing_materials;
                 return;
             }
         const auto first_item = m_next_item;
-        for (const auto& output : recipe.outputs)
-            if (!deliver_output(sources, recipe_stack_item(output), output.count)) {
+        for (const auto& made : recipe_makes(recipe, taken))
+            if (!deliver_output(sources, made)) {
                 m_next_item   = first_item;
                 result.status = command_status::container_full;
                 return;

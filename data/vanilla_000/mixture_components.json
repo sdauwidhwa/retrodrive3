@@ -1,0 +1,30 @@
+[
+  {
+    "id": 181,
+    "editor_name": "white_metal",
+    "engine_hardcoded_referenced": "",
+    "name": "White metal",
+    "family": "metal"
+  },
+  {
+    "id": 182,
+    "editor_name": "red_metal",
+    "engine_hardcoded_referenced": "",
+    "name": "Red metal",
+    "family": "metal"
+  },
+  {
+    "id": 183,
+    "editor_name": "stone",
+    "engine_hardcoded_referenced": "",
+    "name": "Stone",
+    "family": "slag"
+  },
+  {
+    "id": 184,
+    "editor_name": "coal",
+    "engine_hardcoded_referenced": "",
+    "name": "Coal",
+    "family": "solid"
+  }
+]

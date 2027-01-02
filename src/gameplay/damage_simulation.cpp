@@ -54,7 +54,7 @@ auto game_state::damage_vessel_part(group_sim_physics& physics, vessel_id id, st
     const auto found  = std::ranges::find(vessel.layout->parts, part, &structure_part::id);
     if (found == vessel.layout->parts.end())
         return;
-    const float damage = found->damage + added;
+    const float damage = found->damage + added / durability_factor(found->material.qualities);
     if (damage >= 1)
         return destroy_vessel_part(physics, id, part);
     auto layout = std::make_shared<structure_layout>(*vessel.layout);

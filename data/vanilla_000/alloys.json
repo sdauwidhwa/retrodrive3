@@ -1,0 +1,55 @@
+[
+  {
+    "id": 185,
+    "editor_name": "impure_metal",
+    "engine_hardcoded_referenced": "",
+    "name": "Impure metal",
+    "parent": null,
+    "rules": [],
+    "properties": {
+      "hardness": 0.3,
+      "toughness": 0.3,
+      "lightness": 0.5
+    }
+  },
+  {
+    "id": 186,
+    "editor_name": "white_metal",
+    "engine_hardcoded_referenced": "",
+    "name": "White metal",
+    "parent": 185,
+    "rules": [
+      {
+        "component": 181,
+        "minimum": 0.7,
+        "ideal": 1,
+        "maximum": 1
+      }
+    ],
+    "properties": {
+      "hardness": 0.5,
+      "toughness": 0.5,
+      "lightness": 0.5
+    }
+  },
+  {
+    "id": 187,
+    "editor_name": "white_bronze",
+    "engine_hardcoded_referenced": "",
+    "name": "White bronze",
+    "parent": 186,
+    "rules": [
+      {
+        "component": 182,
+        "minimum": 0.05,
+        "ideal": 0.1,
+        "maximum": 0.18
+      }
+    ],
+    "properties": {
+      "hardness": 0.8,
+      "toughness": 0.6,
+      "lightness": 0.45
+    }
+  }
+]

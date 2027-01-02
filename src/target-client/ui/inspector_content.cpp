@@ -2,6 +2,7 @@
 #include "gameplay/terrain.hpp"
 #include "gameplay/vessel.hpp"
 #include "gameplay/wind.hpp"
+#include "ui/item_material_text.hpp"
 #include "utils/serial/json.hpp"
 #include <fmt/ranges.h>
 #include <fstream>
@@ -155,8 +156,13 @@ auto inspect_item_stack(inspector_rows& out, const std::shared_ptr<const item_st
             out.add_text("Kind", fmt::format("{} · {} · {} each", category_name(definition.category), kilograms(definition.mass), litres(definition.volume_full)));
         if (stack.count > 1 || !stack.inventories.empty())
             out.add_text("Stack", fmt::format("{} · {} · {} in all", stack.count, kilograms(item_mass(stack)), litres(item_volume(stack))));
-        if (stack.traits.quality)
-            out.add_text("Quality", fmt::format("{:.0f}%", *stack.traits.quality * 100));
+        if (const auto composition = item_composition(stack); !composition.empty()) {
+            out.add_text("Made of", composition_text(composition));
+            if (const auto metal = metal_text(composition); !metal.empty())
+                out.add_text("Metal", metal);
+        }
+        if (definition.use != material_use::none)
+            out.add_text("Qualities", qualities_text(stack.traits.material.qualities));
         if (const auto* p_holdable = find_module<holdable_module>(definition))
             out.add_text("Held", fmt::format("in {} · {:.1f} m long", grip_name(p_holdable->grip), p_holdable->length));
         if (const auto* p_extractor = find_module<hand_extractor_module>(definition)) {
@@ -194,6 +200,10 @@ auto inspect_object(inspector_rows& out, const client_state& client, uint64_t te
                 p_stored = {vessel->inventories, &p_entry->inventories};
         if (out.begin("Summary")) {
             out.add_text("Kind", fmt::format("{} · {}", definition.category, kilograms(part_mass(*part))));
+            if (definition.use != material_use::none)
+                out.add_text("Qualities", qualities_text(part->material.qualities));
+            if (!part->material.composition.empty())
+                out.add_text("Metal", fmt::format("{}, {}", metal_text(part->material.composition), composition_text(part->material.composition)));
             if (part->damage > 0)
                 out.add_text("Damage", fmt::format("{:.0f}%", part->damage * 100));
             if (const auto speed = rotor_speed(*vessel->layout, vessel->shafts, part->id))
@@ -217,7 +227,7 @@ auto inspect_object(inspector_rows& out, const client_state& client, uint64_t te
             if (const auto* p_excavator = find_module<excavator_module>(definition)) {
                 const auto digging = std::ranges::find(vessel->excavators, part->id, &excavator_state::part);
                 const auto found   = digging != vessel->excavators.end() ? deposit_at(terrain_seed, digging->deposit) : std::nullopt;
-                out.add_text("Digging", found ? fmt::format("{} · {:.0f} of {:.0f} J", deposit_name(*found), std::min(digging->work, p_excavator->work_per_unit), p_excavator->work_per_unit) : fmt::format("nothing: no deposit within {:.0f} m, or its output is full", p_excavator->reach));
+                out.add_text("Digging", found ? fmt::format("{} · {:.0f} of {:.0f} J", deposit_name(*found), std::min(digging->work, p_excavator->work_per_unit / found->ease), p_excavator->work_per_unit / found->ease) : fmt::format("nothing: no deposit within {:.0f} m, or its output is full", p_excavator->reach));
             }
             if (find_module<torsion_spring_module>(definition)) {
                 const auto wind = std::ranges::find(vessel->shafts.winds, part->id, &spring_wind::part);

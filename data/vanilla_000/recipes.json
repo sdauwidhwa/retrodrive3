@@ -10,16 +10,19 @@
       {
         "item": 34,
         "part": null,
-        "count": 8
+        "count": 8,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": 29,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 76,
@@ -32,16 +35,19 @@
       {
         "item": 34,
         "part": null,
-        "count": 6
+        "count": 6,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 74,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 92,
@@ -54,26 +60,31 @@
       {
         "item": 77,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       },
       {
         "item": 78,
         "part": null,
-        "count": 2
+        "count": 2,
+        "contains": null
       },
       {
         "item": 79,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": 81,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 93,
@@ -86,26 +97,31 @@
       {
         "item": 77,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       },
       {
         "item": 78,
         "part": null,
-        "count": 2
+        "count": 2,
+        "contains": null
       },
       {
         "item": 79,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": 82,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 94,
@@ -118,26 +134,31 @@
       {
         "item": 77,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       },
       {
         "item": 78,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       },
       {
         "item": 79,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": 83,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 95,
@@ -150,21 +171,111 @@
       {
         "item": 80,
         "part": null,
-        "count": 2
+        "count": 1,
+        "contains": {
+          "component": 181,
+          "mass": 2
+        }
       },
       {
         "item": 33,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": {
+          "component": 184,
+          "mass": 1.4
+        }
       }
     ],
     "outputs": [
       {
         "item": 34,
         "part": null,
-        "count": 1
+        "count": 4,
+        "contains": null
       }
-    ]
+    ],
+    "slag": {
+      "rocky": 188,
+      "metal": 189
+    }
+  },
+  {
+    "id": 191,
+    "editor_name": "white_metal_shards_with_flux",
+    "engine_hardcoded_referenced": "",
+    "name": "White metal shards with flux",
+    "environment": 90,
+    "work": 0,
+    "inputs": [
+      {
+        "item": 80,
+        "part": null,
+        "count": 1,
+        "contains": {
+          "component": 181,
+          "mass": 2
+        }
+      },
+      {
+        "item": 33,
+        "part": null,
+        "count": 1,
+        "contains": {
+          "component": 184,
+          "mass": 0.7
+        }
+      },
+      {
+        "item": 190,
+        "part": null,
+        "count": 1,
+        "contains": null
+      }
+    ],
+    "outputs": [
+      {
+        "item": 34,
+        "part": null,
+        "count": 4,
+        "contains": null
+      }
+    ],
+    "slag": {
+      "rocky": 188,
+      "metal": 189
+    }
+  },
+  {
+    "id": 192,
+    "editor_name": "flux",
+    "engine_hardcoded_referenced": "",
+    "name": "Flux",
+    "environment": 72,
+    "work": 0,
+    "inputs": [
+      {
+        "item": 189,
+        "part": null,
+        "count": 1,
+        "contains": null
+      },
+      {
+        "item": 188,
+        "part": null,
+        "count": 1,
+        "contains": null
+      }
+    ],
+    "outputs": [
+      {
+        "item": 190,
+        "part": null,
+        "count": 2,
+        "contains": null
+      }
+    ],
+    "slag": null
   },
   {
     "id": 96,
@@ -177,26 +288,31 @@
       {
         "item": 34,
         "part": null,
-        "count": 2
+        "count": 2,
+        "contains": null
       },
       {
         "item": 78,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       },
       {
         "item": 79,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": 84,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 97,
@@ -209,26 +325,31 @@
       {
         "item": 34,
         "part": null,
-        "count": 3
+        "count": 3,
+        "contains": null
       },
       {
         "item": 78,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       },
       {
         "item": 79,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": 85,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 98,
@@ -241,26 +362,31 @@
       {
         "item": 34,
         "part": null,
-        "count": 3
+        "count": 3,
+        "contains": null
       },
       {
         "item": 78,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       },
       {
         "item": 79,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": 86,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 99,
@@ -273,16 +399,44 @@
       {
         "item": 77,
         "part": null,
-        "count": 30
+        "count": 30,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 91,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
+  },
+  {
+    "id": 193,
+    "editor_name": "furnace_from_rocky_slag",
+    "engine_hardcoded_referenced": "",
+    "name": "Furnace from rocky slag",
+    "environment": 72,
+    "work": 0,
+    "inputs": [
+      {
+        "item": 188,
+        "part": null,
+        "count": 20,
+        "contains": null
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 91,
+        "count": 1,
+        "contains": null
+      }
+    ],
+    "slag": null
   },
   {
     "id": 100,
@@ -295,21 +449,25 @@
       {
         "item": 34,
         "part": null,
-        "count": 30
+        "count": 30,
+        "contains": null
       },
       {
         "item": 79,
         "part": null,
-        "count": 20
+        "count": 20,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 1,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 101,
@@ -322,16 +480,19 @@
       {
         "item": 34,
         "part": null,
-        "count": 60
+        "count": 60,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 2,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 102,
@@ -344,16 +505,19 @@
       {
         "item": 34,
         "part": null,
-        "count": 80
+        "count": 80,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 3,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 103,
@@ -366,16 +530,19 @@
       {
         "item": 34,
         "part": null,
-        "count": 30
+        "count": 30,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 4,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 104,
@@ -388,16 +555,19 @@
       {
         "item": 34,
         "part": null,
-        "count": 6
+        "count": 6,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 5,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 105,
@@ -410,21 +580,25 @@
       {
         "item": 34,
         "part": null,
-        "count": 40
+        "count": 40,
+        "contains": null
       },
       {
         "item": 79,
         "part": null,
-        "count": 10
+        "count": 10,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 6,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 106,
@@ -437,26 +611,31 @@
       {
         "item": 34,
         "part": null,
-        "count": 12
+        "count": 12,
+        "contains": null
       },
       {
         "item": 78,
         "part": null,
-        "count": 20
+        "count": 20,
+        "contains": null
       },
       {
         "item": 79,
         "part": null,
-        "count": 10
+        "count": 10,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 7,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 107,
@@ -469,16 +648,19 @@
       {
         "item": 34,
         "part": null,
-        "count": 25
+        "count": 25,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 8,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 108,
@@ -491,21 +673,25 @@
       {
         "item": 78,
         "part": null,
-        "count": 200
+        "count": 200,
+        "contains": null
       },
       {
         "item": 79,
         "part": null,
-        "count": 20
+        "count": 20,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 9,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 109,
@@ -518,16 +704,19 @@
       {
         "item": 34,
         "part": null,
-        "count": 50
+        "count": 50,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 10,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 110,
@@ -540,16 +729,19 @@
       {
         "item": 34,
         "part": null,
-        "count": 2
+        "count": 2,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 11,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 111,
@@ -562,16 +754,19 @@
       {
         "item": 34,
         "part": null,
-        "count": 6
+        "count": 6,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 12,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 112,
@@ -584,16 +779,19 @@
       {
         "item": 34,
         "part": null,
-        "count": 3
+        "count": 3,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 13,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 113,
@@ -606,16 +804,19 @@
       {
         "item": 34,
         "part": null,
-        "count": 4
+        "count": 4,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 14,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 114,
@@ -628,16 +829,19 @@
       {
         "item": 34,
         "part": null,
-        "count": 20
+        "count": 20,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 15,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 115,
@@ -650,26 +854,31 @@
       {
         "item": 168,
         "part": null,
-        "count": 2
+        "count": 2,
+        "contains": null
       },
       {
         "item": 169,
         "part": null,
-        "count": 4
+        "count": 4,
+        "contains": null
       },
       {
         "item": 170,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 16,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 116,
@@ -682,26 +891,31 @@
       {
         "item": 168,
         "part": null,
-        "count": 2
+        "count": 2,
+        "contains": null
       },
       {
         "item": 169,
         "part": null,
-        "count": 4
+        "count": 4,
+        "contains": null
       },
       {
         "item": 170,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 17,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 117,
@@ -714,26 +928,31 @@
       {
         "item": 168,
         "part": null,
-        "count": 3
+        "count": 3,
+        "contains": null
       },
       {
         "item": 169,
         "part": null,
-        "count": 6
+        "count": 6,
+        "contains": null
       },
       {
         "item": 170,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 18,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 159,
@@ -746,16 +965,19 @@
       {
         "item": 34,
         "part": null,
-        "count": 4
+        "count": 4,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 156,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 160,
@@ -768,16 +990,19 @@
       {
         "item": 34,
         "part": null,
-        "count": 12
+        "count": 12,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 157,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 161,
@@ -790,16 +1015,19 @@
       {
         "item": 34,
         "part": null,
-        "count": 6
+        "count": 6,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 158,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 163,
@@ -812,16 +1040,19 @@
       {
         "item": 34,
         "part": null,
-        "count": 8
+        "count": 8,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 162,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 118,
@@ -834,26 +1065,31 @@
       {
         "item": 168,
         "part": null,
-        "count": 4
+        "count": 4,
+        "contains": null
       },
       {
         "item": 169,
         "part": null,
-        "count": 4
+        "count": 4,
+        "contains": null
       },
       {
         "item": 170,
         "part": null,
-        "count": 2
+        "count": 2,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 19,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 119,
@@ -866,26 +1102,31 @@
       {
         "item": 168,
         "part": null,
-        "count": 4
+        "count": 4,
+        "contains": null
       },
       {
         "item": 169,
         "part": null,
-        "count": 6
+        "count": 6,
+        "contains": null
       },
       {
         "item": 170,
         "part": null,
-        "count": 2
+        "count": 2,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 20,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 120,
@@ -898,16 +1139,19 @@
       {
         "item": 34,
         "part": null,
-        "count": 20
+        "count": 20,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 54,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 121,
@@ -920,16 +1164,19 @@
       {
         "item": 34,
         "part": null,
-        "count": 5
+        "count": 5,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 55,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 122,
@@ -942,16 +1189,19 @@
       {
         "item": 34,
         "part": null,
-        "count": 100
+        "count": 100,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 56,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 123,
@@ -964,16 +1214,44 @@
       {
         "item": 77,
         "part": null,
-        "count": 60
+        "count": 60,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 57,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
+  },
+  {
+    "id": 194,
+    "editor_name": "foundation_from_rocky_slag",
+    "engine_hardcoded_referenced": "",
+    "name": "Foundation from rocky slag",
+    "environment": 72,
+    "work": 0,
+    "inputs": [
+      {
+        "item": 188,
+        "part": null,
+        "count": 40,
+        "contains": null
+      }
+    ],
+    "outputs": [
+      {
+        "item": null,
+        "part": 57,
+        "count": 1,
+        "contains": null
+      }
+    ],
+    "slag": null
   },
   {
     "id": 124,
@@ -986,21 +1264,25 @@
       {
         "item": 34,
         "part": null,
-        "count": 10
+        "count": 10,
+        "contains": null
       },
       {
         "item": 79,
         "part": null,
-        "count": 20
+        "count": 20,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 58,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 125,
@@ -1013,21 +1295,25 @@
       {
         "item": 34,
         "part": null,
-        "count": 10
+        "count": 10,
+        "contains": null
       },
       {
         "item": 79,
         "part": null,
-        "count": 5
+        "count": 5,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 71,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 134,
@@ -1040,16 +1326,19 @@
       {
         "item": 78,
         "part": null,
-        "count": 6
+        "count": 6,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": 127,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 135,
@@ -1062,21 +1351,25 @@
       {
         "item": 78,
         "part": null,
-        "count": 3
+        "count": 3,
+        "contains": null
       },
       {
         "item": 79,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": 128,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 136,
@@ -1089,16 +1382,19 @@
       {
         "item": 78,
         "part": null,
-        "count": 3
+        "count": 3,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": 129,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 137,
@@ -1111,16 +1407,19 @@
       {
         "item": 78,
         "part": null,
-        "count": 12
+        "count": 12,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 140,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 138,
@@ -1133,26 +1432,31 @@
       {
         "item": 77,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       },
       {
         "item": 78,
         "part": null,
-        "count": 2
+        "count": 2,
+        "contains": null
       },
       {
         "item": 79,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": 132,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 139,
@@ -1165,26 +1469,31 @@
       {
         "item": 34,
         "part": null,
-        "count": 2
+        "count": 2,
+        "contains": null
       },
       {
         "item": 78,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       },
       {
         "item": 79,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": 133,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 152,
@@ -1197,21 +1506,25 @@
       {
         "item": 78,
         "part": null,
-        "count": 4
+        "count": 4,
+        "contains": null
       },
       {
         "item": 79,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": 151,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 176,
@@ -1224,21 +1537,25 @@
       {
         "item": 78,
         "part": null,
-        "count": 20
+        "count": 20,
+        "contains": null
       },
       {
         "item": 79,
         "part": null,
-        "count": 2
+        "count": 2,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": 31,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 154,
@@ -1251,26 +1568,31 @@
       {
         "item": 77,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       },
       {
         "item": 78,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       },
       {
         "item": 79,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": 153,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 171,
@@ -1283,16 +1605,19 @@
       {
         "item": 34,
         "part": null,
-        "count": 3
+        "count": 3,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": 168,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 172,
@@ -1305,16 +1630,19 @@
       {
         "item": 34,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": 169,
         "part": null,
-        "count": 2
+        "count": 2,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 173,
@@ -1327,16 +1655,19 @@
       {
         "item": 34,
         "part": null,
-        "count": 4
+        "count": 4,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": 170,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 174,
@@ -1349,16 +1680,19 @@
       {
         "item": 34,
         "part": null,
-        "count": 24
+        "count": 24,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 166,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 175,
@@ -1371,16 +1705,19 @@
       {
         "item": 34,
         "part": null,
-        "count": 24
+        "count": 24,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 167,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 179,
@@ -1393,31 +1730,37 @@
       {
         "item": 79,
         "part": null,
-        "count": 60
+        "count": 60,
+        "contains": null
       },
       {
         "item": 78,
         "part": null,
-        "count": 80
+        "count": 80,
+        "contains": null
       },
       {
         "item": 168,
         "part": null,
-        "count": 2
+        "count": 2,
+        "contains": null
       },
       {
         "item": 169,
         "part": null,
-        "count": 4
+        "count": 4,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 177,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   },
   {
     "id": 180,
@@ -1430,30 +1773,36 @@
       {
         "item": 34,
         "part": null,
-        "count": 40
+        "count": 40,
+        "contains": null
       },
       {
         "item": 168,
         "part": null,
-        "count": 2
+        "count": 2,
+        "contains": null
       },
       {
         "item": 169,
         "part": null,
-        "count": 4
+        "count": 4,
+        "contains": null
       },
       {
         "item": 170,
         "part": null,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
     ],
     "outputs": [
       {
         "item": null,
         "part": 178,
-        "count": 1
+        "count": 1,
+        "contains": null
       }
-    ]
+    ],
+    "slag": null
   }
 ]

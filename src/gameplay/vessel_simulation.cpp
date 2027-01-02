@@ -31,8 +31,8 @@ auto hull_shapes(const part_geometry& geometry, float density, uint8_t segment =
 // parameters are built with their vessel.
 auto part_shapes(const structure_part& part, uint8_t segment) -> std::vector<JPH::RefConst<JPH::Shape>> {
     const auto& definition = part_definition(part.kind);
-    if (definition.shape.kind)
-        return hull_shapes(*part_geometry_of(part), definition.density, segment);
+    if (definition.shape.kind || part.material.qualities.lightness != k_quality_neutral)
+        return hull_shapes(*part_geometry_of(part), part_density(part), segment);
     static std::mutex                                                                                  mutex;
     static std::map<const compiled_game_content*, std::vector<std::vector<JPH::RefConst<JPH::Shape>>>> v_by_content;
     const auto&                                                                                        content = game_content();
@@ -315,7 +315,7 @@ auto game_state::builder_status(player_id player, glm::dvec3 site) -> command_st
     return builder_near(player, site) ? command_status::applied : command_status::no_builder_in_reach;
 }
 
-auto game_state::take_building_materials(player_id player, const structure_part& part, glm::dvec3 site, std::vector<inventory_instance>& contents) -> command_status {
+auto game_state::take_building_materials(player_id player, structure_part& part, glm::dvec3 site, std::vector<inventory_instance>& contents) -> command_status {
     if (rules.wz_free_construction)
         return command_status::applied;
     const auto builder = builder_near(player, site);
@@ -484,6 +484,7 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
                     } else {
                         part          = edit.part;
                         part.rotation = glm::normalize(part.rotation);
+                        part.material = {};
                     }
                     part.id          = layout->revision;
                     const auto welds = layout->parts.size() < engine.parts_per_vessel ? weld_contacts(*vessel.posed, part) : std::vector<structure_weld>{};
@@ -554,7 +555,7 @@ auto game_state::apply_vessel_command(player_id player, const game_command& comm
                     detached_state                  = {.position = frame.position + glm::dvec3{frame.rotation * part->position}, .rotation = glm::normalize(frame.rotation * part->rotation)};
                     detached_state.linear_velocity  = glm::vec3{motion.linear_velocity} + glm::cross(motion.angular_velocity, glm::vec3{detached_state.position - motion.center_of_mass});
                     detached_state.angular_velocity = motion.angular_velocity;
-                    detached_part                   = structure_part{.id = 1, .kind = part->kind, .parameters = part->parameters, .wz_rigid = part->wz_rigid};
+                    detached_part                   = structure_part{.id = 1, .kind = part->kind, .parameters = part->parameters, .wz_rigid = part->wz_rigid, .material = part->material};
                     if (vessel.inventories)
                         if (const auto* p_held = find_part_inventories(*vessel.inventories, edit.part)) {
                             detached_contents = p_held->inventories;

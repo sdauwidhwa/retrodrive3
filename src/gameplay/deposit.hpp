@@ -22,22 +22,41 @@ enum class deposit_class : uint8_t { finite,
 inline constexpr double k_deposit_cell_finite = 40.0;
 inline constexpr double k_deposit_cell_core   = 1500.0;
 
+// A component's share of a deposit, drawn evenly from the range in steps of k_deposit_grade_step.
+struct deposit_component {
+    catalog_reference<mixture_component_definition> component;
+    float                                           minimum{}, maximum{};
+};
+constexpr auto game_data_notes(const deposit_component*) {
+    return std::array{
+        game_data_note{"minimum", "", "Share of the mass, 0 to 1."},
+        game_data_note{"maximum", "", "Share of the mass, 0 to 1."},
+    };
+}
+inline constexpr double k_deposit_grade_step = 0.05;
+
 // A finite deposit of this resource holds finite_count_minimum + finite_count_span * size of its
 // item, with size uniform in [0, 1).
 struct deposit_resource_definition {
-    std::string                        id;                          // "<data patch>:<number>", permanent (docs/game_data.md#record-ids).
-    std::string                        editor_name;                 // Renamable; never referenced.
-    std::string                        engine_hardcoded_referenced; // Empty unless engine code names the record by ID; then says where and why (docs/game_data.md#engine-references).
-    std::string                        finite_name, core_name;
-    catalog_reference<item_definition> item;
-    uint32_t                           finite_count_minimum{}, finite_count_span{};
-    std::string                        finite_model, core_model;
+    std::string                                                    id;                          // "<data patch>:<number>", permanent (docs/game_data.md#record-ids).
+    std::string                                                    editor_name;                 // Renamable; never referenced.
+    std::string                                                    engine_hardcoded_referenced; // Empty unless engine code names the record by ID; then says where and why (docs/game_data.md#engine-references).
+    std::string                                                    finite_name, core_name;
+    catalog_reference<item_definition>                             item;
+    uint32_t                                                       finite_count_minimum{}, finite_count_span{};
+    std::string                                                    finite_model, core_model;
+    float                                                          ease_minimum{1}, ease_maximum{1};
+    std::vector<deposit_component>                                 components;
+    std::optional<catalog_reference<mixture_component_definition>> remainder;
 };
 constexpr auto game_data_notes(const deposit_resource_definition*) {
     return std::array{
-        game_data_note{"item",         "", "An item ID."                    },
-        game_data_note{"finite_model", "", "A glTF file in assets/deposits."},
-        game_data_note{"core_model",   "", "A glTF file in assets/deposits."},
+        game_data_note{"item",         "", "An item ID."                                                                                                   },
+        game_data_note{"finite_model", "", "A glTF file in assets/deposits."                                                                               },
+        game_data_note{"core_model",   "", "A glTF file in assets/deposits."                                                                               },
+        game_data_note{"ease_minimum", "", "Ease of extraction multiplies how fast anything extracts from the deposit."                                    },
+        game_data_note{"components",   "", "Each deposit draws its own shares, the first being what it is dug for; empty gives the item's own composition."},
+        game_data_note{"remainder",    "", "Makes up the rest of the mass."                                                                                },
     };
 }
 
@@ -54,6 +73,7 @@ struct deposit {
     glm::quat        rotation{1, 0, 0, 0}; // Local +Y along the surface normal.
     float            radius{};             // Of the drawn body, metres.
     item_stack       content;              // At creation. A core's count is zero: it never runs out.
+    float            ease{1};
 };
 
 [[nodiscard]] auto deposit_cell_size(deposit_class kind) noexcept -> double;
@@ -62,6 +82,9 @@ struct deposit {
 [[nodiscard]] auto deposit_cells_near(glm::dvec3 position, double radius, deposit_class kind) -> std::vector<deposit_id>;
 [[nodiscard]] auto deposit_resource_of(deposit_resource resource) -> const deposit_resource_definition&;
 [[nodiscard]] auto deposit_name(const deposit& value) -> std::string_view;
+[[nodiscard]] auto deposit_unit(const deposit& value) -> item_stack;
+// Such as "45% white metal, 5% red metal, 50% stone · 1.40× output"; empty for resources without grades.
+[[nodiscard]] auto deposit_grade_text(const deposit& value) -> std::string;
 struct held_item;
 // What a character works the resource with: the item in its main hand, or its bare hands while both
 // hands are free; null if that does not work on it (docs/natural_resources.md#extraction).

@@ -72,7 +72,32 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
     for (const auto& patch : content.data_patches)
         if (!valid_name(patch, false) || std::ranges::count(content.data_patches, patch) > 1)
             throw std::runtime_error(fmt::format("invalid or repeated data patch \"{}\": want a-z, 0-9 and _", patch));
-    const auto& patches = content.data_patches;
+    const auto& patches             = content.data_patches;
+    const auto  resolve_composition = [&](std::vector<mixture_entry>& entries) {
+        double total{};
+        for (size_t i = 0; i < entries.size(); ++i) {
+            resolve(content, entries[i].component, fmt::format("composition/{}/component", i));
+            if (!(entries[i].share > 0 && entries[i].share <= 1))
+                throw game_data_field_error(fmt::format("composition/{}/share", i), "needs a share above 0 up to 1");
+            total += entries[i].share;
+        }
+        if (!entries.empty() && std::abs(total - 1) > 1e-4)
+            throw game_data_field_error("composition", "needs shares adding up to 1");
+    };
+    compile_catalog(content.mixture_components, patches, "mixture component", [](const auto& record) {
+        if (record.name.empty())
+            throw game_data_field_error("name", "needs a name");
+    });
+    compile_catalog(content.alloys, patches, "alloy", [&](auto& record) {
+        if (record.parent)
+            resolve(content, *record.parent, "parent");
+        for (size_t r = 0; r < record.rules.size(); ++r) {
+            resolve(content, record.rules[r].component, fmt::format("rules/{}/component", r));
+            if (content.mixture_components[record.rules[r].component.index.value].family != mixture_family::metal)
+                throw game_data_field_error(fmt::format("rules/{}/component", r), "needs a metal: alloys are judged by their metals alone");
+        }
+    });
+    check_alloy_catalog(content.alloys);
     compile_catalog(content.connection_kinds, patches, "connection kind", [](const auto& record) { compile_connection_kind_definition(record); });
     compile_catalog(content.crafting_environments, patches, "crafting environment", [](const auto&) {});
     compile_catalog(content.seat_kinds, patches, "seat kind", [](const auto& record) {
@@ -127,6 +152,7 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
     });
     compile_catalog(content.items, patches, "item", [&](auto& record) {
         compile_item_definition(record);
+        resolve_composition(record.composition);
         for (size_t m = 0; m < record.modules.size(); ++m)
             if (auto* p_environment = std::get_if<crafting_environment_module>(&record.modules[m]))
                 resolve(content, p_environment->environment, fmt::format("modules/{}/environment", m));
@@ -158,7 +184,7 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
         content.item_parts.push_back(part_kind{static_cast<uint16_t>(p)});
         const auto* p_storage = find_module<gameplay_container_module>(part);
         const auto* p_item    = find_module<part_item_module>(part);
-        content.items.push_back({.id = part.id, .editor_name = part.editor_name, .name = part.name, .category = p_item ? p_item->category : item_category::general, .mass = part.geometry->volume * part.density, .volume_folded = volume, .volume_full = volume, .inventories = p_storage ? p_storage->inventories : std::vector<inventory_definition>{}});
+        content.items.push_back({.id = part.id, .editor_name = part.editor_name, .name = part.name, .category = p_item ? p_item->category : item_category::general, .mass = part.geometry->volume * part.density, .volume_folded = volume, .volume_full = volume, .inventories = p_storage ? p_storage->inventories : std::vector<inventory_definition>{}, .use = part.use});
         try {
             compile_item_definition(content.items.back());
         } catch (const game_data_field_error& error) {
@@ -198,6 +224,25 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
     });
     compile_catalog(content.deposit_resources, patches, "deposit resource", [&](auto& record) {
         resolve(content, record.item, "item");
+        if (!(record.ease_minimum > 0 && record.ease_minimum <= record.ease_maximum && std::isfinite(record.ease_maximum)))
+            throw game_data_field_error("ease_minimum", "needs a range of ease above 0");
+        float most{};
+        for (size_t c = 0; c < record.components.size(); ++c) {
+            auto& entry = record.components[c];
+            resolve(content, entry.component, fmt::format("components/{}/component", c));
+            if (!(entry.minimum >= 0 && entry.minimum <= entry.maximum && entry.maximum <= 1))
+                throw game_data_field_error(fmt::format("components/{}/minimum", c), "needs a range of shares from 0 to 1");
+            most += entry.maximum;
+        }
+        if (record.components.empty() == record.remainder.has_value())
+            throw game_data_field_error("remainder", "is given if and only if components are");
+        if (record.remainder) {
+            resolve(content, *record.remainder, "remainder");
+            if (std::ranges::contains(record.components, record.remainder->index, [](const auto& entry) { return entry.component.index; }))
+                throw game_data_field_error("remainder", "is also one of the components");
+            if (most >= 1)
+                throw game_data_field_error("components", "needs maximum shares adding up to less than 1, leaving room for the remainder");
+        }
     });
     compile_catalog(content.tree_species, patches, "tree species", [&](auto& record) {
         compile_tree_species_definition(record);
@@ -246,6 +291,13 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
                 const auto path  = fmt::format("{}/{}", field, s);
                 if (!stack.item == !stack.part)
                     throw game_data_field_error(path, "needs exactly one of item and part");
+                if (stack.contains) {
+                    if (stacks == &record.outputs || !stack.item || stack.count != 1)
+                        throw game_data_field_error(path + "/contains", "is for an input item, whose count is then 1");
+                    resolve(content, stack.contains->component, path + "/contains/component");
+                    if (!(stack.contains->mass > 0 && std::isfinite(stack.contains->mass)))
+                        throw game_data_field_error(path + "/contains/mass", "needs a positive mass");
+                }
                 if (stack.count == 0 || stack.count > k_item_stack_limit)
                     throw game_data_field_error(path + "/count", "needs a count of 1 to 1000000");
                 item_kind item{};
@@ -263,6 +315,13 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
                 }
                 if (stacks == &record.inputs && !content.items[item.value].inventories.empty())
                     throw game_data_field_error(path, "is a container item, and container items cannot be crafting inputs yet");
+            }
+        if (auto& slag = record.slag)
+            for (auto* p_item : {&slag->rocky, &slag->metal}) {
+                const auto path = p_item == &slag->rocky ? "slag/rocky" : "slag/metal";
+                resolve(content, *p_item, path);
+                if (!content.items[p_item->index.value].inventories.empty())
+                    throw game_data_field_error(path, "is a container item");
             }
         if (std::ranges::count_if(record.outputs, [&](const recipe_stack& stack) { return stack.part && !content.part_items[stack.part->index.value]; }) > 1)
             throw game_data_field_error("outputs", "has more than one part with parameters, but building in place places one");
@@ -293,6 +352,8 @@ auto compile_game_content(compiled_game_content content) -> compiled_game_conten
     mix(content.seat_kinds);
     mix(content.crafting_environments);
     mix(content.recipes);
+    mix(content.mixture_components);
+    mix(content.alloys);
     content.hash = hash;
     return content;
 }
@@ -354,5 +415,9 @@ template <>
 auto catalog_size<seat_kind_definition>() noexcept -> size_t { return active_catalog_size<seat_kind_definition>(); }
 template <>
 auto catalog_size<crafting_environment_definition>() noexcept -> size_t { return active_catalog_size<crafting_environment_definition>(); }
+template <>
+auto catalog_size<mixture_component_definition>() noexcept -> size_t { return active_catalog_size<mixture_component_definition>(); }
+template <>
+auto catalog_size<alloy_definition>() noexcept -> size_t { return active_catalog_size<alloy_definition>(); }
 template <>
 auto catalog_size<recipe_definition>() noexcept -> size_t { return active_catalog_size<recipe_definition>(); }

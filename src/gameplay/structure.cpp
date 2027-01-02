@@ -723,11 +723,13 @@ auto container_fill_step_of(const gameplay_container_module& storage, std::span<
     return step;
 }
 
-auto part_mass(const structure_part& part) -> float { return part_geometry_of(part)->volume * part_definition(part.kind).density; }
+auto part_mass(const structure_part& part) -> float { return part_geometry_of(part)->volume * part_density(part); }
+
+auto part_density(const structure_part& part) -> float { return part_definition(part.kind).density * mass_factor(part.material.qualities); }
 
 auto valid_part_pose(const structure_part& p) -> bool {
     return serial_valid(p.kind) && std::abs(glm::dot(p.rotation, p.rotation) - 1.f) < 0.0001f &&
-           glm::dot(p.position, p.position) <= 256.f * 256.f && valid_part_parameters(p.kind, p.parameters) && p.damage >= 0 && p.damage < 1 &&
+           glm::dot(p.position, p.position) <= 256.f * 256.f && valid_part_parameters(p.kind, p.parameters) && p.damage >= 0 && p.damage < 1 && valid_item_material(p.material) &&
            (!p.wz_rigid || std::holds_alternative<hinged_corridor_shape>(part_definition(p.kind).shape.kind.value_or(part_shape_kind{})));
 }
 
@@ -924,7 +926,7 @@ auto recenter_structure(structure_layout& layout) -> glm::vec3 {
         const auto& part      = *std::ranges::lower_bound(layout.parts, bodies.v_segments[i].part, {}, &structure_part::id);
         const auto  geometry  = part_geometry_of(part);
         const auto  segment   = bodies.v_segments[i].segment;
-        const float added     = geometry->segment_volumes[segment] * part_definition(part.kind).density;
+        const float added     = geometry->segment_volumes[segment] * part_density(part);
         mass                 += added;
         moment               += added * (part.position + part.rotation * geometry->segment_centroids[segment]);
     }
@@ -983,7 +985,7 @@ auto map_structure_bodies(const structure_layout& layout) -> structure_body_map 
     std::vector<float> v_masses(map.count);
     for (uint32_t i = 0; i < map.v_segments.size(); ++i) {
         const auto& part           = *std::ranges::lower_bound(layout.parts, map.v_segments[i].part, {}, &structure_part::id);
-        v_masses[map.v_bodies[i]] += part_geometry_of(part)->segment_volumes[map.v_segments[i].segment] * part_definition(part.kind).density;
+        v_masses[map.v_bodies[i]] += part_geometry_of(part)->segment_volumes[map.v_segments[i].segment] * part_density(part);
     }
     const auto heaviest = static_cast<uint32_t>(std::ranges::max_element(v_masses, std::less{}) - v_masses.begin());
     map.v_fixed.resize(map.count);

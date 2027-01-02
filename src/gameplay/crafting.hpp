@@ -16,15 +16,37 @@ constexpr auto game_data_notes(const crafting_environment_definition*) {
 }
 using crafting_environment = catalog_index<crafting_environment_definition>;
 
+struct recipe_content {
+    catalog_reference<mixture_component_definition> component;
+    float                                           mass{};
+};
+constexpr auto game_data_notes(const recipe_content*) {
+    return std::array{
+        game_data_note{"mass", "kg", ""},
+    };
+}
 struct recipe_stack {
     std::optional<catalog_reference<item_definition>>           item;
     std::optional<catalog_reference<structure_part_definition>> part;
     uint32_t                                                    count{1};
+    std::optional<recipe_content>                               contains;
 };
 constexpr auto game_data_notes(const recipe_stack*) {
     return std::array{
-        game_data_note{"item", "", "Exactly one of item and part."                                                                                                                                          },
-        game_data_note{"part", "", "A fully assembled part, held in inventories as an item. A part with parameters can only be a recipe's single output, built in place, with counts for its smallest form."},
+        game_data_note{"item",     "", "Exactly one of item and part."                                                                                                                                          },
+        game_data_note{"part",     "", "A fully assembled part, held in inventories as an item. A part with parameters can only be a recipe's single output, built in place, with counts for its smallest form."},
+        game_data_note{"contains", "", "Inputs only: takes as many of the item as hold this mass of a component, whole ones, so richer ore takes fewer. The count is then 1."                                   },
+    };
+}
+// What smelting leaves besides its outputs, in whole items, the rest being lost
+// (docs/crafting.md#smelting-and-slag).
+struct recipe_slag {
+    catalog_reference<item_definition> rocky, metal;
+};
+constexpr auto game_data_notes(const recipe_slag*) {
+    return std::array{
+        game_data_note{"rocky", "", "An item ID, for the mass of slag components in the inputs."},
+        game_data_note{"metal", "", "An item ID, for the metal the outputs do not hold."        },
     };
 }
 struct recipe_definition {
@@ -35,12 +57,14 @@ struct recipe_definition {
     catalog_reference<crafting_environment_definition> environment;
     float                                              work{};
     std::vector<recipe_stack>                          inputs, outputs;
+    std::optional<recipe_slag>                         slag;
 };
 constexpr auto game_data_notes(const recipe_definition*) {
     return std::array{
         game_data_note{"work",    "J", "What a crafting machine's shaft does to run it; positive for the recipes of crafting machines, zero for the rest."                            },
         game_data_note{"inputs",  "",  "Taken from the character's inventories, then from storage within reach, or from the machine's staging. Container items cannot be crafted yet."},
         game_data_note{"outputs", "",  "Put in the same places, in the same order, or in the machine's output."                                                                       },
+        game_data_note{"slag",    "",  "For smelting."                                                                                                                                },
     };
 }
 using recipe_kind = catalog_index<recipe_definition>;
@@ -59,6 +83,20 @@ auto wz_recipe_builds(const recipe_definition& recipe, part_kind kind) -> bool;
 // inputs for building it in place grow by this, rounded up.
 auto construction_scale(const structure_part& part) -> double;
 auto construction_count(uint32_t count, double scale) -> uint32_t;
+// What is still to take for an input: a count, or a mass of the component it must contain.
+struct recipe_need {
+    uint32_t count{};
+    double   mass{};
+    auto     met() const -> bool { return !count && mass <= k_component_mass_tolerance; }
+};
+auto recipe_need_of(const recipe_stack& input, double scale = 1) -> recipe_need;
+// Takes toward the need, adding what it took to taken.
+auto take_recipe_input(std::vector<inventory_instance>& inventories, const recipe_stack& input, recipe_need& need, std::vector<item_stack>& taken) -> void;
+// The composition and qualities of something made from the items (docs/mixtures.md#qualities).
+auto blended_material(std::span<const item_stack> taken, material_use use) -> item_material;
+// The outputs that are items, then the slag, made from the items taken. Container items come
+// without IDs.
+auto recipe_makes(const recipe_definition& recipe, std::span<const item_stack> taken) -> std::vector<item_stack>;
 
 enum class machine_run : uint8_t { done,
                                    missing_inputs,

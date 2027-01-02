@@ -67,7 +67,7 @@ auto valid_content(std::span<const inventory_definition> owners, const std::vect
         uint64_t    items{};
         for (const auto& stack : inventories[i].content) {
             if (++stacks > k_inventory_stacks_limit || !serial_valid(stack.kind) || !stack.count || stack.count > k_item_stack_limit ||
-                (stack.traits.quality && !std::isfinite(*stack.traits.quality)))
+                !valid_item_material(stack.traits.material))
                 return false;
             const auto& definition = item_definition_of(stack.kind);
             if (!(owner.categories & item_category_bit(definition.category)) || !wz_within_length_limit(owner, stack.kind))
@@ -121,6 +121,10 @@ auto new_item_stack(item_kind kind, uint32_t count, item_id id) -> item_stack {
     return stack;
 }
 
+auto item_composition(const item_stack& stack) -> mixture_composition {
+    return stack.traits.material.composition.empty() ? composition_of(item_definition_of(stack.kind).composition) : stack.traits.material.composition;
+}
+
 auto wz_empty(const item_stack& stack) -> bool {
     return std::ranges::all_of(stack.inventories, [](const auto& inventory) { return inventory.content.empty(); });
 }
@@ -131,7 +135,7 @@ auto item_volume(const item_stack& stack) -> double {
     return definition.volume_full * stack.count;
 }
 auto item_mass(const item_stack& stack) -> double {
-    return double{item_definition_of(stack.kind).mass} * stack.count + inventories_mass(stack.inventories);
+    return double{item_definition_of(stack.kind).mass} * mass_factor(stack.traits.material.qualities) * stack.count + inventories_mass(stack.inventories);
 }
 auto inventory_volume(const inventory_instance& inventory) -> double {
     double volume{};
@@ -285,25 +289,62 @@ auto inventory_take_container(std::vector<inventory_instance>& inventories, item
     return std::nullopt;
 }
 
-auto inventory_take(std::vector<inventory_instance>& inventories, item_kind kind, uint32_t count) -> uint32_t {
+auto inventory_take(std::vector<inventory_instance>& inventories, item_kind kind, uint32_t count, std::vector<item_stack>* p_taken) -> uint32_t {
     uint32_t taken{};
     for (auto& inventory : inventories)
         for (size_t s = 0; s < inventory.content.size() && taken < count;) {
             auto& stack = inventory.content[s];
             if (stack.kind != kind || stack.id) {
-                taken += inventory_take(stack.inventories, kind, count - taken);
+                taken += inventory_take(stack.inventories, kind, count - taken, p_taken);
                 ++s;
                 continue;
             }
-            const auto take  = std::min(count - taken, stack.count);
-            taken           += take;
-            stack.count     -= take;
+            const auto take = std::min(count - taken, stack.count);
+            if (p_taken)
+                p_taken->push_back({.kind = kind, .count = take, .traits = stack.traits});
+            taken       += take;
+            stack.count -= take;
             if (stack.count)
                 ++s;
             else
                 inventory.content.erase(inventory.content.begin() + static_cast<ptrdiff_t>(s));
         }
     return taken;
+}
+
+auto inventory_take_component(std::vector<inventory_instance>& inventories, item_kind kind, mixture_component component, double mass, std::vector<item_stack>& taken) -> double {
+    double got{};
+    for (auto& inventory : inventories)
+        for (size_t s = 0; s < inventory.content.size() && mass - got > k_component_mass_tolerance;) {
+            auto& stack = inventory.content[s];
+            if (stack.kind != kind || stack.id) {
+                got += inventory_take_component(stack.inventories, kind, component, mass - got, taken);
+                ++s;
+                continue;
+            }
+            const auto each = item_mass(stack) / stack.count * component_share(item_composition(stack), component);
+            if (!(each > 0)) {
+                ++s;
+                continue;
+            }
+            const auto take = static_cast<uint32_t>(std::min<double>(stack.count, std::ceil((mass - got - k_component_mass_tolerance) / each)));
+            taken.push_back({.kind = kind, .count = take, .traits = stack.traits});
+            got         += each * take;
+            stack.count -= take;
+            if (stack.count)
+                ++s;
+            else
+                inventory.content.erase(inventory.content.begin() + static_cast<ptrdiff_t>(s));
+        }
+    return got;
+}
+
+auto inventory_component_mass(const std::vector<inventory_instance>& inventories, item_kind kind, mixture_component component) -> double {
+    double mass{};
+    for (const auto& inventory : inventories)
+        for (const auto& stack : inventory.content)
+            mass += stack.kind == kind && !stack.id ? item_mass(stack) * component_share(item_composition(stack), component) : inventory_component_mass(stack.inventories, kind, component);
+    return mass;
 }
 
 auto valid_inventories(std::span<const inventory_definition> owners, const std::vector<inventory_instance>& inventories, item_id next_item, std::vector<item_id>& ids) -> bool {

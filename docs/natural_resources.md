@@ -20,7 +20,7 @@ The first resources are **coal** and **white metal ore**, with **loose stones** 
 
 `gameplay/deposit.hpp` places deposits from the world seed and the generated (unedited) terrain field alone. A deposit therefore never moves, and only how much was taken from it is state. A deposit's content is an item stack: the item its resource names and a count. Extraction moves units of that item out.
 
-Which resource a deposit holds comes from the [biome](#biomes) at its centre: the biome's `deposits` list, by weight. A biome with an empty list has no deposits.
+Which resource a deposit holds comes from the [biome](#biomes) at its centre: the biome's `deposits` list, by weight. A biome with an empty list has no deposits. Each deposit also has a purity and an ease of extraction ([mixtures.md](mixtures.md#deposit-grades)); the paces below are for an ease of 1 and a neutral tool.
 
 - **Finite deposits** sit half buried at the surface: one cell in 40 m holds at most one, and about four cells in five do where the ground allows. The body's centre is 0.3 radii below the surface. Placement is refused unless a ring of points under its base is all rock, so deposits never float in the air. Its count is drawn from the resource's `finite_count_minimum` and `finite_count_span`, growing with the deposit's size: 3000 to 9000 coal, 2000 to 6000 white metal ore or 800 to 2400 stones, so one deposit lasts a long while.
 - **Cores** are large bodies, 25 to 45 m in radius, buried 15 to 40 m under the surface: one cell in 1.5 km holds at most one. Placement is refused unless rock surrounds the whole body. A core never runs out; its count is zero.

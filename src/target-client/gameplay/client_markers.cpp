@@ -1,5 +1,16 @@
 #include "gameplay/client_state.hpp"
 
+namespace {
+// What the deposit is dug for and how fast; the interaction panel tells the rest.
+auto deposit_marker_name(const deposit& value) -> std::string {
+    const auto& resource    = deposit_resource_of(value.resource);
+    const auto& composition = value.content.traits.material.composition;
+    if (composition.empty() || resource.components.empty())
+        return std::string{deposit_name(value)};
+    return fmt::format("{} · {:.0f}% · {:.2f}×", deposit_name(value), component_share(composition, resource.components.front().component.index) * 100, value.ease);
+}
+}
+
 auto world_markers(const client_state& client) -> std::vector<world_marker> {
     std::vector<world_marker> markers;
     const auto                walker   = std::ranges::find(client.displayed_character_walkers, client.focus.character, &character_walker_state::id);
@@ -18,7 +29,7 @@ auto world_markers(const client_state& client) -> std::vector<world_marker> {
     if (wz_walks && walker->held_main_hand && walker->inventories)
         for (const auto& shown : client.displayed_deposits)
             if (shown.value.id.kind == deposit_class::finite && held_extractor(*walker->inventories, walker->id, walker->held_main_hand, shown.value.resource))
-                markers.push_back({.name = std::string{deposit_name(shown.value)}, .position = shown.value.center + glm::dvec3{shown.value.rotation * glm::vec3{0, deposit_display_radius(shown), 0}}});
+                markers.push_back({.name = deposit_marker_name(shown.value), .position = shown.value.center + glm::dvec3{shown.value.rotation * glm::vec3{0, deposit_display_radius(shown), 0}}});
     return markers;
 }
 

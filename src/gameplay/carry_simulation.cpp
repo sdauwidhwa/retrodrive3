@@ -39,7 +39,7 @@ auto game_state::tick_game_physics(group_sim_tick& tick_group, group_sim_physics
                 const auto* p_thruster = find_module<thruster_module>(part_definition(part.kind));
                 if (!p_thruster || p_thruster->force == glm::vec3{} || (p_thruster->wz_operated && !wz_manned(physics, id, part.id)))
                     continue;
-                float scale = vessel.commands.throttle;
+                float scale = vessel.commands.throttle * power_factor(part.material.qualities);
                 if (p_thruster->wz_air_breathing) {
                     if (!air)
                         air = terrain_system::environment_at(m_terrain_world.seed(), physics.world->get_world_transform(vessel.body).position).air_density;

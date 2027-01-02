@@ -25,6 +25,8 @@ struct compiled_game_content {
     std::vector<seat_kind_definition>                seat_kinds;
     std::vector<crafting_environment_definition>     crafting_environments;
     std::vector<recipe_definition>                   recipes;
+    std::vector<mixture_component_definition>        mixture_components;
+    std::vector<alloy_definition>                    alloys;
     // Each part without parameters is also an item, the part fully assembled, appended to items
     // with the part's record ID (docs/construction.md#assembled-parts). Derived from parts.
     std::vector<std::optional<item_kind>>            part_items;
@@ -89,6 +91,10 @@ auto catalog_of(Content& content) -> auto& {
         return content.seat_kinds;
     else if constexpr (std::is_same_v<Record, crafting_environment_definition>)
         return content.crafting_environments;
+    else if constexpr (std::is_same_v<Record, mixture_component_definition>)
+        return content.mixture_components;
+    else if constexpr (std::is_same_v<Record, alloy_definition>)
+        return content.alloys;
     else
         return content.recipes;
 }

@@ -53,7 +53,7 @@ auto game_state::spawn_loose_vessel(group_sim_physics& physics, faction_id facti
     if (!m_next_vessel)
         throw std::overflow_error("vessel identities exhausted");
     structure_layout layout{
-        .parts = {{.id = 1, .kind = part.kind, .parameters = part.parameters}}};
+        .parts = {{.id = 1, .kind = part.kind, .parameters = part.parameters, .material = part.material}}};
     position += glm::dvec3{rotation * recenter_structure(layout)};
     simulated_vessel vessel{.faction = faction, .layout = std::make_shared<structure_layout>(std::move(layout)), .carrier = carrier_at(physics, position)};
     if (std::ranges::any_of(contents, [](const inventory_instance& inventory) { return !inventory.content.empty(); })) {
@@ -164,6 +164,7 @@ auto game_state::apply_loose_item_command(player_id player, const game_command& 
         auto stored = new_item_stack(*item, 1, wz_container(*item) ? m_next_item : 0);
         if (stored.id && !m_next_item)
             throw std::overflow_error("item identities exhausted");
+        stored.traits.material = part.material;
         if (const auto* p_held = vessel.inventories ? find_part_inventories(*vessel.inventories, part.id) : nullptr)
             stored.inventories = p_held->inventories;
         if (!inventory_deliver(carrier.owners, carrier.draft, stored)) {
@@ -230,12 +231,12 @@ auto game_state::apply_loose_item_command(player_id player, const game_command& 
     };
     if (part && dropped.id)
         v_pieces.push_back({
-            .part     = {.id = 1, .kind = *part},
+            .part     = {.id = 1, .kind = *part, .material = dropped.traits.material},
             .contents = std::move(dropped.inventories)
         });
     else if (part)
         v_pieces.resize(dropped.count, {
-                                           .part = {.id = 1, .kind = *part}
+                                           .part = {.id = 1, .kind = *part, .material = dropped.traits.material}
         });
     else if (rules.loose_items == loose_item_grouping::pile) {
         // Into the nearest pile within reach that admits it, other than the one it is dropped from.

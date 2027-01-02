@@ -621,6 +621,7 @@ struct structure_part_definition {
     std::vector<part_mount>              mounts;
     std::vector<part_socket>             sockets;
     std::vector<part_module>             modules;
+    material_use                         use{};
     std::shared_ptr<const part_geometry> geometry; // Compiled, for records without a shape kind.
 };
 constexpr auto serial_skip(const structure_part_definition*) { return std::array<std::string_view, 1>{"geometry"}; }
@@ -629,7 +630,8 @@ constexpr auto game_data_notes(const structure_part_definition*) {
         game_data_note{"category",         "",      "Groups the part in the Build window; empty keeps it out."                                                                  },
         game_data_note{"density",          "kg/m³", "Of the part's pieces."                                                                                                     },
         game_data_note{"drag_coefficient", "",      "Of the area its bounding box shows the airflow; docs/flight.md#drag. Parts inside a hull drag too."                        },
-        game_data_note{"impact_rating",    "m/s",   "A hit faster than this along the contact damages the part, and one twice as fast destroys it; 0 takes no damage from hits."}
+        game_data_note{"impact_rating",    "m/s",   "A hit faster than this along the contact damages the part, and one twice as fast destroys it; 0 takes no damage from hits."},
+        game_data_note{"use",              "",      "Parts made of metal get qualities from it, mostly as machines; none has no qualities."                                     }
     };
 }
 template <class Module>
@@ -666,10 +668,12 @@ struct structure_part {
     std::vector<float> parameters; // Finite, within the kind's ranges, never −0.
     bool               wz_rigid{}; // Hinged parts only: built not to turn.
     float              damage{};   // The fraction destroyed, from 0 below 1; chopping adds to it.
+    item_material      material;   // Given by the authority when it is built.
 };
 
 auto part_geometry_of(part_kind kind, std::span<const float> parameters) -> std::shared_ptr<const part_geometry>;
 auto part_geometry_of(const structure_part& part) -> std::shared_ptr<const part_geometry>;
+auto part_density(const structure_part& part) -> float;
 auto part_mass(const structure_part& part) -> float;
 struct structure_socket {
     structure_part_id part{};

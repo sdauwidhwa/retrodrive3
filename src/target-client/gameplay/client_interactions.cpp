@@ -226,7 +226,8 @@ auto interaction_options(const client_state& client, const game_state& state) ->
             .distance = distance,
             .aim      = wz_ray ? ray_sphere(client.camera.position, direction, shown.value.center, deposit_display_radius(shown)) : std::nullopt,
         };
-        const auto label  = fmt::format("Gather {} ({} left)", item_definition_of(shown.value.content.kind).name, shown.remaining);
+        const auto grade  = deposit_grade_text(shown.value);
+        const auto label  = fmt::format("Gather {} ({} left{}{})", item_definition_of(shown.value.content.kind).name, shown.remaining, grade.empty() ? "" : " · ", grade);
         const auto gather = game_command{
             gather_command{.character = walker->id, .target = shown.value.id}
         };

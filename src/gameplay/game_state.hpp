@@ -119,25 +119,25 @@ private:
     auto        material_sources(character_walker_id character) -> std::vector<material_source>;
     // An extracted unit: into the character, else storage within its reach, where loose items take it
     // only into the container items lying among them.
-    auto        deliver_extracted(character_walker_id character, item_kind item) -> bool;
+    auto        deliver_extracted(character_walker_id character, const item_stack& unit) -> bool;
     // Loose items vessels it empties are removed and the rest resized.
     auto        commit_material_source(material_source& source) -> void;
     // Take from the sources in order; false, with the drafts partly changed, if they hold too few.
-    static auto take_materials(std::vector<material_source>& sources, item_kind kind, uint32_t count) -> bool;
+    static auto take_materials(std::vector<material_source>& sources, const recipe_stack& input, double scale, std::vector<item_stack>& taken) -> bool;
     // Into the first source that admits the stack.
     static auto deliver_materials(std::vector<material_source>& sources, const item_stack& stack) -> bool;
     // A recipe output: plain items as one stack, container items one at a time with new IDs.
-    auto        deliver_output(std::vector<material_source>& sources, item_kind kind, uint32_t count) -> bool;
+    auto        deliver_output(std::vector<material_source>& sources, const item_stack& made) -> bool;
     // The player's character nearest the site within its build reach.
     auto        builder_near(player_id player, glm::dvec3 site) -> std::optional<character_walker_id>;
     // Whether the player may build at the site: one of its characters within build reach, unless the
     // debug free camera is allowed.
     auto        builder_status(player_id player, glm::dvec3 site) -> command_status;
     // Takes what building the part takes from the sources (docs/construction.md#building-from-materials);
-    // a stored part brings what it holds into contents.
-    auto        take_construction_materials(std::vector<material_source>& sources, const structure_part& part, std::vector<inventory_instance>& contents) -> command_status;
+    // a stored part brings what it holds into contents. Sets what the part is made of.
+    auto        take_construction_materials(std::vector<material_source>& sources, structure_part& part, std::vector<inventory_instance>& contents) -> command_status;
     // Unless construction is free, the player's builder near the site pays for the part.
-    auto        take_building_materials(player_id player, const structure_part& part, glm::dvec3 site, std::vector<inventory_instance>& contents) -> command_status;
+    auto        take_building_materials(player_id player, structure_part& part, glm::dvec3 site, std::vector<inventory_instance>& contents) -> command_status;
     auto        faction_of_player(player_id player) const -> faction_id;
     // Callers of the rest hold m_command_mutex.
     auto        wz_faction_attended(faction_id faction) const -> bool;

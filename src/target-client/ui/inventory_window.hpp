@@ -13,6 +13,7 @@
 // holding the split action drags half.
 // Crafting, below the containers, lists the recipes instead (docs/crafting.md).
 // A crafting machine's inventories also list its recipes.
+// Batches of one kind, differing in what they are made of, fold into one row.
 // Rebuilds when an inventory revision, a machine's recipe, the containers in reach or the selection change.
 class inventory_window {
 public:
@@ -46,6 +47,7 @@ private:
         std::u32string    label;
         glm::vec2         start{};
         bool              wz_moved{};
+        bool              wz_kind{}; // Every plain stack of the kind in the source; stack is then unused.
     };
 
     auto rebuild(handle_dom_node parent, glm::vec2 extent, dom_interaction_state& interaction) -> void;
@@ -58,6 +60,8 @@ private:
     auto fill_machine(const inventory_address& shown) -> void;
     auto machine_status(const vessel_snapshot& snapshot) const -> std::string;
     auto drop(glm::vec2 point) -> void;
+    // The stacks a drag takes and how many of each, last stack first, so that the earlier ones keep their place.
+    auto dragged_stacks() const -> std::vector<std::pair<uint32_t, uint32_t>>;
 
     dom_tree*                                       m_p_tree{};
     handle_dom_node                                 m_parent; // Releasing a drag over it drops into the world.
@@ -77,6 +81,7 @@ private:
     bool                                            m_wz_recipes_shown{};
     std::optional<inventory_address>                m_content_shown; // What m_content_view was last built for; none for the recipes.
     std::optional<dragged_stack>                    m_drag;
+    std::vector<item_kind>                          m_v_unfolded;    // Kinds whose batches are listed one by one.
     std::string                                     m_status;
     uint64_t                                        m_tick{};
     world_engine_settings                           m_engine;

@@ -25,6 +25,8 @@ enum class game_data_catalog : uint8_t { parts,
                                          seat_kinds,
                                          crafting_environments,
                                          recipes,
+                                         mixture_components,
+                                         alloys,
                                          count };
 inline constexpr size_t k_game_data_catalog_count = std::to_underlying(game_data_catalog::count);
 
@@ -78,8 +80,12 @@ auto with_catalog_record(game_data_catalog catalog, F&& f) -> decltype(auto) {
         return f(std::type_identity<seat_kind_definition>{});
     case game_data_catalog::crafting_environments:
         return f(std::type_identity<crafting_environment_definition>{});
-    default:
+    case game_data_catalog::recipes:
         return f(std::type_identity<recipe_definition>{});
+    case game_data_catalog::mixture_components:
+        return f(std::type_identity<mixture_component_definition>{});
+    default:
+        return f(std::type_identity<alloy_definition>{});
     }
 }
 template <class Record>
@@ -104,8 +110,12 @@ constexpr auto catalog_of_record() -> game_data_catalog {
         return game_data_catalog::seat_kinds;
     else if constexpr (std::is_same_v<Record, crafting_environment_definition>)
         return game_data_catalog::crafting_environments;
-    else
+    else if constexpr (std::is_same_v<Record, recipe_definition>)
         return game_data_catalog::recipes;
+    else if constexpr (std::is_same_v<Record, mixture_component_definition>)
+        return game_data_catalog::mixture_components;
+    else
+        return game_data_catalog::alloys;
 }
 
 auto valid_data_patch_id(std::string_view id) -> bool;

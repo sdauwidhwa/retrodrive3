@@ -2,6 +2,7 @@
 #include "gameplay/catalog_index.hpp"
 #include "gameplay/character_action_state.hpp"
 #include "gameplay/game_data_note.hpp"
+#include "gameplay/mixture.hpp"
 #include "pch.hpp"
 #include <variant>
 
@@ -136,12 +137,16 @@ struct item_definition {
     double                            volume_folded{}, volume_full{};
     std::vector<inventory_definition> inventories;
     std::vector<item_module>          modules;
+    std::vector<mixture_entry>        composition;
+    material_use                      use{};
 };
 constexpr auto game_data_notes(const item_definition*) {
     return std::array{
-        game_data_note{"mass",          "kg", ""},
-        game_data_note{"volume_folded", "m³", ""},
-        game_data_note{"volume_full",   "m³", ""}
+        game_data_note{"mass",          "kg", ""                                                                                                },
+        game_data_note{"volume_folded", "m³", ""                                                                                                },
+        game_data_note{"volume_full",   "m³", ""                                                                                                },
+        game_data_note{"composition",   "",   "What an instance that says nothing else is made of; shares add up to 1, or none."                },
+        game_data_note{"use",           "",   "Blades and machines made of metal get qualities from it; none is a material or has no qualities."}
     };
 }
 template <class Module>
@@ -195,10 +200,10 @@ constexpr auto game_data_notes(const actor_definition*) {
     };
 }
 
-// Stacks merge only when their traits are equal. Not simulated yet.
+// Stacks merge only when their traits are equal. Expiry is not simulated yet.
 struct item_traits {
     std::optional<uint64_t> tick_expiry;
-    std::optional<float>    quality;
+    item_material           material;
     auto                    operator==(const item_traits&) const -> bool = default;
 };
 struct inventory_instance;
@@ -239,6 +244,8 @@ auto wz_container(item_kind kind) -> bool;
 auto wz_flexible(item_kind kind) -> bool;
 auto new_item_stack(item_kind kind, uint32_t count, item_id id = 0) -> item_stack;
 
+// Its own composition, else its record's.
+auto item_composition(const item_stack& stack) -> mixture_composition;
 auto wz_empty(const item_stack& stack) -> bool;
 auto item_volume(const item_stack& stack) -> double;
 auto item_mass(const item_stack& stack) -> double;
@@ -250,22 +257,28 @@ auto inventory_item_count(const inventory_instance& inventory) -> uint64_t;
 enum class inventory_verdict : uint8_t { admitted,
                                          refused,
                                          full };
-auto inventory_admits(const inventory_definition& definition, const inventory_instance& inventory, const item_stack& stack) -> inventory_verdict;
+auto                    inventory_admits(const inventory_definition& definition, const inventory_instance& inventory, const item_stack& stack) -> inventory_verdict;
 // Merges a plain stack into the first equal one, otherwise appends.
-auto inventory_insert(inventory_instance& inventory, item_stack stack) -> void;
+auto                    inventory_insert(inventory_instance& inventory, item_stack stack) -> void;
 // Puts a plain stack, or a container item that has its ID, into the first inventory that admits it:
 // the container's own in order, then those of the container items inside, depth first. Packed
 // containers are skipped.
-auto inventory_deliver(std::span<const inventory_definition> owners, std::vector<inventory_instance>& inventories, const item_stack& stack) -> bool;
+auto                    inventory_deliver(std::span<const inventory_definition> owners, std::vector<inventory_instance>& inventories, const item_stack& stack) -> bool;
 // Takes up to count items of a kind that are not container items, depth first: each inventory's
 // stacks in order, a container item's inventories at its place. Returns how many it took.
-auto inventory_take(std::vector<inventory_instance>& inventories, item_kind kind, uint32_t count) -> uint32_t;
+// What it took is added to p_taken.
+auto                    inventory_take(std::vector<inventory_instance>& inventories, item_kind kind, uint32_t count, std::vector<item_stack>* p_taken = nullptr) -> uint32_t;
+// Takes items of the kind in the same order until they hold the mass of the component, never
+// splitting one; items without any of it are left. Returns the mass taken.
+auto                    inventory_take_component(std::vector<inventory_instance>& inventories, item_kind kind, mixture_component component, double mass, std::vector<item_stack>& taken) -> double;
+auto                    inventory_component_mass(const std::vector<inventory_instance>& inventories, item_kind kind, mixture_component component) -> double;
+inline constexpr double k_component_mass_tolerance = 1e-6; // Kilograms.
 // Whether a stack of the kind lies anywhere in the inventories, container items included.
-auto inventory_holds_kind(const std::vector<inventory_instance>& inventories, item_kind kind) -> bool;
+auto                    inventory_holds_kind(const std::vector<inventory_instance>& inventories, item_kind kind) -> bool;
 // Takes out the first container item of the kind, depth first, with what it holds.
-auto inventory_take_container(std::vector<inventory_instance>& inventories, item_kind kind) -> std::optional<item_stack>;
+auto                    inventory_take_container(std::vector<inventory_instance>& inventories, item_kind kind) -> std::optional<item_stack>;
 // Admission by the inventory's length limit alone.
-auto wz_within_length_limit(const inventory_definition& definition, item_kind kind) -> bool;
+auto                    wz_within_length_limit(const inventory_definition& definition, item_kind kind) -> bool;
 struct quick_item {
     inventory_address inventory;
     const item_stack* p_stack{};
