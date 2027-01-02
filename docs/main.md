@@ -429,6 +429,43 @@ Set `warn_fractional_glyphs` on a DOM text style or canvas label to diagnose tha
 ### dom_interaction
 Hit-tests the pointer once per update for hover/click/drag. Like CSS `:hover`, the hit node and its ancestors are hovered. The `ui.*` actions press, scroll, move focus (Tab/Shift+Tab) and confirm on the focused node. A press moves focus to the nearest focusable ancestor of the hit node, or clears it when there is none. Each update ends by calling the focused node's `on_focused_input`. A `wz_pointer_transparent` node and its descendants are skipped by hit testing.
 
+### Refreshing and what survives it
+
+A window or menu page is a long-lived C++ object that owns its state and builds its nodes in `dom_tree` from it. Every frame its `prepare` compares what it shows with the current data and refreshes only when they differ, in one of three ways:
+
+- **Update in place.** The nodes stay and their text, colours or button states are set (`dom_button_set`), as for the inspector's values or the explorer's rows. Everything about the nodes survives.
+- **Refill.** `dom_clear_children` empties a content box and the rows are built again, as in the menu pages' lists. The boxes around it stay.
+- **Rebuild.** `dom_interaction_state::reset`, then `dom_tree::destroy` on the window's frame, then all its nodes are created again, as the inventory does when its items change.
+
+There is no comparison of old and new nodes. State survives a rebuild because it lives outside the nodes, and is matched by one of two stable identities:
+
+| State | Kept in | Matched by |
+| --- | --- | --- |
+| Scroll position | `dom_scroll_view`, `dom_table` | The object: a member of the window, one for each scrolling area |
+| Typed text | `dom_text_field` | The object |
+| Window place, size and stacking | `floating_window` | The object |
+| Selection, folding, open sections | The window's own members | The object |
+| Keyboard focus, after a refill only | `dom_interaction_state` | The node's `key` |
+| Pinned tooltips | `dom_tooltip_host` | The node's `key` |
+
+A press or drag in progress ends with a rebuild, dragging a scroll bar included, and so does focus: a window that rebuilds while a field in it is being typed in must set focus again.
+
+**Scroll positions.** `create` on a `dom_scroll_view` or `dom_table` makes new nodes but keeps the offset. Nothing is applied until the next layout pass, when the sizes are known: `on_layout` clamps the offset to the new content and places it before anything is drawn. Content that became shorter therefore ends up scrolled to its end, and a list that stays empty for a frame loses its place, so fill it in the same `prepare` that creates it. The offset also survives closing and reopening a window, unless its code starts at the top then, as the world and multiplayer pages and the Build window's details do.
+
+What the author of a new window does:
+
+1. Make each scrolling area its own member `dom_scroll_view` or `dom_table`. Keep it out of containers and locals that a rebuild recreates, and do not move it: its handlers hold its address.
+2. Call `scroll_to_top` (`scroll_to_start` for a table) when the area is about to show something else, such as another selected object, and not when the same thing changed. Call it where the selection is set, as `world_menu_page::select` does, or, when the selection can change in several places, compare it with what was last built, as the inventory's `m_content_shown` does. Tabs that should each remember their place get a scroll view each, as the settings panels do.
+3. Give rows that take focus or show tooltips a `key` naming what they show, not their position where avoidable.
+
+Why this and not the alternatives:
+
+- **Rebuild and match old nodes against new**, as React does, would also keep state held in nodes. It needs a second tree, matching rules and a key on every list row, while the state worth keeping already has an owner in the window object.
+- **A refresh method on every element** avoids rebuilding, but each element must then handle every change to its data, including rows appearing and moving, and a forgotten case shows stale data. Updating in place remains available where it is easy.
+- **Offsets stored by a name** in the tree or interaction state would work without member objects, but adds names to keep unique and entries to clean up.
+
+The cost of the chosen way is that forgetting `scroll_to_top` leaves different content scrolled. `tests/dom_scroll_test.cpp` covers rebuilding, refilling, shorter content and several areas in one window.
+
 ### Tooltips
 `dom_tooltip_host` (`ui/dom_tooltip_host.hpp`) shows tooltips for the active tree. A node's `tooltip` builds the content inside a box the host places by the pointer, kept inside the game's window. Any DOM content works. The world view offers a `dom_tooltip_source` for the vessel part, cargo crate or character under the pointer (`hovered_world_object_at`). Object tooltips are the light inspector: `ui/gameplay_tooltips.cpp` shows the rows the player pinned in the inspector ([roadmap.md](roadmap.md#object-inspector)), and a node's `on_inspect` takes `ui.inspect` to open the inspector on what the node shows.
 
@@ -455,7 +492,7 @@ Screens and windows are built from shared parts; new UI should use them rather t
 - `menu_screen` (`ui/menu_screen.hpp`): the full-screen menu, above every window, owning the menu pages: `world_menu_page`, `multiplayer_menu_page`, `settings_menu_page` and the game data editor. Each page builds into the menu's content area; Settings also builds its sections into the navigation column.
 - `settings_menu_page` (`ui/settings_menu_page.hpp`): Settings (F1, the menu or the HUD): its sections in the menu's navigation, a footer with Reset all, Revert, Apply and their questions, and the selected settings panel, which lays out its own columns. The graphics panel is one page; the control panel (`ui/control_settings_panel.hpp`) has a command list and a detail column. Each panel keeps its own draft; see docs/input.md. `ui/settings_window_widgets.hpp` holds the rows, captions and headings they share. A list item's leading slot (`dom_leading_slot`), for a folder arrow or a mark, comes from `ui/dom_widgets.hpp`.
 - `dom_slider` (`ui/dom_slider.hpp`): a number dragged along a track, with a text field beside it and a row of buttons below, one for each of `recommended_values`; the button of the current value is selected. Dragging moves by `increment` within `range`. Typed values are clamped to `range` unless `wz_allow_override_range`, meant for gameplay options a player may push past the recommended range (a negative starting fund, health that drains); a value outside the track puts the thumb at its end. While typing, a usable value is reported at once; submitting or leaving the field clamps it or puts the last value back. `decimals` sets the shown and typed precision. The caller keeps the value and calls `sync` each frame, which also dims it.
-- `dom_scroll_view` (`ui/dom_scroll_view.hpp`): like a Unity ScrollRect, a clipped viewport over a taller content box, with a scroll bar beside it. The wheel scrolls it while the pointer is over the viewport, and the track can be pressed and dragged. It needs a known height: a fixed height, or `flex_grow` in a column of known height. The explorer and Settings lists use it. All rows are built; creating only the visible rows and reusing them is future work.
+- `dom_scroll_view` (`ui/dom_scroll_view.hpp`): like a Unity ScrollRect, a clipped viewport over a taller content box, with a scroll bar beside it. The wheel scrolls it while the pointer is over the viewport, and the track can be pressed and dragged. It needs a known height: a fixed height, or `flex_grow` in a column of known height. It keeps its offset when created again ([Refreshing and what survives it](#refreshing-and-what-survives-it)). The explorer and Settings lists use it. All rows are built; creating only the visible rows and reusing them is future work.
 - `scroll_bar` (`ui/scroll_bar.hpp`): the scroll position, wheel steps, track dragging and thumb geometry behind `dom_scroll_view`, `dom_table`, the profiler lanes and the Logs pane.
 - `dom_table` (`ui/dom_table.hpp`): a spreadsheet of fixed-width columns. The header row stays at the top while the rows scroll, and the leading frozen columns stay at the left while the others scroll sideways, with a horizontal scroll bar below; the wheel scrolls sideways over the header or that bar. After layout, every cell of a row is stretched to the row's height, and one-pixel lines separate cells and rows, two-pixel ones the header and the frozen columns. A cell lays its content out in a row. A free row has one box across the frozen columns and one across the others, for content wider than a cell. Like `dom_scroll_view` it needs a known height. The game data editor's columns view uses it.
 - `dom_text_field` (`ui/dom_text_field.hpp`): a single-line text box like an HTML `<input>`. A click places the caret and a drag selects. While focused it declares the `text` scope, whose actions move the caret by character or word, extend the selection with Shift, delete, copy, cut, paste and submit (see docs/key_bindings.md). It takes typed text from `input::controls` and reports its caret there for the input method windows, scrolls to keep the caret in view, and limits the length in code points. A `filter` maps or drops each typed or pasted character, such as the seed field's hexadecimal digits. The text lives in the object, so rebuilding the nodes keeps it; key the box to keep focus. It needs the font atlas to measure.

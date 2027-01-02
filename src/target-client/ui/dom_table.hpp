@@ -4,7 +4,8 @@
 
 // A spreadsheet of fixed-width columns. The header row stays at the top while the rows scroll, and
 // the leading frozen columns stay at the left while the others scroll sideways. The cells of a row
-// share its height, and lines separate them. Like dom_scroll_view, it needs a known height.
+// share its height, and lines separate them. Like dom_scroll_view, it needs a known height and
+// keeps its scroll position when created again.
 class dom_table {
 public:
     float step{8 * ui_theme::k_glyph_height}; // Pixels per wheel notch over the header or the horizontal bar.

@@ -88,6 +88,8 @@ auto build_window::prepare(dom_tree& tree, handle_dom_node parent, const graphic
     shape.rotation   = {1, 0, 0, 0};
     shape.parameters = {};
     if (m_shown != shape || m_keys != keys) {
+        if (!m_shown || m_shown->choice != shape.choice)
+            m_details.scroll_to_top();
         m_shown = shape;
         m_keys  = keys;
         rebuild(tree, parent, atlas, extent, interaction);

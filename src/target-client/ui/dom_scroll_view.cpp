@@ -3,13 +3,13 @@
 #include "ui/dom_widgets.hpp"
 
 auto dom_scroll_view::create(dom_tree& tree, handle_dom_node parent, dom_style style) -> handle_dom_node {
-    m_p_tree        = &tree;
-    m_bar           = {};
-    const auto root = dom_row(tree, parent, style);
-    m_viewport      = tree.create_box({.flex_grow = 1, .wz_clip = true}, root);
-    m_content       = tree.create_box({.position = glm::vec2{}}, m_viewport);
-    m_track         = tree.create_box({.width_mode = dom_size_mode::fixed, .width = ui_theme::k_scroll_width, .flex_shrink = 0}, root);
-    m_thumb         = tree.create_box({.position = glm::vec2{}, .width_mode = dom_size_mode::fixed, .width = ui_theme::k_scroll_width, .height_mode = dom_size_mode::fixed}, m_track);
+    m_p_tree          = &tree;
+    m_bar.wz_dragging = false;
+    const auto root   = dom_row(tree, parent, style);
+    m_viewport        = tree.create_box({.flex_grow = 1, .wz_clip = true}, root);
+    m_content         = tree.create_box({.position = glm::vec2{}}, m_viewport);
+    m_track           = tree.create_box({.width_mode = dom_size_mode::fixed, .width = ui_theme::k_scroll_width, .flex_shrink = 0}, root);
+    m_thumb           = tree.create_box({.position = glm::vec2{}, .width_mode = dom_size_mode::fixed, .width = ui_theme::k_scroll_width, .height_mode = dom_size_mode::fixed}, m_track);
 
     tree.get(root)->on_layout      = [this] { place(); };
     tree.get(m_viewport)->on_wheel = [this](float notches) {

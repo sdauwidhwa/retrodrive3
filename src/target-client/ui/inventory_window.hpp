@@ -70,6 +70,7 @@ private:
     std::vector<drop_target>                        m_v_targets;
     std::optional<inventory_address>                m_selected;
     bool                                            m_wz_recipes_shown{};
+    std::optional<inventory_address>                m_content_shown; // What m_content_view was last built for; none for the recipes.
     std::optional<dragged_stack>                    m_drag;
     std::string                                     m_status;
     uint64_t                                        m_tick{};

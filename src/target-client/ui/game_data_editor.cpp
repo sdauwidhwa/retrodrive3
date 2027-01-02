@@ -199,6 +199,8 @@ auto game_data_editor::open_patches() -> void {
     m_tree_toggled.clear();
     m_toggled.clear();
     check();
+    m_list.scroll_to_top();
+    m_grid_view.scroll_to_top();
     m_wz_layout_stale = true;
 }
 
@@ -215,6 +217,7 @@ auto game_data_editor::close_patches() -> void {
     m_notice.clear();
     m_fields.clear();
     refresh_choices();
+    m_grid_view.scroll_to_top();
     m_wz_layout_stale = true;
 }
 

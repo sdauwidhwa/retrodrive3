@@ -17,8 +17,8 @@ auto transposed(ui_rect rect) -> ui_rect { return {
 }
 
 auto dom_table::create(dom_tree& tree, handle_dom_node parent, dom_style style) -> handle_dom_node {
-    m_p_tree = &tree;
-    m_bar    = {};
+    m_p_tree          = &tree;
+    m_bar.wz_dragging = false;
     m_v_rows.clear();
     const auto root = tree.create_box(style, parent);
     m_header        = tree.create_box({.padding_right = k_vertical_bar}, root);

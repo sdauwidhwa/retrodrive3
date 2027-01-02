@@ -170,6 +170,7 @@ auto world_menu_page::show(page value, const std::filesystem::path& saves) -> vo
     m_options = {};
     if (value == page::create)
         check_data_patches();
+    m_list.scroll_to_top();
     select(0);
 }
 
@@ -206,6 +207,7 @@ auto world_menu_page::select(size_t index) -> void {
     m_character_limit.set_text(to_u32string(fmt::format("{}", m_options.rules.limit_count_player_character_base)));
     m_wz_character_limit_invalid = false;
     m_problem.clear();
+    m_detail_view.scroll_to_top();
     m_wz_stale = true;
 }
 

@@ -62,6 +62,7 @@ auto multiplayer_menu_page::show(const std::filesystem::path& config) -> void {
     m_name.on_submit = m_address.on_submit = m_profile.on_submit = [this] { join(); };
     m_problem.clear();
     refresh();
+    m_list.scroll_to_top();
     select(m_hosts.hosts.empty() ? 0 : 1);
 }
 
@@ -102,6 +103,7 @@ auto multiplayer_menu_page::select(size_t index) -> void {
     m_name.set_text(to_u32string(shown.name));
     m_address.set_text(to_u32string(shown.address));
     m_profile.set_text(to_u32string(shown.player_profile));
+    m_detail_view.scroll_to_top();
     m_wz_list_stale = m_wz_detail_stale = true;
 }
 

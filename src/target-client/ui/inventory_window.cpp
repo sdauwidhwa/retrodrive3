@@ -174,6 +174,9 @@ auto inventory_window::rebuild(handle_dom_node parent, glm::vec2 extent, dom_int
     }
     if (!m_selected || std::ranges::find(m_v_listed, *m_selected, &listed_inventory::address) == m_v_listed.end())
         m_selected = m_v_listed.front().address;
+    const auto content_shown = m_wz_recipes_shown ? std::nullopt : m_selected;
+    if (std::exchange(m_content_shown, content_shown) != content_shown)
+        m_content_view.scroll_to_top();
     for (const auto& target : m_v_targets)
         if (target.address == *m_selected && !m_wz_recipes_shown)
             tree.get(target.node)->style.background_color = ui_theme::k_selected;

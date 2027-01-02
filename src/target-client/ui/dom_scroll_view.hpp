@@ -7,6 +7,8 @@
 // scroll bar beside it. Children go under content(). After each layout the view clamps the offset
 // and places the content and the thumb, so a resize never shows a stale frame. It needs a known
 // height: a fixed height, or flex_grow in a column of known height.
+// The offset lives here rather than in the nodes, so creating the nodes again keeps it. Call
+// scroll_to_top when the content becomes that of something else.
 class dom_scroll_view {
 public:
     float step{3 * ui_theme::k_glyph_height}; // Pixels per wheel notch.
